@@ -1,5 +1,5 @@
 import {beforeEach, describe, expect, it} from 'vitest';
-import {APP_KIND, AUDIT_ACTION, ENTERED_NOTICE_POINTS, HEALTH_DIMENSION, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE} from '@/lib/constants';
+import {APP_KIND, AUDIT_ACTION, ENTERED_NOTICE_POINTS, HEALTH_DIMENSION, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE, SCORE_CAUSE} from '@/lib/constants';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {archiveApp, createApp, getApp} from './apps';
@@ -7,6 +7,7 @@ import {saveContract} from './contracts';
 import {enterNotice, linkEnteredNotice} from './entered-notices';
 import {changeMatchStatus, listAuditEvents} from './notice-actions';
 import {getNotice, listNotices, syncAppNotices} from './notices';
+import {recordScoreChange} from './score-history';
 import {createPerson} from './people';
 
 /** [36] Licensing and pricing notices a person enters: labelled as such, linked to apps, and the only thing the licence and pricing scores count. */
@@ -125,6 +126,15 @@ describe('licensing and pricing notices entered by a person', () => {
     const health = (await getApp(t.db, t.workspaceId, ledgerline)).health;
     expect(health.dimensions[HEALTH_DIMENSION.licence]?.deductions).toEqual([expect.objectContaining({points: ENTERED_NOTICE_POINTS.low})]);
     expect(health.score).toBeNull();
+  });
+
+  it('a minor deadline coming or going on an app with no score is stored in its history but is not a score-change event ("none → none")', async () => {
+    await saveContract(t.db, t.workspaceId, ledgerline, {renewalDate: addDaysIso(todayIso(), 90), noticePeriodDays: 30}, ACTOR);
+    await recordScoreChange(t.db, t.workspaceId, ledgerline, SCORE_CAUSE.contractEdit);
+    await saveContract(t.db, t.workspaceId, ledgerline, {renewalDate: addDaysIso(todayIso(), 300), noticePeriodDays: 30}, ACTOR);
+    await recordScoreChange(t.db, t.workspaceId, ledgerline, SCORE_CAUSE.contractEdit);
+    const events = (await listAuditEvents(t.db, t.workspaceId, {appId: ledgerline})).filter((event) => event.action === AUDIT_ACTION.scoreChanged);
+    expect(events).toEqual([]);
   });
 
   it('refuses a kind other than licensing or pricing, a severity of unknown, a link that is not https, a blank title, no apps, and an archived app', async () => {

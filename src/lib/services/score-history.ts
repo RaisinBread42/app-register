@@ -130,7 +130,9 @@ export async function recordScoreChange(db: AppDatabase, workspaceId: string, ap
     const before = last ? await deductionsAt(tx, last.id) : [];
     const came = without(deductions, before);
     const went = without(before, deductions);
-    const isNews = last !== undefined && (last.score !== health.score || last.status !== health.status || came.length > 0 || went.length > 0);
+    // [36] Findings that come or go under no score at all (a minor licence deadline on an app nothing checks) are kept in the snapshot, not news.
+    const hasScore = last?.score != null || health.score !== null;
+    const isNews = last !== undefined && (last.score !== health.score || last.status !== health.status || (hasScore && (came.length > 0 || went.length > 0)));
     const isChange =
       !last ||
       isNews ||
