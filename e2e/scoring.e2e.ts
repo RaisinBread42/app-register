@@ -29,8 +29,12 @@ test('the dry run lists every active application under v1 and v2 with coverage, 
 test('switching to v2 needs who approved it, rescores the applications and shows coverage beside the score; switching back restores v1', async ({page, request}) => {
   await page.goto('/settings?section=scoring');
   const choose = async (label: RegExp, version: string, note?: string) => {
-    await page.getByRole('combobox', {name: 'Scoring'}).click();
-    await page.getByRole('option', {name: label}).click();
+    // The dry-run table below can still be settling when the list opens; each try starts with the list closed.
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await page.getByRole('combobox', {name: 'Scoring'}).click();
+      await page.getByRole('option', {name: label}).click({timeout: 2000});
+    }).toPass({timeout: 15_000});
     if (note) {
       await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
       await page.getByRole('textbox', {name: /Who approved v2/}).fill(note);
