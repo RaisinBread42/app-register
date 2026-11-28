@@ -5,7 +5,7 @@ import {
   MATCH_CONFIDENCE,
   type EnteredNoticeCategory,
   type HealthDimension,
-  type NoticeSeverity,
+  type EnteredNoticeSeverity,
 } from '@/lib/constants';
 import type {Finding} from './health';
 
@@ -18,10 +18,10 @@ import type {Finding} from './health';
  */
 
 /** What scoring reads about an entered licensing or pricing notice that still counts for the app. */
-export type EnteredNoticeFacts = {category: EnteredNoticeCategory; severity: NoticeSeverity; title: string; effectiveOn: string | null};
+export type EnteredNoticeFacts = {category: EnteredNoticeCategory; severity: EnteredNoticeSeverity; title: string; effectiveOn: string | null};
 
 /** An undecided cancellation deadline within the notice window or passed, and how pressing it is (contracts.ts `deadlineSeverity`). */
-export type DeadlineFacts = {on: string; severity: NoticeSeverity; isOverdue: boolean};
+export type DeadlineFacts = {on: string; severity: EnteredNoticeSeverity; isOverdue: boolean};
 
 /** The dimension's findings, or undefined when nothing was entered for it: not monitored. */
 export function enteredFindings(dimension: HealthDimension, notices: EnteredNoticeFacts[], deadline: DeadlineFacts | null): Finding[] | undefined {
@@ -51,6 +51,7 @@ function noticeFinding(dimension: HealthDimension, notice: EnteredNoticeFacts): 
     detail: `Entered by a person (${notice.severity}${effective}); counts until it is marked handled`,
     points: ENTERED_NOTICE_POINTS[notice.severity],
     confidence: MATCH_CONFIDENCE.high,
-    dueOn: notice.effectiveOn,
+    // An effective date is when a change starts, not a deadline to act by: v2 does not weigh it by time.
+    dueOn: null,
   };
 }

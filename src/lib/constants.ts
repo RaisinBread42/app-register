@@ -351,6 +351,7 @@ export const NOTICE_SEVERITIES = Object.values(NOTICE_SEVERITY);
 export type NoticeSeverity = (typeof NOTICE_SEVERITIES)[number];
 /** [36] The severities a person picks for a notice they enter ("unknown" is for sources that give none). */
 export const ENTERED_NOTICE_SEVERITIES = [NOTICE_SEVERITY.critical, NOTICE_SEVERITY.high, NOTICE_SEVERITY.medium, NOTICE_SEVERITY.low] as const;
+export type EnteredNoticeSeverity = (typeof ENTERED_NOTICE_SEVERITIES)[number];
 
 /** Where a notice came from. `manual` is a fact a person entered; the rest are outside claims (spec §9). */
 export const NOTICE_SOURCE = {
@@ -803,7 +804,7 @@ export const RANGE_VERSION_POINTS = 1;
  * takes off, by severity. On the hosting scale, so a critical one makes the app critical and a
  * high or medium one makes it need attention.
  */
-export const ENTERED_NOTICE_POINTS: Record<NoticeSeverity, number> = {critical: 25, high: 12, medium: 6, low: 2, unknown: 6};
+export const ENTERED_NOTICE_POINTS: Record<EnteredNoticeSeverity, number> = {critical: 25, high: 12, medium: 6, low: 2};
 /** [36] Which health dimension an entered notice counts under. */
 export const ENTERED_NOTICE_DIMENSION: Record<EnteredNoticeCategory, HealthDimension> = {
   [NOTICE_CATEGORY.licensing]: HEALTH_DIMENSION.licence,
@@ -857,6 +858,8 @@ export const SCORE_CAUSE = {
   timePassed: 'time_passed',
   noticeEntered: 'notice_entered',
   noticeAction: 'notice_action',
+  /** [36] Every app re-scored when the server starts: a new release can change the scoring rules. */
+  startUp: 'start_up',
 } as const;
 export const SCORE_CAUSES = Object.values(SCORE_CAUSE);
 export type ScoreCause = (typeof SCORE_CAUSES)[number];

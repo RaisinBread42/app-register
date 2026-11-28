@@ -48,7 +48,8 @@ No free public source reports licensing or pricing changes, so App Register does
 - **When it stops counting:** an entered notice counts for an app until it is marked handled for that app, since no source will ever say it is over. Reopening or undoing makes it count again. A deadline stops counting once a decision is recorded or it moves out of the 90-day window.
 - **Points** use the hosting scale (`ENTERED_NOTICE_POINTS`): a critical notice makes the app critical, and a high or medium one makes it need attention.
 - **History:** entering, linking or handling one of these notices records the app's score change ([33]) with the cause.
-- **v2:** these findings are weighed like any other. They are high confidence (a person linked them), and the deadline factor uses the effective date or the cancellation deadline. They are not in the coverage count, which covers only what a source can check.
+- **Never healthy:** a dimension with something entered reads at least **Needs attention**, never OK, because nobody watches it between entries.
+- **v2:** these findings are weighed like any other. They are high confidence (a person linked them). Only the cancellation deadline gets the time factor; an entered notice's effective date does not, since a person already chose its severity. They are not in the coverage count, which covers only what a source can check.
 
 ## v2: weighted for the application
 

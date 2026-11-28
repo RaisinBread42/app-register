@@ -144,7 +144,7 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
       dimensions[dimension] = {status: HEALTH_STATUS.na, deductions: []};
     } else {
       const worstFirst = [...deductions].sort((a, b) => b.points - a.points);
-      dimensions[dimension] = {status: staleUnlessWorse(computeHealth(worstFirst).status, staleSince), deductions: worstFirst};
+      dimensions[dimension] = {status: dimensionStatus(dimension, worstFirst, staleSince), deductions: worstFirst};
       all.push(...worstFirst);
       isChecked = true;
       isSourceChecked ||= !ENTERED_DIMENSIONS.includes(dimension);
@@ -195,6 +195,15 @@ function isCoverageEnough({checked, total}: Coverage): boolean {
 
 function toDeduction({dimension, label, detail, points}: Finding): Deduction {
   return {dimension, label, detail, points};
+}
+
+/**
+ * A dimension's status from its own points. [36] Licence and pricing exist only when something
+ * was entered or a deadline is near, so with a finding open they never read healthy.
+ */
+function dimensionStatus(dimension: HealthDimension, deductions: Deduction[], staleSince: Date | null): HealthStatus {
+  const status = staleUnlessWorse(computeHealth(deductions).status, staleSince);
+  return ENTERED_DIMENSIONS.includes(dimension) && status === HEALTH_STATUS.ok ? HEALTH_STATUS.attention : status;
 }
 
 /** A clean reading whose source then failed reads `stale`, never ok; a worse one keeps its red or amber. */

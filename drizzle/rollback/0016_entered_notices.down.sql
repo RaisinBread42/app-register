@@ -16,6 +16,6 @@ ALTER TABLE "score_snapshots" ADD CONSTRAINT "score_snapshots_cause_allowed" CHE
 -- Forget the migration (hash = sha256 of 0016_entered_notices.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '512df6f23c2e0bbf4c77b0aaf32b5e2a2bbe2024ec9a1c9df162398a6de4e78d';
+WHERE "hash" = '65be560dd57900854531990b5c2bc68cb9984ee0c83021f4aca121c761f469ca';
 
 COMMIT;

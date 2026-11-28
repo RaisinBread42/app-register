@@ -16,7 +16,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY} from '@/lib/constants';
+import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY} from '@/lib/constants';
 import type {Notice} from '@/lib/ui/api-client';
 import {
   MATCH_STATUS_LABEL,
@@ -77,6 +77,7 @@ const isOwnKeysTarget = (target: HTMLElement) =>
   document.querySelector('[aria-haspopup][aria-expanded="true"]') !== null;
 
 const column = (share: number) => proportional(share, {minWidth: 90});
+const isEnteredNotice = ({row}: {row: InboxRow}) => (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(row.notice.category);
 type TableRow = {id: string; row: InboxRow};
 
 type Props = {
@@ -231,11 +232,18 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
     {key: 'app', header: 'Application', width: column(1.4), renderCell: ({row}: TableRow) => row.match.app.name},
     {
       key: 'due',
-      header: 'Deadline',
+      header: 'Date',
       width: column(1),
-      renderCell: ({row}: TableRow) => (row.notice.dueOn ? formatDate(row.notice.dueOn) : 'No date'),
+      renderCell: ({row}: TableRow) => (row.notice.dueOn ? `${isEnteredNotice({row}) ? 'Effective ' : ''}${formatDate(row.notice.dueOn)}` : 'No date'),
     },
-    {key: 'checked', header: 'Last checked', width: column(1.2), renderCell: ({row}: TableRow) => formatDateTime(row.notice.lastSeenAt)},
+    {
+      key: 'source',
+      header: 'Source',
+      width: column(1.3),
+      // [36] A notice a person entered is never "checked": it says who it came from, and when.
+      renderCell: ({row}: TableRow) =>
+        isEnteredNotice({row}) ? `Entered by a person, ${formatDateTime(row.notice.firstSeenAt)}` : `${row.notice.sourceName}, checked ${formatDateTime(row.notice.lastSeenAt)}`,
+    },
   ];
   const emptyState = nothingOpen ? (
     <EmptyState

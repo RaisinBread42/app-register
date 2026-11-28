@@ -1,5 +1,5 @@
 {
-  "id": "1240ce6d-7feb-4846-9012-20f95c360047",
+  "id": "a7974e1e-b011-4217-839a-506ad63c236c",
   "prevId": "ef930eae-0a98-4ed2-99ac-5d2e94be37d7",
   "version": "7",
   "dialect": "postgresql",
@@ -3737,7 +3737,7 @@
         },
         "score_snapshots_cause_allowed": {
           "name": "score_snapshots_cause_allowed",
-          "value": "\"score_snapshots\".\"cause\" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change', 'time_passed', 'notice_entered', 'notice_action')"
+          "value": "\"score_snapshots\".\"cause\" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change', 'time_passed', 'notice_entered', 'notice_action', 'start_up')"
         }
       },
       "isRLSEnabled": false

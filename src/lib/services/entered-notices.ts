@@ -14,6 +14,7 @@ import {
   NOTICE_TITLE_MAX_LENGTH,
   type AuditAction,
   type EnteredNoticeCategory,
+  type EnteredNoticeSeverity,
   type NoticeSeverity,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
@@ -123,7 +124,7 @@ export async function enteredNoticesByApp(db: AppDatabase, workspaceId: string, 
     : [];
   const byApp = new Map<string, EnteredNoticeFacts[]>();
   for (const {appId, ...notice} of rows) {
-    const facts = {...notice, category: notice.category as EnteredNoticeCategory, severity: notice.severity as NoticeSeverity};
+    const facts = {...notice, category: notice.category as EnteredNoticeCategory, severity: notice.severity as EnteredNoticeSeverity};
     byApp.set(appId, [...(byApp.get(appId) ?? []), facts]);
   }
   return byApp;
@@ -131,7 +132,8 @@ export async function enteredNoticesByApp(db: AppDatabase, workspaceId: string, 
 
 /** [33] Dates that passed since each app's last reading are recorded as such before the notice moves its score. */
 async function recordDriftFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<void> {
-  for (const appId of appIds) {
+  // Always in the same order, so two requests naming the same apps never wait on each other's locks.
+  for (const appId of [...appIds].sort()) {
     await recordDriftBeforeEdit(db, workspaceId, appId);
   }
 }

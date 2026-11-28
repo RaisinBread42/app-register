@@ -185,9 +185,12 @@ export function nextStep(notice: Notice, match: NoticeMatch, today: string): str
     case NOTICE_CATEGORY.outage:
       return `Check the provider's status page; if ${app} is affected, tell its users and follow the provider's updates.`;
     case NOTICE_CATEGORY.deadline:
-      return hasPassed
-        ? `The deadline for ${app} passed on ${date}: check whether it renewed, and record what was decided.`
-        : `Decide whether to renew, cancel or renegotiate ${app}${date ? ` before ${date}` : ' before the deadline'}, and record the decision.`;
+      // [36] Handling the notice is not a decision: the deadline keeps counting towards licence health until one is recorded.
+      return `${
+        hasPassed
+          ? `The deadline for ${app} passed on ${date}: check whether it renewed, and record what was decided`
+          : `Decide whether to renew, cancel or renegotiate ${app}${date ? ` before ${date}` : ' before the deadline'}, and record the decision`
+      } on its Licences tab. Marking this notice handled does not record a decision: the deadline counts towards ${app}'s licence health until one is recorded.`;
     case NOTICE_CATEGORY.pricing:
       return `Check what the change costs ${app}${date ? ` from ${date}` : ''}, then budget for it or renegotiate. Mark it handled with what you decided: until then it counts towards ${app}'s pricing health.`;
     case NOTICE_CATEGORY.licensing:

@@ -45,6 +45,9 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** A query parameter that usually carries a secret (access_token, api_key, sig, password, …): such a link would show it on the page. */
+const SECRET_PARAMETER = /token|secret|passw|signature|^sig$|key|auth|credential/i;
+
 /**
  * An optional https URL, stored exactly as typed (trimmed): it is shown as a link, so no other
  * scheme gets through, and a user name or token in it is refused rather than shown on the page.
@@ -64,7 +67,7 @@ export function optionalHttpsUrl(value: unknown, label: string, max: number): st
   if (url.protocol !== HTTPS_PROTOCOL || text.length > max) {
     throw new ValidationError(`${name} must be an https:// address of at most ${max} characters`);
   }
-  if (url.username || url.password) {
+  if (url.username || url.password || [...url.searchParams.keys()].some((key) => SECRET_PARAMETER.test(key))) {
     throw new ValidationError(`${name} must not contain a user name, password or token`);
   }
   return text;

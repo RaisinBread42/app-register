@@ -22,7 +22,7 @@ import {deadlineBasis, formatDate, formatDateTime} from '@/lib/ui/register-view'
 import {recordDecisionAction, saveContractAction} from '../../actions';
 import {KeyValueRows, PanelCard} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
-import {ManualDimensionPill} from '../../_components/Health';
+import {DimensionPill} from '../../_components/Health';
 import {isoDate} from '../../_components/iso-date';
 import {useAction} from '../../_components/use-action';
 
@@ -127,8 +127,8 @@ export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys;
               {label: 'Supplier', value: orDash(app.vendor)},
               {label: 'Billing cycle', value: orDash(app.billingCycle)},
               {label: 'Cost', value: formatCost(app.costCents, null)},
-              {label: 'Licence status', value: <ManualDimensionPill dimension={app.health.dimensions.licence} />},
-              {label: 'Pricing status', value: <ManualDimensionPill dimension={app.health.dimensions.pricing} />},
+              {label: 'Licence status', value: <DimensionPill dimension={app.health.dimensions.licence} />},
+              {label: 'Pricing status', value: <DimensionPill dimension={app.health.dimensions.pricing} />},
             ]}
           />
           <Text type="supporting" color="secondary" display="block">

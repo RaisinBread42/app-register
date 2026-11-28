@@ -47,7 +47,7 @@ import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
 import {archiveAppAction, unarchiveAppAction} from '../../actions';
 import {AppIcon} from '../../_components/AppIdentity';
 import {FootNote, KeyValueRows, PanelCard} from '../../_components/Cards';
-import {DimensionPill, ManualDimensionPill, STATUS_TEXT_COLOR, ScorePill} from '../../_components/Health';
+import {DimensionPill, STATUS_TEXT_COLOR, ScorePill} from '../../_components/Health';
 import {FormError} from '../../_components/FormError';
 import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
@@ -427,8 +427,8 @@ function OverviewTab({app, hosting, notices, onOpenTab}: {app: AppDetail; hostin
             rows={[
               {label: 'Dependencies', value: <DimensionPill dimension={app.health.dimensions.dependencies} />},
               {label: 'Hosting & infrastructure', value: <DimensionPill dimension={app.health.dimensions.hosting} />},
-              {label: 'Licence', value: <ManualDimensionPill dimension={app.health.dimensions.licence} />},
-              {label: 'Pricing', value: <ManualDimensionPill dimension={app.health.dimensions.pricing} />},
+              {label: 'Licence', value: <DimensionPill dimension={app.health.dimensions.licence} />},
+              {label: 'Pricing', value: <DimensionPill dimension={app.health.dimensions.pricing} />},
             ]}
           />
         </PanelCard>
@@ -495,7 +495,7 @@ const SETUP_COPY: Record<SetupItemKey, {label: string; hint: string; action: str
   [SETUP_ITEM.supplier]: {label: 'Supplier and contract dates', hint: 'Who sells it, and its renewal or notice date.', action: 'Edit details', tab: null},
   [SETUP_ITEM.hosting]: {label: 'Where it runs', hint: 'The hosting provider and service, so outages and end of support are watched.', action: 'Add hosting', tab: APP_TAB.hosting},
   [SETUP_ITEM.code]: {label: 'Dependencies or repository', hint: 'Import a package.json, or add the repository on Edit.', action: 'Add dependencies', tab: APP_TAB.dependencies},
-  [SETUP_ITEM.firstCheck]: {label: 'First check by a source', hint: 'Happens on the next check once hosting or dependencies are recorded; until then there is no score.', action: '', tab: null},
+  [SETUP_ITEM.firstCheck]: {label: 'First check by a source', hint: 'Happens on the next check once hosting or dependencies are recorded; until then nothing a source checks counts towards the score.', action: '', tab: null},
 };
 
 /** The new app's checklist (spec Journey B): each item ticks itself off when its data is added. */

@@ -9,7 +9,7 @@ import {
   DEFAULT_CONTRACT_TIME_ZONE,
   NOTICE_SEVERITY,
   type ContractDecision,
-  type NoticeSeverity,
+  type EnteredNoticeSeverity,
 } from '@/lib/constants';
 import {canonicalTimeZone, cancellationDeadline, daysBetween, isDeadlinePassed, todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
@@ -97,7 +97,7 @@ export function summarize(fields: ContractFields, decisions: DecisionView[], now
  * there is no deadline, it is decided, or it is further off. The Deadline notice ([34]) and the
  * licence score ([36]) both read it.
  */
-export function deadlineSeverity(contract: ContractSummary | null, now: Date): NoticeSeverity | null {
+export function deadlineSeverity(contract: ContractSummary | null, now: Date): EnteredNoticeSeverity | null {
   const deadline = contract?.cancellationDeadline;
   if (!contract || !deadline || contract.decision) {
     return null;

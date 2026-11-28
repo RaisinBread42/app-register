@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it} from 'vitest';
 import {ADVISORY_SEVERITY, ADVISORY_SOURCE, APP_KIND, AUDIT_ACTION, MATCH_STATUS, SCORE_CAUSE} from '@/lib/constants';
 import {eq} from 'drizzle-orm';
-import {appDependencies} from '@/lib/db/schema';
+import {appDependencies, scoreSnapshots} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {activitySummary} from '@/lib/ui/activity';
 import type {AuditEvent} from '@/lib/ui/api-client';
@@ -11,7 +11,7 @@ import {replaceAdvisories} from './dependency-advisories';
 import {changeMatchStatus, listAuditEvents} from './notice-actions';
 import {listNotices, syncAppNotices} from './notices';
 import {createPerson} from './people';
-import {recordScoreChange, scoreHistory} from './score-history';
+import {recordScoreChange, recordWorkspaceScores, scoreHistory} from './score-history';
 
 /** [33] Score history: every score change stored with its deductions, and explained by an audit event (check 24). */
 
@@ -79,6 +79,19 @@ describe('score history', () => {
     await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyCheck, NOW);
     const [event] = await events();
     expect(activitySummary(JSON.parse(JSON.stringify(event)) as AuditEvent)).toBe('Score of Portal: none → 90. Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)');
+  });
+
+  it('[36] a score a new release computes differently is recorded at start-up as such, not blamed on the next check', async () => {
+    await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyEdit, NOW);
+    // As if the previous release's rules had scored the same facts 95.
+    await t.db.update(scoreSnapshots).set({score: 95}).where(eq(scoreSnapshots.appId, appId));
+    await recordWorkspaceScores(t.db, t.workspaceId, SCORE_CAUSE.startUp);
+    await recordWorkspaceScores(t.db, t.workspaceId, SCORE_CAUSE.startUp);
+
+    const [latest, ...older] = await events();
+    expect(latest).toMatchObject({fromValue: '95', toValue: '100'});
+    expect(latest.note).toMatch(/^Re-scored at start-up/);
+    expect(older.every((event) => !event.note?.startsWith('Re-scored'))).toBe(true);
   });
 
   it('the follow-up after a write records the change with the write as its cause', async () => {

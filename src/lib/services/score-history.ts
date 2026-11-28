@@ -30,6 +30,7 @@ const CAUSE_LABEL: Record<ScoreCause, string> = {
   [SCORE_CAUSE.timePassed]: 'Dates passed since the last reading',
   [SCORE_CAUSE.noticeEntered]: 'Notice entered',
   [SCORE_CAUSE.noticeAction]: 'Notice status changed',
+  [SCORE_CAUSE.startUp]: 'Re-scored at start-up (a new release can change the rules)',
 };
 
 const STATUS_WORD: Record<HealthStatus, string> = {

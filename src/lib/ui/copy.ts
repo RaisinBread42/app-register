@@ -165,8 +165,7 @@ export const HEALTH_FILTER_OPTIONS = [
   { value: APP_HEALTH_FILTER.notMonitored, label: NOT_MONITORED },
 ];
 
-/** For parts of the prototype that have no API yet. */
-export const COMING_SOON = "Coming soon";
+/** What a health score is made of, shown where scores are explained. */
 export const LIVE_DATA_NOTE =
   "Health scores come from dependency and hosting checks, plus contract deadlines and the licensing and pricing notices people enter.";
 /** [36] Shown wherever licence or pricing health is: their coverage is manual (spec §10 item 32). */
