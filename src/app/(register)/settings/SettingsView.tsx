@@ -11,6 +11,7 @@ const SECTION_LABEL: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.people]: 'People',
   [SETTINGS_SECTION.apiKeys]: 'API keys',
   [SETTINGS_SECTION.scoring]: 'Health scoring',
+  [SETTINGS_SECTION.notifications]: 'Notifications',
 };
 
 const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
@@ -18,6 +19,7 @@ const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.people]: 'Everyone who can own an application in this workspace.',
   [SETTINGS_SECTION.apiKeys]: 'Scoped keys that let agents and scripts read and write the register.',
   [SETTINGS_SECTION.scoring]: 'How health scores are worked out, and what switching to the weighted scoring would change.',
+  [SETTINGS_SECTION.notifications]: 'Who gets the 90, 60 and 30-day deadline reminders, whether they are sent, and what was sent.',
 };
 
 /** Settings frame: one tab per section; the section in the URL, so it can be linked to and survives Back. */

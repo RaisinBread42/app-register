@@ -20,6 +20,7 @@ export const SETTINGS_SECTION = {
   people: 'people',
   apiKeys: 'api-keys',
   scoring: 'scoring',
+  notifications: 'notifications',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -145,6 +146,7 @@ export const API_ROUTES = {
   apiKeys: `${API_PATH_PREFIX}/api-keys`,
   monitoringSources: `${API_PATH_PREFIX}/settings/monitoring-sources`,
   scoringSettings: `${API_PATH_PREFIX}/settings/scoring`,
+  notificationSettings: `${API_PATH_PREFIX}/settings/notifications`,
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
   auditEvents: `${API_PATH_PREFIX}/audit-events`,
@@ -171,6 +173,10 @@ export const API_SUB_ROUTE = {
   revoke: 'revoke',
   /** `POST /api/notice-alerts/send` — daily job sends due notice emails. */
   send: 'send',
+  /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
+  dryRun: 'dry-run',
+  deliveries: 'deliveries',
+  retry: 'retry',
 } as const;
 
 /** `POST` here sends every due notice-deadline alert email. The daily job calls it. */
@@ -488,9 +494,29 @@ export type PersonStatus = (typeof PERSON_STATUSES)[number];
 
 export const NOTICE_ALERT_STATUS = {
   scheduled: 'scheduled',
+  /** Its deliveries are queued (one per recipient); each delivery has its own state. */
   sent: 'sent',
   acknowledged: 'acknowledged',
 } as const;
+
+/**
+ * [35] One email to one recipient for one alert checkpoint. `sending` is claimed by a run;
+ * a claim the run never finished (a crash) becomes `interrupted` and is never resent on its
+ * own, because it may have gone out: a person retries it from Settings. `failed` is retried
+ * with backoff.
+ */
+export const DELIVERY_STATUS = {pending: 'pending', sending: 'sending', sent: 'sent', failed: 'failed', interrupted: 'interrupted'} as const;
+export const DELIVERY_STATUSES = Object.values(DELIVERY_STATUS);
+export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
+/** A failed delivery is tried this many times in all, waiting 1, 2, 4, 8 hours between tries. */
+export const DELIVERY_MAX_ATTEMPTS = 5;
+export const DELIVERY_RETRY_BASE_MINUTES = 60;
+/** A `sending` claim older than this is a run that stopped mid-send. */
+export const DELIVERY_STALE_MINUTES = 15;
+/** Longest stored delivery error (the error's name only: never an address or a message that could quote one). */
+export const DELIVERY_ERROR_MAX_LENGTH = 200;
+/** How many recent deliveries Settings › Notifications lists. */
+export const DELIVERY_LIST_LIMIT = 50;
 export const NOTICE_ALERT_STATUSES = Object.values(NOTICE_ALERT_STATUS);
 export type NoticeAlertStatus = (typeof NOTICE_ALERT_STATUSES)[number];
 

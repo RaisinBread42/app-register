@@ -1,236 +1,149 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {NOTICE_ALERT_OFFSET_DAYS, NOTICE_ALERT_STATUS} from '@/lib/constants';
+import {DELIVERY_STATUS, NOTICE_ALERT_STATUS} from '@/lib/constants';
 import {addDaysIso} from '@/lib/notice-alerts';
 import {createSinkEmail, type EmailMessage, type EmailPort} from '@/lib/email';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {alertDeliveries} from '@/lib/db/schema';
 import {createApp} from './apps';
-import {sendDueNoticeAlerts} from './notice-alert-send';
+import {saveContract} from './contracts';
+import {dryRunNoticeAlerts, getNotificationSettings, listDeliveries, retryDelivery, sendDueNoticeAlerts, updateNotificationSettings} from './notice-alert-send';
 import {listAlerts} from './notice-alerts';
-import {createPerson} from './people';
+import {createPerson, updatePerson} from './people';
+
+/** [35] Deadline alerts: one delivery per recipient and checkpoint, never twice, never silently lost. */
 
 const TODAY = '2026-06-01';
+const NOW = new Date(`${TODAY}T09:00:00Z`);
 const FROM = 'alerts@example.com';
 const APP_URL = 'http://register.test';
+const ACTOR = {name: 'API key "Test"', keyId: null};
 
-describe('notice-deadline email alerts', () => {
+describe('deadline alert delivery', () => {
   let t: TestDb;
   let ownerId: string;
   let backupId: string;
-  let ownerEmail: string;
-  let backupEmail: string;
+  let extraId: string;
 
   beforeEach(async () => {
     t = await createTestDb();
-    ownerEmail = 'ada.owner@example.test';
-    backupEmail = 'ben.backup@example.test';
-    ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Ada Owner', email: ownerEmail})).id;
-    backupId = (await createPerson(t.db, t.workspaceId, {name: 'Ben Backup', email: backupEmail})).id;
+    ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Ada Owner', email: 'ada.owner@example.test'})).id;
+    backupId = (await createPerson(t.db, t.workspaceId, {name: 'Ben Backup', email: 'ben.backup@example.test'})).id;
+    extraId = (await createPerson(t.db, t.workspaceId, {name: 'Cleo Lead', email: 'cleo.lead@example.test'})).id;
   });
 
-  function appInput(name: string, noticeDeadline: string) {
-    return {
-      name,
-      kind: 'saas' as const,
-      ownerId,
-      backupOwnerId: backupId,
-      renewalDate: addDaysIso(noticeDeadline, 45),
-      noticeDeadline,
-    };
+  /** An app whose cancellation deadline is `days` from TODAY, so the checkpoint `days` before it is due now. */
+  async function appDueIn(name: string, days: number) {
+    const noticeDeadline = addDaysIso(TODAY, days);
+    return createApp(t.db, t.workspaceId, {name, kind: 'saas', ownerId, backupOwnerId: backupId, renewalDate: addDaysIso(noticeDeadline, 45), noticeDeadline}, addDaysIso(TODAY, -100));
   }
 
-  /** Criterion 2: the runner selects due alerts and the sink receives the emails. */
-  it('a daily send selects due alerts and delivers them through the email port', async () => {
+  async function turnOn() {
+    await dryRunNoticeAlerts(t.db, t.workspaceId, NOW);
+    await updateNotificationSettings(t.db, t.workspaceId, {isSendingEnabled: true});
+  }
+
+  const run = (email: EmailPort, now = NOW) => sendDueNoticeAlerts(t.db, t.workspaceId, {email, from: FROM, appUrl: APP_URL, now});
+  const deliveries = () => t.db.select().from(alertDeliveries);
+
+  it('AC4/AC6: nothing is sent while sending is off; it can only be turned on after a dry run, which lists what would go to whom and sends nothing', async () => {
+    await appDueIn('Northwind Books', 90);
     const sink = createSinkEmail();
-    const dueIn90 = addDaysIso(TODAY, 90);
-    await createApp(t.db, t.workspaceId, appInput('Northwind Books', dueIn90), TODAY);
+    expect(await run(sink)).toMatchObject({isSendingEnabled: false, sent: 0});
+    await expect(updateNotificationSettings(t.db, t.workspaceId, {isSendingEnabled: true})).rejects.toThrow(/run the dry run first/);
 
-    const result = await sendDueNoticeAlerts(t.db, t.workspaceId, {
-      email: sink,
-      from: FROM,
-      appUrl: APP_URL,
-      today: TODAY,
-    });
+    const plan = await dryRunNoticeAlerts(t.db, t.workspaceId, NOW);
+    expect(plan).toEqual([{appId: expect.any(String), appName: 'Northwind Books', deadline: '2026-08-30', offsetDays: 90, dueOn: TODAY, recipients: ['Ada Owner', 'Ben Backup']}]);
+    expect(sink.messages).toEqual([]);
+    expect(await deliveries()).toEqual([]);
+    await updateNotificationSettings(t.db, t.workspaceId, {isSendingEnabled: true});
+    expect((await getNotificationSettings(t.db, t.workspaceId)).isSendingEnabled).toBe(true);
+  });
 
-    expect(result).toEqual({sent: 1});
-    expect(sink.messages).toHaveLength(1);
-    expect(sink.messages[0]).toMatchObject({
-      from: FROM,
-      to: expect.arrayContaining([ownerEmail, backupEmail]),
-      subject: expect.stringContaining('90'),
-    });
-    expect(sink.messages[0].subject).toContain('Northwind Books');
-    expect(sink.messages[0].text).toContain(dueIn90);
+  it('AC1: each recipient gets one email per checkpoint, recorded as a delivery; a second run or a concurrent one never sends it again', async () => {
+    await appDueIn('Northwind Books', 90);
+    await turnOn();
+    const sink = createSinkEmail();
+    const [first, second] = await Promise.all([run(sink), run(sink)]);
+    expect(first.sent + second.sent).toBe(2);
+    expect((await run(sink)).sent).toBe(0);
+    expect(sink.messages.map((message) => message.to)).toEqual(expect.arrayContaining([['ada.owner@example.test'], ['ben.backup@example.test']]));
+    expect(sink.messages).toHaveLength(2);
+    expect(sink.messages[0]).toMatchObject({from: FROM, subject: 'Cancellation deadline in 90 days: Northwind Books'});
     expect(sink.messages[0].text).toContain(`${APP_URL}/applications/`);
-  });
-
-  /** Criterion 3: each alert is sent at most once per app per offset (including concurrent runners). */
-  it('each alert is sent at most once per app per offset', async () => {
-    await createApp(
-      t.db,
-      t.workspaceId,
-      appInput('Contoso CRM', addDaysIso(TODAY, 30)),
-      TODAY,
-    );
-
-    let release!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let inFlight = 0;
-    let unlockBoth!: () => void;
-    const bothEntered = new Promise<void>((resolve) => {
-      unlockBoth = resolve;
-    });
-    const messages: EmailMessage[] = [];
-    const email: EmailPort = {
-      async send(message) {
-        messages.push({
-          from: message.from,
-          to: [...message.to],
-          subject: message.subject,
-          text: message.text,
-        });
-        inFlight += 1;
-        if (inFlight === 2) unlockBoth();
-        await hold;
-      },
-    };
-
-    const runA = sendDueNoticeAlerts(t.db, t.workspaceId, {email, from: FROM, today: TODAY});
-    const runB = sendDueNoticeAlerts(t.db, t.workspaceId, {email, from: FROM, today: TODAY});
-
-    // Only one runner claims; the other never enters send. Release after a tick.
-    await Promise.race([
-      bothEntered.then(() => {
-        throw new Error('both runners entered send');
-      }),
-      new Promise((r) => setTimeout(r, 50)),
-    ]).catch((error: unknown) => {
-      release();
-      throw error;
-    });
-    release();
-    const [a, b] = await Promise.all([runA, runB]);
-
-    expect(a.sent + b.sent).toBe(1);
-    expect(messages).toHaveLength(1);
-    const alerts = await listAlerts(t.db, t.workspaceId, {status: NOTICE_ALERT_STATUS.sent});
-    expect(alerts).toHaveLength(1);
-    expect(alerts[0].offsetDays).toBe(30);
-    expect(alerts[0].sentAt).toBeInstanceOf(Date);
-  });
-
-  /** Criterion 4: email goes to owner and backup owner addresses. */
-  it('email goes to the owner and backup owner addresses', async () => {
-    const sink = createSinkEmail();
-    await createApp(
-      t.db,
-      t.workspaceId,
-      appInput('Fabrikam Drive', addDaysIso(TODAY, 60)),
-      TODAY,
-    );
-
-    await sendDueNoticeAlerts(t.db, t.workspaceId, {
-      email: sink,
-      from: FROM,
-      today: TODAY,
-    });
-
-    expect(sink.messages).toHaveLength(1);
-    expect(sink.messages[0].to).toEqual([ownerEmail, backupEmail]);
-  });
-
-  // Edge cases.
-
-  it('seed fixtures at 90, 60, 30 and 0 days out only send the offsets due today', async () => {
-    const sink = createSinkEmail();
-    await createApp(t.db, t.workspaceId, appInput('Ninety Out', addDaysIso(TODAY, 90)), TODAY);
-    await createApp(t.db, t.workspaceId, appInput('Sixty Out', addDaysIso(TODAY, 60)), TODAY);
-    await createApp(t.db, t.workspaceId, appInput('Thirty Out', addDaysIso(TODAY, 30)), TODAY);
-    await createApp(t.db, t.workspaceId, appInput('Due Today', TODAY), TODAY);
-
-    const result = await sendDueNoticeAlerts(t.db, t.workspaceId, {
-      email: sink,
-      from: FROM,
-      today: TODAY,
-    });
-
-    expect(result.sent).toBe(3);
-    expect(sink.messages.map((m) => m.subject).sort()).toEqual([
-      'Notice deadline in 30 days: Thirty Out',
-      'Notice deadline in 60 days: Sixty Out',
-      'Notice deadline in 90 days: Ninety Out',
+    const rows = await deliveries();
+    expect(rows.map((row) => [row.status, row.attempts])).toEqual([
+      [DELIVERY_STATUS.sent, 1],
+      [DELIVERY_STATUS.sent, 1],
     ]);
-    expect(NOTICE_ALERT_OFFSET_DAYS).toEqual([90, 60, 30]);
-    const dueToday = await listAlerts(t.db, t.workspaceId);
-    expect(dueToday.filter((a) => a.appName === 'Due Today')).toEqual([]);
+    const alerts = await listAlerts(t.db, t.workspaceId);
+    expect(alerts.find((alert) => alert.offsetDays === 90)?.status).toBe(NOTICE_ALERT_STATUS.sent);
   });
 
-  it('catch-up email uses calendar days left, not the scheduled offset', async () => {
+  it('AC5: a failed send is recorded with the error name only, retried after a backoff, and no address reaches the logs', async () => {
+    await appDueIn('Northwind Books', 90);
+    await turnOn();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing: EmailPort = {send: async (message: EmailMessage) => Promise.reject(Object.assign(new Error(`bounced: ${message.to[0]}`), {name: 'SmtpError'}))};
+    expect(await run(failing)).toMatchObject({failed: 2, sent: 0});
+    const [row] = await deliveries();
+    expect(row).toMatchObject({status: DELIVERY_STATUS.failed, attempts: 1, lastError: 'SmtpError'});
+    expect(row.nextAttemptAt?.toISOString()).toBe('2026-06-01T10:00:00.000Z');
+    expect(JSON.stringify(errors.mock.calls)).not.toMatch(/@example\.test/);
+    errors.mockRestore();
+
     const sink = createSinkEmail();
-    const deadline = addDaysIso(TODAY, 90);
-    await createApp(t.db, t.workspaceId, appInput('Litware HR', deadline), TODAY);
-    await createApp(t.db, t.workspaceId, appInput('Late Books', deadline), TODAY);
-
-    expect(
-      await sendDueNoticeAlerts(t.db, t.workspaceId, {
-        email: sink,
-        from: FROM,
-        today: addDaysIso(TODAY, -1),
-      }),
-    ).toEqual({sent: 0});
-
-    const oneDayLate = addDaysIso(TODAY, 1);
-    expect(
-      await sendDueNoticeAlerts(t.db, t.workspaceId, {
-        email: sink,
-        from: FROM,
-        today: oneDayLate,
-      }),
-    ).toEqual({sent: 2});
-    const litware = sink.messages.find((m) => m.subject.includes('Litware HR'));
-    expect(litware?.subject).toBe('Notice deadline in 89 days: Litware HR');
-    expect(litware?.text).toContain('(89 days away)');
-
-    // Fresh app whose 90-day alert is still scheduled, sent long after the deadline.
-    const pastDeadline = addDaysIso(TODAY, 60);
-    await createApp(t.db, t.workspaceId, appInput('Past Due CRM', addDaysIso(TODAY, 30)), TODAY);
-    const pastSink = createSinkEmail();
-    await sendDueNoticeAlerts(t.db, t.workspaceId, {
-      email: pastSink,
-      from: FROM,
-      today: pastDeadline,
-    });
-    expect(pastSink.messages[0].subject).toMatch(/^Notice deadline was /);
-    expect(pastSink.messages[0].text).toMatch(/\(\d+ days ago\)/);
-    expect(pastSink.messages[0].text).not.toMatch(/days away/);
+    expect((await run(sink, new Date('2026-06-01T09:30:00Z'))).sent).toBe(0);
+    expect((await run(sink, new Date('2026-06-01T10:00:00Z'))).sent).toBe(2);
+    expect((await listDeliveries(t.db, t.workspaceId)).map((delivery) => [delivery.status, delivery.attempts])).toEqual([
+      [DELIVERY_STATUS.sent, 2],
+      [DELIVERY_STATUS.sent, 2],
+    ]);
   });
 
-  it('send failures leave the alert scheduled and never put an email address in the log', async () => {
-    const failing = {
-      send: vi.fn(async () => {
-        throw new Error(`SMTP refused ${ownerEmail}`);
-      }),
-    };
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await createApp(
-      t.db,
-      t.workspaceId,
-      appInput('Woodgrove Payroll', addDaysIso(TODAY, 30)),
-      TODAY,
-    );
+  it('AC1: a run that stopped between claiming and sending leaves the delivery interrupted, never resent on its own; a person can retry it', async () => {
+    await appDueIn('Northwind Books', 90);
+    await turnOn();
+    const crash: EmailPort = {send: async () => new Promise(() => {})};
+    void run(crash);
+    await vi.waitFor(async () => expect((await deliveries()).some((row) => row.status === DELIVERY_STATUS.sending)).toBe(true));
 
-    const result = await sendDueNoticeAlerts(t.db, t.workspaceId, {
-      email: failing,
-      from: FROM,
-      today: TODAY,
-    });
+    const later = new Date('2026-06-01T09:20:00Z');
+    const sink = createSinkEmail();
+    const result = await run(sink, later);
+    expect(result.interrupted).toBe(1);
+    const interrupted = (await listDeliveries(t.db, t.workspaceId)).find((delivery) => delivery.status === DELIVERY_STATUS.interrupted)!;
+    expect(interrupted.lastError).toMatch(/may or may not have gone out/);
+    expect(sink.messages.filter((message) => message.to[0] === 'ada.owner@example.test')).toHaveLength(0);
 
-    expect(result).toEqual({sent: 0});
-    const scheduled = await listAlerts(t.db, t.workspaceId, {status: NOTICE_ALERT_STATUS.scheduled});
-    expect(scheduled).toHaveLength(1);
-    expect(JSON.stringify(logged.mock.calls)).not.toContain(ownerEmail);
-    expect(JSON.stringify(logged.mock.calls)).not.toContain(backupEmail);
-    logged.mockRestore();
+    await retryDelivery(t.db, t.workspaceId, interrupted.id);
+    expect((await run(sink, later)).sent).toBe(1);
+  });
+
+  it('AC2: recipients follow the settings (owner, backup, extra people), active people only; changing them clears the dry run and turns sending off', async () => {
+    await appDueIn('Northwind Books', 90);
+    await turnOn();
+    const settings = await updateNotificationSettings(t.db, t.workspaceId, {toBackup: false, extraRecipientIds: [extraId]});
+    expect(settings).toMatchObject({toOwner: true, toBackup: false, extraRecipientIds: [extraId], isSendingEnabled: false, dryRunAt: null});
+    await updatePerson(t.db, t.workspaceId, ownerId, {status: 'left', leftOn: TODAY});
+    expect((await dryRunNoticeAlerts(t.db, t.workspaceId, NOW))[0].recipients).toEqual(['Cleo Lead']);
+    await updateNotificationSettings(t.db, t.workspaceId, {isSendingEnabled: true});
+    const sink = createSinkEmail();
+    await run(sink);
+    expect(sink.messages.map((message) => message.to)).toEqual([['cleo.lead@example.test']]);
+    await expect(updateNotificationSettings(t.db, t.workspaceId, {extraRecipientIds: [ownerId]})).rejects.toThrow(/active person/);
+  });
+
+  it('AC3: a checkpoint is due when its day comes in the contract\'s time zone, across a DST boundary', async () => {
+    // Deadline 8 Apr 2026: its 30-day checkpoint is due on 9 Mar, the day after New York springs forward.
+    const app = await createApp(t.db, t.workspaceId, {name: 'Ledgerline', kind: 'saas', ownerId, backupOwnerId: backupId}, '2026-01-01');
+    await saveContract(t.db, t.workspaceId, app.id, {renewalDate: '2026-06-07', noticePeriodDays: 60, timeZone: 'America/New_York'}, ACTOR, '2026-01-01');
+    await turnOn();
+    const sink = createSinkEmail();
+    const thirtyDay = async () => (await deliveries()).filter((row) => row.offsetDays === 30).length;
+    // 03:30 UTC on 9 Mar is still 8 Mar (23:30 EDT) in New York: the 30-day checkpoint is not due yet.
+    await run(sink, new Date('2026-03-09T03:30:00Z'));
+    expect(await thirtyDay()).toBe(0);
+    await run(sink, new Date('2026-03-09T04:30:00Z'));
+    expect(await thirtyDay()).toBe(2);
   });
 });

@@ -280,3 +280,14 @@ curl -X POST http://localhost:3000/api/apps \
 - Snapshots are never rewritten: a finding that is handled, or goes away, keeps its rationale in the history. The app's Activity tab shows each change, e.g. "Score of Portal: 100 → 90. Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)".
 - Notices do not move scores; the findings behind them do. Handling a notice records nothing.
 
+## Deadline reminders ([35], Journey D)
+
+- **When:** each cancellation deadline gets reminders 90, 60 and 30 days before it (`notice_alerts`, scheduled whenever the deadline changes). A reminder is due when its day has come **in the contract's time zone**. Example: on the day after New York springs forward, 03:30 UTC is still the day before in New York, so that day's reminder waits until 04:00 UTC. A reminder whose day has passed (sending was off, or the job did not run) goes out on the next run, and the email says how many days are actually left.
+- **Who:** each app's owner and backup owner (both on by default) plus the extra people chosen in Settings › Notifications. Only active people get them, each once. Changing the recipients turns sending off until a new dry run.
+- **Deliveries:** one row per reminder per person (`alert_deliveries`). The unique key is app, deadline, checkpoint and person, so a retry or a concurrent run never sends twice. The state is pending, sending, sent, failed or interrupted:
+  - **Failed** sends are retried after 1, 2, 4 and 8 hours (5 tries in all).
+  - **Interrupted:** a claim that no run finished within 15 minutes may have gone out, so it is never resent on its own. A person can retry it.
+  - Only the error's name is stored and logged, never an address.
+- **Dry run:** `POST /api/notice-alerts/dry-run` (or the Settings button) lists what the next run would send to whom, and sends nothing. Sending (`PATCH /api/settings/notifications {isSendingEnabled: true}`) can only be turned on after a dry run.
+- **Daily job:** `POST /api/notice-alerts/send` runs right after the daily health refresh. While sending is off it does nothing. Email stays in the sink (`EMAIL_PROVIDER=sink`) until a real provider is approved.
+

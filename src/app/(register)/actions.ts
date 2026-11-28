@@ -8,6 +8,8 @@ import {
   type ApiKey,
   type ApiKeyInput,
   type ContractInput,
+  type NotificationSettings,
+  type PlannedEmail,
   type DependencyImport,
   type PersonInput,
   type StatusChangeInput,
@@ -233,5 +235,31 @@ export async function saveContractAction(idempotencyKey: string, id: string, inp
 export async function recordDecisionAction(idempotencyKey: string, id: string, input: {decision: ContractDecision; note: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().recordDecision(idempotencyKey, id, input));
   refreshApps();
+  return result;
+}
+
+/** [35] Changes who gets deadline alerts, or turns sending on or off. */
+export async function updateNotificationsAction(idempotencyKey: string, input: Partial<Omit<NotificationSettings, 'dryRunAt'>>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateNotifications(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export type DryRunResult = ActionResult & {plan?: PlannedEmail[]};
+
+/** [35] Lists what the next send would email, to whom, sending nothing. */
+export async function dryRunAlertsAction(idempotencyKey: string): Promise<DryRunResult> {
+  let plan: PlannedEmail[] | undefined;
+  const result = await runAction(async () => {
+    plan = await apiClient().dryRunAlerts(idempotencyKey);
+  });
+  revalidatePath(ROUTES.settings);
+  return {...result, plan};
+}
+
+/** [35] Puts a failed or interrupted delivery back in the queue. */
+export async function retryDeliveryAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().retryDelivery(idempotencyKey, id));
+  revalidatePath(ROUTES.settings);
   return result;
 }

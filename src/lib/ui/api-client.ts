@@ -20,6 +20,7 @@ import {
   type AppKind,
   type AuditAction,
   type ContractDecision,
+  type DeliveryStatus,
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
@@ -85,6 +86,25 @@ export type Health = {
   scoringVersion: ScoringVersion;
   coverage: {checked: number; total: number};
 };
+
+/** [35] Who gets deadline alerts, whether they are sent, and the latest deliveries (names, never addresses). */
+export type NotificationSettings = {toOwner: boolean; toBackup: boolean; extraRecipientIds: string[]; isSendingEnabled: boolean; dryRunAt: string | null};
+export type AlertDelivery = {
+  id: string;
+  appId: string;
+  appName: string;
+  recipient: string;
+  deadline: string;
+  offsetDays: number;
+  status: DeliveryStatus;
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: string | null;
+  sentAt: string | null;
+  createdAt: string;
+};
+export type PlannedEmail = {appId: string; appName: string; deadline: string; offsetDays: number; dueOn: string; recipients: string[]};
+export type NotificationsView = {settings: NotificationSettings; deliveries: AlertDelivery[]};
 
 /** [32] The workspace's scoring, and every active app scored both ways (the dry run). */
 export type ScoringSettings = {
@@ -495,6 +515,18 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;
+    },
+    async getNotifications(): Promise<NotificationsView> {
+      return get<NotificationsView>(API_ROUTES.notificationSettings);
+    },
+    async updateNotifications(idempotencyKey: string, input: Partial<Omit<NotificationSettings, 'dryRunAt'>>): Promise<NotificationsView> {
+      return patch<NotificationsView>(API_ROUTES.notificationSettings, idempotencyKey, input);
+    },
+    async dryRunAlerts(idempotencyKey: string): Promise<PlannedEmail[]> {
+      return (await post<{plan: PlannedEmail[]}>(`${API_ROUTES.noticeAlerts}/${API_SUB_ROUTE.dryRun}`, idempotencyKey)).plan;
+    },
+    async retryDelivery(idempotencyKey: string, id: string): Promise<AlertDelivery[]> {
+      return (await post<{deliveries: AlertDelivery[]}>(`${API_ROUTES.noticeAlerts}/${API_SUB_ROUTE.deliveries}/${encodeURIComponent(id)}/${API_SUB_ROUTE.retry}`, idempotencyKey)).deliveries;
     },
     async getScoringSettings(): Promise<ScoringSettings> {
       return get<ScoringSettings>(API_ROUTES.scoringSettings);

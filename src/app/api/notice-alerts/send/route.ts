@@ -4,19 +4,18 @@ import {createEmailPort} from '@/lib/email';
 import {sendDueNoticeAlerts} from '@/lib/services/notice-alert-send';
 
 /**
- * POST /api/notice-alerts/send → `{ send: { sent } }`
- * Sends every due notice-deadline alert email for the workspace.
- * Invokable now; schedule a daily job only once `EMAIL_PROVIDER` is a real sender
- * (a sink would mark alerts sent with nowhere for the mail to land). Safe to repeat.
+ * POST /api/notice-alerts/send → `{ send: { isSendingEnabled, queued, sent, failed, interrupted } }`
+ * The daily job's sender ([35]): queues each due checkpoint's deliveries (one per recipient) and sends
+ * them. Does nothing while sending is off in Settings › Notifications. Every delivery is recorded and
+ * never sent twice, so repeating it is safe (no Idempotency-Key needed).
  */
 export function POST(request: Request): Promise<Response> {
   return handle(
     request,
     async ({db, workspaceId}) => {
-      const from = process.env[ENV.emailFrom] ?? '';
       const send = await sendDueNoticeAlerts(db, workspaceId, {
         email: createEmailPort(),
-        from,
+        from: process.env[ENV.emailFrom] ?? '',
         appUrl: process.env[ENV.appPublicUrl] || process.env[ENV.appUrl],
       });
       return ok({send});

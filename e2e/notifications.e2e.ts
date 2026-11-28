@@ -1,0 +1,29 @@
+import {expect, test} from '@playwright/test';
+import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+
+/** [35] Settings › Notifications: recipients, the dry run that comes before sending, and deliveries. */
+
+const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
+
+// The suites after this one expect sending off.
+test.afterEach(async ({request}) => {
+  await request.patch('/api/settings/notifications', {headers: API, data: {isSendingEnabled: false}});
+});
+
+test('sending stays off until a dry run lists what would go to whom; the section passes axe at every width', async ({page}) => {
+  await page.goto('/settings?section=notifications');
+  await expect(page.getByRole('tab', {name: 'Notifications', selected: true})).toBeVisible();
+  await expect(page.getByText(/Off: nothing is sent/)).toBeVisible();
+  const turnOn = page.getByRole('button', {name: 'Turn sending on'});
+  await expect(turnOn).toBeDisabled();
+
+  await page.getByRole('button', {name: 'Run dry run'}).click();
+  await expect(page.getByRole('table', {name: 'What the next send would email'})).toBeVisible();
+  await expect(page.getByText(/Last dry run:/)).toBeVisible();
+  await expect(turnOn).toBeEnabled();
+  await expect(page.getByRole('table', {name: 'Reminder deliveries'})).toBeVisible();
+  await expectNoAxeViolations(page);
+  await page.setViewportSize({width: 360, height: 780});
+  await expectNoHorizontalScroll(page);
+  await captureAtAllWidths(page, 'settings-notifications');
+});
