@@ -2,12 +2,14 @@ import {
   ADVISORY_SEVERITIES,
   DEPENDENCY_CHECK_ERROR,
   END_OF_SUPPORT_SOON_DAYS,
+  ENTERED_NOTICE_DIMENSION,
   HEALTH_DIMENSIONS,
   HEALTH_STATUS,
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
   MS_PER_DAY,
   SCORING_VERSION,
+  type HealthDimension,
 } from "@/lib/constants";
 import type {
   Advisory,
@@ -272,14 +274,21 @@ export function checkTimesLine(app: Pick<AppDetail, 'dependencies' | 'hosting'>)
  */
 export function scoreBasis(health: Health): string {
   const dimensions = HEALTH_DIMENSIONS.map((dimension) => ({dimension, health: health.dimensions[dimension]}));
-  const monitored = dimensions.filter((entry) => entry.health !== null);
-  const checked = monitored.filter((entry) => entry.health?.status !== HEALTH_STATUS.na).map((entry) => DIMENSION_NAME[entry.dimension]);
-  const unchecked = monitored.filter((entry) => entry.health?.status === HEALTH_STATUS.na).map((entry) => DIMENSION_NAME[entry.dimension]);
-  const notMonitored = dimensions.filter((entry) => entry.health === null).map((entry) => DIMENSION_NAME[entry.dimension]);
-  const basis = checked.length ? `Based on ${listWords(checked)} (${checked.length} of ${monitored.length} checks)` : '';
+  const isEntered = (dimension: HealthDimension) => (Object.values(ENTERED_NOTICE_DIMENSION) as HealthDimension[]).includes(dimension);
+  const names = (entries: typeof dimensions) => entries.map((entry) => DIMENSION_NAME[entry.dimension]);
+  // Checks are what a source looks at; licence and pricing ([36]) count only what people entered, never "checks".
+  const sources = dimensions.filter((entry) => !isEntered(entry.dimension));
+  const checked = names(sources.filter((entry) => entry.health !== null && entry.health.status !== HEALTH_STATUS.na));
+  const unchecked = names(sources.filter((entry) => entry.health === null || entry.health.status === HEALTH_STATUS.na));
+  const entered = names(dimensions.filter((entry) => isEntered(entry.dimension) && entry.health !== null));
+  const notMonitored = names(dimensions.filter((entry) => isEntered(entry.dimension) && entry.health === null));
+  const basis = checked.length ? `Based on ${listWords(checked)} (${checked.length} of ${sources.length} checks)` : '';
   const gaps = unchecked.length ? `${checked.length ? '; ' : ''}${checked.length ? listWords(unchecked) : capitalise(listWords(unchecked))} not checked yet` : '';
-  const later = notMonitored.length ? ` ${capitalise(listWords(notMonitored))} checks are coming soon.` : '';
-  return `${basis}${gaps}.${later}`;
+  const people = entered.length ? ` Also counts what people entered for ${listWords(entered)}.` : '';
+  const later = notMonitored.length
+    ? ` ${capitalise(listWords(notMonitored))} ${notMonitored.length > 1 ? 'are' : 'is'} not monitored: nothing has been entered for ${notMonitored.length > 1 ? 'them' : 'it'}.`
+    : '';
+  return `${basis}${gaps}.${people}${later}`;
 }
 
 const listWords = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''));

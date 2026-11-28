@@ -53,6 +53,8 @@ test('the inbox works by keyboard: j moves between notices, Enter opens, ? lists
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
+  // The shortcuts listen again once the drawer has closed.
+  await expect(page.getByRole('dialog')).toBeHidden();
   await page.keyboard.press('?');
   await expect(page.getByRole('heading', {name: 'Keyboard shortcuts'})).toBeVisible();
 });

@@ -1,6 +1,7 @@
 import {
   DEFAULT_SCORING_VERSION,
   DEPENDENCY_CHECK_ERROR,
+  ENTERED_NOTICE_DIMENSION,
   HEALTH_ATTENTION_BELOW,
   HEALTH_CRITICAL_BELOW,
   HEALTH_DIMENSION,
@@ -15,6 +16,7 @@ import {
   type ScoringVersion,
 } from '@/lib/constants';
 import {dependencyDeductions, dependencyStatus, type DependencyFacts} from './dependency-health';
+import {enteredFindings, type DeadlineFacts, type EnteredNoticeFacts} from './entered-health';
 import {hostingDeductions, hostingStatus, isMonitored, type HostingFacts} from './hosting-health';
 import {isNpmPackageName} from './package-sources';
 import {weigh, type AppContext} from './scoring-v2';
@@ -25,9 +27,10 @@ import {weigh, type AppContext} from './scoring-v2';
  * `attention`, otherwise `ok`.
  *
  * Each dimension (dependencies, hosting, licence, pricing) reports its own
- * deductions through one line in REPORTERS. A dimension with no reporter is not
- * monitored yet and shows as `null`; a reporter that answers `null` has nothing
- * recorded to check (`na`). Both leave the score alone.
+ * deductions through one line in REPORTERS. A reporter that answers `undefined` is
+ * not monitored for the app and shows as `null` (licence and pricing with nothing
+ * entered, [36]); one that answers `null` has nothing recorded to check (`na`).
+ * Both leave the score alone.
  *
  * That is scoring v1, the default. v2 ([32], docs/product/scoring.md) weighs each
  * finding for the app (scoring-v2.ts) and shows "Insufficient data" below the
@@ -67,13 +70,24 @@ export type AppHealth = {
 /**
  * What the reporters read about one app. A new dimension adds its own field here. `today` is a UTC date (YYYY-MM-DD).
  * `app` (criticality, environments) only changes v2; left out, both count in full.
+ * `entered` and `deadline` ([36]) are the licensing and pricing notices a person entered and the contract deadline; left out, none.
  */
-export type HealthFacts = {dependencies: DependencyFacts[]; hosting: HostingFacts[]; today: string; app?: AppContext};
+export type HealthFacts = {
+  dependencies: DependencyFacts[];
+  hosting: HostingFacts[];
+  today: string;
+  app?: AppContext;
+  entered?: EnteredNoticeFacts[];
+  deadline?: DeadlineFacts | null;
+};
 
-/** An app's findings for one dimension, or null when the app records nothing for it. */
-type Reporter = (facts: HealthFacts) => Finding[] | null;
+/** An app's findings for one dimension; null when the app records nothing for it to check, undefined when it is not monitored. */
+type Reporter = (facts: HealthFacts) => Finding[] | null | undefined;
 
 const UNKNOWN_APP: AppContext = {criticality: null, environments: []};
+
+/** [36] The dimensions no source checks: they count only what people entered. */
+const ENTERED_DIMENSIONS: readonly HealthDimension[] = Object.values(ENTERED_NOTICE_DIMENSION);
 
 /** When a dimension's oldest reading still shown was taken, if a later check of its source failed. */
 const STALE_SINCE: Partial<Record<HealthDimension, (facts: HealthFacts) => Date | null>> = {
@@ -88,10 +102,12 @@ function oldest(times: (Date | null)[]): Date | null {
   return known.length ? new Date(Math.min(...known)) : null;
 }
 
-/** To monitor another dimension, add its reporter here. */
-const REPORTERS: Partial<Record<HealthDimension, Reporter>> = {
+/** One reporter per dimension. */
+const REPORTERS: Record<HealthDimension, Reporter> = {
   [HEALTH_DIMENSION.dependencies]: (facts) => dependencyDeductions(facts.dependencies),
   [HEALTH_DIMENSION.hosting]: (facts) => hostingDeductions(facts.hosting, facts.today),
+  [HEALTH_DIMENSION.licence]: (facts) => enteredFindings(HEALTH_DIMENSION.licence, facts.entered ?? [], facts.deadline ?? null),
+  [HEALTH_DIMENSION.pricing]: (facts) => enteredFindings(HEALTH_DIMENSION.pricing, facts.entered ?? [], null),
 };
 
 export function computeHealth(deductions: Deduction[]): {score: number; status: HealthStatus} {
@@ -113,13 +129,13 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
   const all: Deduction[] = [];
   const staleTimes: Date[] = [];
   let isChecked = false;
+  let isSourceChecked = false;
   // v2 keeps a finding that weighs 0 (a provider-wide notice) in the list, so its rationale is still shown.
   const score = (findings: Finding[]): Deduction[] =>
     version === SCORING_VERSION.v2 ? findings.map((finding) => weigh(finding, facts.app ?? UNKNOWN_APP, facts.today)) : findings.map(toDeduction);
 
   for (const dimension of HEALTH_DIMENSIONS) {
-    const reporter = REPORTERS[dimension];
-    const findings = reporter ? reporter(facts) : undefined;
+    const findings = REPORTERS[dimension](facts);
     const deductions = findings ? score(findings) : findings;
     const staleSince = STALE_SINCE[dimension]?.(facts) ?? null;
     if (deductions === undefined) {
@@ -128,9 +144,10 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
       dimensions[dimension] = {status: HEALTH_STATUS.na, deductions: []};
     } else {
       const worstFirst = [...deductions].sort((a, b) => b.points - a.points);
-      dimensions[dimension] = {status: staleUnlessWorse(computeHealth(worstFirst).status, staleSince), deductions: worstFirst};
+      dimensions[dimension] = {status: dimensionStatus(dimension, worstFirst, staleSince), deductions: worstFirst};
       all.push(...worstFirst);
       isChecked = true;
+      isSourceChecked ||= !ENTERED_DIMENSIONS.includes(dimension);
       if (staleSince) staleTimes.push(staleSince);
     }
   }
@@ -145,6 +162,10 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
   }
   const health = computeHealth(all);
   const status = staleUnlessWorse(health.status, staleSince);
+  // [36] Licence and pricing count only what people entered: on their own they can show known risk, never call an app healthy.
+  if (!isSourceChecked && status === HEALTH_STATUS.ok) {
+    return {score: null, status: HEALTH_STATUS.na, staleSince: null, ...known};
+  }
   // v2: too little checked to call an app healthy, so no score ("Insufficient data"). Known findings that
   // already make it critical or needing attention still show: unknown is never healthy, and known risk is never hidden.
   if (version === SCORING_VERSION.v2 && !isCoverageEnough(covered) && (status === HEALTH_STATUS.ok || status === HEALTH_STATUS.stale)) {
@@ -174,6 +195,15 @@ function isCoverageEnough({checked, total}: Coverage): boolean {
 
 function toDeduction({dimension, label, detail, points}: Finding): Deduction {
   return {dimension, label, detail, points};
+}
+
+/**
+ * A dimension's status from its own points. [36] Licence and pricing exist only when something
+ * was entered or a deadline is near, so with a finding open they never read healthy.
+ */
+function dimensionStatus(dimension: HealthDimension, deductions: Deduction[], staleSince: Date | null): HealthStatus {
+  const status = staleUnlessWorse(computeHealth(deductions).status, staleSince);
+  return ENTERED_DIMENSIONS.includes(dimension) && status === HEALTH_STATUS.ok ? HEALTH_STATUS.attention : status;
 }
 
 /** A clean reading whose source then failed reads `stale`, never ok; a worse one keeps its red or amber. */

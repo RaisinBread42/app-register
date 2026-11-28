@@ -16,7 +16,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY} from '@/lib/constants';
+import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY} from '@/lib/constants';
 import type {Notice} from '@/lib/ui/api-client';
 import {
   MATCH_STATUS_LABEL,
@@ -40,6 +40,7 @@ import {changeMatchStatusAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
+import {AddNoticeDialog} from './AddNoticeDialog';
 import {DONE_MESSAGE, NoticeDrawer} from './NoticeDrawer';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
 
@@ -76,6 +77,7 @@ const isOwnKeysTarget = (target: HTMLElement) =>
   document.querySelector('[aria-haspopup][aria-expanded="true"]') !== null;
 
 const column = (share: number) => proportional(share, {minWidth: 90});
+const isEnteredNotice = ({row}: {row: InboxRow}) => (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(row.notice.category);
 type TableRow = {id: string; row: InboxRow};
 
 type Props = {
@@ -87,16 +89,21 @@ type Props = {
   /** False until any source has answered, so an empty inbox is not taken for an all clear. */
   hasAnySourceAnswered: boolean;
   today: string;
+  /** [36] Active applications a person can enter a licensing or pricing notice for, and the key for adding one. */
+  activeApps: {id: string; name: string}[];
+  addKey: string;
+  linkKey: string;
 };
 
 /** The inbox: one row per notice on one app (status belongs to the app), filtered by the URL. */
-export function NoticesView({notices, people, keys, staleSources, hasAnySourceAnswered, today}: Props) {
+export function NoticesView({notices, people, keys, staleSources, hasAnySourceAnswered, today, activeApps, addKey, linkKey}: Props) {
   const searchParams = useSearchParams();
   const view = inboxViewFrom(Object.fromEntries(searchParams.entries()));
   const rows = inboxRows(notices, view);
   const allRows = inboxRows(notices, {...view, status: INBOX_STATUS.all, severity: FILTER_ALL, category: FILTER_ALL, app: FILTER_ALL});
   const open = allRows.find((row) => row.match.id === view.notice) ?? null;
   const [isHelpOpen, setHelpOpen] = useState(false);
+  const [isAddOpen, setAddOpen] = useState(false);
   const apps = [...new Map(allRows.map(({match}) => [match.app.id, match.app.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const appOptions = [{value: FILTER_ALL, label: 'All applications'}, ...apps.map(([value, label]) => ({value, label}))];
   const confirm = useConfirmWithUndo(keys);
@@ -156,7 +163,7 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
   };
 
   useEffect(() => {
-    if (open || isHelpOpen) {
+    if (open || isHelpOpen || isAddOpen) {
       return;
     }
     const byMatch = new Map(rows.map((row) => [row.match.id, row]));
@@ -225,11 +232,18 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
     {key: 'app', header: 'Application', width: column(1.4), renderCell: ({row}: TableRow) => row.match.app.name},
     {
       key: 'due',
-      header: 'Deadline',
+      header: 'Date',
       width: column(1),
-      renderCell: ({row}: TableRow) => (row.notice.dueOn ? formatDate(row.notice.dueOn) : 'No date'),
+      renderCell: ({row}: TableRow) => (row.notice.dueOn ? `${isEnteredNotice({row}) ? 'Effective ' : ''}${formatDate(row.notice.dueOn)}` : 'No date'),
     },
-    {key: 'checked', header: 'Last checked', width: column(1.2), renderCell: ({row}: TableRow) => formatDateTime(row.notice.lastSeenAt)},
+    {
+      key: 'source',
+      header: 'Source',
+      width: column(1.3),
+      // [36] A notice a person entered is never "checked": it says who it came from, and when.
+      renderCell: ({row}: TableRow) =>
+        isEnteredNotice({row}) ? `Entered by a person, ${formatDateTime(row.notice.firstSeenAt)}` : `${row.notice.sourceName}, checked ${formatDateTime(row.notice.lastSeenAt)}`,
+    },
   ];
   const emptyState = nothingOpen ? (
     <EmptyState
@@ -252,7 +266,12 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       <PageHeader
         title="Notices"
         description="What changed or is due for your applications, most severe first, with where it came from and what to do."
-        actions={<Button label="Keyboard shortcuts" variant="secondary" onClick={() => setHelpOpen(true)} />}
+        actions={
+          <HStack gap={2} wrap="wrap">
+            <Button label="Keyboard shortcuts" variant="secondary" onClick={() => setHelpOpen(true)} />
+            <Button label="Add a notice" variant="primary" isDisabled={activeApps.length === 0} onClick={() => setAddOpen(true)} />
+          </HStack>
+        }
       />
       {staleSources.length > 0 && (
         <Banner
@@ -293,7 +312,8 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
           {groups.length === 0 && <Table data={[] as TableRow[]} idKey="id" emptyState={emptyState} columns={columns} />}
         </VStack>
       </Card>
-      <NoticeDrawer key={open?.match.id ?? ''} row={open} people={people} keys={keys} today={today} onClose={closeNotice} />
+      <NoticeDrawer key={open?.match.id ?? ''} row={open} people={people} keys={keys} today={today} onClose={closeNotice} activeApps={activeApps} linkKey={linkKey} />
+      <AddNoticeDialog apps={activeApps} saveKey={addKey} isOpen={isAddOpen} onClose={() => setAddOpen(false)} />
       <Dialog isOpen={isHelpOpen} onOpenChange={setHelpOpen} purpose="info" width={420} padding={4}>
         <VStack gap={4}>
           <DialogHeader title="Keyboard shortcuts" onOpenChange={setHelpOpen} />

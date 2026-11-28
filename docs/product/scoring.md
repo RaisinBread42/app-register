@@ -33,8 +33,23 @@ Start at 100 and take off, per finding (floor 0):
 | Dependency version is a range | 1 |
 | Hosting past end of support / within 90 days | 25 / 12 |
 | Outage on the row's service or region / any other notice | 8 / 3 |
+| Licensing or pricing notice entered by a person: critical / high / medium / low ([36]) | 25 / 12 / 6 / 2 |
+| Cancellation deadline with no decision: passed / within 30 days / within 90 days ([36]) | 12 / 6 / 2 |
 
 Below 80 is critical, below 95 is attention, otherwise ok.
+
+## Licence and pricing: manual coverage ([36])
+
+No free public source reports licensing or pricing changes, so App Register does not monitor them, and it says so wherever these dimensions show.
+- **Licence** counts the licensing notices people enter, plus the app's cancellation deadline when it is within 90 days or has passed with no decision (the same severity as its Deadline notice).
+- **Pricing** counts only the pricing notices people enter.
+- **Nothing entered:** the dimension is **Not monitored** (`null`). It never reads healthy and adds nothing to the score.
+- **On their own:** these findings lower a score and show known risk, but never call an app healthy. An app with no dependency or hosting reading whose only finding is minor (say, a deadline 60 days off) has no score; one with a high pricing notice shows 88, needs attention.
+- **When it stops counting:** an entered notice counts for an app until it is marked handled for that app, since no source will ever say it is over. Reopening or undoing makes it count again. A deadline stops counting once a decision is recorded or it moves out of the 90-day window.
+- **Points** use the hosting scale (`ENTERED_NOTICE_POINTS`): a critical notice makes the app critical, and a high or medium one makes it need attention.
+- **History:** entering, linking or handling one of these notices records the app's score change ([33]) with the cause.
+- **Never healthy:** a dimension with something entered reads at least **Needs attention**, never OK, because nobody watches it between entries.
+- **v2:** these findings are weighed like any other. They are high confidence (a person linked them). Only the cancellation deadline gets the time factor; an entered notice's effective date does not, since a person already chose its severity. They are not in the coverage count, which covers only what a source can check.
 
 ## v2: weighted for the application
 
@@ -82,5 +97,3 @@ Tests are in `src/lib/services/scoring-v2.test.ts` (checks 20–23 by name, plus
 
 - **Exploitability:** needs a known-exploited source, such as CISA KEV. No stored field says whether a flaw is exploited or fixed, so AC2's exploitability factor waits on that source. This is part of the stakeholder decision.
 - **Enforcement:** the approval is recorded, not enforced. Anyone who can change Settings can switch, and the audit history says who did, when and who approved.
-- **Licence and pricing findings:** [36].
-- **Score history with an audit event for each change:** check 24, [33].

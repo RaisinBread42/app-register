@@ -6,6 +6,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {DateInput} from '@astryxdesign/core/DateInput';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Link} from '@astryxdesign/core/Link';
 import {NumberInput} from '@astryxdesign/core/NumberInput';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
@@ -13,15 +14,15 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CONTRACT_DECISION, CONTRACT_DECISIONS, DEFAULT_CONTRACT_TIME_ZONE, LICENCE_DIALOG, type ContractDecision, type LicenceDialog} from '@/lib/constants';
+import {CONTRACT_DECISION, CONTRACT_DECISIONS, DEFAULT_CONTRACT_TIME_ZONE, LICENCE_DIALOG, ROUTES, type ContractDecision, type LicenceDialog} from '@/lib/constants';
 import {cancellationDeadline, timeZones} from '@/lib/contract-dates';
 import type {AppDetail, ContractDecisionView, ContractInput, ContractVersion} from '@/lib/ui/api-client';
-import {CONTRACT_DECISION_LABEL, NOT_SET, formatCost, orDash} from '@/lib/ui/copy';
+import {CONTRACT_DECISION_LABEL, MANUAL_COVERAGE, NOT_SET, formatCost, orDash} from '@/lib/ui/copy';
 import {deadlineBasis, formatDate, formatDateTime} from '@/lib/ui/register-view';
 import {recordDecisionAction, saveContractAction} from '../../actions';
-import {FootNote, KeyValueRows, PanelCard} from '../../_components/Cards';
+import {KeyValueRows, PanelCard} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
-import {PendingPill} from '../../_components/AppIdentity';
+import {DimensionPill} from '../../_components/Health';
 import {isoDate} from '../../_components/iso-date';
 import {useAction} from '../../_components/use-action';
 
@@ -126,11 +127,15 @@ export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys;
               {label: 'Supplier', value: orDash(app.vendor)},
               {label: 'Billing cycle', value: orDash(app.billingCycle)},
               {label: 'Cost', value: formatCost(app.costCents, null)},
-              {label: 'Licence status', value: <PendingPill />},
-              {label: 'Pricing status', value: <PendingPill />},
+              {label: 'Licence status', value: <DimensionPill dimension={app.health.dimensions.licence} />},
+              {label: 'Pricing status', value: <DimensionPill dimension={app.health.dimensions.pricing} />},
             ]}
           />
-          <FootNote>Licence and pricing checks are coming soon. Change the supplier and cost with Edit application.</FootNote>
+          <Text type="supporting" color="secondary" display="block">
+            {`${MANUAL_COVERAGE} Add a licensing or pricing notice from `}
+            <Link href={ROUTES.notices}>Notices</Link>
+            {'. Change the supplier and cost with Edit application.'}
+          </Text>
         </VStack>
       </PanelCard>
 

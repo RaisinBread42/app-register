@@ -4,7 +4,8 @@ import postgres from 'postgres';
 import {MIGRATIONS_FOLDER} from '../src/lib/db/client';
 import * as schema from '../src/lib/db/schema';
 import {hasNoNotices, syncWorkspaceNotices} from '../src/lib/services/notices';
-import {recordScoreBaselines} from '../src/lib/services/score-history';
+import {recordScoreBaselines, recordWorkspaceScores} from '../src/lib/services/score-history';
+import {SCORE_CAUSE} from '../src/lib/constants';
 import {ensureDefaultWorkspace} from '../src/lib/services/workspaces';
 
 const url = process.env.DATABASE_URL;
@@ -30,9 +31,11 @@ async function main(databaseUrl: string): Promise<void> {
       } catch (error) {
         console.error('Notice backfill skipped', {name: (error as Error | undefined)?.name});
       }
-      // [33] A baseline score for each app with none yet, so the first real change is explained against it.
+      // [33] A baseline score for each app with none yet, so the first real change is explained against it; then
+      // [36] every app re-scored, so a rule change in this release is recorded as such, not blamed on the next check.
       try {
         await recordScoreBaselines(db, workspace.id);
+        await recordWorkspaceScores(db, workspace.id, SCORE_CAUSE.startUp);
       } catch (error) {
         console.error('Score baselines skipped', {name: (error as Error | undefined)?.name});
       }

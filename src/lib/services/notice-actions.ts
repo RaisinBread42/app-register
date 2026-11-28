@@ -93,7 +93,7 @@ export async function changeMatchStatus(
       .update(appNoticeMatches)
       .set({status, statusNote: note, snoozedUntil: until, statusChangedAt: now})
       .where(eq(appNoticeMatches.id, current.id));
-    await recordEvent(tx, workspaceId, current, {
+    await recordMatchEvent(tx, workspaceId, current, {
       action: AUDIT_ACTION.noticeStatusChanged,
       actor,
       fromValue: current.status,
@@ -129,7 +129,7 @@ export async function assignMatch(
   await db.transaction(async (tx) => {
     const current = await lockMatch(tx, workspaceId, matchId, now, today);
     await tx.update(appNoticeMatches).set({assigneeId}).where(eq(appNoticeMatches.id, current.id));
-    await recordEvent(tx, workspaceId, current, {
+    await recordMatchEvent(tx, workspaceId, current, {
       action: AUDIT_ACTION.noticeAssigned,
       actor,
       fromValue: current.assigneeId,
@@ -181,7 +181,7 @@ export async function undoLastAction(
         });
       }
       await tx.update(appNoticeMatches).set({assigneeId: last.fromValue}).where(eq(appNoticeMatches.id, current.id));
-      await recordEvent(tx, workspaceId, current, {
+      await recordMatchEvent(tx, workspaceId, current, {
         action: AUDIT_ACTION.noticeAssignmentUndone,
         actor,
         fromValue: current.assigneeId,
@@ -203,7 +203,7 @@ export async function undoLastAction(
       .update(appNoticeMatches)
       .set({status: previous.status, statusNote: previous.note, snoozedUntil: previous.snoozedUntil, statusChangedAt: now})
       .where(eq(appNoticeMatches.id, current.id));
-    await recordEvent(tx, workspaceId, current, {
+    await recordMatchEvent(tx, workspaceId, current, {
       action: AUDIT_ACTION.noticeStatusUndone,
       actor,
       fromValue: current.status,
@@ -241,7 +241,7 @@ export function effectiveStatus(match: Pick<AppNoticeMatchRow, 'status' | 'snooz
 /** A handled notice the source reports again for the app is open again (spec: unhandled risk never hides). */
 export async function reopenBySource(tx: AppDatabase, workspaceId: string, match: Pick<AppNoticeMatchRow, 'id' | 'appId' | 'noticeId' | 'status'>, now: Date): Promise<void> {
   await tx.update(appNoticeMatches).set({status: MATCH_STATUS.new, statusNote: null, snoozedUntil: null, statusChangedAt: now}).where(eq(appNoticeMatches.id, match.id));
-  await recordEvent(tx, workspaceId, match, {
+  await recordMatchEvent(tx, workspaceId, match, {
     action: AUDIT_ACTION.noticeReopened,
     actor: SYSTEM_ACTOR,
     fromValue: match.status,
@@ -357,7 +357,8 @@ export async function recordAppEvent(
   });
 }
 
-async function recordEvent(
+/** Records something done to one notice-on-an-app in the append-only history. */
+export async function recordMatchEvent(
   tx: AppDatabase,
   workspaceId: string,
   match: Pick<AppNoticeMatchRow, 'id' | 'appId' | 'noticeId'>,
@@ -384,7 +385,7 @@ async function endSnooze(tx: AppDatabase, workspaceId: string, match: AppNoticeM
     .set({status: MATCH_STATUS.new, snoozedUntil: null, statusNote: null, statusChangedAt: now})
     .where(eq(appNoticeMatches.id, match.id))
     .returning();
-  await recordEvent(tx, workspaceId, match, {
+  await recordMatchEvent(tx, workspaceId, match, {
     action: AUDIT_ACTION.noticeSnoozeEnded,
     actor: SYSTEM_ACTOR,
     fromValue: MATCH_STATUS.snoozed,

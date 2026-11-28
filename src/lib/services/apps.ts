@@ -7,7 +7,6 @@ import {
   APP_SORT,
   APP_SORTS,
   AUDIT_ACTION,
-  HTTPS_PROTOCOL,
   NOTICE_WINDOW_MAX_DAYS,
   REPOSITORY_URL_MAX_LENGTH,
   SCORING_VERSION,
@@ -25,8 +24,9 @@ import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
+import {enteredNoticesByApp} from './entered-notices';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
-import {contractAfterAppEdit, contractHistory, contractSummaries, currentContractFields, insertVersion, type ContractSummary, type ContractVersionView, type DecisionView} from './contracts';
+import {contractAfterAppEdit, contractHistory, contractSummaries, currentContractFields, deadlineFacts, insertVersion, type ContractSummary, type ContractVersionView, type DecisionView} from './contracts';
 import {cancellationDeadline} from '@/lib/contract-dates';
 import {appHealth, type AppHealth, type Coverage, type HealthFacts} from './health';
 import {listHosting, type HostingView} from './hosting';
@@ -43,7 +43,7 @@ import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
-import {optionalDate, optionalText} from './validation';
+import {optionalDate, optionalHttpsUrl, optionalText} from './validation';
 
 /** Largest value the `cost_cents integer` column holds. */
 const MAX_COST_CENTS = 2_147_483_647;
@@ -187,18 +187,26 @@ type AppViewRow = Awaited<ReturnType<ReturnType<typeof selectAppViews>['where']>
 
 /** App rows with their dependencies, hosting and environments loaded in one query each, scored as the workspace scores. */
 async function withFacts(db: AppDatabase, workspaceId: string, rows: AppViewRow[], today: string): Promise<AppView[]> {
-  const facts = await factsByApp(db, workspaceId, rows, today);
-  const version = await getScoringVersion(db, workspaceId);
   const contracts = await contractSummaries(db, workspaceId, rows.map((row) => row.app.id));
+  const facts = await factsByApp(db, workspaceId, rows, today, contracts);
+  const version = await getScoringVersion(db, workspaceId);
   return rows.map((row) => toAppView(row, facts.get(row.app.id)!, version, contracts.get(row.app.id) ?? null));
 }
 
-/** What scoring reads about each app: its dependencies, hosting, criticality and environments. */
-async function factsByApp(db: AppDatabase, workspaceId: string, rows: AppViewRow[], today: string): Promise<Map<string, HealthFacts>> {
+/** What scoring reads about each app: its dependencies, hosting, criticality, environments, entered notices and contract deadline. */
+async function factsByApp(
+  db: AppDatabase,
+  workspaceId: string,
+  rows: AppViewRow[],
+  today: string,
+  contracts: Map<string, ContractSummary>,
+  now = new Date(),
+): Promise<Map<string, HealthFacts>> {
   const appIds = rows.map((row) => row.app.id);
   const dependencies = await dependenciesByApp(db, workspaceId, appIds);
   const hosting = await hostingByApp(db, workspaceId, appIds);
   const environments = await environmentsByApp(db, workspaceId, appIds);
+  const entered = await enteredNoticesByApp(db, workspaceId, appIds);
   return new Map(
     rows.map((row) => [
       row.app.id,
@@ -207,6 +215,8 @@ async function factsByApp(db: AppDatabase, workspaceId: string, rows: AppViewRow
         hosting: hosting.get(row.app.id) ?? [],
         today,
         app: {criticality: row.app.criticality as AppCriticality | null, environments: environments.get(row.app.id) ?? []},
+        entered: entered.get(row.app.id) ?? [],
+        deadline: deadlineFacts(contracts.get(row.app.id) ?? null, now),
       },
     ]),
   );
@@ -226,7 +236,7 @@ export type ScoringComparison = {
  */
 export async function compareScoringVersions(db: AppDatabase, workspaceId: string, today = todayIso()): Promise<ScoringComparison[]> {
   const rows = await selectAppViews(db).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name));
-  const facts = await factsByApp(db, workspaceId, rows, today);
+  const facts = await factsByApp(db, workspaceId, rows, today, await contractSummaries(db, workspaceId, rows.map((row) => row.app.id)));
   return rows.map((row) => {
     const v1 = appHealth(facts.get(row.app.id)!, SCORING_VERSION.v1);
     const v2 = appHealth(facts.get(row.app.id)!, SCORING_VERSION.v2);
@@ -334,8 +344,10 @@ export async function getApp(
   const app = {criticality: row.app.criticality as AppCriticality | null, environments};
   const contract = (await contractSummaries(db, workspaceId, [id])).get(id) ?? null;
   const history = await contractHistory(db, workspaceId, id);
+  const entered = (await enteredNoticesByApp(db, workspaceId, [id])).get(id) ?? [];
+  const facts: HealthFacts = {dependencies, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
   return {
-    ...toAppView(row, {dependencies, hosting, today, app}, await getScoringVersion(db, workspaceId), contract),
+    ...toAppView(row, facts, await getScoringVersion(db, workspaceId), contract),
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
     hosting,
@@ -519,7 +531,7 @@ export function validateCreateAppInput(input: CreateAppInput) {
     dataAndKeys,
     whatBreaksIfStopped,
     criticality: optionalCriticality(input.criticality),
-    repositoryUrl: optionalRepositoryUrl(input.repositoryUrl),
+    repositoryUrl: optionalHttpsUrl(input.repositoryUrl, 'repository URL', REPOSITORY_URL_MAX_LENGTH),
   };
 }
 
@@ -539,30 +551,6 @@ function optionalCriticality(value: unknown): AppCriticality | null {
     throw new ValidationError(`criticality must be one of: ${APP_CRITICALITIES.join(', ')}`);
   }
   return value as AppCriticality;
-}
-
-/**
- * An https URL only, stored exactly as typed (trimmed): it is shown as a link, so no other
- * scheme gets through, and a user name or token in it is refused rather than shown on the page.
- */
-function optionalRepositoryUrl(value: unknown): string | null {
-  const text = optionalText(value, 'repository URL')?.trim() || null;
-  if (text === null) {
-    return null;
-  }
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    throw new ValidationError('Repository URL must be a full https:// address');
-  }
-  if (url.protocol !== HTTPS_PROTOCOL || text.length > REPOSITORY_URL_MAX_LENGTH) {
-    throw new ValidationError(`Repository URL must be an https:// address of at most ${REPOSITORY_URL_MAX_LENGTH} characters`);
-  }
-  if (url.username || url.password) {
-    throw new ValidationError('Repository URL must not contain a user name, password or token');
-  }
-  return text;
 }
 
 /** The people an app names: its owner, and its backup owner when it has one. */

@@ -2,14 +2,13 @@ import {and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql} from 'd
 import {alias} from 'drizzle-orm/pg-core';
 import {
   CONTRACT_COMPONENT,
-  DEADLINE_NOTICE_DAYS,
-  DEADLINE_NOTICE_SOON_DAYS,
   END_OF_SUPPORT_SOURCE,
   END_OF_SUPPORT_SOON_DAYS,
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
   MATCH_CONFIDENCE,
   MATCH_STATUS,
+  ENTERED_NOTICE_CATEGORIES,
   NOTICE_CATEGORIES,
   NOTICE_CATEGORY,
   NOTICE_ORIGIN,
@@ -34,11 +33,10 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appDependencies, appHosting, appNoticeMatches, apps, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {findRuntime, findService} from '@/lib/hosting-catalog';
-import {todayIn} from '@/lib/contract-dates';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
-import {contractSummaries, type ContractSummary} from './contracts';
+import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {NotFoundError, ValidationError} from './errors';
@@ -81,7 +79,7 @@ export type MatchFacts = {
 
 export type DerivedNotice = NoticeFacts & {match: MatchFacts};
 
-const SOURCE_NAME = {
+export const SOURCE_NAME = {
   osv: 'OSV',
   endOfLifeDate: 'endoflife.date',
   manual: 'Entered by a person',
@@ -140,15 +138,11 @@ export function noticesForApp(
  * low before that. Deciding, or moving the deadline, resolves it.
  */
 function deadlineNotices(app: {id: string; name: string}, contract: ContractSummary | null, now: Date): DerivedNotice[] {
+  const severity = deadlineSeverity(contract, now);
   const deadline = contract?.cancellationDeadline;
-  if (!contract || !deadline || contract.decision) {
+  if (!contract || !deadline || !severity) {
     return [];
   }
-  const today = todayIn(contract.timeZone, now);
-  if (deadline > addDaysIso(today, DEADLINE_NOTICE_DAYS)) {
-    return [];
-  }
-  const severity = contract.isOverdue ? NOTICE_SEVERITY.high : deadline <= addDaysIso(today, DEADLINE_NOTICE_SOON_DAYS) ? NOTICE_SEVERITY.medium : NOTICE_SEVERITY.low;
   const renews = contract.renewalDate ? `The contract ${contract.isAutoRenew ? 'renews by itself' : 'is up for renewal'} on ${contract.renewalDate}. ` : '';
   const how = contract.isDeadlineManual ? 'a person set it by hand' : `the renewal date minus the ${contract.noticePeriodDays}-day notice period`;
   return [
@@ -382,6 +376,14 @@ export async function syncAppNotices(
           eq(appNoticeMatches.appId, appId),
           isNull(appNoticeMatches.resolvedAt),
           seenMatchIds.length ? notInArray(appNoticeMatches.id, seenMatchIds) : undefined,
+          // [36] A notice a person entered has no source to stop reporting it: no check resolves it.
+          notInArray(
+            appNoticeMatches.noticeId,
+            tx
+              .select({id: notices.id})
+              .from(notices)
+              .where(and(eq(notices.workspaceId, workspaceId), inArray(notices.category, ENTERED_NOTICE_CATEGORIES))),
+          ),
         ),
       )
       .returning({noticeId: appNoticeMatches.noticeId});

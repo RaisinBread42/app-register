@@ -1,6 +1,8 @@
-import {API_QUERY} from '@/lib/constants';
-import {handle, ok} from '@/lib/api/http';
-import {listNotices} from '@/lib/services/notices';
+import {API_QUERY, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
+import {created, handle, jsonObject, ok} from '@/lib/api/http';
+import {enterNotice, type EnteredNoticeInput} from '@/lib/services/entered-notices';
+import {getNotice, listNotices} from '@/lib/services/notices';
+import {recordNoticeScores} from '@/lib/services/score-history';
 
 /** GET /api/notices?appId=&severity=&category=&state= → `{ notices: Notice[] }` (open ones by default) */
 export function GET(request: Request): Promise<Response> {
@@ -14,4 +16,19 @@ export function GET(request: Request): Promise<Response> {
     });
     return ok({notices});
   });
+}
+
+/**
+ * POST /api/notices `{ category: licensing | pricing, severity, title, summary, effectiveOn?, sourceUrl?, appIds }`
+ * → 201 `{ notice }` ([36]): a licensing or pricing notice entered by a person, linked to each app, with an audit event per app.
+ */
+export function POST(request: Request): Promise<Response> {
+  return handle(
+    request,
+    async ({db, workspaceId, body, actor}) => {
+      const id = await enterNotice(db, workspaceId, jsonObject<EnteredNoticeInput>(body), actor);
+      return created({notice: await getNotice(db, workspaceId, id)}, {kind: RESOURCE_KIND.notice, id});
+    },
+    {afterCommit: ({db, workspaceId}, result) => recordNoticeScores(db, workspaceId, result.body, SCORE_CAUSE.noticeEntered)},
+  );
 }

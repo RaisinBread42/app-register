@@ -8,6 +8,7 @@ import {
   type ApiKey,
   type ApiKeyInput,
   type ContractInput,
+  type EnteredNoticeInput,
   type NotificationSettings,
   type PlannedEmail,
   type DependencyImport,
@@ -197,6 +198,20 @@ export async function revokeApiKeyAction(idempotencyKey: string, id: string): Pr
 /** Notices and the overview show notice statuses. */
 function refreshNotices() {
   revalidatePath(ROUTES.home, 'layout');
+}
+
+/** [36] Enters a licensing or pricing notice for one or more applications. */
+export async function enterNoticeAction(idempotencyKey: string, input: EnteredNoticeInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().enterNotice(idempotencyKey, input));
+  refreshNotices();
+  return result;
+}
+
+/** [36] Links an entered notice to more applications. */
+export async function linkNoticeAction(idempotencyKey: string, noticeId: string, appIds: string[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkNotice(idempotencyKey, noticeId, appIds));
+  refreshNotices();
+  return result;
 }
 
 export async function changeMatchStatusAction(idempotencyKey: string, matchId: string, change: StatusChangeInput): Promise<ActionResult> {

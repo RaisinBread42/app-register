@@ -1,12 +1,10 @@
-import {Badge} from '@astryxdesign/core/Badge';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {Text} from '@astryxdesign/core/Text';
-import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {appRoute} from '@/lib/constants';
 import type {App} from '@/lib/ui/api-client';
-import {COMING_SOON, NOT_SET} from '@/lib/ui/copy';
+import {NOT_SET} from '@/lib/ui/copy';
 import {appIconColor, appInitials} from '@/lib/ui/register-view';
 
 const ICON_SIZE = {
@@ -55,11 +53,3 @@ export function AppCell({app}: {app: App}) {
   );
 }
 
-/** The grey "—" pill the prototype uses for a check that has no data, with a coming-soon tooltip. */
-export function PendingPill() {
-  return (
-    <Tooltip content={COMING_SOON}>
-      <Badge label={NOT_SET} variant="neutral" />
-    </Tooltip>
-  );
-}
