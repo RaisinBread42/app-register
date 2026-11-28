@@ -10,7 +10,7 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {DATE_KIND, OVERVIEW_DATES_DAYS, OVERVIEW_DEADLINE_DAYS, OVERVIEW_OVERDUE_DAYS, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
+import {DATE_KIND, OVERVIEW_DATES_DAYS, OVERVIEW_DEADLINE_DAYS, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
 import type {App, AuditEvent, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {MATCH_STATUS_LABEL, NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery} from '@/lib/ui/notice-inbox';
@@ -82,7 +82,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
               <KeyNumber
                 value={numbers.deadlinesSoon}
                 label={`${numbers.deadlinesSoon === 1 ? 'notice deadline' : 'notice deadlines'} in ${OVERVIEW_DEADLINE_DAYS} days`}
-                detail={numbers.overdue ? `${numbers.overdue} passed in the last ${OVERVIEW_OVERDUE_DAYS} days` : 'Decide before they pass'}
+                detail={numbers.overdue ? `${numbers.overdue} passed with no decision` : 'Decide before they pass'}
               />
               {numbers.staleSources > 0 && (
                 <KeyNumber
@@ -134,7 +134,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
 
           <PanelCard
             title="Upcoming dates"
-            subtitle={`Notice deadlines and renewals in the next ${OVERVIEW_DATES_DAYS} days, and notice deadlines passed in the last ${OVERVIEW_OVERDUE_DAYS} days`}>
+            subtitle={`Notice deadlines and renewals in the next ${OVERVIEW_DATES_DAYS} days, and notice deadlines passed with no decision recorded`}>
             {dates.length === 0 ? (
               <EmptyState title={`No dates in the next ${OVERVIEW_DATES_DAYS} days`} description="Add renewal and notice dates when you edit an application." isCompact />
             ) : (

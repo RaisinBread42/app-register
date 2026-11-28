@@ -5,7 +5,6 @@ import {
   NOTICE_SEVERITY,
   OVERVIEW_DATES_DAYS,
   OVERVIEW_DEADLINE_DAYS,
-  OVERVIEW_OVERDUE_DAYS,
   OVERVIEW_QUEUE_LIMIT,
   type DateKind,
 } from '@/lib/constants';
@@ -30,7 +29,7 @@ export type KeyNumbers = {
   /** Counted apart from the open ones, never hidden. */
   snoozed: number;
   deadlinesSoon: number;
-  /** Notice deadlines that passed in the last 30 days. */
+  /** Cancellation deadlines that passed with no decision recorded ([34]): they stay until someone decides. */
   overdue: number;
   /** Sources whose last check failed or is older than the freshness window. */
   staleSources: number;
@@ -44,15 +43,27 @@ export function keyNumbers(notices: Notice[], apps: App[], sources: MonitoringSo
     critical: open.filter((row) => row.notice.severity === NOTICE_SEVERITY.critical).length,
     inReview: open.filter((row) => row.match.status === MATCH_STATUS.reviewing).length,
     snoozed: inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed}).length,
-    deadlinesSoon: apps.filter((app) => app.noticeDeadline !== null && app.noticeDeadline >= today && app.noticeDeadline <= until).length,
-    overdue: apps.filter((app) => isOverdue(app.noticeDeadline, today)).length,
+    // Still open in its own time zone, within 30 days, and not decided yet: the ones to decide before they pass.
+    deadlinesSoon: apps.filter((app) => isDeadlineAhead(app, today) && app.noticeDeadline! <= until && !app.contract?.decision).length,
+    overdue: apps.filter(isOverdue).length,
     staleSources: staleSources(sources, now).length,
   };
 }
 
-/** A notice deadline that passed in the last 30 days: it may have renewed without a decision, so it stays in view. */
-export function isOverdue(noticeDeadline: string | null, today: string): boolean {
-  return noticeDeadline !== null && noticeDeadline < today && noticeDeadline >= addDaysIso(today, -OVERVIEW_OVERDUE_DAYS);
+/** [34] A cancellation deadline that passed (in the contract's time zone) with no decision recorded: it stays in view until someone decides. */
+export function isOverdue(app: Pick<App, 'contract'>): boolean {
+  return app.contract?.isOverdue === true;
+}
+
+/**
+ * [34] A notice deadline whose day is not over yet in the contract's own time zone
+ * (on its last day west of UTC it is already tomorrow in UTC, yet still ahead).
+ */
+export function isDeadlineAhead(app: Pick<App, 'contract' | 'noticeDeadline'>, today: string): boolean {
+  if (!app.noticeDeadline) {
+    return false;
+  }
+  return app.contract ? !app.contract.isDeadlinePassed : app.noticeDeadline >= today;
 }
 
 /** The most urgent open notices, as the inbox orders them. Snoozed and handled ones are counted elsewhere, never hidden silently. */
@@ -62,12 +73,12 @@ export function urgentQueue(notices: Notice[], limit = OVERVIEW_QUEUE_LIMIT): In
 
 export type DateRowData = {appId: string; title: string; date: string; kind: DateKind; isOverdue: boolean};
 
-/** Notice deadlines that passed in the last 30 days (first), then notice deadlines and renewals in the next 90 days, soonest first. */
+/** Notice deadlines passed with no decision (first), then notice deadlines and renewals in the next 90 days, soonest first. */
 export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_DAYS): DateRowData[] {
   const until = addDaysIso(today, days);
   const rows: DateRowData[] = apps.flatMap((app) => [
-    ...(app.noticeDeadline && (isOverdue(app.noticeDeadline, today) || (app.noticeDeadline >= today && app.noticeDeadline <= until))
-      ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: app.noticeDeadline < today}]
+    ...(app.noticeDeadline && (isOverdue(app) || (isDeadlineAhead(app, today) && app.noticeDeadline <= until))
+      ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app)}]
       : []),
     ...(app.renewalDate && app.renewalDate >= today && app.renewalDate <= until
       ? [{appId: app.id, title: `${app.name} renewal`, date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false}]

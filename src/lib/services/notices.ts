@@ -1,6 +1,9 @@
 import {and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql} from 'drizzle-orm';
 import {alias} from 'drizzle-orm/pg-core';
 import {
+  CONTRACT_COMPONENT,
+  DEADLINE_NOTICE_DAYS,
+  DEADLINE_NOTICE_SOON_DAYS,
   END_OF_SUPPORT_SOURCE,
   END_OF_SUPPORT_SOON_DAYS,
   INCIDENT_IMPACT,
@@ -29,9 +32,11 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appDependencies, appHosting, appNoticeMatches, apps, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {findRuntime, findService} from '@/lib/hosting-catalog';
+import {todayIn} from '@/lib/contract-dates';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
+import {contractSummaries, type ContractSummary} from './contracts';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
@@ -81,6 +86,7 @@ const SOURCE_NAME = {
 
 const END_OF_LIFE_PAGE = 'https://endoflife.date';
 
+
 const INCIDENT_SEVERITY: Record<IncidentImpact, NoticeSeverity> = {
   [INCIDENT_IMPACT.major]: NOTICE_SEVERITY.high,
   [INCIDENT_IMPACT.minor]: NOTICE_SEVERITY.medium,
@@ -111,14 +117,62 @@ const key = (...parts: (string | null | undefined)[]) => parts.map((part) => (pa
  * name the app's service or region is a low-confidence match (check 22).
  */
 export function noticesForApp(
-  app: {name: string},
+  app: {id: string; name: string},
   dependencies: DependencyRecord[],
   hosting: HostingRecord[],
   today: string,
+  contract: ContractSummary | null = null,
+  now = new Date(),
 ): DerivedNotice[] {
   return [
     ...dependencies.flatMap((dependency) => dependencyNotices(app, dependency)),
     ...hosting.flatMap((row) => [...endOfSupportNotices(app, row, today), ...incidentNotices(app, row)]),
+    ...deadlineNotices(app, contract, now),
+  ];
+}
+
+/**
+ * [34] A cancellation deadline within 90 days, or passed, with no decision recorded:
+ * high once it has passed (it stays until someone decides), medium within 30 days,
+ * low before that. Deciding, or moving the deadline, resolves it.
+ */
+function deadlineNotices(app: {id: string; name: string}, contract: ContractSummary | null, now: Date): DerivedNotice[] {
+  const deadline = contract?.cancellationDeadline;
+  if (!contract || !deadline || contract.decision) {
+    return [];
+  }
+  const today = todayIn(contract.timeZone, now);
+  if (deadline > addDaysIso(today, DEADLINE_NOTICE_DAYS)) {
+    return [];
+  }
+  const severity = contract.isOverdue ? NOTICE_SEVERITY.high : deadline <= addDaysIso(today, DEADLINE_NOTICE_SOON_DAYS) ? NOTICE_SEVERITY.medium : NOTICE_SEVERITY.low;
+  const renews = contract.renewalDate ? `The contract ${contract.isAutoRenew ? 'renews by itself' : 'is up for renewal'} on ${contract.renewalDate}. ` : '';
+  const how = contract.isDeadlineManual ? 'a person set it by hand' : `the renewal date minus the ${contract.noticePeriodDays}-day notice period`;
+  return [
+    {
+      dedupeKey: key('deadline', app.id, deadline),
+      category: NOTICE_CATEGORY.deadline,
+      severity,
+      title: titleOf(
+        contract.isOverdue ? `${app.name}: the cancellation deadline passed on ${deadline} with no decision` : `${app.name}: cancellation deadline on ${deadline}`,
+        app.name,
+      ),
+      summary: `${renews}To cancel or renegotiate, give notice by the end of ${deadline} (${contract.timeZone}). Record the decision on the application's Licences tab.`,
+      source: NOTICE_SOURCE.manual,
+      sourceName: SOURCE_NAME.manual,
+      sourceUrl: null,
+      externalId: null,
+      origin: NOTICE_ORIGIN.person,
+      publishedAt: null,
+      dueOn: deadline,
+      match: {
+        component: CONTRACT_COMPONENT,
+        version: null,
+        region: null,
+        matchReason: `${app.name}'s contract has a cancellation deadline of ${deadline}: ${how}.`,
+        confidence: MATCH_CONFIDENCE.high,
+      },
+    },
   ];
 }
 
@@ -278,7 +332,7 @@ export async function syncAppNotices(
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`notices:${workspaceId}`}))`);
     const [app] = await tx
-      .select({name: apps.name, archivedAt: apps.archivedAt})
+      .select({id: apps.id, name: apps.name, archivedAt: apps.archivedAt})
       .from(apps)
       .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
     if (!app) {
@@ -291,6 +345,8 @@ export async function syncAppNotices(
           await loadDependencies(tx, and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId))),
           await loadHosting(tx, and(eq(appHosting.workspaceId, workspaceId), eq(appHosting.appId, appId))),
           today,
+          (await contractSummaries(tx, workspaceId, [appId], now)).get(appId) ?? null,
+          now,
         );
     // Handled matches the source had stopped reporting: if they come back, they reopen.
     const handledAndResolved = await tx

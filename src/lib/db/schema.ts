@@ -49,6 +49,10 @@ import {
   RESOURCE_KIND,
   RESOURCE_KINDS,
   DEFAULT_SCORING_VERSION,
+  CONTRACT_DECISIONS,
+  CONTRACT_DECISION_NOTE_MAX_LENGTH,
+  CONTRACT_NOTICE_PERIOD_MAX_DAYS,
+  DEFAULT_CONTRACT_TIME_ZONE,
   SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
@@ -58,6 +62,7 @@ import {
   type IncidentScope,
   type ResourceKind,
   type ScoringVersion,
+  type ContractDecision,
 } from '../constants';
 
 /** CHECK (column IN (...)) built from a constants array, so TS and DB share one list. */
@@ -177,6 +182,63 @@ export const apps = pgTable(
 );
 
 /** The environments an app runs in: one row per environment (no array column). */
+/**
+ * [34] An app's contract, one row per version: a change adds a row, so the history is
+ * kept. The newest row is the contract now. `apps.renewal_date` and `apps.notice_deadline`
+ * stay, holding the newest version's renewal date and cancellation deadline, so
+ * everything that reads them keeps working.
+ */
+export const appContracts = pgTable(
+  'app_contracts',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    /** Assigned at insert: the order versions were written in, even when two saves overlap. */
+    seq: bigint('seq', {mode: 'number'}).generatedAlwaysAsIdentity(),
+    appId: uuid('app_id').notNull(),
+    renewalDate: date('renewal_date', {mode: 'string'}),
+    isAutoRenew: boolean('is_auto_renew').notNull().default(false),
+    noticePeriodDays: integer('notice_period_days'),
+    /** IANA name; the deadline passes at the end of its day in this zone. */
+    timeZone: text('time_zone').notNull().default(DEFAULT_CONTRACT_TIME_ZONE),
+    /** A cancellation deadline a person set by hand, used instead of the worked-out one. */
+    deadlineOverride: date('deadline_override', {mode: 'string'}),
+    createdBy: text('created_by').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('app_contracts_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'app_contracts_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    index('app_contracts_app_idx').on(t.appId, t.seq),
+    check('app_contracts_notice_period_range', sql`${t.noticePeriodDays} is null or ${t.noticePeriodDays} between 0 and ${sql.raw(String(CONTRACT_NOTICE_PERIOD_MAX_DAYS))}`),
+    check('app_contracts_override_before_renewal', sql`${t.deadlineOverride} is null or ${t.renewalDate} is null or ${t.deadlineOverride} <= ${t.renewalDate}`),
+  ],
+);
+
+/** [34] What someone decided at a cancellation deadline; the deadline is kept, so a new one needs its own decision. */
+export const contractDecisions = pgTable(
+  'contract_decisions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    contractId: uuid('contract_id').notNull(),
+    deadline: date('deadline', {mode: 'string'}).notNull(),
+    decision: text('decision').$type<ContractDecision>().notNull(),
+    note: text('note').notNull(),
+    decidedBy: text('decided_by').notNull(),
+    decidedAt: timestamp('decided_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'contract_decisions_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'contract_decisions_contract_fk', columns: [t.contractId, t.workspaceId], foreignColumns: [appContracts.id, appContracts.workspaceId]}).onDelete('cascade'),
+    index('contract_decisions_app_idx').on(t.appId, t.decidedAt),
+    check('contract_decisions_decision_allowed', oneOf(t.decision, CONTRACT_DECISIONS)),
+    check('contract_decisions_note_length', sql`char_length(${t.note}) between 1 and ${sql.raw(String(CONTRACT_DECISION_NOTE_MAX_LENGTH))}`),
+  ],
+);
+
 export const appEnvironments = pgTable(
   'app_environments',
   {

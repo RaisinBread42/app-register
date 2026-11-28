@@ -123,8 +123,8 @@ test('ADV-49-W1b AC5: once 11 renewals fall 31–60 days out, the seeded Brightd
   await page.goto('/governance');
   const window60 = page.getByRole('heading', {name: /^In 31–60 days/}).locator('xpath=..');
   await expect(window60.getByRole('link', {name: /^ADV49 Solo/})).toHaveCount(11);
-  await expect(window60.getByRole('link', {name: 'Brightdesk'})).toBeVisible();
-  await expect(window60.getByRole('link', {name: 'Ledgerline'})).toBeVisible();
+  await expect(window60.getByRole('link', {name: 'Brightdesk', exact: true})).toBeVisible();
+  await expect(window60.getByRole('link', {name: 'Ledgerline', exact: true})).toBeVisible();
 
   // Leave the register as the later suites expect it.
   const {apps} = (await (await request.get('/api/apps', {headers: API})).json()) as {apps: {id: string; name: string}[]};

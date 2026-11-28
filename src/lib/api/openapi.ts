@@ -43,6 +43,9 @@ import {
   HEALTH_DIMENSIONS,
   HEALTH_MAX_SCORE,
   HEALTH_STATUSES,
+  CONTRACT_DECISIONS,
+  CONTRACT_DECISION_NOTE_MAX_LENGTH,
+  CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   SCORING_VERSIONS,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
   RANGE_VERSION_POINTS,
@@ -147,10 +150,25 @@ const appProperties = {
   backupOwner: {oneOf: [personRef, {type: 'null'}], description: 'Optional; null when the app has none'},
   environments,
   health: ref('Health'),
+  contract: {oneOf: [ref('ContractSummary'), {type: 'null'}], description: '[34] The contract now; null until one is recorded'},
   archivedAt: nullable('string', {format: 'date-time'}),
   createdAt: timestamp,
   updatedAt: timestamp,
 };
+const contractFields = {
+  renewalDate: nullable('string', {format: 'date'}),
+  isAutoRenew: {type: 'boolean'},
+  noticePeriodDays: {...nullable('integer'), description: `Days of notice the contract needs before renewal (0–${CONTRACT_NOTICE_PERIOD_MAX_DAYS})`},
+  timeZone: {...text, description: 'IANA time zone (or UTC): the deadline passes at the end of its day there'},
+};
+const decision = strict({
+  id,
+  deadline: {type: 'string', format: 'date', description: 'The cancellation deadline the decision is about'},
+  decision: {type: 'string', enum: [...CONTRACT_DECISIONS]},
+  note: text,
+  decidedBy: text,
+  decidedAt: timestamp,
+});
 
 const appInputFields = {
   ...appFields,
@@ -296,7 +314,29 @@ const schemas = {
     alerts: {type: 'array', items: ref('NoticeAlert')},
     dependencies: {type: 'array', items: ref('Dependency')},
     hosting: {type: 'array', items: ref('Hosting')},
+    contractHistory: {type: 'array', items: ref('ContractVersion'), description: 'Every version of the contract, newest first'},
+    contractDecisions: {type: 'array', items: decision, description: 'Every decision recorded at a deadline, newest first'},
   }),
+  ContractSummary: strict({
+    ...contractFields,
+    cancellationDeadline: {...nullable('string', {format: 'date'}), description: 'Set by hand, or the renewal date minus the notice period; null when neither is known'},
+    isDeadlineManual: {type: 'boolean', description: 'The deadline was set by hand'},
+    isDeadlinePassed: {type: 'boolean', description: "The deadline's day is over in the contract time zone"},
+    isOverdue: {type: 'boolean', description: 'Passed in the contract time zone with no decision recorded for it; stays true until one is'},
+    decision: {oneOf: [decision, {type: 'null'}], description: 'The decision recorded for the current deadline'},
+  }),
+  ContractVersion: strict({
+    id,
+    ...contractFields,
+    deadlineOverride: nullable('string', {format: 'date'}),
+    cancellationDeadline: nullable('string', {format: 'date'}),
+    createdBy: text,
+    createdAt: timestamp,
+  }),
+  ContractInput: input(
+    {...contractFields, deadlineOverride: {...nullable('string', {format: 'date'}), description: 'A cancellation deadline set by hand (on or before the renewal date); null to work it out'}},
+    [],
+  ),
   AppInput: input(appInputFields, ['name', 'kind', 'ownerId']),
   AppPatch: input(appInputFields),
   Person: strict({
@@ -668,6 +708,25 @@ export const openApiSpec = {
         summary: 'Unarchive an app: active again (its name must be free), notice alerts rescheduled, notices checked again; appends an audit event',
         parameters: [appId, idempotencyKey],
         responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
+      },
+    },
+    '/api/apps/{id}/contract': {
+      post: {
+        summary: "[34] Save a new version of the app's contract (the history keeps every version); the app's renewal date and notice deadline follow it",
+        parameters: [appId, idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: ref('ContractInput')}}},
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Saved'), ...errors},
+      },
+    },
+    '/api/apps/{id}/contract/decision': {
+      post: {
+        summary: '[34] Record what happens at the current cancellation deadline (renew, cancel or renegotiate, with a note); appends an audit event',
+        parameters: [appId, idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: strict({decision: {type: 'string', enum: [...CONTRACT_DECISIONS]}, note: {type: 'string', maxLength: CONTRACT_DECISION_NOTE_MAX_LENGTH}})}},
+        },
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Recorded'), ...errors},
       },
     },
     '/api/apps/{id}/dependencies': {

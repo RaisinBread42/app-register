@@ -92,6 +92,13 @@
       "when": 1795883467867,
       "tag": "0012_workspace_scoring_version",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795888222154,
+      "tag": "0013_contracts",
+      "breakpoints": true
     }
   ]
 }

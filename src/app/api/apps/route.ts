@@ -2,6 +2,7 @@ import {API_KEY_SCOPE, API_QUERY, APP_STATE, APP_STATES, RESOURCE_KIND} from '@/
 import {created, handle, jsonObject, ok} from '@/lib/api/http';
 import {createApp, listActiveApps, listArchivedApps, type CreateAppInput} from '@/lib/services/apps';
 import {ValidationError} from '@/lib/services/errors';
+import {syncAppNoticesSafely} from '@/lib/services/notices';
 
 /** GET /api/apps?kind=&sort=&noticeDeadlineWithinDays=&state= → `{ apps: App[] }`; `state=archived` lists archived apps by name (the other filters do not apply). */
 export function GET(request: Request): Promise<Response> {
@@ -31,10 +32,14 @@ export function GET(request: Request): Promise<Response> {
 export function POST(request: Request): Promise<Response> {
   return handle(
     request,
-    async ({db, workspaceId, body}) => {
-      const app = await createApp(db, workspaceId, jsonObject<CreateAppInput>(body));
+    async ({db, workspaceId, body, actor}) => {
+      const app = await createApp(db, workspaceId, jsonObject<CreateAppInput>(body), undefined, actor);
       return created({app}, {kind: RESOURCE_KIND.app, id: app.id});
     },
-    {requiredScope: API_KEY_SCOPE.appsWrite},
+    {
+      requiredScope: API_KEY_SCOPE.appsWrite,
+      // [34] A contract deadline typed with the app may raise a deadline notice.
+      afterCommit: ({db, workspaceId}, result) => syncAppNoticesSafely(db, workspaceId, (result.body as {app: {id: string}}).app.id),
+    },
   );
 }

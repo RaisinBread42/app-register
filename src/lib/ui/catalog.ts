@@ -17,7 +17,7 @@ import {
 } from '@/lib/constants';
 import type {App, Notice} from './api-client';
 import {DEFAULT_INBOX_VIEW, inboxRows, SEVERITY_RANK} from './notice-inbox';
-import {isOverdue} from './overview';
+import {isDeadlineAhead, isOverdue} from './overview';
 
 /**
  * The applications catalog's rules (spec §4, §4.1): the filters the URL holds, each
@@ -79,16 +79,16 @@ export function topIssues(notices: Notice[]): Map<string, IssueSummary> {
 export type NextDate = {date: string; kind: DateKind; isOverdue: boolean};
 
 /**
- * The app's next date: a notice deadline that passed in the last 30 days comes first
- * (it may have renewed with no decision, spec Journey D), then the next notice deadline
+ * The app's next date: a cancellation deadline that passed with no decision comes first,
+ * however long ago ([34], spec Journey D), then the next notice deadline
  * or renewal on or after `today`. Null when there is none.
  */
 export function nextDate(app: App, today: string): NextDate | null {
-  if (isOverdue(app.noticeDeadline, today)) {
+  if (isOverdue(app)) {
     return {date: app.noticeDeadline as string, kind: DATE_KIND.notice, isOverdue: true};
   }
   const dates: NextDate[] = [
-    ...(app.noticeDeadline && app.noticeDeadline >= today ? [{date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: false}] : []),
+    ...(app.noticeDeadline && isDeadlineAhead(app, today) ? [{date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: false}] : []),
     ...(app.renewalDate && app.renewalDate >= today ? [{date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false}] : []),
   ];
   return dates.sort((a, b) => a.date.localeCompare(b.date))[0] ?? null;

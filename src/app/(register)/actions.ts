@@ -1,12 +1,13 @@
 'use server';
 
 import {revalidatePath} from 'next/cache';
-import {PERSON_STATUS, ROUTES, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, type ContractDecision, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
   type ApiKey,
   type ApiKeyInput,
+  type ContractInput,
   type DependencyImport,
   type PersonInput,
   type StatusChangeInput,
@@ -217,6 +218,20 @@ export async function undoMatchAction(idempotencyKey: string, matchId: string, t
 /** [32] Switches the workspace's health scoring; every page with a score shows the new one. */
 export async function setScoringVersionAction(idempotencyKey: string, version: ScoringVersion, note: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().setScoringVersion(idempotencyKey, version, note));
+  refreshApps();
+  return result;
+}
+
+/** [34] Saves a new version of an application's contract (the Licences tab). */
+export async function saveContractAction(idempotencyKey: string, id: string, input: ContractInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().saveContract(idempotencyKey, id, input));
+  refreshApps();
+  return result;
+}
+
+/** [34] Records what happens at the current cancellation deadline. */
+export async function recordDecisionAction(idempotencyKey: string, id: string, input: {decision: ContractDecision; note: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().recordDecision(idempotencyKey, id, input));
   refreshApps();
   return result;
 }

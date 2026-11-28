@@ -19,6 +19,7 @@ import {
   type AppEnvironment,
   type AppKind,
   type AuditAction,
+  type ContractDecision,
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
@@ -96,12 +97,28 @@ export type ScoringSettings = {
   }[];
 };
 
+/** [34] A contract's fields as a person enters them. */
+export type ContractFields = {renewalDate: string | null; isAutoRenew: boolean; noticePeriodDays: number | null; timeZone: string};
+export type ContractInput = ContractFields & {deadlineOverride: string | null};
+export type ContractDecisionView = {id: string; deadline: string; decision: ContractDecision; note: string; decidedBy: string; decidedAt: string};
+export type ContractSummary = ContractFields & {
+  cancellationDeadline: string | null;
+  isDeadlineManual: boolean;
+  /** The deadline's day is over in the contract's time zone. */
+  isDeadlinePassed: boolean;
+  /** Passed in the contract's time zone with no decision recorded for it. */
+  isOverdue: boolean;
+  decision: ContractDecisionView | null;
+};
+export type ContractVersion = ContractInput & {id: string; cancellationDeadline: string | null; createdBy: string; createdAt: string};
+
 export type App = AppFields & {
   id: string;
   owner: PersonRef;
   backupOwner: PersonRef | null;
   environments: AppEnvironment[];
   health: Health;
+  contract: ContractSummary | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -189,7 +206,13 @@ export type HostingCatalog = {
   runtimes: {name: string}[];
 };
 
-export type AppDetail = App & {alerts: NoticeAlert[]; dependencies: Dependency[]; hosting: Hosting[]};
+export type AppDetail = App & {
+  alerts: NoticeAlert[];
+  dependencies: Dependency[];
+  hosting: Hosting[];
+  contractHistory: ContractVersion[];
+  contractDecisions: ContractDecisionView[];
+};
 
 export type Person = {
   id: string;
@@ -392,6 +415,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     },
     async unarchiveApp(idempotencyKey: string, id: string): Promise<AppDetail> {
       return (await post<{app: AppDetail}>(`${appPath(id)}/${API_SUB_ROUTE.unarchive}`, idempotencyKey)).app;
+    },
+    async saveContract(idempotencyKey: string, id: string, input: ContractInput): Promise<AppDetail> {
+      return (await post<{app: AppDetail}>(`${appPath(id)}/${API_SUB_ROUTE.contract}`, idempotencyKey, input)).app;
+    },
+    async recordDecision(idempotencyKey: string, id: string, input: {decision: ContractDecision; note: string}): Promise<AppDetail> {
+      return (await post<{app: AppDetail}>(`${appPath(id)}/${API_SUB_ROUTE.contract}/${API_SUB_ROUTE.decision}`, idempotencyKey, input)).app;
     },
     async listArchivedApps(): Promise<App[]> {
       return (await get<{apps: App[]}>(`${API_ROUTES.apps}?${new URLSearchParams({[API_QUERY.state]: APP_STATE.archived})}`)).apps;

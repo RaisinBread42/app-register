@@ -146,6 +146,9 @@ export const API_SUB_ROUTE = {
   acknowledge: 'acknowledge',
   /** `POST /api/apps/:id/dependencies/import` */
   import: 'import',
+  /** `POST /api/apps/:id/contract` and `POST /api/apps/:id/contract/decision` ([34]) */
+  contract: 'contract',
+  decision: 'decision',
   /** `POST /api/apps/:id/dependencies/refresh` */
   refresh: 'refresh',
   /** `POST /api/api-keys/:id/revoke` */
@@ -376,6 +379,8 @@ export const AUDIT_ACTION = {
   appUnarchived: 'app.unarchived',
   /** [32] The workspace switched its health scoring (the note says who approved it). */
   scoringChanged: 'workspace.scoring_changed',
+  /** [34] Someone recorded what happens at a contract's cancellation deadline. */
+  contractDecided: 'contract.decided',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -402,12 +407,35 @@ export const HANDLED_RECENTLY_DAYS = 30;
 /** Governance Board ([49]): the windows for upcoming dates, each listing the days after the one before. */
 export const GOVERNANCE_UPCOMING_DAYS = [30, 60, 90] as const;
 
-/** Overview (spec §4.1): how far ahead the key number and the date list look, how far back a passed notice deadline stays, and list lengths. */
+/** Overview (spec §4.1): how far ahead the key number and the date list look, and list lengths. A passed deadline stays until it is decided ([34]). */
 export const OVERVIEW_DEADLINE_DAYS = 30;
 export const OVERVIEW_DATES_DAYS = 90;
-export const OVERVIEW_OVERDUE_DAYS = 30;
 export const OVERVIEW_QUEUE_LIMIT = 5;
 export const OVERVIEW_ACTIVITY_LIMIT = 5;
+
+/**
+ * [34] Contracts and deadlines (Journey D). The cancellation deadline is the renewal date
+ * minus the notice period, unless a person set it by hand; it passes at the end of that
+ * day in the contract's time zone, and stays overdue until someone records a decision.
+ */
+export const CONTRACT_DECISION = {renew: 'renew', cancel: 'cancel', renegotiate: 'renegotiate'} as const;
+export const CONTRACT_DECISIONS = Object.values(CONTRACT_DECISION);
+export type ContractDecision = (typeof CONTRACT_DECISIONS)[number];
+export const DEFAULT_CONTRACT_TIME_ZONE = 'UTC';
+/** Longest notice period a contract takes (10 years); longer is a 400. */
+export const CONTRACT_NOTICE_PERIOD_MAX_DAYS = 3650;
+/** Longest note on a decision; longer is a 400. */
+export const CONTRACT_DECISION_NOTE_MAX_LENGTH = 1000;
+/** A cancellation deadline within this many days raises a notice in the Deadline category; within the second, it is medium severity. */
+export const DEADLINE_NOTICE_DAYS = 90;
+export const DEADLINE_NOTICE_SOON_DAYS = 30;
+/** What on the app a deadline notice is about. */
+export const CONTRACT_COMPONENT = 'Contract';
+/** The two dialogs of the Licences tab. */
+export const LICENCE_DIALOG = {contract: 'contract', decision: 'decision'} as const;
+export type LicenceDialog = (typeof LICENCE_DIALOG)[keyof typeof LICENCE_DIALOG];
+/** Who made a contract version that the migration copied from the application's own dates. */
+export const CONTRACT_COPIED_BY = 'Copied from the application (migration 0013)';
 
 /** The kinds of date the Overview lists. */
 export const DATE_KIND = {notice: 'notice', renewal: 'renewal'} as const;

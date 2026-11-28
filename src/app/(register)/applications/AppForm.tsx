@@ -101,7 +101,7 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
           <DateInput label="Renewal date" value={isoDate(values.renewalDate)} onChange={text('renewalDate')} hasClear width="100%" />
         </Grid>
         <Text type="supporting" color="secondary">
-          {`The notice deadline is the last day to give notice. Alerts go out ${NOTICE_ALERT_OFFSET_DAYS.join(', ')} days before.`}
+          {`The notice deadline is the last day to give notice; typed here, it is kept as a deadline set by hand. To work it out from a notice period and time zone, use the contract on the Licences tab. Alerts go out ${NOTICE_ALERT_OFFSET_DAYS.join(', ')} days before.`}
         </Text>
         <HStack gap={3} wrap="wrap">
           <NumberInput label="Cost" value={values.cost} onChange={(cost) => set('cost')(Number.isFinite(cost) ? cost : null)} min={0} step={0.01} hasClear />
