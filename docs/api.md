@@ -244,6 +244,24 @@ Each match (a notice on one app) has a `status`: `new`, `reviewing`, `snoozed` o
 - Actions on a notice of an archived application get 404. Archiving an application writes `app.archived`; unarchiving writes `app.unarchived`.
 - `GET /api/audit-events?appId=&noticeId=&matchId=&limit=&before=` lists the append-only history, newest first, in the order things happened (a database sequence). Page back with `before=<id of the last event you have>`. Each event has `actor` (an API key by name until people sign in, or `System`), `actorKeyId`, `action`, `fromValue`, `toValue`, `note`, `occurredAt`, and `appName` and `noticeTitle` so a history line can say which app and notice (an archived app keeps its name). Triggers refuse UPDATE, TRUNCATE and direct DELETE; history is only removed with its workspace or by a retention job ([41]).
 - The three POST routes need an `Idempotency-Key`, like every other write.
+- [50] Changing an app's owner or backup owner writes `app.owner_changed` or `app.backup_owner_changed`. `fromValue` and `toValue` hold the person ids, never names; events of these two actions also carry `fromName` and `toName`, read from People when asked, so a name goes when the person's record does ([41]).
+
+## Governance history ([50])
+
+`GET /api/governance/history?period=&from=&to=&appId=&ownerId=&change=&before=` → `{history: {range, summary, entries, nextCursor}}`. Read-only, over the audit trail only, so history never changes after the fact.
+- **Notices opened and resolved are events.** When a check first reports a notice for an app, or reports it again after it had stopped, the sync writes `notice.opened` (actor `System`, `toValue` the severity then, `note` the reason it matched then). When a source stops reporting it, the sync writes `notice.resolved`. Closing an archived app's notices is covered by `app.archived`. Notices that existed before this release were backfilled once by migration 0018, with the severity and reason stored at that point.
+- **Period:** `7d`, `30d` (the default) or `90d` end today; `custom` takes `from` and `to` (YYYY-MM-DD, from 2000-01-01, at most 366 days). Days are whole UTC days, and both ends are included.
+- **Entries**, newest first: `{change, event}`, where `event` is an audit event (see above, with `noticeSource` and, for owner changes and assignments, `fromName` and `toName`). The kinds of change:
+  - `opened`: reported by a source, or entered or linked by a person;
+  - `resolved`, `handled`, `status`, `assigned`, `score`, `decision`, `archive`, `owner`, `reminder`;
+  - `workspace`: settings and users.
+- **Filters:** `appId`, `ownerId` (the apps that person owns now; workspace changes are left out) and `change`.
+- **Paging:** 50 per page. Pass `nextCursor` as `before` for the next, older page. `null` means the last page. Entries are ordered by time to the millisecond, then by event id.
+- **Summary**, over the whole period with the app and owner filters, counted per notice on an application:
+  - `handled`: each one once, at its first handling in the period that was not undone within it;
+  - `newCritical`: reported (or entered) critical in the period, at the severity it had then;
+  - `medianSecondsToHandle`: from first reported to that handling; `null` when nothing was handled.
+- Names only, never email addresses. 400 for a bad period, filter or cursor.
 
 ## Health score
 

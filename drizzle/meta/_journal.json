@@ -127,6 +127,13 @@
       "when": 1795902244313,
       "tag": "0017_users_and_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795905781584,
+      "tag": "0018_history_events",
+      "breakpoints": true
     }
   ]
 }

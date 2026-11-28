@@ -53,7 +53,8 @@ describe('contract API', () => {
     expect(decided.body.app.contract.decision).toMatchObject({decision: CONTRACT_DECISION.renew, deadline: '2027-01-31', note: 'Budget approved'});
     expect(decided.body.app.contractDecisions).toHaveLength(1);
     const events = (await api('GET', `/api/audit-events?appId=${app.id}`)).body.events;
-    expect(events[0]).toMatchObject({action: AUDIT_ACTION.contractDecided, toValue: CONTRACT_DECISION.renew, appName: 'Ledgerline'});
+    // [50] The deadline notice the decision closes has its own event after it.
+    expect(events.find((event: {action: string}) => event.action === AUDIT_ACTION.contractDecided)).toMatchObject({toValue: CONTRACT_DECISION.renew, appName: 'Ledgerline'});
   });
 
   it('a key without the applications write scope cannot change a contract or record a decision', async () => {

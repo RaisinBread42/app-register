@@ -105,6 +105,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0018 = '0018_history_events.down.sql';
 const ROLLBACK_0017 = '0017_users_and_sessions.down.sql';
 const ROLLBACK_0016 = '0016_entered_notices.down.sql';
 const ROLLBACK_0015 = '0015_alert_deliveries.down.sql';
@@ -129,7 +130,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -671,6 +672,55 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('migration 0018 gives each notice a source reported its opened event and each one it stopped reporting its resolved event; entered notices and matches closed by archiving get none; its rollback keeps them and refuses new owner changes', async () => {
+    const w = await seedWorkspace(t, t.workspaceId);
+    await rollBackThrough(t, ROLLBACK_0018);
+    const notice = async (category: string, severity: string) => {
+      const id = newId();
+      await t.client.query(
+        `insert into notices (id, workspace_id, dedupe_key, category, severity, title, source, source_name, origin, first_seen_at, last_seen_at) values ($1, $2, $3, $4, $5, 'A notice', 'osv', 'OSV', 'external', now(), now())`,
+        [id, t.workspaceId, `demo:${id}`, category, severity],
+      );
+      return id;
+    };
+    const match = async (noticeId: string, appId: string, firstSeen: string, resolvedAt: string | null) => {
+      const id = newId();
+      await t.client.query(
+        `insert into app_notice_matches (id, workspace_id, notice_id, app_id, component, match_reason, confidence, first_seen_at, last_seen_at, resolved_at) values ($1, $2, $3, $4, 'left-pad', 'left-pad 1.0.0 is affected', 'high', $5, $5, $6)`,
+        [id, t.workspaceId, noticeId, appId, firstSeen, resolvedAt],
+      );
+      return id;
+    };
+    const open = await match(await notice('security', 'critical'), w.appId, '2026-11-01T09:00:00Z', null);
+    const fixed = await match(await notice('security', 'high'), w.appId, '2026-11-02T09:00:00Z', '2026-11-05T09:00:00Z');
+    await match(await notice('pricing', 'high'), w.appId, '2026-11-03T09:00:00Z', null);
+    const archivedApp = newId();
+    await t.client.query(`insert into apps (id, workspace_id, name, kind, owner_id, archived_at) values ($1, $2, 'Old portal', 'saas', $3, '2026-11-10T00:00:00Z')`, [archivedApp, t.workspaceId, w.ownerId]);
+    const closedByArchive = await match(await notice('security', 'low'), archivedApp, '2026-11-04T09:00:00Z', '2026-11-10T00:00:01Z');
+
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    const events = await t.client.query<{action: string; subject_id: string; occurred_at: string; to_value: string; note: string}>(
+      `select action, subject_id, to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') as occurred_at, to_value, note from audit_events where action in ('notice.opened', 'notice.resolved') order by occurred_at, action`,
+    );
+    expect(events.rows.map((row) => [row.action, row.subject_id, row.occurred_at, row.to_value])).toEqual([
+      ['notice.opened', open, '2026-11-01 09:00', 'critical'],
+      ['notice.opened', fixed, '2026-11-02 09:00', 'high'],
+      ['notice.opened', closedByArchive, '2026-11-04 09:00', 'low'],
+      ['notice.resolved', fixed, '2026-11-05 09:00', 'high'],
+    ]);
+    expect(events.rows[0].note).toBe('left-pad 1.0.0 is affected');
+
+    const insertOwnerChange = () =>
+      t.client.query(
+        `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, from_value, to_value) values ($1, $2, now(), 'System', $3, 'app', $4, $4, $5, $5)`,
+        [newId(), t.workspaceId, AUDIT_ACTION.appOwnerChanged, w.appId, w.ownerId],
+      );
+    await insertOwnerChange();
+    await rollBackThrough(t, ROLLBACK_0018);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action in ('notice.opened', 'notice.resolved', 'app.owner_changed')`)).rows[0].n).toBe(5);
+    await expect(insertOwnerChange()).rejects.toThrow(/audit_events_action_allowed/);
   });
 
   it('migration 0016 only widens the audit actions for entered notices; its rollback keeps every event and refuses new ones', async () => {

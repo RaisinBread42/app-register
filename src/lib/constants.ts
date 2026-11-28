@@ -11,6 +11,8 @@ export const ROUTES = {
   applications: '/applications',
   notices: '/notices',
   governance: '/governance',
+  /** [50] What changed across the portfolio, and who did it. */
+  governanceHistory: '/governance/history',
   settings: '/settings',
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
@@ -76,6 +78,12 @@ export const UI_QUERY = {
   app: 'app',
   group: 'group',
   notice: 'notice',
+  /** [50] Governance history filters (with `app` and `owner`) and the page to start from. */
+  period: 'period',
+  from: 'from',
+  to: 'to',
+  change: 'change',
+  before: 'before',
 } as const;
 export const UI_QUERY_ON = '1';
 
@@ -166,6 +174,8 @@ export const API_ROUTES = {
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
   auditEvents: `${API_PATH_PREFIX}/audit-events`,
+  /** [50] What changed across the portfolio over a period, a page at a time. */
+  governanceHistory: `${API_PATH_PREFIX}/governance/history`,
 } as const;
 
 /** Path segments under `/api/apps/:id` and `/api/notice-alerts/:id`. */
@@ -439,6 +449,19 @@ export const AUDIT_ACTION = {
   alertRetried: 'notice_alert.retried',
   /** [37] Someone ran the deadline-reminder dry run (the note says how many would be sent). */
   alertsDryRun: 'workspace.alerts_dry_run',
+  /**
+   * [50] An app's owner or backup owner changed. From and to hold the person ids, never names:
+   * the name is read from People when shown, so it goes when the person's record does ([41]).
+   */
+  appOwnerChanged: 'app.owner_changed',
+  appBackupOwnerChanged: 'app.backup_owner_changed',
+  /**
+   * [50] A source reported a notice for the app (first time, or again after it stopped). `toValue` is the
+   * severity and `note` the reason it matched, as they were then: history keeps them when a later check changes them.
+   */
+  noticeOpened: 'notice.opened',
+  /** [50] The source stopped reporting the notice for the app; `toValue` and `note` as last reported. */
+  noticeResolved: 'notice.resolved',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -460,6 +483,39 @@ export const ACTION_NOTE_MAX_LENGTH = 1000;
 /** Largest page of audit events one request returns. */
 export const AUDIT_PAGE_MAX = 200;
 export const AUDIT_PAGE_DEFAULT = 50;
+
+/** [50] Governance history: how far back to look. `custom` takes a from and a to date (UTC days, both included). */
+export const HISTORY_PERIOD = {last7: '7d', last30: '30d', last90: '90d', custom: 'custom'} as const;
+export const HISTORY_PERIODS = Object.values(HISTORY_PERIOD);
+export type HistoryPeriod = (typeof HISTORY_PERIODS)[number];
+export const HISTORY_PERIOD_DAYS: Record<Exclude<HistoryPeriod, typeof HISTORY_PERIOD.custom>, number> = {
+  [HISTORY_PERIOD.last7]: 7,
+  [HISTORY_PERIOD.last30]: 30,
+  [HISTORY_PERIOD.last90]: 90,
+};
+export const DEFAULT_HISTORY_PERIOD: HistoryPeriod = HISTORY_PERIOD.last30;
+/** The longest custom range, so one request never spans years of events. */
+export const HISTORY_MAX_DAYS = 366;
+/** No history is older than this; an earlier date is refused. */
+export const HISTORY_EARLIEST_DAY = '2000-01-01';
+export const HISTORY_PAGE_SIZE = 50;
+
+/** [50] The kinds of change Governance history shows, each one or more audit actions or notice events. */
+export const HISTORY_CHANGE = {
+  opened: 'opened',
+  resolved: 'resolved',
+  handled: 'handled',
+  status: 'status',
+  assigned: 'assigned',
+  score: 'score',
+  decision: 'decision',
+  archive: 'archive',
+  owner: 'owner',
+  reminder: 'reminder',
+  workspace: 'workspace',
+} as const;
+export const HISTORY_CHANGES = Object.values(HISTORY_CHANGE);
+export type HistoryChange = (typeof HISTORY_CHANGES)[number];
 
 /** How far back "handled recently" looks (the inbox view and the Governance Board). */
 export const HANDLED_RECENTLY_DAYS = 30;
@@ -588,6 +644,12 @@ export const API_QUERY = {
   matchId: 'matchId',
   limit: 'limit',
   before: 'before',
+  /** [50] Governance history: the period, its custom dates, an owner and a kind of change. */
+  period: 'period',
+  from: 'from',
+  to: 'to',
+  ownerId: 'ownerId',
+  change: 'change',
 } as const;
 
 /** Postgres error codes the services translate into user errors. */

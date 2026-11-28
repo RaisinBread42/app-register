@@ -1,4 +1,5 @@
-import {and, desc, eq, inArray, isNull, lt, lte} from 'drizzle-orm';
+import {and, desc, eq, inArray, isNull, lt, lte, sql} from 'drizzle-orm';
+import {alias, type AnyPgColumn} from 'drizzle-orm/pg-core';
 import {
   ACTION_NOTE_MAX_LENGTH,
   AUDIT_ACTION,
@@ -13,7 +14,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appNoticeMatches, apps, auditEvents, notices, type AppNoticeMatchRow} from '@/lib/db/schema';
+import {appNoticeMatches, apps, auditEvents, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -268,10 +269,15 @@ export type AuditEventView = {
   noticeId: string | null;
   /** The notice's title, so a history line can say which notice. */
   noticeTitle: string | null;
+  /** [50] Who reports the notice (OSV, Azure status, Entered by a person), for a notice opened or resolved. */
+  noticeSource: string | null;
   fromValue: string | null;
   toValue: string | null;
   snoozedUntil: string | null;
   note: string | null;
+  /** [50] For an owner change or an assignment: the two people's names now (null for nobody, or a person no longer in People). */
+  fromName: string | null;
+  toName: string | null;
 };
 
 export type AuditQuery = {appId?: string | null; noticeId?: string | null; matchId?: string | null; limit?: string | null; before?: string | null};
@@ -298,11 +304,7 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
     }
     beforeSeq = cursor.seq;
   }
-  const rows = await db
-    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title})
-    .from(auditEvents)
-    .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
-    .leftJoin(notices, and(eq(notices.id, auditEvents.noticeId), eq(notices.workspaceId, auditEvents.workspaceId)))
+  const rows = await selectAuditEvents(db)
     .where(
       and(
         eq(auditEvents.workspaceId, workspaceId),
@@ -314,7 +316,42 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
     )
     .orderBy(desc(auditEvents.seq))
     .limit(limit);
-  return rows.map(({event, appName, noticeTitle}) => ({
+  return rows.map(toAuditEventView);
+}
+
+const fromPerson = alias(people, 'from_person');
+const toPerson = alias(people, 'to_person');
+/** [50] Actions whose from and to values are person ids. */
+const PERSON_ACTIONS = [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged, AUDIT_ACTION.noticeAssigned, AUDIT_ACTION.noticeAssignmentUndone];
+
+/** [50] The person such an event names in `value` (a person id), in the event's own workspace. */
+function personNamed(personId: AnyPgColumn, personWorkspaceId: AnyPgColumn, value: AnyPgColumn) {
+  return and(inArray(auditEvents.action, PERSON_ACTIONS), eq(personWorkspaceId, auditEvents.workspaceId), eq(sql`${personId}::text`, value));
+}
+
+/** Audit events with the names a history line needs: the app, the notice and its source, and the people an owner change or assignment names. */
+export function selectAuditEvents(db: AppDatabase) {
+  return db
+    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name})
+    .from(auditEvents)
+    .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
+    .leftJoin(notices, and(eq(notices.id, auditEvents.noticeId), eq(notices.workspaceId, auditEvents.workspaceId)))
+    .leftJoin(fromPerson, personNamed(fromPerson.id, fromPerson.workspaceId, auditEvents.fromValue))
+    .leftJoin(toPerson, personNamed(toPerson.id, toPerson.workspaceId, auditEvents.toValue))
+    .$dynamic();
+}
+
+type AuditEventRow = {
+  event: typeof auditEvents.$inferSelect;
+  appName: string | null;
+  noticeTitle: string | null;
+  noticeSource: string | null;
+  fromName: string | null;
+  toName: string | null;
+};
+
+export function toAuditEventView({event, appName, noticeTitle, noticeSource, fromName, toName}: AuditEventRow): AuditEventView {
+  return {
     id: event.id,
     occurredAt: event.occurredAt,
     actor: event.actor,
@@ -326,11 +363,14 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
     appName,
     noticeId: event.noticeId,
     noticeTitle,
+    noticeSource,
     fromValue: event.fromValue,
     toValue: event.toValue,
     snoozedUntil: event.snoozedUntil,
     note: event.note,
-  }));
+    fromName,
+    toName,
+  };
 }
 
 /** Records something done to an app (archiving) in the same history. */

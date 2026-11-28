@@ -30,6 +30,8 @@ import {
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
+  type HistoryChange,
+  type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
   type EnteredNoticeCategory,
@@ -362,11 +364,28 @@ export type AuditEvent = {
   appName: string | null;
   noticeId: string | null;
   noticeTitle: string | null;
+  noticeSource: string | null;
   fromValue: string | null;
   toValue: string | null;
   snoozedUntil: string | null;
   note: string | null;
+  fromName: string | null;
+  toName: string | null;
 };
+
+/** [50] One change in Governance › History (OpenAPI `HistoryEntry`): what kind, and the audit event. */
+export type HistoryEntry = {change: HistoryChange; event: AuditEvent};
+
+/** [50] One page of history with the period's summary (OpenAPI `HistoryPage`). */
+export type HistoryPage = {
+  range: {period: HistoryPeriod; from: string; to: string};
+  summary: {handled: number; newCritical: number; medianSecondsToHandle: number | null};
+  entries: HistoryEntry[];
+  nextCursor: string | null;
+};
+
+/** [50] The history filters as the API takes them; empty ones are left out. */
+export type HistoryApiQuery = {period?: string; from?: string; to?: string; appId?: string; ownerId?: string; change?: string; before?: string};
 
 /** A non-2xx answer from the API; `message` is the API's `{ error }` text. */
 export class ApiError extends Error {
@@ -624,6 +643,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async undoMatch(idempotencyKey: string, matchId: string, target?: UndoTarget): Promise<NoticeMatch> {
       return (await post<{match: NoticeMatch}>(`${API_ROUTES.noticeMatches}/${segment(matchId)}/${API_SUB_ROUTE.undo}`, idempotencyKey, target)).match;
+    },
+    async governanceHistory(query: HistoryApiQuery): Promise<HistoryPage> {
+      const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
+      return (await get<{history: HistoryPage}>(`${API_ROUTES.governanceHistory}${search.size ? `?${search}` : ''}`)).history;
     },
     async listAuditEvents(query: {appId?: string; matchId?: string; limit?: number}): Promise<AuditEvent[]> {
       const search = new URLSearchParams(
