@@ -5,6 +5,7 @@ import {keysFor} from '../_components/idempotency-keys';
 import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
+import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
 
 /** Settings loads only the open section's data. */
@@ -23,6 +24,9 @@ async function sectionContent(section: ReturnType<typeof settingsSection>) {
         keys={{add: crypto.randomUUID(), reactivate: crypto.randomUUID(), edit: keysFor(people), markLeft: keysFor(people)}}
       />
     );
+  }
+  if (section === SETTINGS_SECTION.scoring) {
+    return <ScoringSection settings={await client.getScoringSettings()} saveKey={crypto.randomUUID()} />;
   }
   if (section === SETTINGS_SECTION.apiKeys) {
     const apiKeys = await client.listApiKeys();

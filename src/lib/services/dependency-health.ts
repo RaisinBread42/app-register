@@ -9,6 +9,7 @@ import {
   HEALTH_DIMENSION,
   HEALTH_STATUS,
   MAJOR_BEHIND_POINTS,
+  MATCH_CONFIDENCE,
   MINOR_BEHIND_POINTS,
   RANGE_VERSION_POINTS,
   VERSION_LAG,
@@ -22,7 +23,7 @@ import type {Advisory} from './advisories';
 import {activeAppsIn, assertActiveApp} from './app-scope';
 import {replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
 import {NotFoundError} from './errors';
-import type {Deduction} from './health';
+import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely} from './notices';
 import {createPackageSources, isNpmPackageName, mapWithLimit, type PackageSources} from './package-sources';
 import {isExactVersion, versionLag} from './package-versions';
@@ -90,12 +91,13 @@ export function knownAdvisories(dependency: DependencyFacts): Pick<Advisory, 'id
  * - each runtime dependency a major version behind the latest: 3; a minor version behind: 1;
  * - each dependency whose version is a range or tag: 1, because its advisories cannot be checked.
  * Dev dependencies lose no points for being behind: an old build tool is not a production risk.
+ * Every one is high confidence: it is about a package and version the app records.
  */
-export function dependencyDeductions(dependencies: DependencyFacts[]): Deduction[] | null {
+export function dependencyDeductions(dependencies: DependencyFacts[]): Finding[] | null {
   if (dependencies.every((dependency) => dependencyStatus(dependency) === HEALTH_STATUS.na)) {
     return null;
   }
-  return dependencies.flatMap(deductionsFor);
+  return dependencies.flatMap(deductionsFor).map((deduction) => ({...deduction, confidence: MATCH_CONFIDENCE.high, dueOn: null}));
 }
 
 function deductionsFor(dependency: DependencyFacts): Deduction[] {

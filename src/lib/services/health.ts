@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SCORING_VERSION,
   DEPENDENCY_CHECK_ERROR,
   HEALTH_ATTENTION_BELOW,
   HEALTH_CRITICAL_BELOW,
@@ -6,11 +7,17 @@ import {
   HEALTH_DIMENSIONS,
   HEALTH_MAX_SCORE,
   HEALTH_STATUS,
+  SCORING_MIN_COVERAGE_PERCENT,
+  SCORING_VERSION,
   type HealthDimension,
   type HealthStatus,
+  type MatchConfidence,
+  type ScoringVersion,
 } from '@/lib/constants';
-import {dependencyDeductions, type DependencyFacts} from './dependency-health';
-import {hostingDeductions, type HostingFacts} from './hosting-health';
+import {dependencyDeductions, dependencyStatus, type DependencyFacts} from './dependency-health';
+import {hostingDeductions, hostingStatus, isMonitored, type HostingFacts} from './hosting-health';
+import {isNpmPackageName} from './package-sources';
+import {weigh, type AppContext} from './scoring-v2';
 
 /**
  * An app's health score: start at 100 and take off the points of every
@@ -21,10 +28,20 @@ import {hostingDeductions, type HostingFacts} from './hosting-health';
  * deductions through one line in REPORTERS. A dimension with no reporter is not
  * monitored yet and shows as `null`; a reporter that answers `null` has nothing
  * recorded to check (`na`). Both leave the score alone.
+ *
+ * That is scoring v1, the default. v2 ([32], docs/product/scoring.md) weighs each
+ * finding for the app (scoring-v2.ts) and shows "Insufficient data" below the
+ * coverage threshold. A workspace setting picks the version.
  */
 
 /** One reason an app lost points. `points` is a positive number of points taken off. */
 export type Deduction = {dimension: HealthDimension; label: string; detail: string; points: number};
+
+/** A deduction as a reporter finds it, with what v2 weighs it by: how sure we are it affects the app, and its date if one is ahead. */
+export type Finding = Deduction & {confidence: MatchConfidence; dueOn: string | null};
+
+/** How many of the app's monitorable items (npm dependencies, monitored hosting rows) have a reading. */
+export type Coverage = {checked: number; total: number};
 
 export type DimensionHealth = {status: HealthStatus; deductions: Deduction[]};
 
@@ -42,13 +59,21 @@ export type AppHealth = {
   staleSince: string | null;
   /** True when a check of any source failed on its latest attempt, even with no good reading before it. */
   hasFailedCheck: boolean;
+  /** [32] The scoring that produced the score, and the coverage shown beside it. */
+  scoringVersion: ScoringVersion;
+  coverage: Coverage;
 };
 
-/** What the reporters read about one app. A new dimension adds its own field here. `today` is a UTC date (YYYY-MM-DD). */
-export type HealthFacts = {dependencies: DependencyFacts[]; hosting: HostingFacts[]; today: string};
+/**
+ * What the reporters read about one app. A new dimension adds its own field here. `today` is a UTC date (YYYY-MM-DD).
+ * `app` (criticality, environments) only changes v2; left out, both count in full.
+ */
+export type HealthFacts = {dependencies: DependencyFacts[]; hosting: HostingFacts[]; today: string; app?: AppContext};
 
-/** An app's deductions for one dimension, or null when the app records nothing for it. */
-type Reporter = (facts: HealthFacts) => Deduction[] | null;
+/** An app's findings for one dimension, or null when the app records nothing for it. */
+type Reporter = (facts: HealthFacts) => Finding[] | null;
+
+const UNKNOWN_APP: AppContext = {criticality: null, environments: []};
 
 /** When a dimension's oldest reading still shown was taken, if a later check of its source failed. */
 const STALE_SINCE: Partial<Record<HealthDimension, (facts: HealthFacts) => Date | null>> = {
@@ -82,15 +107,21 @@ export function statusForScore(score: number): HealthStatus {
   return score < HEALTH_ATTENTION_BELOW ? HEALTH_STATUS.attention : HEALTH_STATUS.ok;
 }
 
-export function appHealth(facts: HealthFacts): AppHealth {
+/** The same facts and version always give the same health (spec §8 check 20). */
+export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_SCORING_VERSION): AppHealth {
   const dimensions = {} as AppHealth['dimensions'];
   const all: Deduction[] = [];
   const staleTimes: Date[] = [];
   let isChecked = false;
+  const score = (findings: Finding[]): Deduction[] =>
+    version === SCORING_VERSION.v2
+      ? findings.map((finding) => weigh(finding, facts.app ?? UNKNOWN_APP, facts.today)).filter((deduction) => deduction.points > 0)
+      : findings.map(toDeduction);
 
   for (const dimension of HEALTH_DIMENSIONS) {
     const reporter = REPORTERS[dimension];
-    const deductions = reporter ? reporter(facts) : undefined;
+    const findings = reporter ? reporter(facts) : undefined;
+    const deductions = findings ? score(findings) : findings;
     const staleSince = STALE_SINCE[dimension]?.(facts) ?? null;
     if (deductions === undefined) {
       dimensions[dimension] = null;
@@ -108,11 +139,33 @@ export function appHealth(facts: HealthFacts): AppHealth {
   const hasFailedCheck =
     facts.dependencies.some((dependency) => dependency.checkError === DEPENDENCY_CHECK_ERROR.unavailable) ||
     facts.hosting.some((row) => row.healthError !== null);
-  if (!isChecked) {
-    return {score: null, status: HEALTH_STATUS.na, dimensions, staleSince: null, hasFailedCheck};
+  const covered = coverage(facts);
+  const known = {dimensions, hasFailedCheck, scoringVersion: version, coverage: covered};
+  if (!isChecked || (version === SCORING_VERSION.v2 && !isCoverageEnough(covered))) {
+    return {score: null, status: HEALTH_STATUS.na, staleSince: null, ...known};
   }
   const health = computeHealth(all);
-  return {...health, status: staleUnlessWorse(health.status, staleSince), dimensions, staleSince: staleSince?.toISOString() ?? null, hasFailedCheck};
+  return {...health, status: staleUnlessWorse(health.status, staleSince), staleSince: staleSince?.toISOString() ?? null, ...known};
+}
+
+/** Items with a reading (current or stale) out of those a source can check; unknown never counts as covered. */
+export function coverage(facts: HealthFacts): Coverage {
+  const dependencies = facts.dependencies.filter((dependency) => isNpmPackageName(dependency.name));
+  const hosting = facts.hosting.filter(isMonitored);
+  return {
+    checked:
+      dependencies.filter((dependency) => dependencyStatus(dependency) !== HEALTH_STATUS.na).length +
+      hosting.filter((row) => hostingStatus(row, facts.today) !== HEALTH_STATUS.na).length,
+    total: dependencies.length + hosting.length,
+  };
+}
+
+function isCoverageEnough({checked, total}: Coverage): boolean {
+  return total > 0 && checked * 100 >= total * SCORING_MIN_COVERAGE_PERCENT;
+}
+
+function toDeduction({dimension, label, detail, points}: Finding): Deduction {
+  return {dimension, label, detail, points};
 }
 
 /** A clean reading whose source then failed reads `stale`, never ok; a worse one keeps its red or amber. */

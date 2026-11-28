@@ -70,6 +70,8 @@ describe('health score', () => {
       },
       staleSince: null,
       hasFailedCheck: false,
+      scoringVersion: 'v1',
+      coverage: {checked: 0, total: 0},
     });
     expect(scoreOf([dependency('tally-ui')])).toMatchObject({score: 100, status: HEALTH_STATUS.ok});
   });

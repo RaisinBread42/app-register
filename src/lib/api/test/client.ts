@@ -23,6 +23,7 @@ import * as openapi from '@/app/api/openapi.json/route';
 import * as personById from '@/app/api/people/[id]/route';
 import * as people from '@/app/api/people/route';
 import * as monitoringSources from '@/app/api/settings/monitoring-sources/route';
+import * as scoringSettings from '@/app/api/settings/scoring/route';
 import * as noticeById from '@/app/api/notices/[id]/route';
 import * as noticesRoute from '@/app/api/notices/route';
 import * as matchStatus from '@/app/api/notice-matches/[id]/status/route';
@@ -61,6 +62,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/api-keys': apiKeys,
   '/api/api-keys/{id}/revoke': apiKeyRevoke,
   '/api/settings/monitoring-sources': monitoringSources,
+  '/api/settings/scoring': scoringSettings,
   '/api/notices': noticesRoute,
   '/api/notices/{id}': noticeById,
   '/api/notice-matches/{id}/status': matchStatus,

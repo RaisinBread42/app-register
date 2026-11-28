@@ -48,6 +48,8 @@ import {
   PERSON_STATUSES,
   RESOURCE_KIND,
   RESOURCE_KINDS,
+  DEFAULT_SCORING_VERSION,
+  SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
   type ApiKeyScope,
@@ -55,6 +57,7 @@ import {
   type IncidentImpact,
   type IncidentScope,
   type ResourceKind,
+  type ScoringVersion,
 } from '../constants';
 
 /** CHECK (column IN (...)) built from a constants array, so TS and DB share one list. */
@@ -76,13 +79,19 @@ const workspaceId = () =>
     .notNull()
     .references(() => workspaces.id, {onDelete: 'cascade'});
 
-export const workspaces = pgTable('workspaces', {
-  id: id(),
-  name: text('name').notNull(),
-  slug: text('slug').notNull().unique('workspaces_slug_unique'),
-  createdAt: createdAt(),
-  updatedAt: updatedAt(),
-});
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull().unique('workspaces_slug_unique'),
+    /** [32] Which health scoring the workspace shows; v1 until a stakeholder approves v2. */
+    scoringVersion: text('scoring_version').$type<ScoringVersion>().notNull().default(DEFAULT_SCORING_VERSION),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS))],
+);
 
 export const people = pgTable(
   'people',

@@ -5,11 +5,12 @@ import {
   HOSTING_POINTS,
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
+  MATCH_CONFIDENCE,
   type HealthStatus,
 } from '@/lib/constants';
 import {findProvider} from '@/lib/hosting-catalog';
 import {addDaysIso} from '@/lib/notice-alerts';
-import type {Deduction} from './health';
+import type {Finding} from './health';
 import type {HostingIncident, HostingRecord} from './hosting-incidents';
 
 /**
@@ -21,7 +22,7 @@ import type {HostingIncident, HostingRecord} from './hosting-incidents';
 /** What scoring reads from a hosting row. */
 export type HostingFacts = Pick<
   HostingRecord,
-  'provider' | 'service' | 'version' | 'runtime' | 'runtimeVersion' | 'endOfSupportOn' | 'incidents' | 'healthError' | 'lastGoodCheckAt'
+  'provider' | 'service' | 'version' | 'runtime' | 'runtimeVersion' | 'endOfSupportOn' | 'isVersionInexact' | 'incidents' | 'healthError' | 'lastGoodCheckAt'
 >;
 
 /**
@@ -35,7 +36,7 @@ export type HostingFacts = Pick<
  *   that only names the provider.
  * An incident shared by several rows counts once, at its heaviest.
  */
-export function hostingDeductions(rows: HostingFacts[], today: string): Deduction[] | null {
+export function hostingDeductions(rows: HostingFacts[], today: string): Finding[] | null {
   if (rows.every((row) => hostingStatus(row, today) === HEALTH_STATUS.na)) {
     return null;
   }
@@ -75,7 +76,8 @@ export function isOutage(incident: HostingIncident): boolean {
   return incident.impact === INCIDENT_IMPACT.major && incident.scope === INCIDENT_SCOPE.service;
 }
 
-function endOfSupportDeduction(row: HostingFacts, today: string): Deduction[] {
+/** A date matched to several releases is the earliest of them, so it is less certain (medium confidence). */
+function endOfSupportDeduction(row: HostingFacts, today: string): Finding[] {
   if (!row.endOfSupportOn || row.endOfSupportOn > addDaysIso(today, END_OF_SUPPORT_SOON_DAYS)) {
     return [];
   }
@@ -86,12 +88,15 @@ function endOfSupportDeduction(row: HostingFacts, today: string): Deduction[] {
       label: `${rowName(row)} ${isPast ? 'is past end of support' : 'nears end of support'}`,
       detail: `${isPast ? 'Support ended' : 'Support ends'} ${row.endOfSupportOn}`,
       points: isPast ? HOSTING_POINTS.pastEndOfSupport : HOSTING_POINTS.endOfSupportSoon,
+      confidence: row.isVersionInexact ? MATCH_CONFIDENCE.medium : MATCH_CONFIDENCE.high,
+      dueOn: row.endOfSupportOn,
     },
   ];
 }
 
-function incidentDeductions(rows: HostingFacts[]): Deduction[] {
-  const byIncident = new Map<string, Deduction>();
+/** An incident the feed ties to the row's service or region is high confidence; one that only names the provider is low (spec §8 check 22). */
+function incidentDeductions(rows: HostingFacts[]): Finding[] {
+  const byIncident = new Map<string, Finding>();
   for (const row of rows) {
     for (const incident of row.incidents) {
       const key = `${incident.url} ${incident.title}`;
@@ -102,6 +107,8 @@ function incidentDeductions(rows: HostingFacts[]): Deduction[] {
           label: incident.title,
           detail: `${row.provider} ${incidentKind(incident)}`,
           points,
+          confidence: incident.scope === INCIDENT_SCOPE.service ? MATCH_CONFIDENCE.high : MATCH_CONFIDENCE.low,
+          dueOn: null,
         });
       }
     }

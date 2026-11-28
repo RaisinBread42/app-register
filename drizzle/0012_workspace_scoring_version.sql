@@ -1,0 +1,2 @@
+ALTER TABLE "workspaces" ADD COLUMN "scoring_version" text DEFAULT 'v1' NOT NULL;--> statement-breakpoint
+ALTER TABLE "workspaces" ADD CONSTRAINT "workspaces_scoring_version_allowed" CHECK ("workspaces"."scoring_version" in ('v1', 'v2'));

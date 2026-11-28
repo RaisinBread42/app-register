@@ -34,7 +34,6 @@ import {
   NOTICE_CATEGORY_LABEL,
   NOTICE_SEVERITY_LABEL,
   NOTICE_SEVERITY_VARIANT,
-  CHECK_FAILED,
   formatCost,
   orDash,
 } from '@/lib/ui/copy';
@@ -43,7 +42,7 @@ import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
 import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows} from '@/lib/ui/notice-inbox';
 import {activitySummary} from '@/lib/ui/activity';
-import {allDeductions, checkTimesLine, formatDate, formatDateTime, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
+import {allDeductions, checkTimesLine, coverageLine, formatDate, formatDateTime, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
 import {archiveAppAction, unarchiveAppAction} from '../../actions';
 import {AppIcon, PendingPill} from '../../_components/AppIdentity';
@@ -263,9 +262,9 @@ function HeroScore({health}: {health: Health}) {
           </Text>
         )}
       </HStack>
-      <Badge label={health.score === null ? (health.hasFailedCheck ? CHECK_FAILED : NO_SCORE_TITLE) : healthWord(health)} variant={variant} />
+      <Badge label={health.score === null && !health.hasFailedCheck && health.coverage.total === 0 ? NO_SCORE_TITLE : healthWord(health)} variant={variant} />
       <Text type="supporting" color="secondary">
-        {scoreBasis(health)}
+        {[scoreBasis(health), coverageLine(health)].filter(Boolean).join(' ')}
       </Text>
     </VStack>
   );

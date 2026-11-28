@@ -10,9 +10,12 @@ import {
   HTTPS_PROTOCOL,
   NOTICE_WINDOW_MAX_DAYS,
   REPOSITORY_URL_MAX_LENGTH,
+  SCORING_VERSION,
   type AppCriticality,
   type AppEnvironment,
   type AppKind,
+  type HealthStatus,
+  type ScoringVersion,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -22,7 +25,7 @@ import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
-import {appHealth, type AppHealth, type HealthFacts} from './health';
+import {appHealth, type AppHealth, type Coverage, type HealthFacts} from './health';
 import {listHosting, type HostingView} from './hosting';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
 import {
@@ -35,6 +38,7 @@ import {SYSTEM_ACTOR, type Actor} from './actor';
 import {recordAppEvent} from './notice-actions';
 import {syncAppNoticesSafely} from './notices';
 import {assertActivePeople} from './people';
+import {getScoringVersion} from './scoring-settings';
 import {optionalDate, optionalText} from './validation';
 
 /** Largest value the `cost_cents integer` column holds. */
@@ -164,24 +168,54 @@ export async function listArchivedApps(db: AppDatabase, workspaceId: string, tod
   return withFacts(db, workspaceId, rows, today);
 }
 
-/** App rows with their dependencies, hosting and environments loaded in one query each. */
-async function withFacts(
-  db: AppDatabase,
-  workspaceId: string,
-  rows: Awaited<ReturnType<ReturnType<typeof selectAppViews>['where']>>,
-  today: string,
-): Promise<AppView[]> {
+type AppViewRow = Awaited<ReturnType<ReturnType<typeof selectAppViews>['where']>>[number];
+
+/** App rows with their dependencies, hosting and environments loaded in one query each, scored as the workspace scores. */
+async function withFacts(db: AppDatabase, workspaceId: string, rows: AppViewRow[], today: string): Promise<AppView[]> {
+  const facts = await factsByApp(db, workspaceId, rows, today);
+  const version = await getScoringVersion(db, workspaceId);
+  return rows.map((row) => toAppView(row, facts.get(row.app.id)!, version));
+}
+
+/** What scoring reads about each app: its dependencies, hosting, criticality and environments. */
+async function factsByApp(db: AppDatabase, workspaceId: string, rows: AppViewRow[], today: string): Promise<Map<string, HealthFacts>> {
   const appIds = rows.map((row) => row.app.id);
   const dependencies = await dependenciesByApp(db, workspaceId, appIds);
   const hosting = await hostingByApp(db, workspaceId, appIds);
   const environments = await environmentsByApp(db, workspaceId, appIds);
-  return rows.map((row) =>
-    toAppView(
-      row,
-      {dependencies: dependencies.get(row.app.id) ?? [], hosting: hosting.get(row.app.id) ?? [], today},
-      environments.get(row.app.id) ?? [],
-    ),
+  return new Map(
+    rows.map((row) => [
+      row.app.id,
+      {
+        dependencies: dependencies.get(row.app.id) ?? [],
+        hosting: hosting.get(row.app.id) ?? [],
+        today,
+        app: {criticality: row.app.criticality as AppCriticality | null, environments: environments.get(row.app.id) ?? []},
+      },
+    ]),
   );
+}
+
+/** One app's health under each scoring version, for the dry run. */
+export type ScoringComparison = {
+  appId: string;
+  name: string;
+  v1: {score: number | null; status: HealthStatus};
+  v2: {score: number | null; status: HealthStatus; coverage: Coverage};
+};
+
+/**
+ * [32] The dry run: every active app scored by v1 and by v2 from the same facts, so the
+ * switch can be judged (and approved) before it is made. Changes nothing.
+ */
+export async function compareScoringVersions(db: AppDatabase, workspaceId: string, today = todayIso()): Promise<ScoringComparison[]> {
+  const rows = await selectAppViews(db).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name));
+  const facts = await factsByApp(db, workspaceId, rows, today);
+  return rows.map((row) => {
+    const v1 = appHealth(facts.get(row.app.id)!, SCORING_VERSION.v1);
+    const v2 = appHealth(facts.get(row.app.id)!, SCORING_VERSION.v2);
+    return {appId: row.app.id, name: row.app.name, v1: {score: v1.score, status: v1.status}, v2: {score: v2.score, status: v2.status, coverage: v2.coverage}};
+  });
 }
 
 /** The environments of several apps in one query, in the order APP_ENVIRONMENTS lists them. */
@@ -266,9 +300,10 @@ export async function getApp(
   }
   const dependencies = await listDependencies(db, workspaceId, id);
   const hosting = await listHosting(db, workspaceId, id);
-  const environments = await environmentsByApp(db, workspaceId, [id]);
+  const environments = (await environmentsByApp(db, workspaceId, [id])).get(id) ?? [];
+  const app = {criticality: row.app.criticality as AppCriticality | null, environments};
   return {
-    ...toAppView(row, {dependencies, hosting, today}, environments.get(id) ?? []),
+    ...toAppView(row, {dependencies, hosting, today, app}, await getScoringVersion(db, workspaceId)),
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
     hosting,
@@ -511,9 +546,10 @@ function toAppView(
     backupOwner: {id: string; name: string} | null;
   },
   facts: HealthFacts,
-  environments: AppEnvironment[],
+  version: ScoringVersion,
 ): AppView {
   const {app} = row;
+  const environments = facts.app?.environments ?? [];
   return {
     id: app.id,
     name: app.name,
@@ -533,7 +569,7 @@ function toAppView(
     criticality: app.criticality as AppCriticality | null,
     repositoryUrl: app.repositoryUrl,
     environments,
-    health: appHealth(facts),
+    health: appHealth(facts, version),
     archivedAt: app.archivedAt,
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,

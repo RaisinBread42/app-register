@@ -17,7 +17,7 @@ import type {
   Hosting,
   HostingIncident,
 } from "./api-client";
-import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
+import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, INSUFFICIENT_DATA, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
 
 /**
  * Display-only shaping of data the pages already loaded: dates, statuses,
@@ -290,7 +290,11 @@ const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
  */
 export function healthWord(health: Health): string {
   if (health.score === null) {
-    return health.hasFailedCheck ? CHECK_FAILED : NOT_MONITORED;
+    if (health.hasFailedCheck) {
+      return CHECK_FAILED;
+    }
+    // Something could be checked but too little has been: unknown, never healthy (spec §8).
+    return health.coverage.total > 0 ? INSUFFICIENT_DATA : NOT_MONITORED;
   }
   if (health.staleSince) {
     // A clean reading says only that it is stale; a worse one keeps its verdict as well.
@@ -298,4 +302,22 @@ export function healthWord(health: Health): string {
     return health.status === HEALTH_STATUS.stale ? capitalise(stale) : `${healthVerdict(health.score)}, ${stale}`;
   }
   return healthVerdict(health.score);
+}
+
+/** [32] "Coverage: 3 of 4 monitorable items have a reading", shown beside the score; null when nothing can be checked. */
+export function coverageLine(health: Health): string | null {
+  const {checked, total} = health.coverage;
+  return total > 0 ? `Coverage: ${checked} of ${total} monitorable ${total === 1 ? 'item has' : 'items have'} a reading` : null;
+}
+
+/** A score's change from v1 to v2 for the dry run: "+3", "−4", "No change", or "—" when either has no score. */
+export function scoreChange(v1: number | null, v2: number | null): string {
+  if (v1 === null || v2 === null) {
+    return "—";
+  }
+  const change = v2 - v1;
+  if (change === 0) {
+    return "No change";
+  }
+  return change > 0 ? `+${change}` : `−${-change}`;
 }

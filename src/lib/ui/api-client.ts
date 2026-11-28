@@ -23,6 +23,7 @@ import {
   type MatchStatus,
   type NoticeCategory,
   type NoticeOrigin,
+  type ScoringVersion,
   type NoticeSeverity,
   type NoticeSource,
   type AppSort,
@@ -79,6 +80,20 @@ export type Health = {
   staleSince: string | null;
   /** A check of some source failed on its latest attempt. */
   hasFailedCheck: boolean;
+  /** [32] The scoring behind the score, and how many monitorable items have a reading. */
+  scoringVersion: ScoringVersion;
+  coverage: {checked: number; total: number};
+};
+
+/** [32] The workspace's scoring, and every active app scored both ways (the dry run). */
+export type ScoringSettings = {
+  version: ScoringVersion;
+  comparison: {
+    appId: string;
+    name: string;
+    v1: {score: number | null; status: HealthStatus};
+    v2: {score: number | null; status: HealthStatus; coverage: Health['coverage']};
+  }[];
 };
 
 export type App = AppFields & {
@@ -451,6 +466,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;
+    },
+    async getScoringSettings(): Promise<ScoringSettings> {
+      return get<ScoringSettings>(API_ROUTES.scoringSettings);
+    },
+    async setScoringVersion(idempotencyKey: string, version: ScoringVersion): Promise<ScoringSettings> {
+      return patch<ScoringSettings>(API_ROUTES.scoringSettings, idempotencyKey, {version});
     },
     async listNotices(query: NoticeQuery = {}): Promise<Notice[]> {
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));

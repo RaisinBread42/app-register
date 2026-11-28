@@ -83,6 +83,7 @@ const TABLES_0008 = ['app_notice_matches', 'notices'];
 const TABLES_0009 = ['audit_events'];
 const TABLES_0011 = ['source_checks'];
 const COLUMNS_0011 = ['last_good_check_at'];
+const COLUMNS_0012 = ['scoring_version'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 
 /**
@@ -90,6 +91,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0012 = '0012_workspace_scoring_version.down.sql';
 const ROLLBACK_0011 = '0011_source_checks.down.sql';
 const ROLLBACK_0010 = '0010_app_unarchive_audit.down.sql';
 const ROLLBACK_0009 = '0009_notice_actions_audit.down.sql';
@@ -108,7 +110,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -558,6 +560,19 @@ describe('database schema', () => {
       `select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(restored.rows.map((r) => r.table_name)).toEqual(ALL_TABLES);
+  });
+
+  it('migration 0012 gives every workspace v1 scoring and refuses an unknown version; its rollback keeps the workspaces', async () => {
+    const version = async () => (await t.client.query<{v: string}>(`select scoring_version as v from workspaces where id = $1`, [t.workspaceId])).rows[0].v;
+    expect(await version()).toBe('v1');
+    await expect(t.client.query(`update workspaces set scoring_version = 'v3' where id = $1`, [t.workspaceId])).rejects.toThrow(/workspaces_scoring_version_allowed/);
+
+    await rollBackThrough(t, ROLLBACK_0012);
+    const columns = await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'workspaces' order by 1`);
+    expect(columns.rows.map((row) => row.column_name)).not.toEqual(expect.arrayContaining(COLUMNS_0012));
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from workspaces where id = $1`, [t.workspaceId])).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await version()).toBe('v1');
   });
 
   it('migration 0011 copies each clean hosting check time into last_good_check_at and leaves failed checks without one; its rollback keeps health_checked_at', async () => {
