@@ -1,5 +1,4 @@
 import {and, asc, desc, eq, inArray, lte, or, sql} from 'drizzle-orm';
-import {alias} from 'drizzle-orm/pg-core';
 import {
   DELIVERY_ERROR_MAX_LENGTH,
   DELIVERY_LIST_LIMIT,
@@ -67,9 +66,6 @@ export type DeliveryView = {
   sentAt: Date | null;
   createdAt: Date;
 };
-
-const owner = alias(people, 'owner');
-const backup = alias(people, 'backup');
 
 export async function getNotificationSettings(db: AppDatabase, workspaceId: string): Promise<NotificationSettings> {
   const [row] = await db
