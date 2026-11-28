@@ -11,6 +11,7 @@ import {
   NOTICE_WINDOW_MAX_DAYS,
   REPOSITORY_URL_MAX_LENGTH,
   SCORING_VERSION,
+  SCORE_CAUSE,
   type AppCriticality,
   type AppEnvironment,
   type AppKind,
@@ -39,6 +40,7 @@ import {
 import {SYSTEM_ACTOR, type Actor} from './actor';
 import {recordAppEvent} from './notice-actions';
 import {syncAppNoticesSafely} from './notices';
+import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
 import {optionalDate, optionalText} from './validation';
@@ -299,6 +301,20 @@ async function hostingByApp(
   return byApp;
 }
 
+/**
+ * [33] Just an app's health as the workspace scores it, and whether it is archived: what the
+ * score history needs after every check or edit, without the alerts and contract history.
+ * Null when the app is not in the workspace.
+ */
+export async function getAppHealth(db: AppDatabase, workspaceId: string, id: string, today = todayIso()): Promise<{health: AppHealth; isArchived: boolean} | null> {
+  const [row] = isUuid(id) ? await selectAppViews(db).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, id))) : [];
+  if (!row) {
+    return null;
+  }
+  const [view] = await withFacts(db, workspaceId, [row], today);
+  return {health: view.health, isArchived: view.archivedAt !== null};
+}
+
 /** One app (archived ones too, as history) with its alerts, dependencies and hosting. 404 outside the workspace. */
 export async function getApp(
   db: AppDatabase,
@@ -344,6 +360,7 @@ export async function updateApp(
   if (!isUuid(id)) {
     throw new NotFoundError('App not found');
   }
+  await recordDriftBeforeEdit(db, workspaceId, id);
   await withNameCheck(() =>
     db.transaction(async (tx) => {
       // Lock the row so two edits at once cannot undo each other or orphan alerts.
@@ -409,7 +426,7 @@ export async function archiveApp(
     }
   });
   // An archived app is no longer affected by anything: its notice matches resolve.
-  await syncAppNoticesSafely(db, workspaceId, id);
+  await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
 }
 
 /**
@@ -449,7 +466,7 @@ export async function unarchiveApp(
       }),
     NAME_TAKEN_ON_UNARCHIVE,
   );
-  await syncAppNoticesSafely(db, workspaceId, id);
+  await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
 }
 
 export function validateCreateAppInput(input: CreateAppInput) {

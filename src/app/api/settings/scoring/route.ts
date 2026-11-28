@@ -1,6 +1,8 @@
+import {SCORE_CAUSE} from '@/lib/constants';
 import {handle, jsonObject, ok} from '@/lib/api/http';
 import type {AppDatabase} from '@/lib/db/client';
 import {compareScoringVersions} from '@/lib/services/apps';
+import {recordWorkspaceScores} from '@/lib/services/score-history';
 import {getScoringVersion, setScoringVersion} from '@/lib/services/scoring-settings';
 
 /** The workspace's scoring and the dry run: every active app scored by v1 and by v2. */
@@ -23,6 +25,8 @@ export function PATCH(request: Request): Promise<Response> {
     request,
     async ({db, workspaceId, body, actor}) => {
       await setScoringVersion(db, workspaceId, jsonObject<{version?: unknown; note?: unknown}>(body), actor);
+      // [33] Every app's new score goes into its history, naming the switch as the cause (no change records nothing).
+      await recordWorkspaceScores(db, workspaceId, SCORE_CAUSE.scoringChange);
       return ok(await scoringSettings(db, workspaceId));
     },
     {isSafeToRepeat: true},

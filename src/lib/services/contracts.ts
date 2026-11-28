@@ -18,6 +18,7 @@ import {ValidationError} from './errors';
 import {removeScheduledAlerts, scheduleAlerts} from './notice-alerts';
 import {recordAppEvent} from './notice-actions';
 import {atMost, optionalDate, requiredText} from './validation';
+import {recordDriftBeforeEdit} from './score-history';
 
 /**
  * [34] An app's contract (Journey D): renewal date, auto-renew, notice period and time
@@ -197,6 +198,7 @@ async function writeVersion(tx: AppDatabase, workspaceId: string, appId: string,
 
 /** Saves a new version of an active app's contract (the Licences tab, or the API); left-out fields keep their values. */
 export async function saveContract(db: AppDatabase, workspaceId: string, appId: string, input: ContractInput, actor: Actor, today = todayIso()): Promise<void> {
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   await db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
     const current = await currentContractFields(tx, workspaceId, appId);
@@ -248,6 +250,7 @@ export async function recordDecision(
     throw new ValidationError(`Decision: choose ${CONTRACT_DECISIONS.join(', ')}`);
   }
   const note = atMost(requiredText(input.note, 'note'), CONTRACT_DECISION_NOTE_MAX_LENGTH, 'note');
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   await db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
     const current = await currentContract(tx, workspaceId, appId);

@@ -23,9 +23,11 @@ export async function refreshWorkspaceHealth(
   workspaceId: string,
   options: WorkspaceRefreshOptions = {},
 ): Promise<WorkspaceRefresh> {
-  const dependencies = await refreshWorkspaceDependencyHealth(db, workspaceId, options.packageSources);
-  const hosting = await refreshWorkspaceHostingHealth(db, workspaceId, options.hosting);
-  // Every active app's notices follow what both checks stored (also ages end-of-support dates daily).
+  // [33] The checks record no score of their own: the daily run records each app's score once, at its end, so a
+  // change that dates brought overnight is never blamed on whichever check ran first.
+  const dependencies = await refreshWorkspaceDependencyHealth(db, workspaceId, options.packageSources, null);
+  const hosting = await refreshWorkspaceHostingHealth(db, workspaceId, {...options.hosting, scoreCause: null});
+  // Every active app's notices follow what both checks stored (also ages end-of-support dates daily), then its score is recorded.
   await syncWorkspaceNotices(db, workspaceId, options.hosting?.now);
   // Snoozes whose date has come go back to new, with an audit event each.
   await endExpiredSnoozes(db, workspaceId, options.hosting?.now);

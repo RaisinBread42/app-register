@@ -47,6 +47,7 @@ import {
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   SCORING_VERSIONS,
+  SCORE_CAUSES,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
   RANGE_VERSION_POINTS,
   IDEMPOTENCY_KEY_MAX_LENGTH,
@@ -390,6 +391,16 @@ const schemas = {
     detail: text,
     points: {type: 'integer', minimum: 0, description: 'Points taken off the score'},
   }),
+  ScoreSnapshot: strict({
+    id,
+    score: nullable('integer', {minimum: 0, maximum: HEALTH_MAX_SCORE}),
+    status: healthStatus,
+    coverage: strict({checked: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
+    scoringVersion: {type: 'string', enum: [...SCORING_VERSIONS]},
+    cause: {type: 'string', enum: [...SCORE_CAUSES], description: 'What made it change: a check, an edit, dates passing, a scoring switch, or the daily run (also the first baseline)'},
+    computedAt: timestamp,
+    deductions: {type: 'array', items: ref('Deduction'), description: 'Largest first'},
+  }),
   DimensionHealth: strict({
     status: {
       ...healthStatus,
@@ -708,6 +719,13 @@ export const openApiSpec = {
         summary: 'Unarchive an app: active again (its name must be free), notice alerts rescheduled, notices checked again; appends an audit event',
         parameters: [appId, idempotencyKey],
         responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
+      },
+    },
+    '/api/apps/{id}/score-history': {
+      get: {
+        summary: "[33] An app's stored scores, oldest first, each with the deductions behind it (a snapshot whenever the score, status, coverage, version or deductions changed)",
+        parameters: [appId],
+        responses: {200: json(strict({snapshots: {type: 'array', items: ref('ScoreSnapshot')}}), 'Score history'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/apps/{id}/contract': {

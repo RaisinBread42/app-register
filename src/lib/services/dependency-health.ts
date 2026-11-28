@@ -13,9 +13,11 @@ import {
   MINOR_BEHIND_POINTS,
   RANGE_VERSION_POINTS,
   VERSION_LAG,
+  SCORE_CAUSE,
   type AdvisorySeverity,
   type DependencyCheckError,
   type HealthStatus,
+  type ScoreCause,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
@@ -182,6 +184,8 @@ export type RefreshOptions = {
   only?: string[];
   /** Stop asking the sources after this long; what was not checked by then is left as it was. */
   budgetMs?: number;
+  /** [33] What the score history names as the cause (a dependency check unless said); null records nothing, for a run that records once at its end. */
+  scoreCause?: ScoreCause | null;
 };
 
 /**
@@ -218,7 +222,7 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   for (const result of results) {
     await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
   }
-  await syncAppNoticesSafely(db, workspaceId, appId, now);
+  await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
   return {summary: summarize(results), outcomes};
 }
 
@@ -250,7 +254,7 @@ async function storeResult(tx: AppDatabase, workspaceId: string, result: CheckRe
  * checked stays unchecked until the next refresh.
  */
 export function checkAfterWrite(db: AppDatabase, workspaceId: string, appId: string, only?: string[]): Promise<RefreshSummary> {
-  return refreshDependencyHealth(db, workspaceId, appId, {only, budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS});
+  return refreshDependencyHealth(db, workspaceId, appId, {only, budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS, scoreCause: SCORE_CAUSE.dependencyEdit});
 }
 
 /**
@@ -261,6 +265,7 @@ export async function refreshWorkspaceDependencyHealth(
   db: AppDatabase,
   workspaceId: string,
   sources: PackageSources = createPackageSources(),
+  scoreCause: ScoreCause | null = SCORE_CAUSE.dependencyCheck,
 ): Promise<RefreshSummary & {apps: number}> {
   const withDependencies = await db
     .selectDistinct({id: apps.id})
@@ -270,7 +275,7 @@ export async function refreshWorkspaceDependencyHealth(
   const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0};
   const outcomes: SourceOutcome[] = [];
   for (const app of withDependencies) {
-    const checked = await checkUnlessGone(db, workspaceId, app.id, sources);
+    const checked = await checkUnlessGone(db, workspaceId, app.id, {sources, scoreCause});
     if (checked) {
       const {summary} = checked;
       outcomes.push(...checked.outcomes);
@@ -287,9 +292,9 @@ export async function refreshWorkspaceDependencyHealth(
 }
 
 /** One app's check, or null when the app was archived since the list was read. */
-async function checkUnlessGone(db: AppDatabase, workspaceId: string, appId: string, sources: PackageSources): Promise<AppCheck | null> {
+async function checkUnlessGone(db: AppDatabase, workspaceId: string, appId: string, options: RefreshOptions): Promise<AppCheck | null> {
   try {
-    return await checkAppDependencies(db, workspaceId, appId, {sources});
+    return await checkAppDependencies(db, workspaceId, appId, options);
   } catch (error) {
     if (error instanceof NotFoundError) {
       return null;

@@ -8,6 +8,7 @@ import {
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
   PERSON_STATUS,
+  SCORE_CAUSE,
   type AdvisorySeverity,
   type AppCriticality,
   type AppEnvironment,
@@ -23,6 +24,7 @@ import {ValidationError} from '@/lib/services/errors';
 import {addHosting} from '@/lib/services/hosting';
 import {replaceIncidents} from '@/lib/services/hosting-incidents';
 import {syncAppNotices} from '@/lib/services/notices';
+import {recordScoreChange} from '@/lib/services/score-history';
 import {createPerson, updatePerson} from '@/lib/services/people';
 
 /**
@@ -275,6 +277,8 @@ async function addCheckedDependency(db: AppDatabase, workspaceId: string, appId:
       seed.advisories.map((advisory) => ({...advisory, aliases: []})),
     );
   });
+  // [33] The check this stands in for records the score, as a real one would.
+  await recordScoreChange(db, workspaceId, appId, SCORE_CAUSE.dependencyCheck);
 }
 
 /** A hosting row as if the check had already run: checked time and incidents stored. */
@@ -290,6 +294,7 @@ async function addCheckedHosting(db: AppDatabase, workspaceId: string, appId: st
       ]);
     }
   });
+  await recordScoreChange(db, workspaceId, appId, SCORE_CAUSE.hostingCheck);
 }
 
 /** The leaver leaves once; a later run leaves their date alone. */

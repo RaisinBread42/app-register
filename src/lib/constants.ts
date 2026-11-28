@@ -381,6 +381,8 @@ export const AUDIT_ACTION = {
   scoringChanged: 'workspace.scoring_changed',
   /** [34] Someone recorded what happens at a contract's cancellation deadline. */
   contractDecided: 'contract.decided',
+  /** [33] An app's score changed; the note names the cause and the deductions that came or went. */
+  scoreChanged: 'app.score_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -755,6 +757,28 @@ export const SCORING_DEADLINE_FACTOR: readonly {withinDays: number; factor: numb
   {withinDays: 60, factor: 1},
   {withinDays: 90, factor: 0.5},
 ];
+/**
+ * [33] What made a score change (spec §8 check 24): a source check, an edit to the data
+ * the score reads, or time passing (a date such as an end of support came). Notices do not
+ * move scores; the findings behind them do.
+ */
+export const SCORE_CAUSE = {
+  dependencyCheck: 'dependency_check',
+  hostingCheck: 'hosting_check',
+  dailyCheck: 'daily_check',
+  appEdit: 'app_edit',
+  dependencyEdit: 'dependency_edit',
+  hostingEdit: 'hosting_edit',
+  contractEdit: 'contract_edit',
+  scoringChange: 'scoring_change',
+  /** Recorded just before an edit, so a change that dates brought since the last reading is not blamed on the edit. */
+  timePassed: 'time_passed',
+} as const;
+export const SCORE_CAUSES = Object.values(SCORE_CAUSE);
+export type ScoreCause = (typeof SCORE_CAUSES)[number];
+/** How many deductions that came or went a score-change note names, each way. */
+export const SCORE_CHANGE_NOTE_ITEMS = 3;
+
 /** Longest approval note when switching scoring; longer is a 400. */
 export const SCORING_APPROVAL_NOTE_MAX_LENGTH = 500;
 /** v2: below this share of monitorable items with a reading, an app that would read healthy shows "Insufficient data" instead. */

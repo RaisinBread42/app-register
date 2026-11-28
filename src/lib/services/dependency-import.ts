@@ -10,6 +10,7 @@ import {UNCHECKED} from './dependency-health';
 import {ValidationError} from './errors';
 import {stripRange} from './package-versions';
 import {isPlainObject} from './validation';
+import {recordDriftBeforeEdit} from './score-history';
 
 /**
  * Import of an npm `package.json` or `package-lock.json`: the request body is
@@ -83,6 +84,7 @@ export async function importDependencies(
   fileText: string,
 ): Promise<ImportSummary> {
   const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
+  await recordDriftBeforeEdit(db, workspaceId, appId);
 
   await db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);

@@ -1,4 +1,4 @@
-import {API_KEY_SCOPE, RESOURCE_KIND} from '@/lib/constants';
+import {API_KEY_SCOPE, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {handle, jsonObject, ok} from '@/lib/api/http';
 import {getApp, updateApp, type UpdateAppInput} from '@/lib/services/apps';
 import {syncAppNoticesSafely} from '@/lib/services/notices';
@@ -21,6 +21,6 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
       return ok({app}, {kind: RESOURCE_KIND.app, id: app.id});
     },
     // [34] A new renewal date or notice deadline moves the deadline notice too.
-    {requiredScope: API_KEY_SCOPE.appsWrite, afterCommit: ({db, workspaceId}) => syncAppNoticesSafely(db, workspaceId, id)},
+    {requiredScope: API_KEY_SCOPE.appsWrite, afterCommit: ({db, workspaceId}) => syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit)},
   );
 }

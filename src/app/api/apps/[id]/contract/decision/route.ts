@@ -1,4 +1,4 @@
-import {API_KEY_SCOPE, RESOURCE_KIND} from '@/lib/constants';
+import {API_KEY_SCOPE, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {handle, jsonObject, ok} from '@/lib/api/http';
 import {getApp} from '@/lib/services/apps';
 import {recordDecision} from '@/lib/services/contracts';
@@ -19,6 +19,6 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
       const app = await getApp(db, workspaceId, id);
       return ok({app}, {kind: RESOURCE_KIND.app, id: app.id});
     },
-    {requiredScope: API_KEY_SCOPE.appsWrite, afterCommit: ({db, workspaceId}) => syncAppNoticesSafely(db, workspaceId, id)},
+    {requiredScope: API_KEY_SCOPE.appsWrite, afterCommit: ({db, workspaceId}) => syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.contractEdit)},
   );
 }

@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import {MIGRATIONS_FOLDER} from '../src/lib/db/client';
 import * as schema from '../src/lib/db/schema';
 import {hasNoNotices, syncWorkspaceNotices} from '../src/lib/services/notices';
+import {recordScoreBaselines} from '../src/lib/services/score-history';
 import {ensureDefaultWorkspace} from '../src/lib/services/workspaces';
 
 const url = process.env.DATABASE_URL;
@@ -28,6 +29,12 @@ async function main(databaseUrl: string): Promise<void> {
         }
       } catch (error) {
         console.error('Notice backfill skipped', {name: (error as Error | undefined)?.name});
+      }
+      // [33] A baseline score for each app with none yet, so the first real change is explained against it.
+      try {
+        await recordScoreBaselines(db, workspace.id);
+      } catch (error) {
+        console.error('Score baselines skipped', {name: (error as Error | undefined)?.name});
       }
     }
     console.log('Migrations applied; default workspace present');

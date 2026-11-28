@@ -20,6 +20,7 @@ import {
   NOTICE_STATES,
   NOTICE_SUMMARY_MAX_LENGTH,
   NOTICE_TITLE_MAX_LENGTH,
+  SCORE_CAUSE,
   type IncidentImpact,
   type MatchConfidence,
   type MatchStatus,
@@ -27,6 +28,7 @@ import {
   type NoticeOrigin,
   type NoticeSeverity,
   type NoticeSource,
+  type ScoreCause,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -37,6 +39,7 @@ import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
 import {contractSummaries, type ContractSummary} from './contracts';
+import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
@@ -390,11 +393,16 @@ export async function syncAppNotices(
  * The sync as a follow-up to a write or a check: a failure is logged (by name only) and
  * never fails the write or the check that triggered it; the next sync tries again.
  */
-export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, now = new Date()): Promise<void> {
+export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<void> {
   try {
     await syncAppNotices(db, workspaceId, appId, now);
   } catch (error) {
     console.error('Notice sync failed', {name: (error as Error | undefined)?.name});
+  }
+  // [33] The same follow-up records the score when it changed, naming what changed it. A run that records
+  // the score once at its end (the daily job) passes no cause.
+  if (cause !== null) {
+    await recordScoreChangeSafely(db, workspaceId, appId, cause, now);
   }
 }
 
@@ -409,6 +417,7 @@ export async function syncWorkspaceNotices(db: AppDatabase, workspaceId: string,
     } catch (error) {
       console.error('Notice sync failed for an app', {name: (error as Error | undefined)?.name});
     }
+    await recordScoreChangeSafely(db, workspaceId, row.id, SCORE_CAUSE.dailyCheck, new Date());
   }
   return synced;
 }
