@@ -1,6 +1,7 @@
 CREATE TABLE "app_contracts" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"workspace_id" uuid NOT NULL,
+	"seq" bigint GENERATED ALWAYS AS IDENTITY (sequence name "app_contracts_seq_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"app_id" uuid NOT NULL,
 	"renewal_date" date,
 	"is_auto_renew" boolean DEFAULT false NOT NULL,
@@ -35,7 +36,7 @@ ALTER TABLE "app_contracts" ADD CONSTRAINT "app_contracts_app_fk" FOREIGN KEY ("
 ALTER TABLE "contract_decisions" ADD CONSTRAINT "contract_decisions_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contract_decisions" ADD CONSTRAINT "contract_decisions_app_fk" FOREIGN KEY ("app_id","workspace_id") REFERENCES "public"."apps"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "contract_decisions" ADD CONSTRAINT "contract_decisions_contract_fk" FOREIGN KEY ("contract_id","workspace_id") REFERENCES "public"."app_contracts"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "app_contracts_app_idx" ON "app_contracts" USING btree ("app_id","created_at");--> statement-breakpoint
+CREATE INDEX "app_contracts_app_idx" ON "app_contracts" USING btree ("app_id","seq");--> statement-breakpoint
 CREATE INDEX "contract_decisions_app_idx" ON "contract_decisions" USING btree ("app_id","decided_at");--> statement-breakpoint
 ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("audit_events"."action" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'contract.decided'));--> statement-breakpoint
 -- Copy each application's own dates into its first contract version; the old columns stay as they are.

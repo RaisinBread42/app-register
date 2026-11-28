@@ -50,13 +50,13 @@ describe('contracts and deadlines', () => {
     await expect(refuse({renewalDate: '2027-03-31', deadlineOverride: '2027-04-01'})).rejects.toThrow(/on or before the renewal date/);
   });
 
-  it('AC1: dates typed on the app itself follow into the contract: a new renewal date moves a worked-out deadline; a typed notice deadline is a deadline set by hand', async () => {
+  it('AC1: dates typed on the app itself follow into the contract: a new renewal date moves a worked-out deadline; a typed notice deadline becomes the notice period (as the migration does)', async () => {
     await saveContract(t.db, t.workspaceId, appId, {renewalDate: '2027-03-31', noticePeriodDays: 30}, ACTOR, TODAY);
     const moved = await updateApp(t.db, t.workspaceId, appId, {renewalDate: '2027-06-30'}, TODAY, ACTOR);
     expect(moved.contract).toMatchObject({renewalDate: '2027-06-30', cancellationDeadline: '2027-05-31', isDeadlineManual: false});
     expect(moved.noticeDeadline).toBe('2027-05-31');
     const typed = await updateApp(t.db, t.workspaceId, appId, {noticeDeadline: '2027-05-01'}, TODAY, ACTOR);
-    expect(typed.contract).toMatchObject({cancellationDeadline: '2027-05-01', isDeadlineManual: true});
+    expect(typed.contract).toMatchObject({cancellationDeadline: '2027-05-01', noticePeriodDays: 60, isDeadlineManual: false});
     expect(typed.contractHistory).toHaveLength(3);
   });
 

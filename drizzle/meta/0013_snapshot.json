@@ -1,5 +1,5 @@
 {
-  "id": "db95e617-76db-4a84-acf6-dbe4050daf89",
+  "id": "55d8b7a7-63ee-43ca-8623-bc57618f4115",
   "prevId": "d86bf1e3-a8c2-451d-a3ef-9a606bba83f4",
   "version": "7",
   "dialect": "postgresql",
@@ -207,6 +207,23 @@
           "primaryKey": false,
           "notNull": true
         },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "app_contracts_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
         "app_id": {
           "name": "app_id",
           "type": "uuid",
@@ -270,7 +287,7 @@
               "nulls": "last"
             },
             {
-              "expression": "created_at",
+              "expression": "seq",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

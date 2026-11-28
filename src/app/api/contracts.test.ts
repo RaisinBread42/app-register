@@ -29,7 +29,8 @@ describe('contract API', () => {
 
   it('dates typed with the app start its contract; a saved contract answers with the app, its contract, history and decisions', async () => {
     const app = await newApp({renewalDate: '2027-03-31', noticeDeadline: '2027-01-31'});
-    expect(app.contract).toMatchObject({renewalDate: '2027-03-31', cancellationDeadline: '2027-01-31', isDeadlineManual: true});
+    // Both dates: the gap is the notice period, as the migration copies them.
+    expect(app.contract).toMatchObject({renewalDate: '2027-03-31', noticePeriodDays: 59, cancellationDeadline: '2027-01-31', isDeadlineManual: false});
     expect(app.contractHistory).toHaveLength(1);
 
     const saved = await api('POST', `/api/apps/${app.id}/contract`, {body: {renewalDate: '2027-03-31', isAutoRenew: true, noticePeriodDays: 90, timeZone: 'Europe/London', deadlineOverride: null}});

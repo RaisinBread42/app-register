@@ -1,7 +1,9 @@
 import {and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql} from 'drizzle-orm';
 import {alias} from 'drizzle-orm/pg-core';
 import {
+  CONTRACT_COMPONENT,
   DEADLINE_NOTICE_DAYS,
+  DEADLINE_NOTICE_SOON_DAYS,
   END_OF_SUPPORT_SOURCE,
   END_OF_SUPPORT_SOON_DAYS,
   INCIDENT_IMPACT,
@@ -83,10 +85,7 @@ const SOURCE_NAME = {
 } as const;
 
 const END_OF_LIFE_PAGE = 'https://endoflife.date';
-/** What on the app a deadline notice is about. */
-const CONTRACT_COMPONENT = 'Contract';
-/** A deadline within this many days is medium severity rather than low. */
-const DEADLINE_NOTICE_SOON_DAYS = 30;
+
 
 const INCIDENT_SEVERITY: Record<IncidentImpact, NoticeSeverity> = {
   [INCIDENT_IMPACT.major]: NOTICE_SEVERITY.high,

@@ -193,6 +193,8 @@ export const appContracts = pgTable(
   {
     id: id(),
     workspaceId: workspaceId(),
+    /** Assigned at insert: the order versions were written in, even when two saves overlap. */
+    seq: bigint('seq', {mode: 'number'}).generatedAlwaysAsIdentity(),
     appId: uuid('app_id').notNull(),
     renewalDate: date('renewal_date', {mode: 'string'}),
     isAutoRenew: boolean('is_auto_renew').notNull().default(false),
@@ -207,7 +209,7 @@ export const appContracts = pgTable(
   (t) => [
     unique('app_contracts_id_workspace_unique').on(t.id, t.workspaceId),
     foreignKey({name: 'app_contracts_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
-    index('app_contracts_app_idx').on(t.appId, t.createdAt),
+    index('app_contracts_app_idx').on(t.appId, t.seq),
     check('app_contracts_notice_period_range', sql`${t.noticePeriodDays} is null or ${t.noticePeriodDays} between 0 and ${sql.raw(String(CONTRACT_NOTICE_PERIOD_MAX_DAYS))}`),
     check('app_contracts_override_before_renewal', sql`${t.deadlineOverride} is null or ${t.renewalDate} is null or ${t.deadlineOverride} <= ${t.renewalDate}`),
   ],

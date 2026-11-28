@@ -104,6 +104,8 @@ export type ContractDecisionView = {id: string; deadline: string; decision: Cont
 export type ContractSummary = ContractFields & {
   cancellationDeadline: string | null;
   isDeadlineManual: boolean;
+  /** The deadline's day is over in the contract's time zone. */
+  isDeadlinePassed: boolean;
   /** Passed in the contract's time zone with no decision recorded for it. */
   isOverdue: boolean;
   decision: ContractDecisionView | null;

@@ -9,7 +9,7 @@ import {upcomingDates} from './overview';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
-const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
+const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isDeadlinePassed: extra.noticeDeadline < TODAY, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
 const YESTERDAY = '2026-11-27';
 
 const app = (name: string, extra: Partial<App> = {}): App =>

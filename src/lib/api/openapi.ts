@@ -321,6 +321,7 @@ const schemas = {
     ...contractFields,
     cancellationDeadline: {...nullable('string', {format: 'date'}), description: 'Set by hand, or the renewal date minus the notice period; null when neither is known'},
     isDeadlineManual: {type: 'boolean', description: 'The deadline was set by hand'},
+    isDeadlinePassed: {type: 'boolean', description: "The deadline's day is over in the contract time zone"},
     isOverdue: {type: 'boolean', description: 'Passed in the contract time zone with no decision recorded for it; stays true until one is'},
     decision: {oneOf: [decision, {type: 'null'}], description: 'The decision recorded for the current deadline'},
   }),

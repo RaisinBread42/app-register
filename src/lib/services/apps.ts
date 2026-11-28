@@ -25,7 +25,8 @@ import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
-import {contractHistory, contractSummaries, followAppDates, type ContractSummary, type ContractVersionView, type DecisionView} from './contracts';
+import {contractAfterAppEdit, contractHistory, contractSummaries, currentContractFields, insertVersion, type ContractSummary, type ContractVersionView, type DecisionView} from './contracts';
+import {cancellationDeadline} from '@/lib/contract-dates';
 import {appHealth, type AppHealth, type Coverage, type HealthFacts} from './health';
 import {listHosting, type HostingView} from './hosting';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
@@ -110,6 +111,8 @@ export async function createApp(
   today = todayIso(),
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<AppDetailView> {
+  // [34] Dates typed with the app start its contract; the deadline the app holds is the contract's.
+  const contract = contractAfterAppEdit(null, {renewalDate: null, noticeDeadline: null}, {renewalDate: input.renewalDate ?? null, noticeDeadline: input.noticeDeadline ?? null});
   const values = validateCreateAppInput(input);
   const environments = validateEnvironments(input.environments ?? []);
   await assertActivePeople(db, workspaceId, assignedPeople(values));
@@ -119,8 +122,9 @@ export async function createApp(
     db.transaction(async (tx) => {
       await tx.insert(apps).values({id, workspaceId, ...values});
       await replaceEnvironments(tx, workspaceId, id, environments);
-      // [34] Dates typed with the app start its contract (a notice deadline typed in is a deadline set by hand).
-      await followAppDates(tx, workspaceId, id, {renewalDate: null, noticeDeadline: null}, values, actor);
+      if (contract) {
+        await insertVersion(tx, workspaceId, id, contract, null, actor);
+      }
       if (values.noticeDeadline) {
         await scheduleAlerts(tx, workspaceId, id, values.noticeDeadline, today);
       }
@@ -353,7 +357,12 @@ export async function updateApp(
       }
       // A key sent as undefined means "leave it": only null clears a value.
       const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
-      const values = validateCreateAppInput({...current, ...defined});
+      const merged = {...current, ...defined};
+      // [34] A new renewal date or notice deadline is a new contract version, and the deadline the app holds is
+      // worked out from it before the dates are checked (an earlier renewal date moves a worked-out deadline too).
+      const contractNow = await currentContractFields(tx, workspaceId, id);
+      const contract = contractAfterAppEdit(contractNow, current, merged);
+      const values = validateCreateAppInput(contract ? {...merged, noticeDeadline: cancellationDeadline(contract)} : merged);
       // Only newly assigned people must be active; an edit to an app whose owner has
       // left still works (reassignment belongs to the leaver flow).
       const newlyAssigned = assignedPeople(values).filter(
@@ -362,9 +371,10 @@ export async function updateApp(
       if (newlyAssigned.length > 0) {
         await assertActivePeople(tx, workspaceId, newlyAssigned);
       }
-      // [34] A new renewal date or notice deadline is a new contract version; the deadline the app holds follows it.
-      values.noticeDeadline = await followAppDates(tx, workspaceId, id, current, values, actor);
       await tx.update(apps).set(values).where(eq(apps.id, id));
+      if (contract) {
+        await insertVersion(tx, workspaceId, id, contract, contractNow, actor);
+      }
       if (patch.environments !== undefined) {
         await replaceEnvironments(tx, workspaceId, id, validateEnvironments(patch.environments));
       }

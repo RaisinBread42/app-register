@@ -43,7 +43,8 @@ export function keyNumbers(notices: Notice[], apps: App[], sources: MonitoringSo
     critical: open.filter((row) => row.notice.severity === NOTICE_SEVERITY.critical).length,
     inReview: open.filter((row) => row.match.status === MATCH_STATUS.reviewing).length,
     snoozed: inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed}).length,
-    deadlinesSoon: apps.filter((app) => app.noticeDeadline !== null && app.noticeDeadline >= today && app.noticeDeadline <= until).length,
+    // Still open in its own time zone, within 30 days, and not decided yet: the ones to decide before they pass.
+    deadlinesSoon: apps.filter((app) => isDeadlineAhead(app, today) && app.noticeDeadline! <= until && !app.contract?.decision).length,
     overdue: apps.filter(isOverdue).length,
     staleSources: staleSources(sources, now).length,
   };
@@ -52,6 +53,17 @@ export function keyNumbers(notices: Notice[], apps: App[], sources: MonitoringSo
 /** [34] A cancellation deadline that passed (in the contract's time zone) with no decision recorded: it stays in view until someone decides. */
 export function isOverdue(app: Pick<App, 'contract'>): boolean {
   return app.contract?.isOverdue === true;
+}
+
+/**
+ * [34] A notice deadline whose day is not over yet in the contract's own time zone
+ * (on its last day west of UTC it is already tomorrow in UTC, yet still ahead).
+ */
+export function isDeadlineAhead(app: Pick<App, 'contract' | 'noticeDeadline'>, today: string): boolean {
+  if (!app.noticeDeadline) {
+    return false;
+  }
+  return app.contract ? !app.contract.isDeadlinePassed : app.noticeDeadline >= today;
 }
 
 /** The most urgent open notices, as the inbox orders them. Snoozed and handled ones are counted elsewhere, never hidden silently. */
@@ -65,7 +77,7 @@ export type DateRowData = {appId: string; title: string; date: string; kind: Dat
 export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_DAYS): DateRowData[] {
   const until = addDaysIso(today, days);
   const rows: DateRowData[] = apps.flatMap((app) => [
-    ...(app.noticeDeadline && (isOverdue(app) || (app.noticeDeadline >= today && app.noticeDeadline <= until))
+    ...(app.noticeDeadline && (isOverdue(app) || (isDeadlineAhead(app, today) && app.noticeDeadline <= until))
       ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app)}]
       : []),
     ...(app.renewalDate && app.renewalDate >= today && app.renewalDate <= until

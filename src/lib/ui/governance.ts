@@ -16,7 +16,7 @@ import type {App, Notice, NoticeMatch} from './api-client';
 import {DEFAULT_APP_LIST_VIEW, matchesHealth} from './catalog';
 import {appListQuery} from './list-filters';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, inboxRows, type InboxView} from './notice-inbox';
-import {isOverdue} from './overview';
+import {isDeadlineAhead, isOverdue} from './overview';
 
 /**
  * The Governance Board's figures ([49], docs/product/governance-board.md): a light
@@ -144,7 +144,8 @@ export type Deadlines = {
 /** What is late, what came back, and what comes in the next 30, 60 and 90 days: notice deadlines, renewals and open notices' dates. */
 export function deadlines(apps: App[], notices: Notice[], today: string): Deadlines {
   const open = inboxRows(notices, DEFAULT_INBOX_VIEW, today);
-  const noticeDeadlines: DatedItem[] = apps.flatMap((app) => (app.noticeDeadline ? [{...appLink(app, 'Notice deadline'), date: app.noticeDeadline}] : []));
+  // Notice deadlines still ahead in their own time zone; passed ones with no decision are overdue below.
+  const noticeDeadlines: DatedItem[] = apps.flatMap((app) => (isDeadlineAhead(app, today) ? [{...appLink(app, 'Notice deadline'), date: app.noticeDeadline!}] : []));
   const renewals: DatedItem[] = apps.flatMap((app) => (app.renewalDate ? [{...appLink(app, 'Renewal'), date: app.renewalDate}] : []));
   // A Deadline notice mirrors the app's own cancellation deadline, which is listed already.
   const noticeDates: DatedItem[] = open.flatMap((row) =>

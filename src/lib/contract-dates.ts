@@ -1,4 +1,4 @@
-import {DEFAULT_CONTRACT_TIME_ZONE} from '@/lib/constants';
+import {DEFAULT_CONTRACT_TIME_ZONE, MS_PER_DAY} from '@/lib/constants';
 import {addDaysIso} from '@/lib/notice-alerts';
 
 /**
@@ -19,9 +19,17 @@ export function cancellationDeadline({renewalDate, noticePeriodDays, deadlineOve
   return renewalDate && noticePeriodDays !== null ? addDaysIso(renewalDate, -noticePeriodDays) : null;
 }
 
+/** Whole days from one calendar date to another (negative when `to` is earlier). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / MS_PER_DAY);
+}
+
+/** The parts of a calendar date in a zone; formatToParts gives them apart, whatever the locale's order. */
+const DATE_PARTS: Intl.DateTimeFormatOptions = {year: 'numeric', month: '2-digit', day: '2-digit'};
+
 /** Today's date in a time zone (YYYY-MM-DD). */
 export function todayIn(timeZone: string, now: Date): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(now);
+  const parts = new Intl.DateTimeFormat(undefined, {...DATE_PARTS, timeZone}).formatToParts(now);
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
@@ -31,17 +39,23 @@ export function isDeadlinePassed(deadline: string, timeZone: string, now: Date):
   return todayIn(timeZone, now) > deadline;
 }
 
-/** Whether a name is a time zone the runtime knows (IANA, e.g. "Europe/London"), or UTC. */
-export function isTimeZone(name: string): boolean {
-  if (name === DEFAULT_CONTRACT_TIME_ZONE) {
-    return true;
-  }
+/**
+ * The time zone a name means, as the contract form lists it: any case or alias the
+ * runtime knows resolves to its canonical name ("europe/london" → "Europe/London",
+ * "US/Pacific" → "America/Los_Angeles"); null for anything else.
+ */
+export function canonicalTimeZone(name: string): string | null {
   try {
-    new Intl.DateTimeFormat('en-CA', {timeZone: name});
-    return name.includes('/');
+    const zone = new Intl.DateTimeFormat(undefined, {timeZone: name.trim()}).resolvedOptions().timeZone;
+    return timeZones().includes(zone) ? zone : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Whether a name is a time zone the contract form can take (see canonicalTimeZone). */
+export function isTimeZone(name: string): boolean {
+  return canonicalTimeZone(name) !== null;
 }
 
 /** Every time zone the runtime knows, for the contract form; UTC first. */

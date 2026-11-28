@@ -13,7 +13,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CONTRACT_DECISION, CONTRACT_DECISIONS, DEFAULT_CONTRACT_TIME_ZONE, type ContractDecision} from '@/lib/constants';
+import {CONTRACT_DECISION, CONTRACT_DECISIONS, DEFAULT_CONTRACT_TIME_ZONE, LICENCE_DIALOG, type ContractDecision, type LicenceDialog} from '@/lib/constants';
 import {cancellationDeadline, timeZones} from '@/lib/contract-dates';
 import type {AppDetail, ContractDecisionView, ContractInput, ContractVersion} from '@/lib/ui/api-client';
 import {CONTRACT_DECISION_LABEL, NOT_SET, formatCost, orDash} from '@/lib/ui/copy';
@@ -35,7 +35,7 @@ const column = (share: number) => proportional(share, {minWidth: 110});
  * decision at that deadline, and the history of both. Then supplier, billing and cost.
  */
 export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys; isReadOnly: boolean}) {
-  const [dialog, setDialog] = useState<'contract' | 'decision' | null>(null);
+  const [dialog, setDialog] = useState<LicenceDialog | null>(null);
   const {contract} = app;
   return (
     <VStack gap={4}>
@@ -45,8 +45,8 @@ export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys;
         action={
           !isReadOnly && (
             <HStack gap={2}>
-              <Button label="Record decision" size="sm" isDisabled={!contract?.cancellationDeadline} onClick={() => setDialog('decision')} />
-              <Button label={contract ? 'Edit contract' : 'Add contract'} variant="primary" size="sm" onClick={() => setDialog('contract')} />
+              <Button label="Record decision" size="sm" isDisabled={!contract?.cancellationDeadline} onClick={() => setDialog(LICENCE_DIALOG.decision)} />
+              <Button label={contract ? 'Edit contract' : 'Add contract'} variant="primary" size="sm" onClick={() => setDialog(LICENCE_DIALOG.contract)} />
             </HStack>
           )
         }>
@@ -134,8 +134,8 @@ export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys;
         </VStack>
       </PanelCard>
 
-      {dialog === 'contract' && <ContractDialog app={app} saveKey={keys.saveContract} onClose={() => setDialog(null)} />}
-      {dialog === 'decision' && contract?.cancellationDeadline && (
+      {dialog === LICENCE_DIALOG.contract && <ContractDialog app={app} saveKey={keys.saveContract} onClose={() => setDialog(null)} />}
+      {dialog === LICENCE_DIALOG.decision && contract?.cancellationDeadline && (
         <DecisionDialog app={app} deadline={contract.cancellationDeadline} decisionKey={keys.recordDecision} onClose={() => setDialog(null)} />
       )}
     </VStack>
@@ -143,7 +143,7 @@ export function LicenceTab({app, keys, isReadOnly}: {app: AppDetail; keys: Keys;
 }
 
 function decisionLine(decision: ContractDecisionView): string {
-  return `${CONTRACT_DECISION_LABEL[decision.decision]} · ${formatDate(decision.decidedAt.slice(0, 10))} by ${decision.decidedBy} · ${decision.note}`;
+  return `${CONTRACT_DECISION_LABEL[decision.decision]} · ${formatDateTime(decision.decidedAt)} by ${decision.decidedBy} · ${decision.note}`;
 }
 
 /** The contract form: the worked-out deadline is shown as it is typed, with its time zone, so it is confirmed before saving. */
@@ -160,7 +160,7 @@ function ContractDialog({app, saveKey, onClose}: {app: AppDetail; saveKey: strin
   const set = <K extends keyof ContractInput>(key: K) => (value: ContractInput[K]) => setValues((before) => ({...before, [key]: value}));
   const deadline = cancellationDeadline(values);
   const preview = deadline
-    ? `Cancellation deadline: ${formatDate(deadline)}, end of day ${values.timeZone} (${values.deadlineOverride ? 'set by hand' : `the renewal date minus ${values.noticePeriodDays} days`}).`
+    ? `Cancellation deadline: ${formatDate(deadline)}, end of day ${values.timeZone} (${deadlineBasis({isDeadlineManual: values.deadlineOverride !== null, noticePeriodDays: values.noticePeriodDays})}).`
     : 'No cancellation deadline yet: add a renewal date and notice period, or set the deadline by hand.';
   return (
     <EditDialog

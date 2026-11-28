@@ -255,7 +255,9 @@ curl -X POST http://localhost:3000/api/apps \
 ## Contracts and deadlines ([34], Journey D)
 
 - Each app has contract versions (`app_contracts`): the newest is `app.contract`, and all are in `app.contractHistory` on the detail. Migration 0013 copied each app's own dates into a first version: the gap between renewal and notice deadline became the notice period (a gap over 3650 days, or a notice deadline alone, became a deadline set by hand). The old columns stay.
-- Editing `renewalDate` or `noticeDeadline` on the app itself adds a version: a new renewal date moves a worked-out deadline, and a typed notice deadline is a deadline set by hand.
+- Editing `renewalDate` or `noticeDeadline` on the app itself adds a version, by the same rule as the migration. A new renewal date moves a worked-out deadline. A typed notice deadline becomes the notice period when there is a renewal date, and a deadline set by hand when there is none. Clearing it clears both. Saving an unchanged contract adds no version.
+- `POST /api/apps/:id/contract` keeps the current value of any field it leaves out; `null` clears one. A time zone in any case, or an alias, is stored under its canonical name (`europe/london` becomes `Europe/London`, `US/Pacific` becomes `America/Los_Angeles`). An unknown one is a 400.
+- The lists (Overview, Applications, Governance) treat a deadline as passed only when its day is over in the contract's time zone (`contract.isDeadlinePassed`). Recording a decision removes the deadline's scheduled reminder alerts.
 - Date maths is calendar arithmetic (month ends and leap years hold; daylight saving never shifts a date). The contract's time zone decides when the deadline has passed: at the end of its day there.
 - A deadline within 90 days, or passed, with no decision raises a notice in the Deadline category: low, then medium within 30 days, high once passed. A decision, or a new deadline, resolves it.
 

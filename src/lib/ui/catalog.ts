@@ -17,7 +17,7 @@ import {
 } from '@/lib/constants';
 import type {App, Notice} from './api-client';
 import {DEFAULT_INBOX_VIEW, inboxRows, SEVERITY_RANK} from './notice-inbox';
-import {isOverdue} from './overview';
+import {isDeadlineAhead, isOverdue} from './overview';
 
 /**
  * The applications catalog's rules (spec §4, §4.1): the filters the URL holds, each
@@ -88,7 +88,7 @@ export function nextDate(app: App, today: string): NextDate | null {
     return {date: app.noticeDeadline as string, kind: DATE_KIND.notice, isOverdue: true};
   }
   const dates: NextDate[] = [
-    ...(app.noticeDeadline && app.noticeDeadline >= today ? [{date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: false}] : []),
+    ...(app.noticeDeadline && isDeadlineAhead(app, today) ? [{date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: false}] : []),
     ...(app.renewalDate && app.renewalDate >= today ? [{date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false}] : []),
   ];
   return dates.sort((a, b) => a.date.localeCompare(b.date))[0] ?? null;

@@ -16,7 +16,7 @@ import {keyNumbers, lastSuccessfulCheck, portfolioNote, portfolioSummary, upcomi
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
-const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
+const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isDeadlinePassed: extra.noticeDeadline < TODAY, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
 
 const app = (name: string, extra: Partial<App> = {}): App =>
   ({id: `${name}-id`, name, noticeDeadline: null, renewalDate: null, health: {score: null}, contract: contractFor(extra), ...extra}) as unknown as App;
@@ -47,7 +47,9 @@ describe('[28] Overview adversarial — pure rules', () => {
     const dates = upcomingDates(apps, TODAY);
     const numbers = keyNumbers([], apps, [], TODAY);
     // Yesterday it was "1 notice deadline in 30 days" and listed; today it is gone from every Overview section.
-    expect(keyNumbers([], apps, [], '2026-11-27').deadlinesSoon).toBe(1);
+    // [34] Yesterday the contract's deadline had not passed yet.
+    const yesterday = [{...apps[0], contract: {...apps[0].contract!, isDeadlinePassed: false, isOverdue: false}}];
+    expect(keyNumbers([], yesterday, [], '2026-11-27').deadlinesSoon).toBe(1);
     expect(numbers.deadlinesSoon).toBe(0);
     expect(dates.map((row) => `${row.kind} ${row.date}`), 'overdue notice deadline silently disappears').toContain('notice 2026-11-27');
     expect(numbers.overdue, 'the passed deadline is counted').toBe(1);

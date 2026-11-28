@@ -19,7 +19,7 @@ test('a contract saved on the Licences tab shows its deadline worked out in its 
   await page.keyboard.press('Tab');
   await dialog.getByRole('spinbutton', {name: 'Notice period (days)'}).fill('30');
   await page.keyboard.press('Tab');
-  await expect(dialog.getByText(/^Cancellation deadline: .*, end of day UTC \(the renewal date minus 30 days\)/)).toBeVisible();
+  await expect(dialog.getByText(/^Cancellation deadline: .*, end of day UTC \(renewal date minus 30 days\)/)).toBeVisible();
   await expectNoAxeViolations(page);
   await dialog.getByRole('button', {name: 'Save contract'}).click();
   await expect(dialog).toBeHidden();

@@ -426,8 +426,14 @@ export const DEFAULT_CONTRACT_TIME_ZONE = 'UTC';
 export const CONTRACT_NOTICE_PERIOD_MAX_DAYS = 3650;
 /** Longest note on a decision; longer is a 400. */
 export const CONTRACT_DECISION_NOTE_MAX_LENGTH = 1000;
-/** A cancellation deadline within this many days raises a notice in the Deadline category. */
+/** A cancellation deadline within this many days raises a notice in the Deadline category; within the second, it is medium severity. */
 export const DEADLINE_NOTICE_DAYS = 90;
+export const DEADLINE_NOTICE_SOON_DAYS = 30;
+/** What on the app a deadline notice is about. */
+export const CONTRACT_COMPONENT = 'Contract';
+/** The two dialogs of the Licences tab. */
+export const LICENCE_DIALOG = {contract: 'contract', decision: 'decision'} as const;
+export type LicenceDialog = (typeof LICENCE_DIALOG)[keyof typeof LICENCE_DIALOG];
 /** Who made a contract version that the migration copied from the application's own dates. */
 export const CONTRACT_COPIED_BY = 'Copied from the application (migration 0013)';
 
