@@ -36,6 +36,7 @@ import {
   MATCH_CONFIDENCES,
   MATCH_STATUS,
   MATCH_STATUSES,
+  MEMBER_ROLES,
   NOTICE_CATEGORIES,
   NOTICE_ORIGINS,
   NOTICE_SEVERITIES,
@@ -75,6 +76,7 @@ import {
   type HealthDimension,
   type HealthStatus,
   type ScoreCause,
+  type MemberRole,
 } from '../constants';
 
 /** CHECK (column IN (...)) built from a constants array, so TS and DB share one list. */
@@ -114,6 +116,72 @@ export const workspaces = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS))],
+);
+
+/**
+ * [37] Someone who signs in (D8: email and password). Users are not workspace data: one
+ * user can belong to several workspaces through memberships. Never deleted, so the audit
+ * history keeps who acted; a user leaves a workspace by losing the membership.
+ */
+export const users = pgTable(
+  'users',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique('users_email_unique'),
+    /** scrypt, as `scrypt$N$r$p$salt$hash` (base64); never the password. */
+    passwordHash: text('password_hash').notNull(),
+    /** Failed sign-ins in a row; the account locks for a while at SIGN_IN_MAX_FAILURES. */
+    failedSignIns: integer('failed_sign_ins').notNull().default(0),
+    lockedUntil: timestamp('locked_until', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('users_email_lowercase', sql`${t.email} = lower(${t.email})`),
+    check('users_name_not_blank', sql`btrim(${t.name}) <> ''`),
+    check('users_failed_sign_ins_not_negative', sql`${t.failedSignIns} >= 0`),
+  ],
+);
+
+/** [37] A user's role in one workspace (Admin or Member). Removing it removes the user's access there. */
+export const memberships = pgTable(
+  'memberships',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    role: text('role').notNull().$type<MemberRole>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('memberships_workspace_user_unique').on(t.workspaceId, t.userId),
+    check('memberships_role_allowed', oneOf(t.role, MEMBER_ROLES)),
+  ],
+);
+
+/**
+ * [37] A signed-in session in one workspace. Only the token's hash is stored; the token
+ * itself lives in the user's httpOnly cookie. It ends at `expires_at` or when revoked
+ * (sign-out, or the membership removed).
+ */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    tokenHash: text('token_hash').notNull().unique('user_sessions_token_hash_unique'),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+    revokedAt: timestamp('revoked_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [index('user_sessions_user_idx').on(t.userId)],
 );
 
 export const people = pgTable(
@@ -222,6 +290,8 @@ export const appContracts = pgTable(
     /** A cancellation deadline a person set by hand, used instead of the worked-out one. */
     deadlineOverride: date('deadline_override', {mode: 'string'}),
     createdBy: text('created_by').notNull(),
+    /** [37] The signed-in user who saved it, when it was one (names are not unique). */
+    createdByUserId: uuid('created_by_user_id').references(() => users.id),
     createdAt: createdAt(),
   },
   (t) => [
@@ -245,6 +315,8 @@ export const contractDecisions = pgTable(
     decision: text('decision').$type<ContractDecision>().notNull(),
     note: text('note').notNull(),
     decidedBy: text('decided_by').notNull(),
+    /** [37] The signed-in user who decided, when it was one (names are not unique). */
+    decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
     decidedAt: timestamp('decided_at', {withTimezone: true}).notNull(),
     createdAt: createdAt(),
   },
@@ -746,8 +818,10 @@ export const auditEvents = pgTable(
     seq: bigint('seq', {mode: 'number'}).generatedAlwaysAsIdentity(),
     occurredAt: timestamp('occurred_at', {withTimezone: true}).notNull(),
     actor: text('actor').notNull(),
-    /** The API key that acted (names are not unique); null for System. */
+    /** The API key that acted (names are not unique); null for System and for a signed-in user. */
     actorKeyId: uuid('actor_key_id'),
+    /** [37] The signed-in user who acted; null for an API key and for System. */
+    actorUserId: uuid('actor_user_id').references(() => users.id),
     action: text('action').notNull(),
     subjectKind: text('subject_kind').notNull(),
     subjectId: uuid('subject_id').notNull(),

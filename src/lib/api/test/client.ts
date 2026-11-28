@@ -34,6 +34,12 @@ import * as scoringSettings from '@/app/api/settings/scoring/route';
 import * as noticeById from '@/app/api/notices/[id]/route';
 import * as noticeLinks from '@/app/api/notices/[id]/links/route';
 import * as noticesRoute from '@/app/api/notices/route';
+import * as sessionsRoute from '@/app/api/sessions/route';
+import * as currentSession from '@/app/api/sessions/current/route';
+import * as currentPassword from '@/app/api/sessions/current/password/route';
+import * as setupRoute from '@/app/api/setup/route';
+import * as usersRoute from '@/app/api/users/route';
+import * as userById from '@/app/api/users/[id]/route';
 import * as matchStatus from '@/app/api/notice-matches/[id]/status/route';
 import * as matchAssign from '@/app/api/notice-matches/[id]/assign/route';
 import * as matchUndo from '@/app/api/notice-matches/[id]/undo/route';
@@ -86,6 +92,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/notice-matches/{id}/assign': matchAssign,
   '/api/notice-matches/{id}/undo': matchUndo,
   '/api/audit-events': auditEventsRoute,
+  '/api/sessions': sessionsRoute,
+  '/api/sessions/current': currentSession,
+  '/api/sessions/current/password': currentPassword,
+  '/api/setup': setupRoute,
+  '/api/users': usersRoute,
+  '/api/users/{id}': userById,
   '/api/openapi.json': openapi,
 };
 

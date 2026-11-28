@@ -9,6 +9,8 @@ coverage/
 .pr-review/
 e2e-results/
 e2e-artifacts/
+# [37] The e2e Admin's signed-in state holds a session cookie: never committed or uploaded.
+e2e/.auth/
 playwright-report/
 test-results/
 .DS_Store

@@ -15,5 +15,5 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
       throw new NotFoundError('API key not found');
     }
     return ok({apiKey}, {kind: RESOURCE_KIND.apiKey, id: apiKey.id});
-  });
+  }, {isAdminOnly: true});
 }

@@ -1,0 +1,173 @@
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
+import {eq} from 'drizzle-orm';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {AUDIT_ACTION, MATCH_STATUS, MEMBER_ROLE} from '@/lib/constants';
+import {callApi, ROUTES} from '@/lib/api/test/client';
+import {newId} from '@/lib/db/ids';
+import {apiKeys, apps, auditEvents, workspaces} from '@/lib/db/schema';
+import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createApiKey} from '@/lib/services/api-keys';
+import {signIn} from '@/lib/services/sessions';
+import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {fakeRegistry} from '@/lib/services/test/fake-registry';
+
+let t: TestDb;
+
+vi.mock('@/lib/db/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/db/client')>()),
+  getDb: () => t.db,
+}));
+
+/**
+ * [37] Who may call what: tenant isolation on every route (a user in workspace B never reads
+ * or changes workspace A), Admin-only routes refused to Members, and the real user in the
+ * audit trail. Fictional people and example.test addresses only.
+ */
+
+const SETUP = 'the-old-shared-ui-password';
+const PASSWORD = 'a long enough password';
+const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
+const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog'];
+/** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */
+const SELF_ROUTES = ['/api/sessions/current', '/api/sessions/current/password'];
+
+/** The Admin-only routes ([37] AC2, AC5): users, sources, API keys and notification rules. */
+const ADMIN_ONLY: [string, string][] = [
+  ['GET', '/api/users'],
+  ['POST', '/api/users'],
+  ['PATCH', '/api/users/{id}'],
+  ['DELETE', '/api/users/{id}'],
+  ['GET', '/api/api-keys'],
+  ['POST', '/api/api-keys'],
+  ['POST', '/api/api-keys/{id}/revoke'],
+  ['GET', '/api/settings/notifications'],
+  ['PATCH', '/api/settings/notifications'],
+  ['PATCH', '/api/settings/scoring'],
+  ['POST', '/api/notice-alerts/send'],
+  ['POST', '/api/notice-alerts/dry-run'],
+  ['POST', '/api/notice-alerts/deliveries/{id}/retry'],
+  ['POST', '/api/monitoring/refresh'],
+  ['POST', '/api/monitoring/dependencies/refresh'],
+  ['POST', '/api/monitoring/hosting/refresh'],
+];
+
+const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');
+
+describe('sign-in, roles and tenant isolation through the API', () => {
+  let keyA: string;
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string};
+  let tokens: {adminA: string; memberA: string; adminB: string};
+
+  beforeEach(async () => {
+    t = await createTestDb();
+    vi.stubGlobal('fetch', fakeRegistry({latest: {'left-pad': '1.0.0'}}).fetch);
+    const first = await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP);
+    await addUser(t.db, first.workspaceId, {name: 'Riley Member', email: 'riley@example.test', password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+    const workspaceB = newId();
+    await t.db.insert(workspaces).values({id: workspaceB, name: 'Fabrikam', slug: 'fabrikam'});
+    await addUser(t.db, workspaceB, {name: 'Blake Admin', email: 'blake@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    const token = async (email: string) => (await signIn(t.db, {email, password: PASSWORD})).token;
+    tokens = {adminA: await token('morgan@example.test'), memberA: await token('riley@example.test'), adminB: await token('blake@example.test')};
+
+    // Workspace A's data, made through its API key.
+    keyA = (await createApiKey(t.db, first.workspaceId, 'A scripts')).key;
+    const api = (method: string, url: string, body?: unknown) => callApi(keyA, method, url, {body});
+    const person = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery@example.test'})).body.person;
+    const app = (await api('POST', '/api/apps', {name: 'Contoso CRM', kind: 'saas', ownerId: person.id, renewalDate: '2027-06-30', noticeDeadline: '2027-04-30'})).body.app;
+    const dependency = (await api('POST', `/api/apps/${app.id}/dependencies`, {name: 'left-pad', currentVersion: '1.0.0'})).body.dependency;
+    const hosting = (await api('POST', `/api/apps/${app.id}/hosting`, {provider: 'Self-hosted box', service: 'VM'})).body.hosting;
+    const notice = (await api('POST', '/api/notices', {category: 'pricing', severity: 'high', title: 'Price rises 8%', summary: 'From £10 to £10.80.', appIds: [app.id]})).body.notice;
+    const alert = (await api('GET', `/api/apps/${app.id}`)).body.app.alerts[0];
+    const apiKey = (await api('POST', '/api/api-keys', {name: 'A agent'})).body.apiKey;
+    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId};
+  });
+
+  /** A real path for a route template, filled with workspace A's ids. */
+  function pathFor(template: string): string {
+    const ids: Record<string, string> = {
+      '/api/apps/': a.app,
+      '/api/people/': a.person,
+      '/api/notices/': a.notice,
+      '/api/notice-matches/': a.match,
+      '/api/notice-alerts/deliveries/': newId(),
+      '/api/notice-alerts/': a.alert,
+      '/api/api-keys/': a.apiKey,
+      '/api/users/': a.admin,
+    };
+    return template
+      .replace('{dependencyId}', a.dependency)
+      .replace('{hostingId}', a.hosting)
+      .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
+  }
+
+  it('AC3: on every route, a signed-in Admin of workspace B can neither read nor change workspace A', async () => {
+    const leaks: string[] = [];
+    let calls = 0;
+    for (const template of Object.keys(ROUTES).filter((route) => !PUBLIC_ROUTES.includes(route) && !SELF_ROUTES.includes(route))) {
+      for (const method of handlers(template)) {
+        const url = pathFor(template);
+        const call = await callApi(tokens.adminB, method, url, {body: method === 'GET' || method === 'DELETE' ? undefined : {}});
+        calls += 1;
+        expect(call.status, `${method} ${template} must be answered as B, not refused as signed out`).not.toBe(401);
+        const text = JSON.stringify(call.body ?? '');
+        const isLeak = Object.values(a).some((id) => text.includes(id)) || text.includes('Contoso CRM') || text.includes('avery@example.test');
+        if (isLeak || (call.status < 300 && template.includes('{'))) {
+          leaks.push(`${method} ${template} → ${call.status}`);
+        }
+      }
+    }
+    expect(leaks).toEqual([]);
+    expect(calls).toBeGreaterThan(50);
+    // Nothing of A's changed.
+    const [app] = await t.db.select({name: apps.name, archivedAt: apps.archivedAt}).from(apps).where(eq(apps.id, a.app));
+    expect(app).toEqual({name: 'Contoso CRM', archivedAt: null});
+    const [key] = await t.db.select({revokedAt: apiKeys.revokedAt}).from(apiKeys).where(eq(apiKeys.id, a.apiKey));
+    expect(key.revokedAt).toBeNull();
+    expect((await callApi(tokens.adminA, 'GET', `/api/notices/${a.notice}`)).body.notice.matches[0].status).toBe(MATCH_STATUS.new);
+  });
+
+  it('AC2/AC5: a Member gets 403 from every Admin-only route; an Admin and an unrestricted key do not', async () => {
+    const refusedToAdmin: string[] = [];
+    for (const [method, template] of ADMIN_ONLY) {
+      const url = pathFor(template).replace(a.admin, newId());
+      const member = await callApi(tokens.memberA, method, url, {body: method === 'GET' || method === 'DELETE' ? undefined : {}});
+      expect(member.status, `${method} ${template} as a Member`).toBe(403);
+      const admin = await callApi(tokens.adminA, method, url, {body: method === 'GET' || method === 'DELETE' ? undefined : {}});
+      if (admin.status === 403) refusedToAdmin.push(`${method} ${template}`);
+    }
+    expect(refusedToAdmin).toEqual([]);
+    expect((await callApi(keyA, 'GET', '/api/users')).status).toBe(200);
+  });
+
+  it('AC5: the Admin-only list above is every route that declares isAdminOnly, so a new one cannot be missed', () => {
+    const declared = Object.keys(ROUTES).filter((template) => {
+      const file = path.join(process.cwd(), 'src/app', template.replace(/\{(\w+)\}/g, '[$1]'), 'route.ts');
+      return readFileSync(file, 'utf8').includes('isAdminOnly');
+    });
+    expect([...new Set(ADMIN_ONLY.map(([, template]) => template))].sort()).toEqual(declared.sort());
+  });
+
+  it('AC4: a Member works on notices and apps, and the audit trail records the real user', async () => {
+    const status = await callApi(tokens.memberA, 'POST', `/api/notice-matches/${a.match}/status`, {body: {status: MATCH_STATUS.reviewing}});
+    expect(status.status).toBe(200);
+    expect((await callApi(tokens.memberA, 'PATCH', `/api/apps/${a.app}`, {body: {vendor: 'Contoso'}})).status).toBe(200);
+    const [event] = await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.noticeStatusChanged));
+    expect(event).toMatchObject({actor: 'Riley Member', actorKeyId: null});
+    expect(event.actorUserId).not.toBeNull();
+    const session = await callApi(tokens.memberA, 'GET', '/api/sessions/current');
+    expect(session.body).toMatchObject({user: {name: 'Riley Member', role: MEMBER_ROLE.member}});
+  });
+
+  it('AC1: signing in, then out, through the API: the token works until DELETE /api/sessions/current, then is a 401', async () => {
+    const signedIn = await callApi('', 'POST', '/api/sessions', {key: null, body: {email: 'riley@example.test', password: PASSWORD}});
+    expect(signedIn.status).toBe(201);
+    const {token} = signedIn.body;
+    expect((await callApi(token, 'GET', '/api/apps')).status).toBe(200);
+    expect((await callApi(token, 'DELETE', '/api/sessions/current')).status).toBe(204);
+    expect((await callApi(token, 'GET', '/api/apps')).status).toBe(401);
+    const wrong = await callApi('', 'POST', '/api/sessions', {key: null, body: {email: 'riley@example.test', password: 'not the password'}});
+    expect(wrong.status).toBe(401);
+  });
+});

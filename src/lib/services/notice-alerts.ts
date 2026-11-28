@@ -1,10 +1,12 @@
 import {and, asc, eq, ne} from 'drizzle-orm';
-import {NOTICE_ALERT_STATUS, NOTICE_ALERT_STATUSES} from '@/lib/constants';
+import {AUDIT_ACTION, NOTICE_ALERT_STATUS, NOTICE_ALERT_STATUSES} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {apps, noticeAlerts} from '@/lib/db/schema';
 import {upcomingAlertsForDeadline} from '@/lib/notice-alerts';
+import {SYSTEM_ACTOR, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
+import {recordAppEvent} from './notice-actions';
 
 export type NoticeAlertQuery = {status?: string | null; appId?: string | null};
 
@@ -104,20 +106,34 @@ export async function acknowledgeAlert(
   workspaceId: string,
   id: string,
   now = new Date(),
+  actor: Actor = SYSTEM_ACTOR,
 ): Promise<NoticeAlertView> {
-  await getAlert(db, workspaceId, id);
-  // The status condition keeps the first acknowledgement when two arrive at once.
-  await db
-    .update(noticeAlerts)
-    .set({status: NOTICE_ALERT_STATUS.acknowledged, acknowledgedAt: now})
-    .where(
-      and(
-        eq(noticeAlerts.workspaceId, workspaceId),
-        eq(noticeAlerts.id, id),
-        ne(noticeAlerts.status, NOTICE_ALERT_STATUS.acknowledged),
-      ),
-    );
+  const alert = await getAlert(db, workspaceId, id);
+  await db.transaction(async (tx) => {
+    // The status condition keeps the first acknowledgement when two arrive at once.
+    const changed = await tx
+      .update(noticeAlerts)
+      .set({status: NOTICE_ALERT_STATUS.acknowledged, acknowledgedAt: now})
+      .where(
+        and(
+          eq(noticeAlerts.workspaceId, workspaceId),
+          eq(noticeAlerts.id, id),
+          ne(noticeAlerts.status, NOTICE_ALERT_STATUS.acknowledged),
+        ),
+      )
+      .returning({id: noticeAlerts.id});
+    // [37] Who acknowledged it is in the history (acknowledged_by_id names a person in People, not a user).
+    if (changed.length > 0) {
+      const note = reminderWords(alert.offsetDays, alert.noticeDeadline);
+      await recordAppEvent(tx, workspaceId, alert.appId, {action: AUDIT_ACTION.alertAcknowledged, actor, fromValue: null, toValue: null, note}, now);
+    }
+  });
   return getAlert(db, workspaceId, id);
+}
+
+/** "The reminder 30 days before the 2027-04-30 deadline", for the history of a reminder. */
+export function reminderWords(offsetDays: number, deadline: string): string {
+  return `The reminder ${offsetDays} days before the ${deadline} deadline`;
 }
 
 /** One alert. 404 outside the workspace. */

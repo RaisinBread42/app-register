@@ -4,11 +4,15 @@ import {
   BYTES_PER_MB,
   HTTP_STATUS,
   IDEMPOTENT_METHODS,
+  MEMBER_ROLE,
+  SESSION_TOKEN_PREFIX,
   type ApiKeyScope,
+  type MemberRole,
 } from '@/lib/constants';
 import {getDb, type AppDatabase} from '@/lib/db/client';
-import {apiKeyActor, type Actor} from '@/lib/services/actor';
+import {apiKeyActor, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
+import {authenticateSession} from '@/lib/services/sessions';
 import {
   ForbiddenError,
   IdempotencyConflictError,
@@ -20,15 +24,19 @@ import {runOnce, type ApiResult, type WrittenResource} from '@/lib/services/idem
 import {replayBody} from './replay';
 
 const BEARER_TOKEN = /^bearer\s+(\S+)$/i;
+/** A sign-in or setup body is a few short fields; anything bigger is refused unread. */
+const PUBLIC_BODY_MAX_BYTES = 16_384;
 
 export type ApiContext = {
   db: AppDatabase;
   workspaceId: string;
   body: string;
-  /** `null` = unrestricted key. Otherwise the key may only call routes that require one of these. */
+  /** `null` = unrestricted key, or a signed-in user. Otherwise the key may only call routes that require one of these. */
   scopes: readonly ApiKeyScope[] | null;
-  /** Who is acting, for the audit trail: the API key until people sign in ([37]). */
+  /** Who is acting, for the audit trail: the signed-in user ([37]) or the API key. */
   actor: Actor;
+  /** [37] The signed-in user's session (token and role), or null when an API key is calling. */
+  session: {token: string; userId: string; role: MemberRole} | null;
 };
 
 /** `resource`: what a POST or PATCH answered about, so a repeat with the same Idempotency-Key can read it again. */
@@ -61,10 +69,15 @@ export type HandleOptions = {
   afterCommit?: (context: Omit<ApiContext, 'body'>, result: ApiResult) => Promise<unknown>;
   /**
    * Scope a restricted API key needs for this route. Unrestricted keys (no scope
-   * rows) always pass. Restricted keys without this scope get 403. Omit for
-   * routes that only unrestricted keys may call (people, alerts, key management).
+   * rows) and signed-in users always pass. Restricted keys without this scope get
+   * 403. Omit for routes that only unrestricted keys may call (people, alerts, key management).
    */
   requiredScope?: ApiKeyScope;
+  /**
+   * [37] Admin only: users, sources, API keys and notification rules. A signed-in
+   * Member gets 403; so does a restricted key. Unrestricted keys (scripts, the daily job) pass.
+   */
+  isAdminOnly?: boolean;
 };
 
 /**
@@ -84,9 +97,12 @@ export async function handle(
     const db = getDb();
     const auth = await authenticate(db, request);
     assertScope(auth.scopes, options.requiredScope);
+    if (options.isAdminOnly && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
+      throw new ForbiddenError('Only an Admin can do that');
+    }
     const body = await readBody(request, options.maxBodyBytes);
-    const actor = apiKeyActor(auth.keyName, auth.keyId);
-    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor};
+    const {actor, session} = auth;
+    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session};
     const isWrite = (IDEMPOTENT_METHODS as readonly string[]).includes(request.method);
     if (!isWrite || options.isSafeToRepeat) {
       return toResponse(await run(context));
@@ -97,14 +113,14 @@ export async function handle(
       auth.workspaceId,
       request.headers.get(API_HEADER.idempotencyKey),
       {method: request.method, path: url.pathname + url.search, body},
-      (tx) => run({db: tx, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor}),
+      (tx) => run({db: tx, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session}),
     );
     if (once.isReplay) {
       return toResponse({status: once.status, body: await replayBody(db, auth.workspaceId, once.resource)});
     }
     if (options.afterCommit) {
       await options.afterCommit(
-        {db, workspaceId: auth.workspaceId, scopes: auth.scopes, actor},
+        {db, workspaceId: auth.workspaceId, scopes: auth.scopes, actor, session},
         once.result,
       ).catch((error: unknown) => {
         console.error('API follow-up failed', {name: (error as Error | undefined)?.name});
@@ -156,19 +172,45 @@ async function readBody(request: Request, maxBytes?: number): Promise<string> {
   return body;
 }
 
+/** The bearer token is a signed-in user's session ([37]) or an API key; either picks the workspace. */
 async function authenticate(
   db: AppDatabase,
   request: Request,
-): Promise<{workspaceId: string; keyId: string; keyName: string; scopes: readonly ApiKeyScope[] | null}> {
+): Promise<{workspaceId: string; scopes: readonly ApiKeyScope[] | null; actor: Actor; session: ApiContext['session']}> {
   const match = BEARER_TOKEN.exec(request.headers.get(API_HEADER.authorization) ?? '');
   if (!match) {
-    throw new UnauthorizedError('Send an API key as: Authorization: Bearer <key>');
+    throw new UnauthorizedError('Send an API key or a session token as: Authorization: Bearer <token>');
   }
-  const auth = await authenticateApiKey(db, match[1]);
+  const token = match[1];
+  if (token.startsWith(SESSION_TOKEN_PREFIX)) {
+    const session = await authenticateSession(db, token);
+    if (!session) {
+      throw new UnauthorizedError('Your session has ended: sign in again');
+    }
+    return {
+      workspaceId: session.workspaceId,
+      scopes: null,
+      actor: userActor(session.userName, session.userId),
+      session: {token, userId: session.userId, role: session.role},
+    };
+  }
+  const auth = await authenticateApiKey(db, token);
   if (!auth) {
     throw new UnauthorizedError('Invalid, revoked or expired API key');
   }
-  return auth;
+  return {workspaceId: auth.workspaceId, scopes: auth.scopes, actor: apiKeyActor(auth.keyName, auth.keyId), session: null};
+}
+
+/**
+ * [37] The few routes anyone may call without a token (signing in, first-run setup):
+ * the body is read and errors are answered as everywhere else, with no workspace.
+ */
+export async function handlePublic(request: Request, run: (context: {db: AppDatabase; body: string}) => Promise<ApiResult>): Promise<Response> {
+  try {
+    return toResponse(await run({db: getDb(), body: await readBody(request, PUBLIC_BODY_MAX_BYTES)}));
+  } catch (error) {
+    return errorResponse(error);
+  }
 }
 
 function toResponse(result: ApiResult): Response {

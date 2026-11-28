@@ -30,6 +30,9 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
   getDb: () => t.db,
 }));
 vi.mock('next/cache', () => ({revalidatePath: vi.fn()}));
+/** [37] The UI sends the token from its session cookie; here the "cookie" carries the test's API key. */
+let cookieToken = '';
+vi.mock('next/headers', () => ({cookies: async () => ({get: () => ({value: cookieToken}), set: vi.fn(), delete: vi.fn()})}));
 
 /**
  * The UI's server actions and API client, run against the real route handlers
@@ -44,6 +47,7 @@ describe('App Register UI', () => {
     const apiKey = (await createApiKey(t.db, t.workspaceId, 'UI')).key;
     vi.stubEnv(ENV.appUrl, 'http://register.test');
     vi.stubEnv(ENV.apiKey, apiKey);
+    cookieToken = apiKey;
     vi.stubGlobal('fetch', fetchFromRoutes);
     api = createApiClient({baseUrl: 'http://register.test', apiKey, fetch: fetchFromRoutes});
   });

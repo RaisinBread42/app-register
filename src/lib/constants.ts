@@ -12,7 +12,12 @@ export const ROUTES = {
   notices: '/notices',
   governance: '/governance',
   settings: '/settings',
+  /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
+  signIn: '/sign-in',
+  setup: '/setup',
 } as const;
+/** [37] UI paths anyone may open without a session. */
+export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup];
 
 /** Sections of Settings, chosen with `?section=`. Sources and People live here (ADR 0003). */
 export const SETTINGS_SECTION = {
@@ -21,8 +26,11 @@ export const SETTINGS_SECTION = {
   apiKeys: 'api-keys',
   scoring: 'scoring',
   notifications: 'notifications',
+  users: 'users',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
+/** [37] The Settings sections a Member sees; Admins see them all. */
+export const MEMBER_SETTINGS_SECTIONS: readonly SettingsSection[] = [SETTINGS_SECTION.sources, SETTINGS_SECTION.people];
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function settingsRoute(section: SettingsSection): string {
@@ -43,6 +51,8 @@ export function appTabRoute(id: string, tab: AppTab): string {
 /** Query parameters the UI pages read. */
 export const UI_QUERY = {
   tab: 'tab',
+  /** [37] Where sign-in returns to: a path on this site. */
+  next: 'next',
   /** Search text the topbar hands to the applications list. */
   search: 'q',
   /** `?add=1` opens the add-application dialog on the applications list. */
@@ -118,9 +128,9 @@ export const ENV = {
    * (local/dev). UAT sets this to the ingress URL so mail never points at localhost.
    */
   appPublicUrl: 'APP_PUBLIC_URL',
-  /** Bearer key the UI server sends to the API (`npm run api-key:create -- "UI"`). */
+  /** An unrestricted bearer key for scripts and the daily job (`npm run api-key:create -- "Jobs"`). The UI acts with each user's session instead ([37]). */
   apiKey: 'APP_REGISTER_API_KEY',
-  /** Shared password for HTTP Basic auth on every UI route (temporary until sign-in). */
+  /** [37] The old shared UI password: now only asked for by the first-run setup, before any user exists. Remove it once the first Admin has signed in. */
   uiPassword: 'UI_PASSWORD',
   /** From-address for notice-deadline alert emails. */
   emailFrom: 'EMAIL_FROM',
@@ -140,6 +150,12 @@ export const API_PATH_PREFIX = '/api';
 
 /** JSON API collections the UI's API client calls (item paths add `/:id`). */
 export const API_ROUTES = {
+  /** [37] `POST` signs in (email and password → a session token); `GET /current` says who is signed in; `DELETE /current` signs out. */
+  sessions: `${API_PATH_PREFIX}/sessions`,
+  /** [37] `GET` says whether the first Admin still has to be created; `POST` creates it. */
+  setup: `${API_PATH_PREFIX}/setup`,
+  /** [37] The workspace's users and their roles (Admin only). */
+  users: `${API_PATH_PREFIX}/users`,
   apps: `${API_PATH_PREFIX}/apps`,
   people: `${API_PATH_PREFIX}/people`,
   noticeAlerts: `${API_PATH_PREFIX}/notice-alerts`,
@@ -177,6 +193,8 @@ export const API_SUB_ROUTE = {
   retry: 'retry',
   /** `POST /api/notices/:id/links` ([36]) links an entered notice to more applications. */
   links: 'links',
+  /** `POST /api/sessions/current/password` ([37]) changes the signed-in user's password. */
+  password: 'password',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -265,18 +283,6 @@ export const MS_PER_HOUR = 3_600_000;
  * margin for one late run. Durable per-source health comes with [31].
  */
 export const SOURCE_FRESH_HOURS = 36;
-
-/** What the UI's Basic auth check decides for a request. */
-export const BASIC_AUTH_VERDICT = {
-  allow: 'allow',
-  refuse: 'refuse',
-  notConfigured: 'not-configured',
-} as const;
-export type BasicAuthVerdict = (typeof BASIC_AUTH_VERDICT)[keyof typeof BASIC_AUTH_VERDICT];
-
-/** Realm named in the browser's Basic auth prompt. Any username is accepted; only the password is checked. */
-export const UI_BASIC_AUTH_REALM = 'App Register';
-export const BASIC_PREFIX = 'Basic ';
 
 /** Notice-deadline alert offsets in days (MVP email alerts). */
 export const NOTICE_ALERT_OFFSET_DAYS = [90, 60, 30] as const;
@@ -423,6 +429,16 @@ export const AUDIT_ACTION = {
   noticeEntered: 'notice.entered',
   /** [36] A person linked an entered notice to one more app. */
   noticeLinked: 'notice.linked',
+  /** [37] A user was given access to the workspace (to: the role), had their role changed, or lost access (from: the role). */
+  userAdded: 'user.added',
+  userRoleChanged: 'user.role_changed',
+  userRemoved: 'user.removed',
+  /** [37] Someone acknowledged a deadline reminder for the app (the note says which one). */
+  alertAcknowledged: 'notice_alert.acknowledged',
+  /** [37] Someone put a failed deadline reminder back in the queue for the app. */
+  alertRetried: 'notice_alert.retried',
+  /** [37] Someone ran the deadline-reminder dry run (the note says how many would be sent). */
+  alertsDryRun: 'workspace.alerts_dry_run',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -431,6 +447,7 @@ export const AUDIT_SUBJECT = {
   noticeMatch: 'notice_match',
   app: 'app',
   workspace: 'workspace',
+  user: 'user',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -610,6 +627,29 @@ export const BEARER_PREFIX = 'Bearer ';
 export const API_KEY_PREFIX = 'ar_';
 
 /**
+ * [37] A user's role in a workspace (spec §9). Admin manages users, sources, API keys and
+ * notification rules; Member works on notices and apps.
+ */
+export const MEMBER_ROLE = {admin: 'admin', member: 'member'} as const;
+export const MEMBER_ROLES = Object.values(MEMBER_ROLE);
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+/** [37] Session tokens start with this, so the API tells them apart from API keys. */
+export const SESSION_TOKEN_PREFIX = 'ars_';
+/** [37] The httpOnly cookie that carries a signed-in user's session token in the browser. */
+export const SESSION_COOKIE = 'app_register_session';
+/** [37] A session ends this many days after sign-in, or at sign-out. */
+export const SESSION_DAYS = 7;
+/** [37] Password rules (D8: email and password, hashed with scrypt). */
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MAX_LENGTH = 200;
+/** [37] After this many failed sign-ins in a row, the account is locked for SIGN_IN_LOCK_MINUTES. */
+export const SIGN_IN_MAX_FAILURES = 5;
+export const SIGN_IN_LOCK_MINUTES = 15;
+export const USER_NAME_MAX_LENGTH = 100;
+/** [37] The `GET`/`DELETE /api/sessions/:id` segment for the caller's own session. */
+export const CURRENT_SESSION = 'current';
+
+/**
  * Fine-grained permissions a Settings-created API key may hold. Stored as rows
  * in `api_key_scopes`. A key with no scope rows is unrestricted (CLI / UI server).
  */
@@ -683,6 +723,7 @@ export const RESOURCE_KIND = {
   apiKey: 'api_key',
   noticeMatch: 'notice_match',
   notice: 'notice',
+  user: 'user',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];

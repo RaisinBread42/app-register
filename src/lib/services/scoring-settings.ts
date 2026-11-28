@@ -3,7 +3,7 @@ import {AUDIT_ACTION, AUDIT_SUBJECT, DEFAULT_SCORING_VERSION, SCORING_APPROVAL_N
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, workspaces} from '@/lib/db/schema';
-import type {Actor} from './actor';
+import {actorColumns, type Actor} from './actor';
 import {ValidationError} from './errors';
 import {atMost, optionalText} from './validation';
 
@@ -42,8 +42,7 @@ export async function setScoringVersion(db: AppDatabase, workspaceId: string, in
       id: newId(),
       workspaceId,
       occurredAt: now,
-      actor: actor.name,
-      actorKeyId: actor.keyId,
+      ...actorColumns(actor),
       action: AUDIT_ACTION.scoringChanged,
       subjectKind: AUDIT_SUBJECT.workspace,
       subjectId: workspaceId,

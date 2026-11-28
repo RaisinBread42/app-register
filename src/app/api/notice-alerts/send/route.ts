@@ -21,6 +21,6 @@ export function POST(request: Request): Promise<Response> {
       });
       return ok({send});
     },
-    {isSafeToRepeat: true},
+    {isSafeToRepeat: true, isAdminOnly: true},
   );
 }

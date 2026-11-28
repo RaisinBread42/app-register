@@ -6,9 +6,21 @@ import {formatDate, formatDateTime} from './register-view';
 /** How a score-change event reads when there was no score before or after. */
 const NO_SCORE = 'none';
 
+const USER_ACTIONS: readonly string[] = [AUDIT_ACTION.userAdded, AUDIT_ACTION.userRoleChanged, AUDIT_ACTION.userRemoved];
+/** Actions whose summary already ends with the note. */
+const NOTE_IN_SUMMARY: readonly string[] = [
+  AUDIT_ACTION.scoreChanged,
+  AUDIT_ACTION.notificationsChanged,
+  AUDIT_ACTION.alertsDryRun,
+  AUDIT_ACTION.alertAcknowledged,
+  AUDIT_ACTION.alertRetried,
+];
+/** Actions on an app itself, not on one of its notices: the line names the app. */
+const APP_ACTIONS: readonly string[] = [AUDIT_ACTION.appArchived, AUDIT_ACTION.appUnarchived, AUDIT_ACTION.alertAcknowledged, AUDIT_ACTION.alertRetried];
+
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {
-  if (event.action === AUDIT_ACTION.notificationsChanged) {
+  if (event.action === AUDIT_ACTION.notificationsChanged || event.action === AUDIT_ACTION.alertsDryRun) {
     // [35] "Ada changed the deadline reminders of the workspace: Recipients: owner and backup owner; sending on"
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${event.note ?? ''}`;
   }
@@ -19,6 +31,10 @@ export function activitySummary(event: AuditEvent): string {
     // [33] "Score of Northwind Portal: 83 → 58. Hosting check: new: … (−25)"
     return `Score of ${event.appName ?? 'an application'}: ${event.fromValue ?? NO_SCORE} → ${event.toValue ?? NO_SCORE}${event.note ? `. ${event.note}` : ''}`;
   }
+  if (USER_ACTIONS.includes(event.action)) {
+    // [37] "Ada Admin changed a user's role in the workspace: member → admin"
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${[event.fromValue, event.toValue].filter(Boolean).join(' → ')}`;
+  }
   if (event.action === AUDIT_ACTION.contractDecided) {
     const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${CONTRACT_DECISION_LABEL[event.toValue as ContractDecision]}${deadline}`;
@@ -26,15 +42,15 @@ export function activitySummary(event: AuditEvent): string {
   const until = event.toValue === MATCH_STATUS.snoozed && event.snoozedUntil ? ` until ${formatDate(event.snoozedUntil)}` : '';
   const status = event.toValue && event.toValue in MATCH_STATUS_LABEL ? ` (now ${MATCH_STATUS_LABEL[event.toValue as MatchStatus]}${until})` : '';
   const target =
-    event.action === AUDIT_ACTION.appArchived || event.action === AUDIT_ACTION.appUnarchived
-      ? (event.appName ?? 'an application')
+    APP_ACTIONS.includes(event.action)
+      ? `${event.appName ?? 'an application'}${event.note ? `: ${event.note}` : ''}`
       : `${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'}${event.appName ? `${event.action === AUDIT_ACTION.noticeLinked ? ' to' : ' on'} ${event.appName}` : ''}`;
   return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${target}${status}`;
 }
 
 /** The line under a summary in a full list: when, and the note unless the summary already says it (a score change). */
 export function activityDetail(event: AuditEvent): string {
-  const note = event.action === AUDIT_ACTION.scoreChanged || event.action === AUDIT_ACTION.notificationsChanged ? null : event.note;
+  const note = NOTE_IN_SUMMARY.includes(event.action) ? null : event.note;
   return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 

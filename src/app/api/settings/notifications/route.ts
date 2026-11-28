@@ -12,7 +12,7 @@ async function notifications(db: AppDatabase, workspaceId: string) {
  * they are sent, the latest deliveries, and the email backend (`sink`: recorded only, nothing is delivered).
  */
 export function GET(request: Request): Promise<Response> {
-  return handle(request, async ({db, workspaceId}) => ok(await notifications(db, workspaceId)));
+  return handle(request, async ({db, workspaceId}) => ok(await notifications(db, workspaceId)), {isAdminOnly: true});
 }
 
 /**
@@ -27,6 +27,6 @@ export function PATCH(request: Request): Promise<Response> {
       await updateNotificationSettings(db, workspaceId, jsonObject(body), actor);
       return ok(await notifications(db, workspaceId));
     },
-    {isSafeToRepeat: true},
+    {isSafeToRepeat: true, isAdminOnly: true},
   );
 }

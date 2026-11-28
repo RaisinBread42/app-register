@@ -16,9 +16,11 @@ export default defineConfig({
   /** A committed test.only must fail CI instead of quietly running a subset. */
   forbidOnly: Boolean(process.env.CI),
   reporter: [['list'], ['json', {outputFile: `${E2E.artifactsDir}/report.json`}]],
+  /** [37] Creates or signs in the first Admin; every test starts with that session. */
+  globalSetup: './e2e/global-setup.ts',
   use: {
     baseURL: E2E.baseUrl,
-    httpCredentials: {username: E2E.basicAuthUser, password: E2E.uiPassword},
+    storageState: E2E.adminState,
     trace: 'off',
     screenshot: 'only-on-failure',
   },

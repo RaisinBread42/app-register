@@ -1,7 +1,9 @@
 'use server';
 
 import {revalidatePath} from 'next/cache';
-import {PERSON_STATUS, ROUTES, type ContractDecision, type ScoringVersion} from '@/lib/constants';
+import {cookies} from 'next/headers';
+import {redirect} from 'next/navigation';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ContractDecision, type MemberRole, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
@@ -9,6 +11,7 @@ import {
   type ApiKeyInput,
   type ContractInput,
   type EnteredNoticeInput,
+  type NewUserInput,
   type NotificationSettings,
   type PlannedEmail,
   type DependencyImport,
@@ -198,6 +201,45 @@ export async function revokeApiKeyAction(idempotencyKey: string, id: string): Pr
 /** Notices and the overview show notice statuses. */
 function refreshNotices() {
   revalidatePath(ROUTES.home, 'layout');
+}
+
+/**
+ * [37] Signs out: the session ends at once and the cookie is cleared. The cookie goes even when the API
+ * call fails or the session had already ended (a 401 redirects): the token was only ever in that cookie.
+ */
+export async function signOutAction(): Promise<void> {
+  try {
+    await runAction(() => apiClient().signOut());
+  } finally {
+    (await cookies()).delete(SESSION_COOKIE);
+  }
+  redirect(ROUTES.signIn);
+}
+
+/** [37] Admin: gives someone access with a role. */
+export async function addUserAction(idempotencyKey: string, input: NewUserInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addUser(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [37] Admin: changes a user's role (the last Admin stays one). */
+export async function changeRoleAction(idempotencyKey: string, userId: string, role: MemberRole): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().changeRole(idempotencyKey, userId, role));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [37] Admin: removes a user's access and signs them out. */
+export async function removeUserAction(userId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeUser(userId));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [37] Changes the signed-in user's own password; their other sessions end. */
+export async function changePasswordAction(currentPassword: string, newPassword: string): Promise<ActionResult> {
+  return runAction(() => apiClient().changePassword(currentPassword, newPassword));
 }
 
 /** [36] Enters a licensing or pricing notice for one or more applications. */

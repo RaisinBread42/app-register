@@ -15,7 +15,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appNoticeMatches, apps, auditEvents, notices, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
-import {SYSTEM_ACTOR, type Actor} from './actor';
+import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
 import {assertActivePeople} from './people';
 import {optionalDate, optionalText} from './validation';
@@ -346,8 +346,7 @@ export async function recordAppEvent(
     id: newId(),
     workspaceId,
     occurredAt: now,
-    actor: actor.name,
-    actorKeyId: actor.keyId,
+    ...actorColumns(actor),
     subjectKind: AUDIT_SUBJECT.app,
     subjectId: appId,
     appId,
@@ -369,8 +368,7 @@ export async function recordMatchEvent(
     id: newId(),
     workspaceId,
     occurredAt: now,
-    actor: actor.name,
-    actorKeyId: actor.keyId,
+    ...actorColumns(actor),
     subjectKind: AUDIT_SUBJECT.noticeMatch,
     subjectId: match.id,
     appId: match.appId,

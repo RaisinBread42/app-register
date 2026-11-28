@@ -1,60 +1,46 @@
 import {NextRequest} from 'next/server';
-import {afterEach, describe, expect, it, vi} from 'vitest';
-import {ENV} from '@/lib/constants';
+import {describe, expect, it} from 'vitest';
+import {ROUTES, SESSION_COOKIE} from '@/lib/constants';
+import {safeNextPath} from '@/lib/ui/ui-access';
 import {proxy} from './proxy';
 
-const PASSWORD = 'correct horse battery staple';
+/** [37] The UI's gate: a session cookie, or sign in first. */
 
-function visit(path: string, authorization?: string) {
-  const headers = authorization ? {authorization} : undefined;
+function visit(path: string, cookie?: string) {
+  const headers = cookie ? {cookie} : undefined;
   return proxy(new NextRequest(`http://register.test${path}`, {headers}));
 }
-
-const basic = (user: string, password: string) =>
-  `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`;
 
 /** A response the proxy lets through to the page carries Next's "continue" marker. */
 const passedThrough = (response: Response) => response.headers.get('x-middleware-next') === '1';
 
-describe('UI shared-password Basic auth', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+describe('UI sign-in gate', () => {
+  it('a UI page without a session cookie sends the browser to sign in, and back to the page afterwards', () => {
+    const response = visit('/applications?kind=saas');
+    expect(response.status).toBe(307);
+    const location = new URL(response.headers.get('location')!);
+    expect(location.pathname).toBe(ROUTES.signIn);
+    expect(location.searchParams.get('next')).toBe('/applications?kind=saas');
   });
 
-  it('a UI page without the right password is refused with a Basic auth challenge', () => {
-    vi.stubEnv(ENV.uiPassword, PASSWORD);
+  it('a request with a session cookie goes through; whether the session is still valid is the API’s call', () => {
+    expect(passedThrough(visit('/notices', `${SESSION_COOKIE}=ars_anything`))).toBe(true);
+    expect(passedThrough(visit('/notices', `${SESSION_COOKIE}=`))).toBe(false);
+  });
 
-    for (const authorization of [undefined, basic('it', 'wrong'), basic('it', ''), `Bearer ${PASSWORD}`, 'Basic !!!']) {
-      const response = visit('/applications', authorization);
-      expect(response.status, String(authorization)).toBe(401);
-      expect(response.headers.get('www-authenticate')).toMatch(/^Basic realm=/);
-      expect(passedThrough(response)).toBe(false);
+  it('sign-in, setup, the API and static files are open without a session; a look-alike path is not', () => {
+    for (const path of [ROUTES.signIn, ROUTES.setup, '/api/apps', '/api', '/_next/static/chunk.js', '/favicon.ico']) {
+      expect(passedThrough(visit(path)), path).toBe(true);
+    }
+    for (const path of ['/apifoo', '/sign-in-now', '/setup/extra', '/']) {
+      expect(passedThrough(visit(path)), path).toBe(false);
     }
   });
 
-  it('the right password opens the UI with any username, including a password that contains a colon', () => {
-    vi.stubEnv(ENV.uiPassword, `${PASSWORD}:2026`);
-
-    expect(passedThrough(visit('/applications', basic('anyone', `${PASSWORD}:2026`)))).toBe(true);
-    expect(passedThrough(visit('/people', basic('', `${PASSWORD}:2026`)))).toBe(true);
-  });
-
-  it('the UI fails closed when UI_PASSWORD is not set', () => {
-    vi.stubEnv(ENV.uiPassword, '');
-
-    const response = visit('/', basic('anyone', ''));
-
-    expect(response.status).toBe(503);
-    expect(passedThrough(response)).toBe(false);
-  });
-
-  it('the JSON API is never behind the UI password, but a look-alike path is', () => {
-    vi.stubEnv(ENV.uiPassword, PASSWORD);
-
-    expect(passedThrough(visit('/api/apps'))).toBe(true);
-    expect(passedThrough(visit('/api'))).toBe(true);
-    expect(visit('/apifoo').status).toBe(401);
-    expect(visit('/applications/api/x').status).toBe(401);
-    expect(visit('/apps').status).toBe(401);
+  it('sign-in only returns to a path on this site, never to another host', () => {
+    expect(safeNextPath('/notices?status=open', ROUTES.home)).toBe('/notices?status=open');
+    for (const value of ['https://evil.example', '//evil.example/x', '/\\evil.example', '', null, undefined]) {
+      expect(safeNextPath(value, ROUTES.home), String(value)).toBe(ROUTES.home);
+    }
   });
 });
