@@ -8,6 +8,10 @@ const NO_SCORE = 'none';
 
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {
+  if (event.action === AUDIT_ACTION.notificationsChanged) {
+    // [35] "Ada changed the deadline reminders of the workspace: Recipients: owner and backup owner; sending on"
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${event.note ?? ''}`;
+  }
   if (event.action === AUDIT_ACTION.scoringChanged) {
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace from ${event.fromValue} to ${event.toValue}`;
   }
@@ -30,7 +34,7 @@ export function activitySummary(event: AuditEvent): string {
 
 /** The line under a summary in a full list: when, and the note unless the summary already says it (a score change). */
 export function activityDetail(event: AuditEvent): string {
-  const note = event.action === AUDIT_ACTION.scoreChanged ? null : event.note;
+  const note = event.action === AUDIT_ACTION.scoreChanged || event.action === AUDIT_ACTION.notificationsChanged ? null : event.note;
   return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 

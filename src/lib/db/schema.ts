@@ -53,6 +53,7 @@ import {
   DELIVERY_ERROR_MAX_LENGTH,
   DELIVERY_STATUS,
   DELIVERY_STATUSES,
+  EMAIL_PROVIDERS,
   HEALTH_DIMENSIONS,
   HEALTH_STATUSES,
   SCORE_CAUSES,
@@ -70,6 +71,7 @@ import {
   type ScoringVersion,
   type ContractDecision,
   type DeliveryStatus,
+  type EmailProvider,
   type HealthDimension,
   type HealthStatus,
   type ScoreCause,
@@ -805,6 +807,8 @@ export const alertDeliveries = pgTable(
     nextAttemptAt: timestamp('next_attempt_at', {withTimezone: true}),
     lastError: text('last_error'),
     sentAt: timestamp('sent_at', {withTimezone: true}),
+    /** Which email backend took it: `sink` means recorded only, never delivered (no provider set up yet). */
+    provider: text('provider').$type<EmailProvider>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -816,6 +820,7 @@ export const alertDeliveries = pgTable(
     index('alert_deliveries_status_idx').on(t.workspaceId, t.status),
     check('alert_deliveries_status_allowed', oneOf(t.status, DELIVERY_STATUSES)),
     check('alert_deliveries_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
+    check('alert_deliveries_provider_allowed', oneOf(t.provider, EMAIL_PROVIDERS)),
   ],
 );
 

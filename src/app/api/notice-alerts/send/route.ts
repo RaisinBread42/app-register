@@ -1,10 +1,10 @@
 import {ENV} from '@/lib/constants';
 import {handle, ok} from '@/lib/api/http';
-import {createEmailPort} from '@/lib/email';
+import {createEmailPort, emailProvider} from '@/lib/email';
 import {sendDueNoticeAlerts} from '@/lib/services/notice-alert-send';
 
 /**
- * POST /api/notice-alerts/send → `{ send: { isSendingEnabled, queued, sent, failed, interrupted } }`
+ * POST /api/notice-alerts/send → `{ send: { isSendingEnabled, queued, sent, failed, interrupted, skipped } }`
  * The daily job's sender ([35]): queues each due checkpoint's deliveries (one per recipient) and sends
  * them. Does nothing while sending is off in Settings › Notifications. Every delivery is recorded and
  * never sent twice, so repeating it is safe (no Idempotency-Key needed).
@@ -17,6 +17,7 @@ export function POST(request: Request): Promise<Response> {
         email: createEmailPort(),
         from: process.env[ENV.emailFrom] ?? '',
         appUrl: process.env[ENV.appPublicUrl] || process.env[ENV.appUrl],
+        provider: emailProvider(),
       });
       return ok({send});
     },

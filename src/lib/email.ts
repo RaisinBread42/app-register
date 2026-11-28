@@ -1,4 +1,4 @@
-import {EMAIL_PROVIDER, ENV} from './constants';
+import {EMAIL_PROVIDER, EMAIL_PROVIDERS, ENV, type EmailProvider} from './constants';
 
 /** One outbound email. Addresses are already lowercased by the people service. */
 export type EmailMessage = {
@@ -31,6 +31,17 @@ export function createSinkEmail(): EmailSink {
   };
 }
 
+/** [35] The configured email backend; unset means the sink (recorded, never delivered). */
+export function emailProvider(provider: string | undefined = process.env[ENV.emailProvider]): EmailProvider {
+  if (provider === undefined || provider === '') {
+    return EMAIL_PROVIDER.sink;
+  }
+  if (!(EMAIL_PROVIDERS as readonly string[]).includes(provider)) {
+    throw new Error(`Unknown email provider: ${provider}`);
+  }
+  return provider as EmailProvider;
+}
+
 /**
  * Builds the email port for the configured provider.
  * Only the sink provider is wired today; a real provider is a later issue.
@@ -38,7 +49,7 @@ export function createSinkEmail(): EmailSink {
 export function createEmailPort(
   provider: string | undefined = process.env[ENV.emailProvider],
 ): EmailPort {
-  if (provider === EMAIL_PROVIDER.sink || provider === undefined || provider === '') {
+  if (emailProvider(provider) === EMAIL_PROVIDER.sink) {
     return createSinkEmail();
   }
   throw new Error(`Unknown email provider: ${provider}`);

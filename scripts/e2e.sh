@@ -11,6 +11,8 @@ cd "$(git rev-parse --show-toplevel)"
 PORT="${E2E_PORT:-3100}"
 export E2E_BASE_URL="http://localhost:${PORT}"
 export UI_PASSWORD="${UI_PASSWORD:-e2e-$(node -e 'console.log(require("node:crypto").randomBytes(9).toString("hex"))')}"
+# [35] The sender needs a from-address; the e2e server uses the test sink, so nothing is delivered.
+export EMAIL_FROM="${EMAIL_FROM:-alerts@example.test}"
 
 npm run --silent db:migrate
 npm run --silent db:seed

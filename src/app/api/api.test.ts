@@ -400,8 +400,8 @@ describe('JSON API', () => {
     const second = await api('POST', '/api/notice-alerts/send', {idempotencyKey: null});
 
     expect(first.status).toBe(200);
-    expect(first.body).toEqual({send: {isSendingEnabled: true, queued: 2, sent: 2, failed: 0, interrupted: 0}});
-    expect(second.body).toEqual({send: {isSendingEnabled: true, queued: 0, sent: 0, failed: 0, interrupted: 0}});
+    expect(first.body).toEqual({send: {isSendingEnabled: true, queued: 2, sent: 2, failed: 0, interrupted: 0, skipped: 0}});
+    expect(second.body).toEqual({send: {isSendingEnabled: true, queued: 0, sent: 0, failed: 0, interrupted: 0, skipped: 0}});
     const {deliveries} = (await api('GET', '/api/settings/notifications')).body;
     expect(deliveries.map((delivery: {recipient: string; status: string}) => [delivery.recipient, delivery.status]).sort()).toEqual([
       ['Ada Owner', 'sent'],

@@ -18,7 +18,7 @@ Variable **names** only, never values.
 | --- | --- | --- |
 | `DATABASE_URL` | Postgres connection URL (`postgres://user:password@host:5432/db`) | Host env / secrets; local value in `.env.example` matches `docker-compose.yml` |
 | `EMAIL_FROM` | From-address for notice alerts | Host env / secrets |
-| `EMAIL_PROVIDER` | `sink` (tests / early UAT) or provider id. Keep the daily notice-alert cron off while this is `sink` | Host env |
+| `EMAIL_PROVIDER` | `sink` (tests / early UAT) or provider id. With `sink`, reminders are recorded but nobody receives them; Settings › Notifications says so | Host env |
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email; falls back to `APP_URL` when unset | Host env |
 | `APP_REGISTER_API_KEY` | Bearer key the UI server sends to the JSON API. Server side only, never `NEXT_PUBLIC_*`. Create it with `npm run api-key:create -- "UI"` | Host secrets |

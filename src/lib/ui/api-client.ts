@@ -21,6 +21,7 @@ import {
   type AuditAction,
   type ContractDecision,
   type DeliveryStatus,
+  type EmailProvider,
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
@@ -101,10 +102,12 @@ export type AlertDelivery = {
   lastError: string | null;
   nextAttemptAt: string | null;
   sentAt: string | null;
+  /** Which email backend took it: `sink` means recorded only, never delivered. */
+  provider: EmailProvider | null;
   createdAt: string;
 };
 export type PlannedEmail = {appId: string; appName: string; deadline: string; offsetDays: number; dueOn: string; recipients: string[]};
-export type NotificationsView = {settings: NotificationSettings; deliveries: AlertDelivery[]};
+export type NotificationsView = {settings: NotificationSettings; deliveries: AlertDelivery[]; emailProvider: EmailProvider};
 
 /** [32] The workspace's scoring, and every active app scored both ways (the dry run). */
 export type ScoringSettings = {

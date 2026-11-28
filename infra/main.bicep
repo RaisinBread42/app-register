@@ -162,7 +162,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
 // The send does nothing until sending is turned on in Settings › Notifications, which
 // needs a dry run first; mail stays in the sink until a real provider is approved.
 // The responses it logs hold counts only, never an address.
-var refreshScript = '(async()=>{for(const u of [process.env.REFRESH_URL,process.env.SEND_URL]){const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY}});console.log(r.status,await r.text());if(!r.ok)process.exit(1)}process.exit(0)})().catch(e=>{console.error(e.name);process.exit(1)})'
+// [35] Both calls always run, each with its own time limit inside the replica's: a failed health refresh
+// never skips that day's reminders. The job fails if either did.
+var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.REFRESH_URL,process.env.SEND_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
 
 resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empty(uiApiKey)) {
   name: '${name}-refresh'

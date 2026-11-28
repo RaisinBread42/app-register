@@ -171,16 +171,11 @@ export const API_SUB_ROUTE = {
   refresh: 'refresh',
   /** `POST /api/api-keys/:id/revoke` */
   revoke: 'revoke',
-  /** `POST /api/notice-alerts/send` — daily job sends due notice emails. */
-  send: 'send',
   /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
   dryRun: 'dry-run',
   deliveries: 'deliveries',
   retry: 'retry',
 } as const;
-
-/** `POST` here sends every due notice-deadline alert email. The daily job calls it. */
-export const API_NOTICE_ALERTS_SEND = `${API_ROUTES.noticeAlerts}/${API_SUB_ROUTE.send}`;
 
 /** `POST` here re-checks every active app's dependencies. */
 export const API_MONITORING_DEPENDENCIES_REFRESH = `${API_PATH_PREFIX}/monitoring/dependencies/refresh`;
@@ -410,6 +405,8 @@ export const AUDIT_ACTION = {
   contractDecided: 'contract.decided',
   /** [33] An app's score changed; the note names the cause and the deductions that came or went. */
   scoreChanged: 'app.score_changed',
+  /** [35] Who gets deadline reminders, or whether they are sent, changed (the note says how; never an address). */
+  notificationsChanged: 'workspace.notifications_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -503,9 +500,11 @@ export const NOTICE_ALERT_STATUS = {
  * [35] One email to one recipient for one alert checkpoint. `sending` is claimed by a run;
  * a claim the run never finished (a crash) becomes `interrupted` and is never resent on its
  * own, because it may have gone out: a person retries it from Settings. `failed` is retried
- * with backoff.
+ * with backoff. `skipped` was no longer right to send (the person left, the deadline moved or
+ * passed, a decision was recorded, a later reminder for the same deadline was due): the
+ * reason is kept in `last_error`, and it is never sent.
  */
-export const DELIVERY_STATUS = {pending: 'pending', sending: 'sending', sent: 'sent', failed: 'failed', interrupted: 'interrupted'} as const;
+export const DELIVERY_STATUS = {pending: 'pending', sending: 'sending', sent: 'sent', failed: 'failed', interrupted: 'interrupted', skipped: 'skipped'} as const;
 export const DELIVERY_STATUSES = Object.values(DELIVERY_STATUS);
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 /** A failed delivery is tried this many times in all, waiting 1, 2, 4, 8 hours between tries. */
@@ -517,6 +516,8 @@ export const DELIVERY_STALE_MINUTES = 15;
 export const DELIVERY_ERROR_MAX_LENGTH = 200;
 /** How many recent deliveries Settings › Notifications lists. */
 export const DELIVERY_LIST_LIMIT = 50;
+/** Most extra people one workspace's reminders can go to; a longer list is a 400. */
+export const ALERT_RECIPIENTS_MAX = 100;
 export const NOTICE_ALERT_STATUSES = Object.values(NOTICE_ALERT_STATUS);
 export type NoticeAlertStatus = (typeof NOTICE_ALERT_STATUSES)[number];
 

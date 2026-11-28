@@ -8,11 +8,11 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {MultiSelector} from '@astryxdesign/core/MultiSelector';
-import {Switch} from '@astryxdesign/core/Switch';
+import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {DELIVERY_STATUS, NOTICE_ALERT_OFFSET_DAYS, appRoute, type DeliveryStatus} from '@/lib/constants';
+import {DELIVERY_MAX_ATTEMPTS, DELIVERY_STATUS, EMAIL_PROVIDER, NOTICE_ALERT_OFFSET_DAYS, appRoute, type DeliveryStatus} from '@/lib/constants';
 import type {AlertDelivery, NotificationsView, PlannedEmail} from '@/lib/ui/api-client';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
 import {dryRunAlertsAction, retryDeliveryAction, updateNotificationsAction} from '../actions';
@@ -28,7 +28,10 @@ const STATUS_BADGE: Record<DeliveryStatus, {label: string; variant: 'green' | 'y
   [DELIVERY_STATUS.sent]: {label: 'Sent', variant: 'green'},
   [DELIVERY_STATUS.failed]: {label: 'Failed', variant: 'red'},
   [DELIVERY_STATUS.interrupted]: {label: 'Interrupted', variant: 'yellow'},
+  [DELIVERY_STATUS.skipped]: {label: 'Not sent', variant: 'neutral'},
 };
+/** A delivery the test sink took: recorded, never delivered. */
+const RECORDED_ONLY = {label: 'Recorded only', variant: 'neutral'} as const;
 const RETRYABLE: DeliveryStatus[] = [DELIVERY_STATUS.failed, DELIVERY_STATUS.interrupted];
 const column = (share: number) => proportional(share, {minWidth: 96});
 
@@ -38,7 +41,7 @@ const column = (share: number) => proportional(share, {minWidth: 96});
  * interrupted ones retryable. Names only: no address is shown or sent to the browser.
  */
 export function NotificationsSection({view, people, keys}: {view: NotificationsView; people: {id: string; name: string}[]; keys: Keys}) {
-  const {settings, deliveries} = view;
+  const {settings, deliveries, emailProvider} = view;
   const [toOwner, setToOwner] = useState(settings.toOwner);
   const [toBackup, setToBackup] = useState(settings.toBackup);
   const [extra, setExtra] = useState(settings.extraRecipientIds);
@@ -47,18 +50,28 @@ export function NotificationsSection({view, people, keys}: {view: NotificationsV
   const dryRun = useAction();
   const toggle = useAction();
   const retry = useAction();
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const isSink = emailProvider === EMAIL_PROVIDER.sink;
   const isChanged = toOwner !== settings.toOwner || toBackup !== settings.toBackup || [...extra].sort().join() !== [...settings.extraRecipientIds].sort().join();
 
   return (
     <VStack gap={4}>
+      {isSink && (
+        <Banner
+          status="warning"
+          title="Email is not connected yet"
+          description="No email provider is set up, so reminders go to a test sink: they are recorded here, and nobody receives them. Those deliveries read “Recorded only”."
+          collapsible={false}
+        />
+      )}
       <PanelCard title="Recipients" subtitle={`Reminders go out ${NOTICE_ALERT_OFFSET_DAYS.join(', ')} days before each cancellation deadline, on that day in the contract's time zone.`}>
         <VStack gap={3}>
           <FormError error={save.error} />
-          <Switch label="Each application's owner" value={toOwner} onChange={setToOwner} />
-          <Switch label="Each application's backup owner" value={toBackup} onChange={setToBackup} />
+          <CheckboxInput label="Each application's owner" value={toOwner} onChange={setToOwner} />
+          <CheckboxInput label="Each application's backup owner" value={toBackup} onChange={setToBackup} />
           <MultiSelector label="Also send every reminder to" options={people.map(({id, name}) => ({value: id, label: name}))} value={extra} onChange={setExtra} triggerDisplay="labels" placeholder="Nobody else" />
           <HStack gap={2}>
-            <Button label="Save recipients" variant="primary" isDisabled={!isChanged} isLoading={save.isPending} onClick={() => save.run(() => updateNotificationsAction(keys.save, {toOwner, toBackup, extraRecipientIds: extra}))} />
+            <Button label="Save recipients" variant="primary" isDisabled={!isChanged} isLoading={save.isPending} onClick={() => save.run(() => updateNotificationsAction(keys.save, {toOwner, toBackup, extraRecipientIds: extra}), () => setPlan(null))} />
           </HStack>
           <FootNote>Changing the recipients turns sending off until a new dry run has shown who would get what. Only active people are sent to.</FootNote>
         </VStack>
@@ -121,27 +134,41 @@ export function NotificationsSection({view, people, keys}: {view: NotificationsV
             emptyState={<EmptyState title="Nothing sent yet" description="Deliveries appear here once sending is on and a reminder falls due." isCompact />}
             columns={[
               {key: 'appName', header: 'Application', width: column(1.4), renderCell: (row: AlertDelivery) => <Link href={appRoute(row.appId)}>{row.appName}</Link>},
-              {key: 'recipient', header: 'To', width: column(1.1), renderCell: (row: AlertDelivery) => row.recipient},
-              {key: 'reminder', header: 'Reminder', width: column(1.2), renderCell: (row: AlertDelivery) => `${row.offsetDays} days before ${formatDate(row.deadline)}`},
               {
                 key: 'status',
                 header: 'Status',
                 width: column(1.6),
-                renderCell: (row: AlertDelivery) => (
-                  <VStack gap={0.5} hAlign="start">
-                    <Badge label={STATUS_BADGE[row.status].label} variant={STATUS_BADGE[row.status].variant} />
-                    <Text type="supporting" color="secondary">
-                      {deliveryDetail(row)}
-                    </Text>
-                  </VStack>
-                ),
+                renderCell: (row: AlertDelivery) => {
+                  const badge = row.status === DELIVERY_STATUS.sent && row.provider === EMAIL_PROVIDER.sink ? RECORDED_ONLY : STATUS_BADGE[row.status];
+                  return (
+                    <VStack gap={0.5} hAlign="start">
+                      <Badge label={badge.label} variant={badge.variant} />
+                      <Text type="supporting" color="secondary">
+                        {deliveryDetail(row)}
+                      </Text>
+                    </VStack>
+                  );
+                },
               },
+              {key: 'recipient', header: 'To', width: column(1.1), renderCell: (row: AlertDelivery) => row.recipient},
+              {key: 'reminder', header: 'Reminder', width: column(1.2), renderCell: (row: AlertDelivery) => `${row.offsetDays} days before ${formatDate(row.deadline)}`},
               {
                 key: 'actions',
                 header: '',
                 width: column(0.8),
                 renderCell: (row: AlertDelivery) =>
-                  RETRYABLE.includes(row.status) && <Button label="Retry" variant="ghost" size="sm" isLoading={retry.isPending} onClick={() => retry.run(() => retryDeliveryAction(keys.retry, row.id))} />,
+                  RETRYABLE.includes(row.status) && (
+                    <Button
+                      label="Retry"
+                      variant="ghost"
+                      size="sm"
+                      isLoading={retry.isPending && retryingId === row.id}
+                      onClick={() => {
+                        setRetryingId(row.id);
+                        retry.run(() => retryDeliveryAction(keys.retry, row.id));
+                      }}
+                    />
+                  ),
               },
             ]}
           />
@@ -153,9 +180,13 @@ export function NotificationsSection({view, people, keys}: {view: NotificationsV
 
 function deliveryDetail(row: AlertDelivery): string {
   if (row.status === DELIVERY_STATUS.sent && row.sentAt) {
-    return `Sent ${formatDateTime(row.sentAt)}`;
+    return row.provider === EMAIL_PROVIDER.sink ? `Taken by the test sink ${formatDateTime(row.sentAt)}: not delivered` : `Sent ${formatDateTime(row.sentAt)}`;
+  }
+  if (row.status === DELIVERY_STATUS.skipped) {
+    return row.lastError ?? '';
   }
   const tries = `${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`;
-  const next = row.status === DELIVERY_STATUS.failed && row.nextAttemptAt ? `; next try ${formatDateTime(row.nextAttemptAt)}` : '';
+  const isGivenUp = row.status === DELIVERY_STATUS.failed && row.attempts >= DELIVERY_MAX_ATTEMPTS;
+  const next = isGivenUp ? '; no more tries: retry by hand' : row.status === DELIVERY_STATUS.failed && row.nextAttemptAt ? `; next try ${formatDateTime(row.nextAttemptAt)}` : '';
   return row.lastError ? `${row.lastError} · ${tries}${next}` : tries;
 }
