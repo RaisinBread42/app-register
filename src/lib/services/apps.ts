@@ -25,6 +25,7 @@ import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
+import {contractHistory, contractSummaries, followAppDates, type ContractSummary, type ContractVersionView, type DecisionView} from './contracts';
 import {appHealth, type AppHealth, type Coverage, type HealthFacts} from './health';
 import {listHosting, type HostingView} from './hosting';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
@@ -83,6 +84,8 @@ export type AppView = Omit<ValidAppInput, 'ownerId' | 'backupOwnerId'> & {
   backupOwner: {id: string; name: string} | null;
   environments: AppEnvironment[];
   health: AppHealth;
+  /** [34] The contract now: renewal, notice period, time zone, cancellation deadline and its decision; null until one is recorded. */
+  contract: ContractSummary | null;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -92,6 +95,9 @@ export type AppDetailView = AppView & {
   alerts: NoticeAlertView[];
   dependencies: DependencyView[];
   hosting: HostingView[];
+  /** [34] Every contract version and every decision, newest first. */
+  contractHistory: ContractVersionView[];
+  contractDecisions: DecisionView[];
 };
 
 const owner = alias(people, 'owner');
@@ -102,6 +108,7 @@ export async function createApp(
   workspaceId: string,
   input: CreateAppInput,
   today = todayIso(),
+  actor: Actor = SYSTEM_ACTOR,
 ): Promise<AppDetailView> {
   const values = validateCreateAppInput(input);
   const environments = validateEnvironments(input.environments ?? []);
@@ -112,6 +119,8 @@ export async function createApp(
     db.transaction(async (tx) => {
       await tx.insert(apps).values({id, workspaceId, ...values});
       await replaceEnvironments(tx, workspaceId, id, environments);
+      // [34] Dates typed with the app start its contract (a notice deadline typed in is a deadline set by hand).
+      await followAppDates(tx, workspaceId, id, {renewalDate: null, noticeDeadline: null}, values, actor);
       if (values.noticeDeadline) {
         await scheduleAlerts(tx, workspaceId, id, values.noticeDeadline, today);
       }
@@ -174,7 +183,8 @@ type AppViewRow = Awaited<ReturnType<ReturnType<typeof selectAppViews>['where']>
 async function withFacts(db: AppDatabase, workspaceId: string, rows: AppViewRow[], today: string): Promise<AppView[]> {
   const facts = await factsByApp(db, workspaceId, rows, today);
   const version = await getScoringVersion(db, workspaceId);
-  return rows.map((row) => toAppView(row, facts.get(row.app.id)!, version));
+  const contracts = await contractSummaries(db, workspaceId, rows.map((row) => row.app.id));
+  return rows.map((row) => toAppView(row, facts.get(row.app.id)!, version, contracts.get(row.app.id) ?? null));
 }
 
 /** What scoring reads about each app: its dependencies, hosting, criticality and environments. */
@@ -302,11 +312,15 @@ export async function getApp(
   const hosting = await listHosting(db, workspaceId, id);
   const environments = (await environmentsByApp(db, workspaceId, [id])).get(id) ?? [];
   const app = {criticality: row.app.criticality as AppCriticality | null, environments};
+  const contract = (await contractSummaries(db, workspaceId, [id])).get(id) ?? null;
+  const history = await contractHistory(db, workspaceId, id);
   return {
-    ...toAppView(row, {dependencies, hosting, today, app}, await getScoringVersion(db, workspaceId)),
+    ...toAppView(row, {dependencies, hosting, today, app}, await getScoringVersion(db, workspaceId), contract),
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
     hosting,
+    contractHistory: history.versions,
+    contractDecisions: history.decisions,
   };
 }
 
@@ -321,6 +335,7 @@ export async function updateApp(
   id: string,
   patch: UpdateAppInput,
   today = todayIso(),
+  actor: Actor = SYSTEM_ACTOR,
 ): Promise<AppDetailView> {
   if (!isUuid(id)) {
     throw new NotFoundError('App not found');
@@ -347,6 +362,8 @@ export async function updateApp(
       if (newlyAssigned.length > 0) {
         await assertActivePeople(tx, workspaceId, newlyAssigned);
       }
+      // [34] A new renewal date or notice deadline is a new contract version; the deadline the app holds follows it.
+      values.noticeDeadline = await followAppDates(tx, workspaceId, id, current, values, actor);
       await tx.update(apps).set(values).where(eq(apps.id, id));
       if (patch.environments !== undefined) {
         await replaceEnvironments(tx, workspaceId, id, validateEnvironments(patch.environments));
@@ -547,6 +564,7 @@ function toAppView(
   },
   facts: HealthFacts,
   version: ScoringVersion,
+  contract: ContractSummary | null,
 ): AppView {
   const {app} = row;
   const environments = facts.app?.environments ?? [];
@@ -570,6 +588,7 @@ function toAppView(
     repositoryUrl: app.repositoryUrl,
     environments,
     health: appHealth(facts, version),
+    contract,
     archivedAt: app.archivedAt,
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,

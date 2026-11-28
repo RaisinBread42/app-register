@@ -4,6 +4,8 @@ import type {App, Notice} from './api-client';
 import {accountability, deadlines, executiveSummary, openBySeverity, outstandingRisk, portfolioHealth} from './governance';
 
 const TODAY = '2026-11-28';
+/** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
+const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
 
 const app = (name: string, extra: Partial<App> = {}): App =>
   ({
@@ -14,6 +16,7 @@ const app = (name: string, extra: Partial<App> = {}): App =>
     noticeDeadline: null,
     renewalDate: null,
     health: {score: 100, status: HEALTH_STATUS.ok, staleSince: null},
+    contract: contractFor(extra),
     ...extra,
   }) as unknown as App;
 
@@ -100,10 +103,12 @@ describe('governance board', () => {
       // The API reads a snooze whose date has come as new again, with the time it was snoozed.
       notice('Back from snooze', NOTICE_CATEGORY.security, NOTICE_SEVERITY.high, 'Soon', {status: MATCH_STATUS.new, statusChangedAt: '2026-11-01T09:00:00Z'}),
       notice('Node 18 end of support', NOTICE_CATEGORY.lifecycle, NOTICE_SEVERITY.high, 'Soon', {}, {dueOn: '2026-11-25'}),
+      // [34] A Deadline notice repeats the app's own deadline, so the board lists the date once.
+      notice('Soon: cancellation deadline on 2026-12-10', NOTICE_CATEGORY.deadline, NOTICE_SEVERITY.medium, 'Soon', {}, {dueOn: '2026-12-10'}),
     ];
     const result = deadlines(apps, notices, TODAY);
     expect(result.overdue.map((row) => [row.label, row.detail])).toEqual([
-      ['Lapsed', 'Notice deadline'],
+      ['Lapsed', 'Cancellation deadline, no decision'],
       ['Node 18 end of support', 'Soon'],
     ]);
     expect(result.reopened.map((row) => row.label)).toEqual(['Back from snooze']);

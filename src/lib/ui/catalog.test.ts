@@ -4,6 +4,8 @@ import type {App, Notice} from './api-client';
 import {applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, isFiltered, nextDate, topIssues, type AppListView} from './catalog';
 
 const TODAY = '2026-11-28';
+/** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
+const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
 
 const app = (name: string, extra: Partial<App> = {}): App =>
   ({
@@ -15,6 +17,7 @@ const app = (name: string, extra: Partial<App> = {}): App =>
     noticeDeadline: null,
     renewalDate: null,
     health: {score: 100},
+    contract: contractFor(extra),
     ...extra,
   }) as unknown as App;
 
@@ -51,7 +54,7 @@ describe('applications catalog', () => {
     expect(names(apps, {}, notices)).toEqual(['High issue, critical', 'High issue, low criticality', 'Low issue', 'Quiet', 'Snoozed critical']);
   });
 
-  it('AC2: the other sorts are name A–Z, lowest health (no score last) and the next date (a deadline passed over 30 days ago is ignored, undated last)', () => {
+  it('AC2: the other sorts are name A–Z, lowest health (no score last) and the next date (a deadline passed with no decision comes first however old, undated last)', () => {
     const apps = [
       app('Bravo', {...score(70), renewalDate: '2027-02-01', noticeDeadline: '2026-09-01'}),
       app('Alpha', {...score(null), noticeDeadline: '2026-12-15'}),
@@ -59,9 +62,9 @@ describe('applications catalog', () => {
     ];
     expect(names(apps, {sort: APP_LIST_SORT.name})).toEqual(['Alpha', 'Bravo', 'Charlie']);
     expect(names(apps, {sort: APP_LIST_SORT.health})).toEqual(['Bravo', 'Charlie', 'Alpha']);
-    expect(names(apps, {sort: APP_LIST_SORT.deadline})).toEqual(['Alpha', 'Bravo', 'Charlie']);
-    expect(nextDate(apps[0], TODAY)).toEqual({date: '2027-02-01', kind: DATE_KIND.renewal, isOverdue: false});
-    // A notice deadline that passed in the last 30 days stays first and is marked (spec Journey D).
+    expect(names(apps, {sort: APP_LIST_SORT.deadline})).toEqual(['Bravo', 'Alpha', 'Charlie']);
+    expect(nextDate(apps[0], TODAY)).toEqual({date: '2026-09-01', kind: DATE_KIND.notice, isOverdue: true});
+    // [34] A notice deadline passed with no decision stays first and is marked until someone decides (spec Journey D).
     expect(nextDate(app('Delta', {noticeDeadline: '2026-11-20', renewalDate: '2026-12-20'}), TODAY)).toEqual({date: '2026-11-20', kind: DATE_KIND.notice, isOverdue: true});
   });
 

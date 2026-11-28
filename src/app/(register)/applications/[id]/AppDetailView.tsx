@@ -35,7 +35,6 @@ import {
   NOTICE_CATEGORY_LABEL,
   NOTICE_SEVERITY_LABEL,
   NOTICE_SEVERITY_VARIANT,
-  formatCost,
   orDash,
 } from '@/lib/ui/copy';
 import {BackArrowIcon, PencilIcon} from '@/lib/ui/icons';
@@ -54,6 +53,7 @@ import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
 import {HostingTab} from './HostingTab';
+import {LicenceTab} from './LicenceTab';
 
 export type AppDetailKeys = {
   archive: string;
@@ -61,6 +61,8 @@ export type AppDetailKeys = {
   addDependency: string;
   importDependencies: string;
   addHosting: string;
+  saveContract: string;
+  recordDecision: string;
   dependencies: Record<string, string>;
   hosting: Record<string, string>;
 };
@@ -188,7 +190,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
               isReadOnly={isArchived}
             />
           )}
-          {tab === APP_TAB.licence && <LicenceTab app={app} />}
+          {tab === APP_TAB.licence && <LicenceTab app={app} keys={{saveContract: keys.saveContract, recordDecision: keys.recordDecision}} isReadOnly={isArchived} />}
           {tab === APP_TAB.activity && <ActivityTab events={activity} />}
         </VStack>
       </VStack>
@@ -484,27 +486,6 @@ function ActivityTab({events}: {events: AuditEvent[] | null}) {
           {events.length >= APP_ACTIVITY_LIMIT && <FootNote>{`Showing the latest ${APP_ACTIVITY_LIMIT} events.`}</FootNote>}
         </VStack>
       )}
-    </PanelCard>
-  );
-}
-
-function LicenceTab({app}: {app: AppDetail}) {
-  return (
-    <PanelCard title="Licence & pricing" subtitle="Renewal details, notice deadlines and vendor pricing changes">
-      <VStack gap={3}>
-        <KeyValueRows
-          rows={[
-            {label: 'Supplier', value: orDash(app.vendor)},
-            {label: 'Renewal date', value: dateOrDash(app.renewalDate)},
-            {label: 'Notice deadline', value: dateOrDash(app.noticeDeadline)},
-            {label: 'Billing cycle', value: orDash(app.billingCycle)},
-            {label: 'Cost', value: formatCost(app.costCents, null)},
-            {label: 'Licence status', value: <PendingPill />},
-            {label: 'Pricing status', value: <PendingPill />},
-          ]}
-        />
-        <FootNote>Licence and pricing checks are coming soon. Change dates and cost with Edit application.</FootNote>
-      </VStack>
     </PanelCard>
   );
 }

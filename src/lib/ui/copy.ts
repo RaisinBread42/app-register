@@ -8,6 +8,7 @@ import {
   APP_KINDS,
   APP_LIST_SORT,
   AUDIT_ACTION,
+  CONTRACT_DECISION,
   MATCH_CONFIDENCE,
   MATCH_STATUS,
   NOTICE_CATEGORY,
@@ -24,6 +25,7 @@ import {
   type AppKind,
   type AppListSort,
   type AuditAction,
+  type ContractDecision,
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
@@ -121,6 +123,14 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.appArchived]: "archived",
   [AUDIT_ACTION.appUnarchived]: "unarchived",
   [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
+  [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",
+};
+
+/** [34] What was decided at a cancellation deadline. */
+export const CONTRACT_DECISION_LABEL: Record<ContractDecision, string> = {
+  [CONTRACT_DECISION.renew]: "Renew",
+  [CONTRACT_DECISION.cancel]: "Cancel",
+  [CONTRACT_DECISION.renegotiate]: "Renegotiate",
 };
 
 export const NO_BACKUP_OWNER = "No backup owner";

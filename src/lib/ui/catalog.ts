@@ -79,12 +79,12 @@ export function topIssues(notices: Notice[]): Map<string, IssueSummary> {
 export type NextDate = {date: string; kind: DateKind; isOverdue: boolean};
 
 /**
- * The app's next date: a notice deadline that passed in the last 30 days comes first
- * (it may have renewed with no decision, spec Journey D), then the next notice deadline
+ * The app's next date: a cancellation deadline that passed with no decision comes first,
+ * however long ago ([34], spec Journey D), then the next notice deadline
  * or renewal on or after `today`. Null when there is none.
  */
 export function nextDate(app: App, today: string): NextDate | null {
-  if (isOverdue(app.noticeDeadline, today)) {
+  if (isOverdue(app)) {
     return {date: app.noticeDeadline as string, kind: DATE_KIND.notice, isOverdue: true};
   }
   const dates: NextDate[] = [

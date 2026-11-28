@@ -12,6 +12,7 @@ import {
 import type {
   Advisory,
   AppDetail,
+  ContractSummary,
   Deduction,
   Dependency,
   Health,
@@ -326,4 +327,9 @@ export function scoreChange(v1: number | null, v2: number | null): string {
     return "No change";
   }
   return change > 0 ? `+${change}` : `−${-change}`;
+}
+
+/** [34] How a cancellation deadline was arrived at: set by hand, or the renewal date minus the notice period. */
+export function deadlineBasis(contract: Pick<ContractSummary, 'isDeadlineManual' | 'noticePeriodDays'>): string {
+  return contract.isDeadlineManual ? "set by hand" : `renewal date minus ${contract.noticePeriodDays} days`;
 }

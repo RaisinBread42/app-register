@@ -1,12 +1,16 @@
-import {AUDIT_ACTION, MATCH_STATUS, type MatchStatus} from '@/lib/constants';
+import {AUDIT_ACTION, MATCH_STATUS, type ContractDecision, type MatchStatus} from '@/lib/constants';
 import type {AuditEvent} from './api-client';
-import {AUDIT_ACTION_LABEL, MATCH_STATUS_LABEL} from './copy';
+import {AUDIT_ACTION_LABEL, CONTRACT_DECISION_LABEL, MATCH_STATUS_LABEL} from './copy';
 import {formatDate, formatDateTime} from './register-view';
 
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {
   if (event.action === AUDIT_ACTION.scoringChanged) {
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace from ${event.fromValue} to ${event.toValue}`;
+  }
+  if (event.action === AUDIT_ACTION.contractDecided) {
+    const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${CONTRACT_DECISION_LABEL[event.toValue as ContractDecision]}${deadline}`;
   }
   const until = event.toValue === MATCH_STATUS.snoozed && event.snoozedUntil ? ` until ${formatDate(event.snoozedUntil)}` : '';
   const status = event.toValue && event.toValue in MATCH_STATUS_LABEL ? ` (now ${MATCH_STATUS_LABEL[event.toValue as MatchStatus]}${until})` : '';

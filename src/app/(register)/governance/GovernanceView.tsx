@@ -10,7 +10,7 @@ import {Link} from '@astryxdesign/core/Link';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_HEALTH_FILTER, HANDLED_RECENTLY_DAYS, OVERVIEW_OVERDUE_DAYS, ROUTES} from '@/lib/constants';
+import {APP_HEALTH_FILTER, HANDLED_RECENTLY_DAYS, ROUTES} from '@/lib/constants';
 import type {App, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
 import {staleSources} from '@/lib/ui/freshness';
@@ -129,7 +129,7 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
 
             <PanelCard title="Overdue and upcoming" subtitle="Notice deadlines, renewals and the dates on open notices">
               <VStack gap={4}>
-                <DateList title={`Passed, still open (notice deadlines from the last ${OVERVIEW_OVERDUE_DAYS} days)`} items={dates.overdue} empty="Nothing has passed its date while still open." />
+                <DateList title="Passed, still open (no decision, or the notice still open)" items={dates.overdue} empty="Nothing has passed its date while still open." />
                 <LinkList title="Back in the queue (a snooze ended, or the source reported it again)" items={dates.reopened} empty="Nothing has come back unpicked." />
                 {dates.upcoming.map((window) => (
                   <DateList

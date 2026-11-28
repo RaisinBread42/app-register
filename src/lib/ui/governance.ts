@@ -3,6 +3,7 @@ import {
   GOVERNANCE_UPCOMING_DAYS,
   MATCH_STATUS,
   NOTICE_CATEGORIES,
+  NOTICE_CATEGORY,
   NOTICE_SEVERITIES,
   NOTICE_SEVERITY,
   ROUTES,
@@ -132,7 +133,7 @@ export function accountability(apps: App[], activePersonIds: string[], notices: 
 export type DatedItem = NamedLink & {date: string};
 
 export type Deadlines = {
-  /** Notice deadlines passed in the last 30 days (as on the Overview), and open notices whose date has passed. */
+  /** Cancellation deadlines passed with no decision (as on the Overview), and open notices whose date has passed. */
   overdue: DatedItem[];
   /** Open notices back in the queue and not picked up yet: a snooze that ended, or one the source reported again. */
   reopened: NamedLink[];
@@ -145,7 +146,10 @@ export function deadlines(apps: App[], notices: Notice[], today: string): Deadli
   const open = inboxRows(notices, DEFAULT_INBOX_VIEW, today);
   const noticeDeadlines: DatedItem[] = apps.flatMap((app) => (app.noticeDeadline ? [{...appLink(app, 'Notice deadline'), date: app.noticeDeadline}] : []));
   const renewals: DatedItem[] = apps.flatMap((app) => (app.renewalDate ? [{...appLink(app, 'Renewal'), date: app.renewalDate}] : []));
-  const noticeDates: DatedItem[] = open.flatMap((row) => (row.notice.dueOn ? [{...matchLink(row.notice, row.match), date: row.notice.dueOn}] : []));
+  // A Deadline notice mirrors the app's own cancellation deadline, which is listed already.
+  const noticeDates: DatedItem[] = open.flatMap((row) =>
+    row.notice.dueOn && row.notice.category !== NOTICE_CATEGORY.deadline ? [{...matchLink(row.notice, row.match), date: row.notice.dueOn}] : [],
+  );
   const ahead = [...noticeDeadlines, ...renewals, ...noticeDates];
   const byDate = (a: DatedItem, b: DatedItem) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label);
   const upcoming = GOVERNANCE_UPCOMING_DAYS.map((toDays, index) => {
@@ -154,7 +158,10 @@ export function deadlines(apps: App[], notices: Notice[], today: string): Deadli
     return {fromDays, toDays, items};
   });
   return {
-    overdue: [...noticeDeadlines.filter((item) => isOverdue(item.date, today)), ...noticeDates.filter((item) => item.date < today)].sort(byDate),
+    overdue: [
+      ...apps.filter(isOverdue).map((app) => ({...appLink(app, 'Cancellation deadline, no decision'), date: app.noticeDeadline ?? ''})),
+      ...noticeDates.filter((item) => item.date < today),
+    ].sort(byDate),
     reopened: open.filter((row) => row.match.status === MATCH_STATUS.new && row.match.statusChangedAt !== null).map((row) => matchLink(row.notice, row.match)),
     upcoming,
   };

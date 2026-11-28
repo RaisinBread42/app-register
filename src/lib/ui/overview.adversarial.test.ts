@@ -15,9 +15,11 @@ import type {App, Notice} from './api-client';
 import {keyNumbers, lastSuccessfulCheck, portfolioNote, portfolioSummary, upcomingDates, urgentQueue} from './overview';
 
 const TODAY = '2026-11-28';
+/** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
+const contractFor = (extra: Partial<App>) => (extra.noticeDeadline ? {cancellationDeadline: extra.noticeDeadline, isOverdue: extra.noticeDeadline < TODAY, decision: null} : null);
 
 const app = (name: string, extra: Partial<App> = {}): App =>
-  ({id: `${name}-id`, name, noticeDeadline: null, renewalDate: null, health: {score: null}, ...extra}) as unknown as App;
+  ({id: `${name}-id`, name, noticeDeadline: null, renewalDate: null, health: {score: null}, contract: contractFor(extra), ...extra}) as unknown as App;
 
 const notice = (title: string, severity: string, appName: string, status: string = MATCH_STATUS.new): Notice =>
   ({

@@ -9,6 +9,7 @@ import {beforeEach, describe, expect, it} from 'vitest';
 import {
   ADVISORY_SEVERITY,
   AUDIT_ACTION,
+  CONTRACT_COPIED_BY,
   ADVISORY_SOURCE,
   DEFAULT_WORKSPACE_SLUG,
   INCIDENT_IMPACT,
@@ -45,6 +46,7 @@ import {ensureDefaultWorkspace} from '@/lib/services/workspaces';
 const ALL_TABLES = [
   'api_key_scopes',
   'api_keys',
+  'app_contracts',
   'app_dependencies',
   'app_environments',
   'app_hosting',
@@ -52,6 +54,7 @@ const ALL_TABLES = [
   'apps',
   'attachments',
   'audit_events',
+  'contract_decisions',
   'dependency_advisories',
   'dependency_advisory_aliases',
   'hosting_incidents',
@@ -84,6 +87,7 @@ const TABLES_0009 = ['audit_events'];
 const TABLES_0011 = ['source_checks'];
 const COLUMNS_0011 = ['last_good_check_at'];
 const COLUMNS_0012 = ['scoring_version'];
+const TABLES_0013 = ['app_contracts', 'contract_decisions'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 
 /**
@@ -91,6 +95,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0013 = '0013_contracts.down.sql';
 const ROLLBACK_0012 = '0012_workspace_scoring_version.down.sql';
 const ROLLBACK_0011 = '0011_source_checks.down.sql';
 const ROLLBACK_0010 = '0010_app_unarchive_audit.down.sql';
@@ -110,7 +115,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -429,7 +434,7 @@ describe('database schema', () => {
     await rollBackThrough(t, ROLLBACK_0005);
     expect(await columns()).toEqual(before.filter((name) => ![...COLUMNS_0005, ...COLUMNS_0011].includes(name)));
     expect(await tables()).toEqual(
-      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011].includes(name)),
+      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013].includes(name)),
     );
     const kept = await t.client.query<{end_of_support_on: string}>(`select end_of_support_on::text from app_hosting`);
     expect(kept.rows).toEqual([{end_of_support_on: '2027-02-04'}]);
@@ -552,7 +557,7 @@ describe('database schema', () => {
       `select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(after.rows.map((r) => r.table_name)).toEqual(
-      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011].includes(n)),
+      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013].includes(n)),
     );
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
@@ -560,6 +565,41 @@ describe('database schema', () => {
       `select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(restored.rows.map((r) => r.table_name)).toEqual(ALL_TABLES);
+  });
+
+  it('migration 0013 copies each application\'s renewal date and notice deadline into its first contract version (gap → notice period; deadline alone → set by hand); the old columns stay; its rollback keeps the apps', async () => {
+    const w = await seedWorkspace(t, t.workspaceId);
+    await rollBackThrough(t, ROLLBACK_0013);
+    const app = async (name: string, renewal: string | null, notice: string | null) => {
+      const id = newId();
+      await t.client.query(
+        `insert into apps (id, workspace_id, name, kind, owner_id, renewal_date, notice_deadline) select $1, $2, $3, 'saas', owner_id, $4, $5 from apps where id = $6`,
+        [id, t.workspaceId, name, renewal, notice, w.appId],
+      );
+      return id;
+    };
+    const both = await app('Both dates', '2027-03-31', '2027-01-30');
+    const onlyNotice = await app('Notice only', null, '2027-02-01');
+    const onlyRenewal = await app('Renewal only', '2027-06-30', null);
+    const farApart = await app('Far apart', '2040-01-01', '2027-01-01');
+    await app('No dates', null, null);
+
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    const rows = await t.client.query<{app_id: string; renewal: string | null; period: number | null; override: string | null; by: string}>(
+      `select app_id, renewal_date::text as renewal, notice_period_days as period, deadline_override::text as override, created_by as by from app_contracts`,
+    );
+    const byApp = new Map(rows.rows.map((row) => [row.app_id, row]));
+    expect(byApp.get(both)).toMatchObject({renewal: '2027-03-31', period: 60, override: null, by: CONTRACT_COPIED_BY});
+    expect(byApp.get(onlyNotice)).toMatchObject({renewal: null, period: null, override: '2027-02-01'});
+    expect(byApp.get(onlyRenewal)).toMatchObject({renewal: '2027-06-30', period: null, override: null});
+    expect(byApp.get(farApart)).toMatchObject({renewal: '2040-01-01', period: null, override: '2027-01-01'});
+    expect(rows.rows).toHaveLength(4);
+    const kept = await t.client.query<{notice: string}>(`select notice_deadline::text as notice from apps where id = $1`, [both]);
+    expect(kept.rows).toEqual([{notice: '2027-01-30'}]);
+
+    await rollBackThrough(t, ROLLBACK_0013);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from apps where workspace_id = $1`, [t.workspaceId])).rows[0].n).toBeGreaterThanOrEqual(6);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
   });
 
   it('migration 0012 gives every workspace v1 scoring and refuses an unknown version; its rollback keeps the workspaces', async () => {
@@ -629,7 +669,7 @@ describe('database schema', () => {
       ).rows.map((r) => r.table_name);
     const before = await tables();
     await rollBackThrough(t, ROLLBACK_0008);
-    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011].includes(name)));
+    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013].includes(name)));
     expect((await t.client.query<{id: string}>(`select id from apps`)).rows).toEqual([{id: w.appId}]);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(before);
@@ -652,7 +692,7 @@ describe('database schema', () => {
 
     await rollBackThrough(t, ROLLBACK_0007);
     expect(await columns()).toEqual(beforeColumns.filter((name) => !COLUMNS_0007.includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013].includes(name)));
     const kept = await t.client.query<{id: string}>(`select id from apps`);
     expect(kept.rows).toEqual([{id: w.appId}]);
 
@@ -677,7 +717,7 @@ describe('database schema', () => {
 
     await rollBackThrough(t, ROLLBACK_0006);
     expect(await columns()).toEqual(beforeColumns.filter((name) => !COLUMNS_0006.includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013].includes(name)));
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await columns()).toEqual(beforeColumns);
