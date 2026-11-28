@@ -3448,7 +3448,7 @@
         },
         "score_snapshots_cause_allowed": {
           "name": "score_snapshots_cause_allowed",
-          "value": "\"score_snapshots\".\"cause\" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change')"
+          "value": "\"score_snapshots\".\"cause\" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change', 'time_passed')"
         }
       },
       "isRLSEnabled": false

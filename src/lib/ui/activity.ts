@@ -3,6 +3,9 @@ import type {AuditEvent} from './api-client';
 import {AUDIT_ACTION_LABEL, CONTRACT_DECISION_LABEL, MATCH_STATUS_LABEL} from './copy';
 import {formatDate, formatDateTime} from './register-view';
 
+/** How a score-change event reads when there was no score before or after. */
+const NO_SCORE = 'none';
+
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {
   if (event.action === AUDIT_ACTION.scoringChanged) {
@@ -10,7 +13,7 @@ export function activitySummary(event: AuditEvent): string {
   }
   if (event.action === AUDIT_ACTION.scoreChanged) {
     // [33] "Score of Northwind Portal: 83 → 58. Hosting check: new: … (−25)"
-    return `Score of ${event.appName ?? 'an application'}: ${event.fromValue ?? 'none'} → ${event.toValue ?? 'none'}${event.note ? `. ${event.note}` : ''}`;
+    return `Score of ${event.appName ?? 'an application'}: ${event.fromValue ?? NO_SCORE} → ${event.toValue ?? NO_SCORE}${event.note ? `. ${event.note}` : ''}`;
   }
   if (event.action === AUDIT_ACTION.contractDecided) {
     const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
@@ -23,6 +26,12 @@ export function activitySummary(event: AuditEvent): string {
       ? (event.appName ?? 'an application')
       : `${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'}${event.appName ? ` on ${event.appName}` : ''}`;
   return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${target}${status}`;
+}
+
+/** The line under a summary in a full list: when, and the note unless the summary already says it (a score change). */
+export function activityDetail(event: AuditEvent): string {
+  const note = event.action === AUDIT_ACTION.scoreChanged ? null : event.note;
+  return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 
 /** One history line for short lists: when, then the summary. */

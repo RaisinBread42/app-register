@@ -1,19 +1,21 @@
-import {and, asc, desc, eq, inArray} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, SCORE_CAUSE, SCORE_CHANGE_NOTE_ITEMS, type ScoreCause} from '@/lib/constants';
+import {and, asc, desc, eq, inArray, notExists, sql} from 'drizzle-orm';
+import {AUDIT_ACTION, AUDIT_SUBJECT, HEALTH_STATUS, SCORE_CAUSE, SCORE_CHANGE_NOTE_ITEMS, type HealthStatus, type ScoreCause} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {apps, auditEvents, scoreSnapshotDeductions, scoreSnapshots} from '@/lib/db/schema';
 import {SYSTEM_ACTOR} from './actor';
 import {activeAppsIn} from './app-scope';
-import {getApp} from './apps';
+import {getAppHealth} from './apps';
 import type {AppHealth, Deduction} from './health';
 
 /**
  * [33] Score history (spec §8 check 24, §9 ScoreSnapshot). After a check or an edit, an
- * app's health is worked out again; when its score, status, coverage or scoring version
- * changed, a snapshot is stored with the deductions behind it, and an audit event names
- * the cause and the deductions that came or went. No change stores nothing. Snapshots
- * are never rewritten, so a finding that is handled or goes away keeps its rationale.
+ * app's health is worked out again under a lock on the app, so two follow-ups at once never
+ * store the same change twice. When anything about it changed (score, status, coverage,
+ * scoring version or the deductions behind it), a snapshot is stored with those deductions.
+ * When the score, the status or the deductions changed, an audit event names the cause and
+ * what came or went. An app's first snapshot is its baseline: stored, but not news.
+ * Snapshots are never rewritten, so a finding that is handled or goes away keeps its rationale.
  */
 
 const CAUSE_LABEL: Record<ScoreCause, string> = {
@@ -25,6 +27,15 @@ const CAUSE_LABEL: Record<ScoreCause, string> = {
   [SCORE_CAUSE.hostingEdit]: 'Hosting edited',
   [SCORE_CAUSE.contractEdit]: 'Contract edited',
   [SCORE_CAUSE.scoringChange]: 'Scoring version switched',
+  [SCORE_CAUSE.timePassed]: 'Dates passed since the last reading',
+};
+
+const STATUS_WORD: Record<HealthStatus, string> = {
+  [HEALTH_STATUS.ok]: 'healthy',
+  [HEALTH_STATUS.attention]: 'needs attention',
+  [HEALTH_STATUS.critical]: 'critical',
+  [HEALTH_STATUS.na]: 'no score',
+  [HEALTH_STATUS.stale]: 'stale',
 };
 
 export type SnapshotView = {
@@ -43,26 +54,42 @@ type SnapshotRow = typeof scoreSnapshots.$inferSelect;
 const deductionsOf = (health: AppHealth): Deduction[] =>
   Object.values(health.dimensions)
     .flatMap((dimension) => dimension?.deductions ?? [])
-    .sort((a, b) => b.points - a.points || a.label.localeCompare(b.label));
+    .sort((a, b) => b.points - a.points || a.label.localeCompare(b.label) || a.detail.localeCompare(b.detail));
 
-const isSame = (last: SnapshotRow, health: AppHealth) =>
-  last.score === health.score &&
-  last.status === health.status &&
-  last.coverageChecked === health.coverage.checked &&
-  last.coverageTotal === health.coverage.total &&
-  last.scoringVersion === health.scoringVersion;
+/** A deduction in full: two findings with the same label (two advisories on one package) stay apart. */
+const keyOf = ({dimension, label, detail, points}: Deduction) => [dimension, label, detail, points].join('\u0000');
 
-const keyOf = (deduction: Pick<Deduction, 'dimension' | 'label'>) => `${deduction.dimension}:${deduction.label}`;
+/** The deductions in `from` that `minus` does not have, counting repeats. */
+function without(from: Deduction[], minus: Deduction[]): Deduction[] {
+  const left = new Map<string, number>();
+  for (const deduction of minus) {
+    left.set(keyOf(deduction), (left.get(keyOf(deduction)) ?? 0) + 1);
+  }
+  return from.filter((deduction) => {
+    const count = left.get(keyOf(deduction)) ?? 0;
+    left.set(keyOf(deduction), count - 1);
+    return count <= 0;
+  });
+}
 
-/** "Hosting check: new: X (−25); gone: Y (+3)", naming a few of the deductions that came or went. */
-function changeNote(cause: ScoreCause, before: Deduction[], after: Deduction[]): string {
-  const had = new Set(before.map(keyOf));
-  const has = new Set(after.map(keyOf));
-  const came = after.filter((deduction) => !had.has(keyOf(deduction))).slice(0, SCORE_CHANGE_NOTE_ITEMS);
-  const went = before.filter((deduction) => !has.has(keyOf(deduction))).slice(0, SCORE_CHANGE_NOTE_ITEMS);
+/**
+ * "Hosting check: new: X (−25); gone: Y (+3)". When the score stayed the same, a status change
+ * is the reason and is named ("status healthy → stale"). A label shared by two findings gets
+ * its detail too, so the note always says which one it was.
+ */
+function changeNote(cause: ScoreCause, last: SnapshotRow, health: AppHealth, came: Deduction[], went: Deduction[]): string {
+  const all = [...came, ...went];
+  const name = (deduction: Deduction) =>
+    all.some((other) => other !== deduction && other.label === deduction.label && other.detail !== deduction.detail) ? `${deduction.label} · ${deduction.detail}` : deduction.label;
+  const list = (items: Deduction[], sign: string) =>
+    items
+      .slice(0, SCORE_CHANGE_NOTE_ITEMS)
+      .map((deduction) => `${name(deduction)} (${sign}${deduction.points})`)
+      .join(', ');
   const parts = [
-    ...(came.length ? [`new: ${came.map((deduction) => `${deduction.label} (−${deduction.points})`).join(', ')}`] : []),
-    ...(went.length ? [`gone: ${went.map((deduction) => `${deduction.label} (+${deduction.points})`).join(', ')}`] : []),
+    ...(last.status !== health.status && last.score === health.score ? [`status ${STATUS_WORD[last.status]} → ${STATUS_WORD[health.status]}`] : []),
+    ...(came.length ? [`new: ${list(came, '−')}`] : []),
+    ...(went.length ? [`gone: ${list(went, '+')}`] : []),
   ];
   return parts.length ? `${CAUSE_LABEL[cause]}: ${parts.join('; ')}` : CAUSE_LABEL[cause];
 }
@@ -72,27 +99,45 @@ async function latestSnapshot(db: AppDatabase, workspaceId: string, appId: strin
     .select()
     .from(scoreSnapshots)
     .where(and(eq(scoreSnapshots.workspaceId, workspaceId), eq(scoreSnapshots.appId, appId)))
-    .orderBy(desc(scoreSnapshots.computedAt), desc(scoreSnapshots.createdAt))
+    // Insert order: the transaction time, then the time recorded within one transaction (never a time a caller passed alone).
+    .orderBy(desc(scoreSnapshots.createdAt), desc(scoreSnapshots.computedAt))
     .limit(1);
   return row;
 }
 
-/** Stores a snapshot and an audit event when an active app's score changed; returns whether it did. */
+async function deductionsAt(db: AppDatabase, snapshotId: string): Promise<Deduction[]> {
+  const rows = await db.select().from(scoreSnapshotDeductions).where(eq(scoreSnapshotDeductions.snapshotId, snapshotId)).orderBy(asc(scoreSnapshotDeductions.position));
+  return rows.map(({dimension, label, detail, points}) => ({dimension, label, detail, points}));
+}
+
+/**
+ * Stores a snapshot (and, when the score, status or deductions changed, an audit event) for an
+ * active app whose health changed since its last snapshot; returns whether it stored one.
+ * Everything happens under a lock on the app, reading the health inside it.
+ */
 export async function recordScoreChange(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause, now = new Date()): Promise<boolean> {
-  const app = await getApp(db, workspaceId, appId);
-  if (app.archivedAt) {
-    return false;
-  }
-  const {health} = app;
   return db.transaction(async (tx) => {
-    const last = await latestSnapshot(tx, workspaceId, appId);
-    if (last && isSame(last, health)) {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`score:${appId}`}))`);
+    const current = await getAppHealth(tx, workspaceId, appId);
+    if (!current || current.isArchived) {
       return false;
     }
-    const before = last
-      ? (await tx.select().from(scoreSnapshotDeductions).where(eq(scoreSnapshotDeductions.snapshotId, last.id))).map(({dimension, label, detail, points}) => ({dimension, label, detail, points}))
-      : [];
+    const {health} = current;
     const deductions = deductionsOf(health);
+    const last = await latestSnapshot(tx, workspaceId, appId);
+    const before = last ? await deductionsAt(tx, last.id) : [];
+    const came = without(deductions, before);
+    const went = without(before, deductions);
+    const isNews = last !== undefined && (last.score !== health.score || last.status !== health.status || came.length > 0 || went.length > 0);
+    const isChange =
+      !last ||
+      isNews ||
+      last.coverageChecked !== health.coverage.checked ||
+      last.coverageTotal !== health.coverage.total ||
+      last.scoringVersion !== health.scoringVersion;
+    if (!isChange) {
+      return false;
+    }
     const snapshotId = newId();
     await tx.insert(scoreSnapshots).values({
       id: snapshotId,
@@ -109,24 +154,22 @@ export async function recordScoreChange(db: AppDatabase, workspaceId: string, ap
     if (deductions.length) {
       await tx.insert(scoreSnapshotDeductions).values(deductions.map((deduction, position) => ({id: newId(), workspaceId, snapshotId, position, ...deduction})));
     }
-    // The first reading of an app with nothing to score is not news: stored, but no event in the history.
-    if (!last && health.score === null) {
-      return true;
+    if (last && isNews) {
+      await tx.insert(auditEvents).values({
+        id: newId(),
+        workspaceId,
+        occurredAt: now,
+        actor: SYSTEM_ACTOR.name,
+        actorKeyId: null,
+        action: AUDIT_ACTION.scoreChanged,
+        subjectKind: AUDIT_SUBJECT.app,
+        subjectId: appId,
+        appId,
+        fromValue: last.score === null ? null : String(last.score),
+        toValue: health.score === null ? null : String(health.score),
+        note: changeNote(cause, last, health, came, went),
+      });
     }
-    await tx.insert(auditEvents).values({
-      id: newId(),
-      workspaceId,
-      occurredAt: now,
-      actor: SYSTEM_ACTOR.name,
-      actorKeyId: null,
-      action: AUDIT_ACTION.scoreChanged,
-      subjectKind: AUDIT_SUBJECT.app,
-      subjectId: appId,
-      appId,
-      fromValue: last ? (last.score === null ? null : String(last.score)) : null,
-      toValue: health.score === null ? null : String(health.score),
-      note: changeNote(cause, before, deductions),
-    });
     return true;
   });
 }
@@ -140,24 +183,52 @@ export async function recordScoreChangeSafely(db: AppDatabase, workspaceId: stri
   }
 }
 
+/**
+ * Called first by every edit that can move a score: whatever dates brought since the last
+ * reading (an end of support that came overnight) is stored as such, so the edit's own
+ * follow-up only names what the edit changed.
+ */
+export function recordDriftBeforeEdit(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
+  return recordScoreChangeSafely(db, workspaceId, appId, SCORE_CAUSE.timePassed);
+}
+
 /** Every active app's score, after something that changes them all (the scoring version, the daily check). */
-export async function recordWorkspaceScores(db: AppDatabase, workspaceId: string, cause: ScoreCause, now = new Date()): Promise<void> {
+export async function recordWorkspaceScores(db: AppDatabase, workspaceId: string, cause: ScoreCause): Promise<void> {
   const rows = await db.select({id: apps.id}).from(apps).where(activeAppsIn(workspaceId));
   for (const row of rows) {
-    await recordScoreChangeSafely(db, workspaceId, row.id, cause, now);
+    await recordScoreChangeSafely(db, workspaceId, row.id, cause, new Date());
   }
 }
 
-/** An app's snapshots, oldest first, each with its deductions. */
+/**
+ * A baseline snapshot for each active app that has none (start-up after a deploy, the demo
+ * seed): the score as it already is, with no audit event, so the first real change is
+ * explained against it.
+ */
+export async function recordScoreBaselines(db: AppDatabase, workspaceId: string): Promise<void> {
+  const rows = await db
+    .select({id: apps.id})
+    .from(apps)
+    .where(and(activeAppsIn(workspaceId), notExists(db.select({id: scoreSnapshots.id}).from(scoreSnapshots).where(eq(scoreSnapshots.appId, apps.id)))));
+  for (const row of rows) {
+    await recordScoreChangeSafely(db, workspaceId, row.id, SCORE_CAUSE.dailyCheck, new Date());
+  }
+}
+
+/** An app's snapshots, oldest first, each with its deductions (`GET /api/apps/:id/score-history`). */
 export async function scoreHistory(db: AppDatabase, workspaceId: string, appId: string): Promise<SnapshotView[]> {
   const snapshots = await db
     .select()
     .from(scoreSnapshots)
     .where(and(eq(scoreSnapshots.workspaceId, workspaceId), eq(scoreSnapshots.appId, appId)))
-    .orderBy(asc(scoreSnapshots.computedAt), asc(scoreSnapshots.createdAt));
+    .orderBy(asc(scoreSnapshots.createdAt), asc(scoreSnapshots.computedAt));
   const ids = snapshots.map((row) => row.id);
   const deductions = ids.length
-    ? await db.select().from(scoreSnapshotDeductions).where(and(eq(scoreSnapshotDeductions.workspaceId, workspaceId), inArray(scoreSnapshotDeductions.snapshotId, ids))).orderBy(asc(scoreSnapshotDeductions.position))
+    ? await db
+        .select()
+        .from(scoreSnapshotDeductions)
+        .where(and(eq(scoreSnapshotDeductions.workspaceId, workspaceId), inArray(scoreSnapshotDeductions.snapshotId, ids)))
+        .orderBy(asc(scoreSnapshotDeductions.position))
     : [];
   return snapshots.map((row) => ({
     id: row.id,

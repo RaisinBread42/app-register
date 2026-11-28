@@ -41,8 +41,8 @@ import {BackArrowIcon, PencilIcon} from '@/lib/ui/icons';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
 import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows} from '@/lib/ui/notice-inbox';
-import {activitySummary} from '@/lib/ui/activity';
-import {allDeductions, checkTimesLine, coverageLine, formatDate, formatDateTime, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
+import {activityDetail, activitySummary} from '@/lib/ui/activity';
+import {allDeductions, checkTimesLine, coverageLine, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
 import {archiveAppAction, unarchiveAppAction} from '../../actions';
 import {AppIcon, PendingPill} from '../../_components/AppIdentity';
@@ -478,7 +478,7 @@ function ActivityTab({events}: {events: AuditEvent[] | null}) {
               <VStack gap={0.5} paddingBlock={3}>
                 <Text size="sm">{activitySummary(event)}</Text>
                 <Text type="supporting" color="secondary">
-                  {[formatDateTime(event.occurredAt), event.note].filter(Boolean).join(' · ')}
+                  {activityDetail(event)}
                 </Text>
               </VStack>
             </VStack>

@@ -5,6 +5,7 @@ import * as apiKeys from '@/app/api/api-keys/route';
 import * as appArchive from '@/app/api/apps/[id]/archive/route';
 import * as appUnarchive from '@/app/api/apps/[id]/unarchive/route';
 import * as appContract from '@/app/api/apps/[id]/contract/route';
+import * as appScoreHistory from '@/app/api/apps/[id]/score-history/route';
 import * as appContractDecision from '@/app/api/apps/[id]/contract/decision/route';
 import * as appDependency from '@/app/api/apps/[id]/dependencies/[dependencyId]/route';
 import * as appDependencyImport from '@/app/api/apps/[id]/dependencies/import/route';
@@ -46,6 +47,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/archive': appArchive,
   '/api/apps/{id}/unarchive': appUnarchive,
   '/api/apps/{id}/contract': appContract,
+  '/api/apps/{id}/score-history': appScoreHistory,
   '/api/apps/{id}/contract/decision': appContractDecision,
   '/api/apps/{id}/dependencies': appDependencies,
   '/api/apps/{id}/dependencies/import': appDependencyImport,

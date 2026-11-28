@@ -758,8 +758,9 @@ export const SCORING_DEADLINE_FACTOR: readonly {withinDays: number; factor: numb
   {withinDays: 90, factor: 0.5},
 ];
 /**
- * [33] What made a score change (spec §8 check 24): a source check, or an edit to the data
- * the score reads. Notices do not move scores; the findings behind them do.
+ * [33] What made a score change (spec §8 check 24): a source check, an edit to the data
+ * the score reads, or time passing (a date such as an end of support came). Notices do not
+ * move scores; the findings behind them do.
  */
 export const SCORE_CAUSE = {
   dependencyCheck: 'dependency_check',
@@ -770,6 +771,8 @@ export const SCORE_CAUSE = {
   hostingEdit: 'hosting_edit',
   contractEdit: 'contract_edit',
   scoringChange: 'scoring_change',
+  /** Recorded just before an edit, so a change that dates brought since the last reading is not blamed on the edit. */
+  timePassed: 'time_passed',
 } as const;
 export const SCORE_CAUSES = Object.values(SCORE_CAUSE);
 export type ScoreCause = (typeof SCORE_CAUSES)[number];

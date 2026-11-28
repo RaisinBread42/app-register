@@ -1,7 +1,13 @@
 import {and, eq} from 'drizzle-orm';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {ADVISORY_ID_MAX_LENGTH, DEPENDENCY_NAME_MAX_LENGTH, DEPENDENCY_VERSION_MAX_LENGTH, type HealthStatus, SCORE_CAUSE} from '@/lib/constants';
+import {
+  ADVISORY_ID_MAX_LENGTH,
+  DEPENDENCY_NAME_MAX_LENGTH,
+  DEPENDENCY_VERSION_MAX_LENGTH,
+  SCORE_CAUSE,
+  type HealthStatus,
+} from '@/lib/constants';
 import {appDependencies} from '@/lib/db/schema';
 import {isAdvisoryId} from './advisories';
 import {assertActiveApp} from './app-scope';
@@ -9,6 +15,7 @@ import {clearFoundAdvisories, loadDependencies, replaceManualAdvisories, type De
 import {dependencyStatus, UNCHECKED} from './dependency-health';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
 import {syncAppNoticesSafely} from './notices';
+import {recordDriftBeforeEdit} from './score-history';
 import {atMost, optionalText, requiredText} from './validation';
 
 export type DependencyInput = {
@@ -56,6 +63,7 @@ export async function addDependency(
 ): Promise<DependencyView> {
   await assertActiveApp(db, workspaceId, appId);
   const {vulnerabilities, ...values} = validateDependency(input);
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   return withNameCheck(() =>
     db.transaction(async (tx) => {
       const [row] = await tx
@@ -78,6 +86,7 @@ export async function updateDependency(
   await assertActiveApp(db, workspaceId, appId);
   const current = await findDependency(db, workspaceId, appId, id);
   const {vulnerabilities, ...values} = validateDependency({...current, ...patch});
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   const isRenamed = values.name !== current.name;
   const isSamePackage = !isRenamed && values.currentVersion === current.currentVersion;
   // The stored latest version was the old package's; one the caller sends with the rename is kept.
@@ -107,6 +116,7 @@ export async function removeDependency(
 ): Promise<void> {
   await assertActiveApp(db, workspaceId, appId);
   const current = await findDependency(db, workspaceId, appId, id);
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   await db.delete(appDependencies).where(eq(appDependencies.id, current.id));
   // Its notices no longer apply to this app: they are marked resolved, never deleted.
   await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.dependencyEdit);

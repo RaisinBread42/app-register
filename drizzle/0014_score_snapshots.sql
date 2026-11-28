@@ -26,7 +26,7 @@ CREATE TABLE "score_snapshots" (
 	CONSTRAINT "score_snapshots_id_workspace_unique" UNIQUE("id","workspace_id"),
 	CONSTRAINT "score_snapshots_status_allowed" CHECK ("score_snapshots"."status" in ('ok', 'attention', 'critical', 'na', 'stale')),
 	CONSTRAINT "score_snapshots_version_allowed" CHECK ("score_snapshots"."scoring_version" in ('v1', 'v2')),
-	CONSTRAINT "score_snapshots_cause_allowed" CHECK ("score_snapshots"."cause" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change'))
+	CONSTRAINT "score_snapshots_cause_allowed" CHECK ("score_snapshots"."cause" in ('dependency_check', 'hosting_check', 'daily_check', 'app_edit', 'dependency_edit', 'hosting_edit', 'contract_edit', 'scoring_change', 'time_passed'))
 );
 --> statement-breakpoint
 ALTER TABLE "audit_events" DROP CONSTRAINT "audit_events_action_allowed";--> statement-breakpoint

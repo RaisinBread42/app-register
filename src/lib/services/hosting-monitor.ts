@@ -1,6 +1,6 @@
 import {and, eq, inArray, isNull, type SQL} from 'drizzle-orm';
 import type {AnyPgColumn} from 'drizzle-orm/pg-core';
-import {END_OF_SUPPORT_SOURCE, HOSTING_CHECK_ERROR_MAX_LENGTH, MONITORING_FOLLOW_UP_BUDGET_MS, MONITORING_SOURCE_ID, SCORE_CAUSE} from '@/lib/constants';
+import {END_OF_SUPPORT_SOURCE, HOSTING_CHECK_ERROR_MAX_LENGTH, MONITORING_FOLLOW_UP_BUDGET_MS, MONITORING_SOURCE_ID, SCORE_CAUSE, type ScoreCause} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appHosting, apps} from '@/lib/db/schema';
 import {feedSourceId, findProvider, findRuntime, findService, type StatusFeed} from '@/lib/hosting-catalog';
@@ -36,11 +36,15 @@ export type RefreshOptions = {
   only?: string[];
   /** Stop asking the sources after this long; rows whose sources had not answered by then are left as they were. */
   budgetMs?: number;
+  /** [33] What the score history names as the cause (a hosting check unless said); null records nothing, for a run that records once at its end. */
+  scoreCause?: ScoreCause | null;
 };
 
 export type RefreshSummary = {apps: number; hosting: number; failedSources: string[]};
 
 const REASON_MAX_LENGTH = 80;
+
+const causeOf = (options: RefreshOptions) => (options.scoreCause === undefined ? SCORE_CAUSE.hostingCheck : options.scoreCause);
 
 /** Checks one active app's hosting rows now (all of them, or only the ids given) and returns the app's rows as stored. */
 export async function refreshHostingHealth(
@@ -56,7 +60,7 @@ export async function refreshHostingHealth(
   }
   const rows = await loadHosting(db, and(...filters));
   await checkRows(db, workspaceId, rows, options);
-  await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.hostingCheck, options.now);
+  await syncAppNoticesSafely(db, workspaceId, appId, causeOf(options), options.now);
   return listHosting(db, workspaceId, appId);
 }
 
@@ -66,7 +70,7 @@ export async function refreshHostingHealth(
  * checked by then stays unchecked until the next refresh.
  */
 export function checkHostingAfterWrite(db: AppDatabase, workspaceId: string, appId: string, only: string[]): Promise<HostingView[]> {
-  return refreshHostingHealth(db, workspaceId, appId, {only, budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS});
+  return refreshHostingHealth(db, workspaceId, appId, {only, budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS, scoreCause: SCORE_CAUSE.hostingEdit});
 }
 
 /**
@@ -82,7 +86,7 @@ export async function refreshWorkspaceHostingHealth(
   const {stored, failedSources} = await checkRows(db, workspaceId, rows, options);
   const appIds = [...new Set(stored.map((row) => row.appId))];
   for (const appId of appIds) {
-    await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.hostingCheck, options.now);
+    await syncAppNoticesSafely(db, workspaceId, appId, causeOf(options), options.now);
   }
   return {apps: appIds.length, hosting: stored.length, failedSources};
 }

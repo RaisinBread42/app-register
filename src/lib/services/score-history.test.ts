@@ -44,11 +44,13 @@ describe('score history', () => {
     expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dailyCheck, LATER)).toBe(false);
 
     const history = await scoreHistory(t.db, t.workspaceId, appId);
+    // The first row is the baseline taken just before the dependency was added (nothing to score yet).
     expect(history.map((row) => [row.score, row.cause, row.scoringVersion, row.coverage])).toEqual([
+      [null, SCORE_CAUSE.timePassed, 'v1', {checked: 0, total: 0}],
       [100, SCORE_CAUSE.dependencyEdit, 'v1', {checked: 1, total: 1}],
       [90, SCORE_CAUSE.dependencyCheck, 'v1', {checked: 1, total: 1}],
     ]);
-    expect(history[1].deductions).toEqual([{dimension: 'dependencies', label: 'Critical advisory in left-pad 1.0.0', detail: 'GHSA-aaaa-bbbb-cccc · Remote code execution', points: 10}]);
+    expect(history[2].deductions).toEqual([{dimension: 'dependencies', label: 'Critical advisory in left-pad 1.0.0', detail: 'GHSA-aaaa-bbbb-cccc · Remote code execution', points: 10}]);
     const [latest] = await events();
     expect(latest).toMatchObject({fromValue: '100', toValue: '90', note: 'Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)'});
     expect(await events()).toHaveLength(2);
@@ -66,8 +68,9 @@ describe('score history', () => {
     await advisories([]);
     await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyCheck, LATER);
     const history = await scoreHistory(t.db, t.workspaceId, appId);
-    expect(history.map((row) => row.score)).toEqual([90, 100]);
-    expect(history[0].deductions.map((row) => row.label)).toEqual(['Critical advisory in left-pad 1.0.0']);
+    // After the baseline taken before the dependency was added (nothing to score yet).
+    expect(history.map((row) => row.score)).toEqual([null, 90, 100]);
+    expect(history[1].deductions.map((row) => row.label)).toEqual(['Critical advisory in left-pad 1.0.0']);
     expect((await events())[0].note).toBe('Dependency check: gone: Critical advisory in left-pad 1.0.0 (+10)');
   });
 
@@ -83,6 +86,6 @@ describe('score history', () => {
     await syncAppNotices(t.db, t.workspaceId, appId, NOW);
     const {syncAppNoticesSafely} = await import('./notices');
     await syncAppNoticesSafely(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyEdit, NOW);
-    expect((await scoreHistory(t.db, t.workspaceId, appId)).map((row) => row.cause)).toEqual([SCORE_CAUSE.dependencyEdit]);
+    expect((await scoreHistory(t.db, t.workspaceId, appId)).map((row) => row.cause).at(-1)).toBe(SCORE_CAUSE.dependencyEdit);
   });
 });

@@ -1,5 +1,11 @@
 import {and, eq} from 'drizzle-orm';
-import {END_OF_SUPPORT_SOURCE, HOSTING_NAME_MAX_LENGTH, HOSTING_VERSION_MAX_LENGTH, type HealthStatus, SCORE_CAUSE} from '@/lib/constants';
+import {
+  END_OF_SUPPORT_SOURCE,
+  HOSTING_NAME_MAX_LENGTH,
+  HOSTING_VERSION_MAX_LENGTH,
+  SCORE_CAUSE,
+  type HealthStatus,
+} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appHosting, type AppHostingRow} from '@/lib/db/schema';
@@ -10,6 +16,7 @@ import {hostingStatus, isMonitored} from './hosting-health';
 import {loadHosting, normaliseCheckError, replaceIncidents, type HostingRecord} from './hosting-incidents';
 import {atMost, optionalDate, optionalText, requiredText} from './validation';
 import {syncAppNoticesSafely} from './notices';
+import {recordDriftBeforeEdit} from './score-history';
 
 export type HostingInput = {
   provider: string;
@@ -86,6 +93,7 @@ export async function addHosting(
 ): Promise<HostingView> {
   await assertActiveApp(db, workspaceId, appId);
   const values = validateHosting(input);
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   return withServiceCheck(async () => {
     const [row] = await db
       .insert(appHosting)
@@ -111,6 +119,7 @@ export async function updateHosting(
   await assertActiveApp(db, workspaceId, appId);
   const current = await findHosting(db, workspaceId, appId, id);
   const values = validateHosting({...current, ...patch});
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   const endOfSupport = endOfSupportAfterEdit(current, values, patch.endOfSupportOn !== undefined);
   const isHandedBack = current.endOfSupportSource === END_OF_SUPPORT_SOURCE.manual && endOfSupport.endOfSupportSource === null;
   const needsCheck = isHandedBack || CHECKED_FIELDS.some((field) => values[field] !== current[field]);
@@ -138,6 +147,7 @@ export async function removeHosting(
 ): Promise<void> {
   await assertActiveApp(db, workspaceId, appId);
   const current = await findHosting(db, workspaceId, appId, id);
+  await recordDriftBeforeEdit(db, workspaceId, appId);
   await db.delete(appHosting).where(eq(appHosting.id, current.id));
   await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.hostingEdit);
 }

@@ -13,6 +13,6 @@ ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("
 -- Forget the migration (hash = sha256 of 0014_score_snapshots.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'dc324c4f1f6feda914cd3bba3974c3ecf9b1c11d390283682c804971d64fe6ce';
+WHERE "hash" = '5b59550fa06e6b57b49343a0ac0288280f18a4bb302d29a249c31c4e169fa746';
 
 COMMIT;
