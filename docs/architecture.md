@@ -61,3 +61,5 @@ Source freshness ([31], spec §8): `src/lib/services/source-checks.ts` stores ea
 
 Health scoring ([32], [product/scoring.md](product/scoring.md)): `appHealth(facts, version)` in `src/lib/services/health.ts`. Reporters return findings (a deduction plus its confidence and date); v1 takes their points as they are, v2 (`scoring-v2.ts`) weighs each one by criticality, production exposure, time to deadline and confidence, and needs enough coverage to give a score. The workspace's version is `workspaces.scoring_version` (`scoring-settings.ts`); `compareScoringVersions` in `apps.ts` is the dry run behind Settings › Health scoring.
 
+Score history ([33]): `src/lib/services/score-history.ts` runs from `syncAppNoticesSafely`, the follow-up after every check and write, which now takes the cause. It stores a snapshot (with its deductions as rows) and an `app.score_changed` audit event only when the score, status, coverage or version changed.
+

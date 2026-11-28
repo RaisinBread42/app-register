@@ -261,3 +261,9 @@ curl -X POST http://localhost:3000/api/apps \
 - Date maths is calendar arithmetic (month ends and leap years hold; daylight saving never shifts a date). The contract's time zone decides when the deadline has passed: at the end of its day there.
 - A deadline within 90 days, or passed, with no decision raises a notice in the Deadline category: low, then medium within 30 days, high once passed. A decision, or a new deadline, resolves it.
 
+## Score history ([33], spec §8 check 24)
+
+- After every check and every edit that can move a score (the follow-up that also syncs notices), the app's health is worked out again. When its score, status, coverage or scoring version changed, a snapshot is stored (`score_snapshots`, with its deductions as rows in `score_snapshot_deductions`), and an audit event `app.score_changed` names the cause (dependency or hosting check, daily check, an edit to the app, its dependencies, hosting or contract, or a switch of scoring version) and the deductions that came or went. No change stores nothing.
+- Snapshots are never rewritten: a finding that is handled, or goes away, keeps its rationale in the history. The app's Activity tab shows each change, e.g. "Score of Portal: 100 → 90. Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)".
+- Notices do not move scores; the findings behind them do. Handling a notice records nothing.
+

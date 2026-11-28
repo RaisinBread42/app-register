@@ -1,6 +1,6 @@
 import {and, eq, inArray, isNull, type SQL} from 'drizzle-orm';
 import type {AnyPgColumn} from 'drizzle-orm/pg-core';
-import {END_OF_SUPPORT_SOURCE, HOSTING_CHECK_ERROR_MAX_LENGTH, MONITORING_FOLLOW_UP_BUDGET_MS, MONITORING_SOURCE_ID} from '@/lib/constants';
+import {END_OF_SUPPORT_SOURCE, HOSTING_CHECK_ERROR_MAX_LENGTH, MONITORING_FOLLOW_UP_BUDGET_MS, MONITORING_SOURCE_ID, SCORE_CAUSE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appHosting, apps} from '@/lib/db/schema';
 import {feedSourceId, findProvider, findRuntime, findService, type StatusFeed} from '@/lib/hosting-catalog';
@@ -56,7 +56,7 @@ export async function refreshHostingHealth(
   }
   const rows = await loadHosting(db, and(...filters));
   await checkRows(db, workspaceId, rows, options);
-  await syncAppNoticesSafely(db, workspaceId, appId, options.now);
+  await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.hostingCheck, options.now);
   return listHosting(db, workspaceId, appId);
 }
 
@@ -82,7 +82,7 @@ export async function refreshWorkspaceHostingHealth(
   const {stored, failedSources} = await checkRows(db, workspaceId, rows, options);
   const appIds = [...new Set(stored.map((row) => row.appId))];
   for (const appId of appIds) {
-    await syncAppNoticesSafely(db, workspaceId, appId, options.now);
+    await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.hostingCheck, options.now);
   }
   return {apps: appIds.length, hosting: stored.length, failedSources};
 }

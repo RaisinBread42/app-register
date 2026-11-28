@@ -1,22 +1,6 @@
 import {and, asc, between, eq, gte, inArray, isNotNull, sql} from 'drizzle-orm';
 import {alias} from 'drizzle-orm/pg-core';
-import {
-  APP_CRITICALITIES,
-  APP_ENVIRONMENTS,
-  APP_KINDS,
-  APP_SORT,
-  APP_SORTS,
-  AUDIT_ACTION,
-  HTTPS_PROTOCOL,
-  NOTICE_WINDOW_MAX_DAYS,
-  REPOSITORY_URL_MAX_LENGTH,
-  SCORING_VERSION,
-  type AppCriticality,
-  type AppEnvironment,
-  type AppKind,
-  type HealthStatus,
-  type ScoringVersion,
-} from '@/lib/constants';
+import {APP_CRITICALITIES, APP_ENVIRONMENTS, APP_KINDS, APP_SORT, APP_SORTS, AUDIT_ACTION, HTTPS_PROTOCOL, NOTICE_WINDOW_MAX_DAYS, REPOSITORY_URL_MAX_LENGTH, SCORING_VERSION, type AppCriticality, type AppEnvironment, type AppKind, type HealthStatus, type ScoringVersion, SCORE_CAUSE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appDependencies, appEnvironments, appHosting, appNoticeMatches, apps, people} from '@/lib/db/schema';
@@ -409,7 +393,7 @@ export async function archiveApp(
     }
   });
   // An archived app is no longer affected by anything: its notice matches resolve.
-  await syncAppNoticesSafely(db, workspaceId, id);
+  await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
 }
 
 /**
@@ -449,7 +433,7 @@ export async function unarchiveApp(
       }),
     NAME_TAKEN_ON_UNARCHIVE,
   );
-  await syncAppNoticesSafely(db, workspaceId, id);
+  await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
 }
 
 export function validateCreateAppInput(input: CreateAppInput) {

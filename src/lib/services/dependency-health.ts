@@ -1,22 +1,5 @@
 import {and, asc, eq, inArray} from 'drizzle-orm';
-import {
-  ADVISORY_POINTS,
-  ADVISORY_SEVERITY,
-  ADVISORY_SOURCE,
-  DEPENDENCY_CHECK_ERROR,
-  MONITORING_FOLLOW_UP_BUDGET_MS,
-  MONITORING_SOURCE_ID,
-  HEALTH_DIMENSION,
-  HEALTH_STATUS,
-  MAJOR_BEHIND_POINTS,
-  MATCH_CONFIDENCE,
-  MINOR_BEHIND_POINTS,
-  RANGE_VERSION_POINTS,
-  VERSION_LAG,
-  type AdvisorySeverity,
-  type DependencyCheckError,
-  type HealthStatus,
-} from '@/lib/constants';
+import {ADVISORY_POINTS, ADVISORY_SEVERITY, ADVISORY_SOURCE, DEPENDENCY_CHECK_ERROR, MONITORING_FOLLOW_UP_BUDGET_MS, MONITORING_SOURCE_ID, HEALTH_DIMENSION, HEALTH_STATUS, MAJOR_BEHIND_POINTS, MATCH_CONFIDENCE, MINOR_BEHIND_POINTS, RANGE_VERSION_POINTS, VERSION_LAG, type AdvisorySeverity, type DependencyCheckError, type HealthStatus, SCORE_CAUSE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
 import type {Advisory} from './advisories';
@@ -218,7 +201,7 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   for (const result of results) {
     await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
   }
-  await syncAppNoticesSafely(db, workspaceId, appId, now);
+  await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.dependencyCheck, now);
   return {summary: summarize(results), outcomes};
 }
 

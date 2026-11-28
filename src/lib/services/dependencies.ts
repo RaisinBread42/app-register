@@ -1,12 +1,7 @@
 import {and, eq} from 'drizzle-orm';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {
-  ADVISORY_ID_MAX_LENGTH,
-  DEPENDENCY_NAME_MAX_LENGTH,
-  DEPENDENCY_VERSION_MAX_LENGTH,
-  type HealthStatus,
-} from '@/lib/constants';
+import {ADVISORY_ID_MAX_LENGTH, DEPENDENCY_NAME_MAX_LENGTH, DEPENDENCY_VERSION_MAX_LENGTH, type HealthStatus, SCORE_CAUSE} from '@/lib/constants';
 import {appDependencies} from '@/lib/db/schema';
 import {isAdvisoryId} from './advisories';
 import {assertActiveApp} from './app-scope';
@@ -114,7 +109,7 @@ export async function removeDependency(
   const current = await findDependency(db, workspaceId, appId, id);
   await db.delete(appDependencies).where(eq(appDependencies.id, current.id));
   // Its notices no longer apply to this app: they are marked resolved, never deleted.
-  await syncAppNoticesSafely(db, workspaceId, appId);
+  await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.dependencyEdit);
 }
 
 async function findDependency(

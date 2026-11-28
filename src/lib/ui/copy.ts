@@ -124,6 +124,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.appUnarchived]: "unarchived",
   [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
   [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",
+  [AUDIT_ACTION.scoreChanged]: "recorded a score change on",
 };
 
 /** [34] What was decided at a cancellation deadline. */

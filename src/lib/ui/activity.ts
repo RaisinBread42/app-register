@@ -8,6 +8,10 @@ export function activitySummary(event: AuditEvent): string {
   if (event.action === AUDIT_ACTION.scoringChanged) {
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace from ${event.fromValue} to ${event.toValue}`;
   }
+  if (event.action === AUDIT_ACTION.scoreChanged) {
+    // [33] "Score of Northwind Portal: 83 → 58. Hosting check: new: … (−25)"
+    return `Score of ${event.appName ?? 'an application'}: ${event.fromValue ?? 'none'} → ${event.toValue ?? 'none'}${event.note ? `. ${event.note}` : ''}`;
+  }
   if (event.action === AUDIT_ACTION.contractDecided) {
     const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${CONTRACT_DECISION_LABEL[event.toValue as ContractDecision]}${deadline}`;

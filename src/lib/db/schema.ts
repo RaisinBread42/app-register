@@ -50,6 +50,9 @@ import {
   RESOURCE_KINDS,
   DEFAULT_SCORING_VERSION,
   CONTRACT_DECISIONS,
+  HEALTH_DIMENSIONS,
+  HEALTH_STATUSES,
+  SCORE_CAUSES,
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   DEFAULT_CONTRACT_TIME_ZONE,
@@ -63,6 +66,9 @@ import {
   type ResourceKind,
   type ScoringVersion,
   type ContractDecision,
+  type HealthDimension,
+  type HealthStatus,
+  type ScoreCause,
 } from '../constants';
 
 /** CHECK (column IN (...)) built from a constants array, so TS and DB share one list. */
@@ -749,6 +755,56 @@ export const auditEvents = pgTable(
     index('audit_events_workspace_seq_idx').on(t.workspaceId, t.seq),
     index('audit_events_subject_idx').on(t.subjectId, t.seq),
     index('audit_events_app_idx').on(t.appId, t.seq),
+  ],
+);
+
+/**
+ * [33] An app's score each time it changed (spec §9 ScoreSnapshot), with what made it
+ * change. The deductions behind it are child rows, so the rationale stays in the history
+ * after a finding is handled or goes away.
+ */
+export const scoreSnapshots = pgTable(
+  'score_snapshots',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    score: integer('score'),
+    status: text('status').$type<HealthStatus>().notNull(),
+    coverageChecked: integer('coverage_checked').notNull(),
+    coverageTotal: integer('coverage_total').notNull(),
+    scoringVersion: text('scoring_version').$type<ScoringVersion>().notNull(),
+    cause: text('cause').$type<ScoreCause>().notNull(),
+    computedAt: timestamp('computed_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('score_snapshots_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'score_snapshots_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    index('score_snapshots_app_idx').on(t.appId, t.computedAt),
+    check('score_snapshots_status_allowed', oneOf(t.status, HEALTH_STATUSES)),
+    check('score_snapshots_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS)),
+    check('score_snapshots_cause_allowed', oneOf(t.cause, SCORE_CAUSES)),
+  ],
+);
+
+/** [33] One deduction behind a snapshot's score, in the order the score lists them. */
+export const scoreSnapshotDeductions = pgTable(
+  'score_snapshot_deductions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    position: integer('position').notNull(),
+    dimension: text('dimension').$type<HealthDimension>().notNull(),
+    label: text('label').notNull(),
+    detail: text('detail').notNull(),
+    points: integer('points').notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'score_snapshot_deductions_snapshot_fk', columns: [t.snapshotId, t.workspaceId], foreignColumns: [scoreSnapshots.id, scoreSnapshots.workspaceId]}).onDelete('cascade'),
+    unique('score_snapshot_deductions_position_unique').on(t.snapshotId, t.position),
+    check('score_snapshot_deductions_dimension_allowed', oneOf(t.dimension, HEALTH_DIMENSIONS)),
   ],
 );
 

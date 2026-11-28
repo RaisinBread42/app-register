@@ -1,4 +1,4 @@
-import {API_KEY_SCOPE, API_QUERY, APP_STATE, APP_STATES, RESOURCE_KIND} from '@/lib/constants';
+import {API_KEY_SCOPE, API_QUERY, APP_STATE, APP_STATES, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {created, handle, jsonObject, ok} from '@/lib/api/http';
 import {createApp, listActiveApps, listArchivedApps, type CreateAppInput} from '@/lib/services/apps';
 import {ValidationError} from '@/lib/services/errors';
@@ -39,7 +39,7 @@ export function POST(request: Request): Promise<Response> {
     {
       requiredScope: API_KEY_SCOPE.appsWrite,
       // [34] A contract deadline typed with the app may raise a deadline notice.
-      afterCommit: ({db, workspaceId}, result) => syncAppNoticesSafely(db, workspaceId, (result.body as {app: {id: string}}).app.id),
+      afterCommit: ({db, workspaceId}, result) => syncAppNoticesSafely(db, workspaceId, (result.body as {app: {id: string}}).app.id, SCORE_CAUSE.appEdit),
     },
   );
 }
