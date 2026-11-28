@@ -20,6 +20,7 @@ export const SETTINGS_SECTION = {
   people: 'people',
   apiKeys: 'api-keys',
   scoring: 'scoring',
+  notifications: 'notifications',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -110,13 +111,29 @@ export type AppListSort = (typeof APP_LIST_SORTS)[number];
 
 /** Environment variables the UI server reads. Never exposed to the browser. */
 export const ENV = {
-  /** Base URL of this app; the UI server calls `${APP_URL}/api/*`. */
+  /** Base URL the UI server uses to call `${APP_URL}/api/*` (often loopback in UAT). */
   appUrl: 'APP_URL',
+  /**
+   * Public base URL for links in outbound email. Falls back to `APP_URL` when unset
+   * (local/dev). UAT sets this to the ingress URL so mail never points at localhost.
+   */
+  appPublicUrl: 'APP_PUBLIC_URL',
   /** Bearer key the UI server sends to the API (`npm run api-key:create -- "UI"`). */
   apiKey: 'APP_REGISTER_API_KEY',
   /** Shared password for HTTP Basic auth on every UI route (temporary until sign-in). */
   uiPassword: 'UI_PASSWORD',
+  /** From-address for notice-deadline alert emails. */
+  emailFrom: 'EMAIL_FROM',
+  /** Email backend: sink in tests and early UAT, or a real provider id later. */
+  emailProvider: 'EMAIL_PROVIDER',
 } as const;
+
+/** Backends the email port can use. Start with a test sink; real providers come later. */
+export const EMAIL_PROVIDER = {
+  sink: 'sink',
+} as const;
+export const EMAIL_PROVIDERS = Object.values(EMAIL_PROVIDER);
+export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
 
 /** Every JSON API path starts with this; the UI's Basic auth never applies to it. */
 export const API_PATH_PREFIX = '/api';
@@ -129,6 +146,7 @@ export const API_ROUTES = {
   apiKeys: `${API_PATH_PREFIX}/api-keys`,
   monitoringSources: `${API_PATH_PREFIX}/settings/monitoring-sources`,
   scoringSettings: `${API_PATH_PREFIX}/settings/scoring`,
+  notificationSettings: `${API_PATH_PREFIX}/settings/notifications`,
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
   auditEvents: `${API_PATH_PREFIX}/audit-events`,
@@ -153,6 +171,10 @@ export const API_SUB_ROUTE = {
   refresh: 'refresh',
   /** `POST /api/api-keys/:id/revoke` */
   revoke: 'revoke',
+  /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
+  dryRun: 'dry-run',
+  deliveries: 'deliveries',
+  retry: 'retry',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -383,6 +405,8 @@ export const AUDIT_ACTION = {
   contractDecided: 'contract.decided',
   /** [33] An app's score changed; the note names the cause and the deductions that came or went. */
   scoreChanged: 'app.score_changed',
+  /** [35] Who gets deadline reminders, or whether they are sent, changed (the note says how; never an address). */
+  notificationsChanged: 'workspace.notifications_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -467,9 +491,33 @@ export type PersonStatus = (typeof PERSON_STATUSES)[number];
 
 export const NOTICE_ALERT_STATUS = {
   scheduled: 'scheduled',
+  /** Its deliveries are queued (one per recipient); each delivery has its own state. */
   sent: 'sent',
   acknowledged: 'acknowledged',
 } as const;
+
+/**
+ * [35] One email to one recipient for one alert checkpoint. `sending` is claimed by a run;
+ * a claim the run never finished (a crash) becomes `interrupted` and is never resent on its
+ * own, because it may have gone out: a person retries it from Settings. `failed` is retried
+ * with backoff. `skipped` was no longer right to send (the person left, the deadline moved or
+ * passed, a decision was recorded, a later reminder for the same deadline was due): the
+ * reason is kept in `last_error`, and it is never sent.
+ */
+export const DELIVERY_STATUS = {pending: 'pending', sending: 'sending', sent: 'sent', failed: 'failed', interrupted: 'interrupted', skipped: 'skipped'} as const;
+export const DELIVERY_STATUSES = Object.values(DELIVERY_STATUS);
+export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
+/** A failed delivery is tried this many times in all, waiting 1, 2, 4, 8 hours between tries. */
+export const DELIVERY_MAX_ATTEMPTS = 5;
+export const DELIVERY_RETRY_BASE_MINUTES = 60;
+/** A `sending` claim older than this is a run that stopped mid-send. */
+export const DELIVERY_STALE_MINUTES = 15;
+/** Longest stored delivery error (the error's name only: never an address or a message that could quote one). */
+export const DELIVERY_ERROR_MAX_LENGTH = 200;
+/** How many recent deliveries Settings › Notifications lists. */
+export const DELIVERY_LIST_LIMIT = 50;
+/** Most extra people one workspace's reminders can go to; a longer list is a 400. */
+export const ALERT_RECIPIENTS_MAX = 100;
 export const NOTICE_ALERT_STATUSES = Object.values(NOTICE_ALERT_STATUS);
 export type NoticeAlertStatus = (typeof NOTICE_ALERT_STATUSES)[number];
 

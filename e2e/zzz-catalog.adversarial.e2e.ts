@@ -56,10 +56,12 @@ test('ADV23-E2 AC6: at 360 px every filter control and every table column can be
   );
   console.log('ADV23-E2 controls:', JSON.stringify(controls));
   const header = page.getByRole('columnheader', {name: 'Next date'});
-  await header.scrollIntoViewIfNeeded();
-  const box = await header.boundingBox();
-  console.log('ADV23-E2 Next date header box after scrollIntoView:', JSON.stringify(box));
-  await expect(header, 'the last column can be scrolled into view').toBeInViewport();
+  // Scroll again if the list was still settling (streamed rows can move the header after the first scroll).
+  await expect(async () => {
+    await header.scrollIntoViewIfNeeded();
+    await expect(header, 'the last column can be scrolled into view').toBeInViewport({timeout: 1000});
+  }).toPass({timeout: 10_000});
+  console.log('ADV23-E2 Next date header box after scrollIntoView:', JSON.stringify(await header.boundingBox()));
   for (const control of controls) {
     expect(control.right, `${control.name} fits in 360 px`).toBeLessThanOrEqual(360);
   }

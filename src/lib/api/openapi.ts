@@ -44,6 +44,8 @@ import {
   HEALTH_MAX_SCORE,
   HEALTH_STATUSES,
   CONTRACT_DECISIONS,
+  DELIVERY_STATUSES,
+  EMAIL_PROVIDERS,
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   SCORING_VERSIONS,
@@ -537,6 +539,40 @@ const schemas = {
     appNames: {type: 'array', items: text, description: 'The active apps whose findings come from it'},
     url: text,
   }),
+  PlannedEmail: strict({
+    appId: id,
+    appName: text,
+    deadline: {type: 'string', format: 'date'},
+    offsetDays: {type: 'integer'},
+    dueOn: {type: 'string', format: 'date'},
+    recipients: {type: 'array', items: text, description: 'Names (never addresses)'},
+  }),
+  AlertDelivery: strict({
+    id,
+    appId: id,
+    appName: text,
+    recipient: {...text, description: 'Name (never an address)'},
+    deadline: {type: 'string', format: 'date'},
+    offsetDays: {type: 'integer'},
+    status: {type: 'string', enum: [...DELIVERY_STATUSES], description: 'skipped: no longer right to send (the reason is in lastError); never sent'},
+    attempts: {type: 'integer', minimum: 0},
+    lastError: {...nullable('string'), description: "The error's name only, or why it was skipped"},
+    nextAttemptAt: {...nullable('string', {format: 'date-time'}), description: 'Null once no tries are left'},
+    sentAt: nullable('string', {format: 'date-time'}),
+    provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
+    createdAt: timestamp,
+  }),
+  NotificationSettingsView: strict({
+    settings: strict({
+      toOwner: {type: 'boolean'},
+      toBackup: {type: 'boolean'},
+      extraRecipientIds: {type: 'array', items: id},
+      isSendingEnabled: {type: 'boolean'},
+      dryRunAt: nullable('string', {format: 'date-time'}),
+    }),
+    deliveries: {type: 'array', items: ref('AlertDelivery')},
+    emailProvider: {type: 'string', enum: [...EMAIL_PROVIDERS], description: 'sink: no provider is set up, so reminders are recorded but nobody receives them'},
+  }),
   ScoringSettings: strict({
     version: {type: 'string', enum: [...SCORING_VERSIONS], description: 'The scoring every health score in this workspace uses (docs/product/scoring.md)'},
     comparison: {
@@ -940,6 +976,68 @@ export const openApiSpec = {
           401: errors[401],
           403: errors[403],
         },
+      },
+    },
+    '/api/notice-alerts/send': {
+      post: {
+        summary: '[35] Send due deadline alerts (the daily scheduled job calls this)',
+        description:
+          'Does nothing while sending is off (Settings › Notifications). Queues one delivery per recipient for the latest checkpoint due per deadline in its contract time zone (earlier ones still waiting are skipped; a passed deadline sends nothing), ' +
+          'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
+          'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key.',
+        responses: {
+          200: json(
+            strict({
+              send: strict({
+                isSendingEnabled: {type: 'boolean'},
+                queued: {type: 'integer', minimum: 0},
+                sent: {type: 'integer', minimum: 0},
+                failed: {type: 'integer', minimum: 0},
+                interrupted: {type: 'integer', minimum: 0, description: 'Claims a run never finished: they may have gone out, so they wait for a person to retry'},
+                skipped: {type: 'integer', minimum: 0, description: 'Deliveries checked just before sending and no longer right to send'},
+              }),
+            }),
+            'Sent',
+          ),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+        },
+      },
+    },
+    '/api/notice-alerts/dry-run': {
+      post: {
+        summary: '[35] What the next send would email, to whom, sending nothing (recorded: sending can only be turned on after one)',
+        responses: {200: json(strict({plan: {type: 'array', items: ref('PlannedEmail')}}), 'Plan'), 401: errors[401], 403: errors[403]},
+      },
+    },
+    '/api/notice-alerts/deliveries/{id}/retry': {
+      post: {
+        summary: '[35] Put a failed or interrupted delivery back in the queue for the next send',
+        parameters: [{name: 'id', in: 'path', required: true, schema: id}],
+        responses: {200: json(strict({deliveries: {type: 'array', items: ref('AlertDelivery')}}), 'Queued'), 401: errors[401], 403: errors[403], 404: errors[404]},
+      },
+    },
+    '/api/settings/notifications': {
+      get: {
+        summary: '[35] Who gets deadline alerts, whether they are sent, and the latest deliveries',
+        responses: {200: json(ref('NotificationSettingsView'), 'Notifications'), 401: errors[401], 403: errors[403]},
+      },
+      patch: {
+        summary:
+          '[35] Change the recipients or turn sending on or off, with an audit event. On needs a dry run since the recipients last changed; changing them turns sending off, and asking for on in the same request is a 400. Sets values, so no Idempotency-Key is needed',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: strict(
+                {toOwner: {type: 'boolean'}, toBackup: {type: 'boolean'}, extraRecipientIds: {type: 'array', items: id}, isSendingEnabled: {type: 'boolean'}},
+                ['toOwner', 'toBackup', 'extraRecipientIds', 'isSendingEnabled'],
+              ),
+            },
+          },
+        },
+        responses: {200: json(ref('NotificationSettingsView'), 'Notifications'), 400: errors[400], 401: errors[401], 403: errors[403]},
       },
     },
     '/api/notice-alerts/{id}/acknowledge': {

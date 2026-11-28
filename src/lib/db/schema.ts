@@ -50,6 +50,10 @@ import {
   RESOURCE_KINDS,
   DEFAULT_SCORING_VERSION,
   CONTRACT_DECISIONS,
+  DELIVERY_ERROR_MAX_LENGTH,
+  DELIVERY_STATUS,
+  DELIVERY_STATUSES,
+  EMAIL_PROVIDERS,
   HEALTH_DIMENSIONS,
   HEALTH_STATUSES,
   SCORE_CAUSES,
@@ -66,6 +70,8 @@ import {
   type ResourceKind,
   type ScoringVersion,
   type ContractDecision,
+  type DeliveryStatus,
+  type EmailProvider,
   type HealthDimension,
   type HealthStatus,
   type ScoreCause,
@@ -98,6 +104,12 @@ export const workspaces = pgTable(
     slug: text('slug').notNull().unique('workspaces_slug_unique'),
     /** [32] Which health scoring the workspace shows; v1 until a stakeholder approves v2. */
     scoringVersion: text('scoring_version').$type<ScoringVersion>().notNull().default(DEFAULT_SCORING_VERSION),
+    /** [35] Who deadline alerts go to (owner and backup by default, plus alert_recipients), and whether they are sent at all. */
+    alertsToOwner: boolean('alerts_to_owner').notNull().default(true),
+    alertsToBackup: boolean('alerts_to_backup').notNull().default(true),
+    /** Off until someone turns it on, which needs a dry run since the recipients last changed. */
+    alertsSendingEnabled: boolean('alerts_sending_enabled').notNull().default(false),
+    alertsDryRunAt: timestamp('alerts_dry_run_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -755,6 +767,60 @@ export const auditEvents = pgTable(
     index('audit_events_workspace_seq_idx').on(t.workspaceId, t.seq),
     index('audit_events_subject_idx').on(t.subjectId, t.seq),
     index('audit_events_app_idx').on(t.appId, t.seq),
+  ],
+);
+
+/** [35] People who get every deadline alert, besides each app's owner and backup. */
+export const alertRecipients = pgTable(
+  'alert_recipients',
+  {
+    workspaceId: workspaceId(),
+    personId: uuid('person_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({name: 'alert_recipients_pk', columns: [t.workspaceId, t.personId]}),
+    foreignKey({name: 'alert_recipients_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [35] One email to one recipient for one alert checkpoint. The key (app, deadline,
+ * checkpoint, recipient) is unique, so a retry or a second run never queues it twice;
+ * the status says where it is, so a crash mid-send is never silently lost. The address
+ * is not stored: it is read from the person when sending.
+ */
+export const alertDeliveries = pgTable(
+  'alert_deliveries',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    alertId: uuid('alert_id').notNull(),
+    appId: uuid('app_id').notNull(),
+    personId: uuid('person_id').notNull(),
+    deadline: date('deadline', {mode: 'string'}).notNull(),
+    offsetDays: integer('offset_days').notNull(),
+    deliveryKey: text('delivery_key').notNull(),
+    status: text('status').$type<DeliveryStatus>().notNull().default(DELIVERY_STATUS.pending),
+    attempts: integer('attempts').notNull().default(0),
+    claimedAt: timestamp('claimed_at', {withTimezone: true}),
+    nextAttemptAt: timestamp('next_attempt_at', {withTimezone: true}),
+    lastError: text('last_error'),
+    sentAt: timestamp('sent_at', {withTimezone: true}),
+    /** Which email backend took it: `sink` means recorded only, never delivered (no provider set up yet). */
+    provider: text('provider').$type<EmailProvider>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('alert_deliveries_key_unique').on(t.workspaceId, t.deliveryKey),
+    foreignKey({name: 'alert_deliveries_alert_fk', columns: [t.alertId], foreignColumns: [noticeAlerts.id]}).onDelete('cascade'),
+    foreignKey({name: 'alert_deliveries_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'alert_deliveries_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('cascade'),
+    index('alert_deliveries_status_idx').on(t.workspaceId, t.status),
+    check('alert_deliveries_status_allowed', oneOf(t.status, DELIVERY_STATUSES)),
+    check('alert_deliveries_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
+    check('alert_deliveries_provider_allowed', oneOf(t.provider, EMAIL_PROVIDERS)),
   ],
 );
 

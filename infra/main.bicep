@@ -137,6 +137,12 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
               {name: 'NODE_ENV', value: 'production'}
               // The UI's server code calls this same process's /api over loopback.
               {name: 'APP_URL', value: 'http://localhost:3000'}
+              // Public URL for links in email (never localhost). Names match ENV in constants.ts.
+              // An app's own properties cannot be read inside its definition (a cycle); its FQDN is <name>.<environment domain>.
+              {name: 'APP_PUBLIC_URL', value: 'https://${name}.${environment.properties.defaultDomain}'}
+              // UAT keeps the email sink until a real provider is wired.
+              {name: 'EMAIL_PROVIDER', value: 'sink'}
+              {name: 'EMAIL_FROM', value: 'alerts@example.com'}
             ],
             empty(uiApiKey) ? [] : [{name: 'APP_REGISTER_API_KEY', secretRef: 'ui-api-key'}]
           )
@@ -150,10 +156,15 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
   dependsOn: [identityCanPull, database, allowAzure]
 }
 
-// Daily health refresh: one small job that asks the app to re-check every app's
-// dependencies and hosting. It reuses the app's image (already in the registry) and
-// the UI's API key; nothing new to build or store.
-var refreshScript = 'fetch(process.env.REFRESH_URL,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY}}).then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)}).catch(e=>{console.error(e.name);process.exit(1)})'
+// Daily job: one small container that asks the app to re-check every app's dependencies
+// and hosting, then to send due deadline reminders ([35]). It reuses the app's image
+// (already in the registry) and the UI's API key; nothing new to build or store.
+// The send does nothing until sending is turned on in Settings › Notifications, which
+// needs a dry run first; mail stays in the sink until a real provider is approved.
+// The responses it logs hold counts only, never an address.
+// [35] Both calls always run, each with its own time limit inside the replica's: a failed health refresh
+// never skips that day's reminders. The job fails if either did.
+var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.REFRESH_URL,process.env.SEND_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
 
 resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empty(uiApiKey)) {
   name: '${name}-refresh'
@@ -181,6 +192,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
           resources: {cpu: json('0.25'), memory: '0.5Gi'}
           env: [
             {name: 'REFRESH_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/monitoring/refresh'}
+            {name: 'SEND_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/notice-alerts/send'}
             {name: 'APP_REGISTER_API_KEY', secretRef: 'ui-api-key'}
           ]
         }

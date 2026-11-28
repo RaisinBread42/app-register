@@ -5,6 +5,7 @@ import {keysFor} from '../_components/idempotency-keys';
 import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
+import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
 
@@ -24,6 +25,10 @@ async function sectionContent(section: ReturnType<typeof settingsSection>) {
         keys={{add: crypto.randomUUID(), reactivate: crypto.randomUUID(), edit: keysFor(people), markLeft: keysFor(people)}}
       />
     );
+  }
+  if (section === SETTINGS_SECTION.notifications) {
+    const [view, people] = await Promise.all([client.getNotifications(), client.listPeople()]);
+    return <NotificationsSection view={view} people={people.map(({id, name}) => ({id, name}))} keys={{save: crypto.randomUUID(), dryRun: crypto.randomUUID(), retry: crypto.randomUUID()}} />;
   }
   if (section === SETTINGS_SECTION.scoring) {
     return <ScoringSection settings={await client.getScoringSettings()} saveKey={crypto.randomUUID()} />;

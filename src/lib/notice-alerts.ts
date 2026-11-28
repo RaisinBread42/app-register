@@ -77,8 +77,9 @@ export function isIsoDateOnly(value: string): boolean {
 }
 
 /**
- * The alerts to schedule for a notice deadline: one per offset whose due date
- * is today or later. Offsets already in the past are skipped.
+ * The alerts to schedule for a notice deadline: one per offset whose due date is
+ * yesterday (UTC) or later, since "today" in a contract's own time zone can still be
+ * yesterday in UTC; the sender checks each against its zone. Older ones are skipped.
  */
 export function upcomingAlertsForDeadline(
   noticeDeadlineIso: string,
@@ -88,5 +89,5 @@ export function upcomingAlertsForDeadline(
   return NOTICE_ALERT_OFFSET_DAYS.map((offsetDays, i) => ({
     offsetDays,
     dueOn: dueDates[i],
-  })).filter((alert) => alert.dueOn >= todayIsoDate);
+  })).filter((alert) => alert.dueOn >= addDaysIso(todayIsoDate, -1));
 }

@@ -78,6 +78,7 @@ How it works: the key is claimed inside the same database transaction as the wri
 | POST | `/api/people` | Add (email trimmed, lowercased, unique per workspace) |
 | PATCH | `/api/people/:id` | Rename, re-email, or `{"status":"left","leftOn":"YYYY-MM-DD"}`; `{"status":"active"}` reverses it |
 | GET | `/api/notice-alerts` | `?status=`, `?appId=`; by due date; includes archived apps' history |
+| POST | `/api/notice-alerts/send` | The daily job's sender ([35]): queues and sends due deadline reminders → `{ send: { isSendingEnabled, queued, sent, failed, interrupted, skipped } }` (no Idempotency-Key). See [Deadline reminders](#deadline-reminders-35-journey-d) |
 | POST | `/api/notice-alerts/:id/acknowledge` | Mark seen; first time wins; never changes the app |
 | GET / POST | `/api/api-keys` | List keys / create a Settings-scoped key (`expiresOn` date or null); full key only on create |
 | POST | `/api/api-keys/:id/revoke` | Revoke an active key |
@@ -90,8 +91,9 @@ How it works: the key is claimed inside the same database transaction as the wri
 
 ## Business rules
 
-- Creating an app with a notice deadline schedules one alert per offset in `NOTICE_ALERT_OFFSET_DAYS` whose due date is today or later (UTC).
+- Creating an app with a notice deadline schedules one alert per offset in `NOTICE_ALERT_OFFSET_DAYS` whose due date is yesterday (UTC) or later, since "today" in the contract's time zone can still be yesterday in UTC.
 - Changing the deadline deletes the app's `scheduled` alerts and schedules new ones. `sent` and `acknowledged` alerts stay as history. Moving the deadline back to one that already has a sent alert for an offset does not schedule that offset again.
+- `POST /api/notice-alerts/send` sends the deadline reminders: see [Deadline reminders](#deadline-reminders-35-journey-d). The from-address env var is required.
 - Two edits to the same app at once are serialized (row lock), so neither is lost.
 - An app needs a name, a kind and an owner. Everything else is optional (spec v1.0 Journey B), including `backupOwnerId` (send `null` to clear it) and the three in-house fields.
 - `criticality` is `low`, `medium`, `high`, `critical` or `null` (not set). The UI asks for it when adding an app; the API accepts an app without it so older clients keep working.
@@ -200,10 +202,16 @@ Which incidents reach a row:
 - Only catalog values are sent: the endoflife.date product and the fixed feed URLs, with `User-Agent: app-register`, at most 6 requests at a time with an 8 second timeout that covers the whole answer (a body that keeps dripping is cut off too). Nothing a person typed (provider, service, version, region) leaves the server.
 - Public status pages only show what a provider chooses to publish, never account-specific incidents.
 
-The daily job is one request, safe to repeat:
+The daily health job is one request, safe to repeat:
 
 ```bash
 curl -fsS -X POST "$APP_REGISTER_URL/api/monitoring/refresh" -H "Authorization: Bearer $APP_REGISTER_API_KEY"
+```
+
+Notice-deadline email send is the same shape, but leave it on-demand (or behind a real `EMAIL_PROVIDER`) so a sink does not mark alerts sent with nowhere for the mail to land:
+
+```bash
+curl -fsS -X POST "$APP_REGISTER_URL/api/notice-alerts/send" -H "Authorization: Bearer $APP_REGISTER_API_KEY"
 ```
 
 ## Notices
@@ -271,4 +279,18 @@ curl -X POST http://localhost:3000/api/apps \
 - `GET /api/apps/:id/score-history` → `{ snapshots }`: every stored score, oldest first, each with its cause and deductions.
 - Snapshots are never rewritten: a finding that is handled, or goes away, keeps its rationale in the history. The app's Activity tab shows each change, e.g. "Score of Portal: 100 → 90. Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)".
 - Notices do not move scores; the findings behind them do. Handling a notice records nothing.
+
+## Deadline reminders ([35], Journey D)
+
+- **When:** each cancellation deadline gets reminders 90, 60 and 30 days before it (`notice_alerts`, scheduled whenever the deadline changes). A reminder is due when its day has come **in the contract's time zone**, and the email counts the days left there. Example: on the day after New York springs forward, 03:30 UTC is still the day before in New York, so that day's reminder waits until 04:00 UTC.
+- **One reminder per deadline at a time:** when several checkpoints of one deadline are due at once (sending was off, or the job did not run), only the latest is sent; the earlier ones are recorded as not sent ("a later reminder for the same deadline was due"). A deadline that has already passed sends nothing. A checkpoint with nobody to send to stays waiting, and the dry run shows it as "Nobody".
+- **Who:** each app's owner and backup owner (both on by default) plus the extra people chosen in Settings › Notifications. Only active people get them, each once; an extra recipient who leaves simply stops getting them.
+- **Deliveries:** one row per reminder per person (`alert_deliveries`). The unique key is app, deadline, checkpoint and person, so nothing is queued twice. The state is pending, sending, sent, failed, interrupted or skipped:
+  - **Checked again before sending:** just before each send, a delivery is skipped (with the reason) if the app was archived, the deadline changed or passed, a decision was recorded, a later reminder for the deadline is due, the person left, or they are no longer a recipient.
+  - **Failed** sends are retried after 1, 2, 4 and 8 hours (5 tries in all); after the last there is no next try, only Retry by hand.
+  - **Interrupted:** a claim that no run finished within 15 minutes may have gone out, so it is never resent on its own. The same happens if the provider accepted an email but recording it failed: it is never sent again on its own. A person can retry it.
+  - **Provider:** each sent delivery records the email backend that took it. With `EMAIL_PROVIDER=sink` (no provider yet), Settings shows those as "Recorded only": nobody received them.
+  - Only the error's name is stored and logged, never an address.
+- **Dry run:** `POST /api/notice-alerts/dry-run` (or the Settings button) lists what the next run would send to whom, and sends nothing. Sending (`PATCH /api/settings/notifications {isSendingEnabled: true}`) can only be turned on after a dry run that showed the current recipients: a change to the recipients while a dry run runs leaves it not counting. Changing the recipients turns sending off; asking for sending on in the same request is a 400. Each change is an audit event (`workspace.notifications_changed`, counts only).
+- **Daily job:** `POST /api/notice-alerts/send` runs after the daily health refresh, even when the refresh failed. While sending is off it does nothing. Email stays in the sink (`EMAIL_PROVIDER=sink`) until a real provider is approved (D7: Azure Communication Services is intended).
 
