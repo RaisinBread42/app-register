@@ -6,20 +6,24 @@ Route handlers live in `src/app/api/`. Each one goes through `handle()` in `src/
 
 ## Authentication
 
-Every request except `GET /api/openapi.json` needs:
+Every request except `GET /api/openapi.json`, signing in and first-run setup needs a bearer token:
 
 ```
-Authorization: Bearer ar_…
+Authorization: Bearer ar_…    (an API key)
+Authorization: Bearer ars_…   (a signed-in user's session, [37])
 ```
 
-- The key decides the workspace. A key only ever reads or writes its own workspace's rows; an id from another workspace answers 404.
-- Keys are 256 random bits. Only their SHA-256 hash is stored (`api_keys.key_hash`), plus the first 9 characters (`ar_` + 6) in plain text so a person can tell keys apart. Those 6 characters are part of the key (36 of its 256 bits); the rest is never stored.
-- **Scopes.** Keys from Settings (`POST /api/api-keys`) are scoped to the **Applications register**: create/read/update apps, add/import/read dependencies, and read/update hosting (including the hosting catalog). They get `403` on every other endpoint (people, notice alerts, monitoring refresh, key management, archive and unarchive, dependency/hosting deletes and refreshes). Keys from `npm run api-key:create` (including the UI server's `APP_REGISTER_API_KEY`) have **full access** — no rows in `api_key_scopes`.
+- The token decides the workspace. It only ever reads or writes its own workspace's rows; an id from another workspace answers 404. `src/app/api/auth.test.ts` proves this on every route.
+- **Sessions ([37]).** `POST /api/sessions {email, password}` → 201 `{token, expiresAt, user, workspace}`. A wrong email or password is a 401 that never says which; five wrong passwords in a row lock the account for 15 minutes. A session lasts 7 days, until `DELETE /api/sessions/current` (sign out), or until the user loses access. `GET /api/sessions/current` says who is signed in, with their role (`user` is null for an API key). `POST /api/sessions/current/password {currentPassword, newPassword}` changes the user's own password and ends their other sessions. Only the token's SHA-256 hash is stored. Passwords are stored as scrypt hashes at OWASP's minimum cost (N=2^14, r=8, p=5), each with its own salt; the hash names its cost, so it can be raised later. Failed sign-ins and locks are logged with the user's id only. The UI keeps the token in an httpOnly, SameSite=Lax cookie (Secure in production) and sends it as a bearer token from the server, so the API never reads cookies (no CSRF surface).
+- **First-run setup ([37]).** `GET /api/setup` → `{isNeeded}`. `POST /api/setup {setupPassword, name, email, password}` creates the first Admin and signs them in. It needs the old shared `UI_PASSWORD` (403 without it, or with none set) and is refused once any user exists.
+- **Roles ([37]).** Each user has a role per workspace: **Admin** (manages users, sources, API keys and notification rules) or **Member** (works on notices and apps). Admin-only routes: `/api/users*`, `/api/api-keys*`, `GET`/`PATCH /api/settings/notifications`, `PATCH /api/settings/scoring`, `POST /api/notice-alerts/send`, `…/dry-run`, `…/deliveries/:id/retry`, and the workspace-wide `/api/monitoring/*refresh`. A Member gets 403 there. Users: `GET /api/users`, `POST /api/users {name, email, password, role}`, `PATCH /api/users/:id {role}`, `DELETE /api/users/:id`; a workspace always keeps one Admin. An email whose account has access to another workspace is refused (400, naming no one); someone removed from everywhere comes back with the name and password the Admin enters now. Each change is an audit event (`user.added`, `user.role_changed`, `user.removed`).
+- **Audit.** A signed-in user's actions record their name and id (`audit_events.actor_user_id`); an API key's record the key's name and id.
+- **API keys.** Keys are 256 random bits. Only their SHA-256 hash is stored (`api_keys.key_hash`), plus the first 9 characters (`ar_` + 6) in plain text so a person can tell keys apart. Those 6 characters are part of the key (36 of its 256 bits); the rest is never stored.
+- **Scopes.** Keys from Settings (`POST /api/api-keys`) are scoped to the **Applications register**: create/read/update apps, add/import/read dependencies, and read/update hosting (including the hosting catalog). They get `403` on every other endpoint (people, notice alerts, monitoring refresh, key management, archive and unarchive, dependency/hosting deletes and refreshes). Keys from `npm run api-key:create` (such as the daily job's `APP_REGISTER_API_KEY`) have **full access**: no rows in `api_key_scopes`, and they pass Admin-only routes.
 - **Expiry.** A key may have an `expires_at` (end of a chosen UTC calendar day) or none. Expired and revoked keys → `401`. Active keys record `last_used_at` on each successful auth.
-- Create a full-access key: `npm run api-key:create -- "Front end"`. It prints the key **once**; store it in a secret manager. Or create a scoped key from Settings / `POST /api/api-keys` with `{ "name", "expiresOn": "YYYY-MM-DD" | null }`.
+- Create a full-access key: `npm run api-key:create -- "Jobs"`. It prints the key **once**; store it in a secret manager. Or create a scoped key from Settings / `POST /api/api-keys` with `{ "name", "expiresOn": "YYYY-MM-DD" | null }`.
 - List / revoke: `GET /api/api-keys`, `POST /api/api-keys/:id/revoke`. Revoke also works with `npm run api-key:revoke -- ar_AbC123` (prefix or id). Takes effect on the next request.
-- Missing, malformed, unknown, revoked or expired key → `401 { error }` with `WWW-Authenticate: Bearer`. A valid key without the needed scope → `403 { error }`.
-- Until sign-in exists, the scripts create keys for the default workspace.
+- Missing, malformed, unknown, revoked or expired token → `401 { error }` with `WWW-Authenticate: Bearer`. A valid key without the needed scope, or a Member on an Admin-only route → `403 { error }`.
 
 ## Duplicate requests (Idempotency-Key)
 

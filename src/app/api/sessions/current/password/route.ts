@@ -1,0 +1,21 @@
+import {handle, jsonObject, noContent} from '@/lib/api/http';
+import {changePassword} from '@/lib/services/sessions';
+import {ValidationError} from '@/lib/services/errors';
+
+/**
+ * POST /api/sessions/current/password `{ currentPassword, newPassword }` → 204 ([37]): the
+ * signed-in user changes their own password. Their other sessions end; this one stays.
+ */
+export function POST(request: Request): Promise<Response> {
+  return handle(
+    request,
+    async ({db, body, session}) => {
+      if (!session) {
+        throw new ValidationError('Only a signed-in user can change their password');
+      }
+      await changePassword(db, session.userId, session.token, jsonObject(body));
+      return noContent();
+    },
+    {isSafeToRepeat: true},
+  );
+}

@@ -3,7 +3,7 @@ import {AUDIT_ACTION, AUDIT_SUBJECT, HEALTH_STATUS, SCORE_CAUSE, SCORE_CHANGE_NO
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {apps, auditEvents, scoreSnapshotDeductions, scoreSnapshots} from '@/lib/db/schema';
-import {SYSTEM_ACTOR} from './actor';
+import {SYSTEM_ACTOR, actorColumns} from './actor';
 import {activeAppsIn} from './app-scope';
 import {getAppHealth} from './apps';
 import type {AppHealth, Deduction} from './health';
@@ -164,8 +164,7 @@ export async function recordScoreChange(db: AppDatabase, workspaceId: string, ap
         id: newId(),
         workspaceId,
         occurredAt: now,
-        actor: SYSTEM_ACTOR.name,
-        actorKeyId: null,
+        ...actorColumns(SYSTEM_ACTOR),
         action: AUDIT_ACTION.scoreChanged,
         subjectKind: AUDIT_SUBJECT.app,
         subjectId: appId,

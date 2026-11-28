@@ -1,4 +1,4 @@
-import {SETTINGS_SECTION, UI_QUERY} from '@/lib/constants';
+import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
@@ -8,15 +8,27 @@ import {PeopleSection} from './PeopleSection';
 import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
+import {UsersSection} from './UsersSection';
 
-/** Settings loads only the open section's data. */
+/** Settings loads only the open section's data. A Member sees only the sections they may use ([37]). */
 export default async function SettingsPage({searchParams}: {searchParams: Promise<SearchParams>}) {
-  const section = settingsSection((await searchParams)[UI_QUERY.section]);
-  return <SettingsView section={section}>{await sectionContent(section)}</SettingsView>;
+  const {user} = await apiClient().currentSession();
+  const sections = user?.role === MEMBER_ROLE.admin ? SETTINGS_SECTIONS : MEMBER_SETTINGS_SECTIONS;
+  const asked = settingsSection((await searchParams)[UI_QUERY.section]);
+  const section = sections.includes(asked) ? asked : sections[0];
+  return (
+    <SettingsView section={section} sections={sections}>
+      {await sectionContent(section, user?.id ?? '')}
+    </SettingsView>
+  );
 }
 
-async function sectionContent(section: ReturnType<typeof settingsSection>) {
+async function sectionContent(section: SettingsSection, currentUserId: string) {
   const client = apiClient();
+  if (section === SETTINGS_SECTION.users) {
+    const users = await client.listUsers();
+    return <UsersSection users={users} currentUserId={currentUserId} keys={{add: crypto.randomUUID(), role: keysFor(users)}} />;
+  }
   if (section === SETTINGS_SECTION.people) {
     const people = await client.listPeople();
     return (

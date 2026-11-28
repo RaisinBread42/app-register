@@ -6,5 +6,5 @@ import {dryRunNoticeAlerts} from '@/lib/services/notice-alert-send';
  * to whom, sending nothing. Recorded, because sending can only be turned on after one. Safe to repeat.
  */
 export function POST(request: Request): Promise<Response> {
-  return handle(request, async ({db, workspaceId}) => ok({plan: await dryRunNoticeAlerts(db, workspaceId)}), {isSafeToRepeat: true});
+  return handle(request, async ({db, workspaceId, actor}) => ok({plan: await dryRunNoticeAlerts(db, workspaceId, undefined, actor)}), {isSafeToRepeat: true, isAdminOnly: true});
 }

@@ -10,6 +10,6 @@ export function POST(request: Request): Promise<Response> {
   return handle(
     request,
     async ({db, workspaceId}) => ok({refresh: await refreshWorkspaceHealth(db, workspaceId)}),
-    {isSafeToRepeat: true},
+    {isSafeToRepeat: true, isAdminOnly: true},
   );
 }

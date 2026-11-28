@@ -29,6 +29,6 @@ export function PATCH(request: Request): Promise<Response> {
       await recordWorkspaceScores(db, workspaceId, SCORE_CAUSE.scoringChange);
       return ok(await scoringSettings(db, workspaceId));
     },
-    {isSafeToRepeat: true},
+    {isSafeToRepeat: true, isAdminOnly: true},
   );
 }

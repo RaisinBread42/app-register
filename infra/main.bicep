@@ -15,11 +15,11 @@ param image string = ''
 param postgresPassword string
 
 @secure()
-@description('Shared password for the UI (HTTP Basic auth) until real sign-in exists.')
-param uiPassword string
+@description('[37] Only for first-run setup (/setup): proves whoever creates the first Admin ran the register before. Leave it empty once an Admin has signed in; setup then stays locked.')
+param uiPassword string = ''
 
 @secure()
-@description('Bearer API key the UI server uses to call /api. Empty on the first deploy, before any key exists.')
+@description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). Empty on the first deploy, before any key exists.')
 param uiApiKey string = ''
 
 var postgresAdmin = 'appregadmin'
@@ -117,11 +117,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
       ingress: {external: true, targetPort: 3000, transport: 'auto', allowInsecure: false}
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: concat(
-        [
-          {name: 'database-url', value: databaseUrl}
-          {name: 'ui-password', value: uiPassword}
-        ],
-        empty(uiApiKey) ? [] : [{name: 'ui-api-key', value: uiApiKey}]
+        [{name: 'database-url', value: databaseUrl}],
+        empty(uiPassword) ? [] : [{name: 'ui-password', value: uiPassword}]
       )
     }
     template: {
@@ -133,7 +130,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
           env: concat(
             [
               {name: 'DATABASE_URL', secretRef: 'database-url'}
-              {name: 'UI_PASSWORD', secretRef: 'ui-password'}
               {name: 'NODE_ENV', value: 'production'}
               // The UI's server code calls this same process's /api over loopback.
               {name: 'APP_URL', value: 'http://localhost:3000'}
@@ -144,7 +140,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
               {name: 'EMAIL_PROVIDER', value: 'sink'}
               {name: 'EMAIL_FROM', value: 'alerts@example.com'}
             ],
-            empty(uiApiKey) ? [] : [{name: 'APP_REGISTER_API_KEY', secretRef: 'ui-api-key'}]
+            // [37] The UI needs no API key: it acts with each user's session. UI_PASSWORD only until the first Admin exists.
+            empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}]
           )
         }
       ]

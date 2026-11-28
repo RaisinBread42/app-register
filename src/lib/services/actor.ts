@@ -1,12 +1,25 @@
 import {ACTOR_SYSTEM_NAME} from '@/lib/constants';
 
-/** Who did something, for the audit trail: a name to show and, for an API key, its id (names are not unique). */
-export type Actor = {name: string; keyId: string | null};
+/**
+ * Who did something, for the audit trail: a name to show and, for an API key or a
+ * signed-in user ([37]), its id (names are not unique).
+ */
+export type Actor = {name: string; keyId: string | null; userId?: string | null};
 
 /** Scheduled jobs and checks. */
 export const SYSTEM_ACTOR: Actor = {name: ACTOR_SYSTEM_NAME, keyId: null};
 
-/** An API key, until people sign in ([37]); the UI acts through its own key. */
+/** An API key: a script, an agent or the daily job. */
 export function apiKeyActor(keyName: string, keyId: string): Actor {
   return {name: `API key "${keyName}"`, keyId};
+}
+
+/** [37] A signed-in user, by name. */
+export function userActor(name: string, userId: string): Actor {
+  return {name, keyId: null, userId};
+}
+
+/** The audit-event columns that say who acted. */
+export function actorColumns(actor: Actor): {actor: string; actorKeyId: string | null; actorUserId: string | null} {
+  return {actor: actor.name, actorKeyId: actor.keyId, actorUserId: actor.userId ?? null};
 }

@@ -153,5 +153,27 @@ function recorded(stored: StoredKey, requestHash: string): WrittenResource {
 }
 
 function hashRequest(request: {method: string; path: string; body: string}): string {
-  return sha256Hex(`${request.method}\n${request.path}\n${request.body}`);
+  return sha256Hex(`${request.method}\n${request.path}\n${withoutSecrets(request.body)}`);
+}
+
+/**
+ * [37] Body fields that hold a password. The request hash is a fast SHA-256 kept for a day, so a password in
+ * it could be guessed offline at SHA-256 speed: it is left out. A repeat that differs only in the password
+ * is then the same request, and answers what the first one did.
+ */
+const SECRET_FIELDS = ['password', 'currentPassword', 'newPassword', 'setupPassword'];
+const SECRET_LEFT_OUT = '';
+
+function withoutSecrets(body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return body;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return body;
+  }
+  const secrets = SECRET_FIELDS.filter((field) => field in parsed);
+  return secrets.length ? JSON.stringify({...parsed, ...Object.fromEntries(secrets.map((field) => [field, SECRET_LEFT_OUT]))}) : body;
 }

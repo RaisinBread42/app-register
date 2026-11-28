@@ -11,6 +11,8 @@ cd "$(git rev-parse --show-toplevel)"
 PORT="${E2E_PORT:-3100}"
 export E2E_BASE_URL="http://localhost:${PORT}"
 export UI_PASSWORD="${UI_PASSWORD:-e2e-$(node -e 'console.log(require("node:crypto").randomBytes(9).toString("hex"))')}"
+# [37] The first Admin's password: global setup creates that Admin through first-run setup and signs in.
+export E2E_ADMIN_PASSWORD="${E2E_ADMIN_PASSWORD:-e2e-$(node -e 'console.log(require("node:crypto").randomBytes(12).toString("hex"))')}"
 # [35] The sender needs a from-address; the e2e server uses the test sink, so nothing is delivered.
 export EMAIL_FROM="${EMAIL_FROM:-alerts@example.test}"
 

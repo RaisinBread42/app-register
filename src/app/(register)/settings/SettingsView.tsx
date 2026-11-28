@@ -12,6 +12,7 @@ const SECTION_LABEL: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.apiKeys]: 'API keys',
   [SETTINGS_SECTION.scoring]: 'Health scoring',
   [SETTINGS_SECTION.notifications]: 'Notifications',
+  [SETTINGS_SECTION.users]: 'Users',
 };
 
 const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
@@ -20,10 +21,11 @@ const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.apiKeys]: 'Scoped keys that let agents and scripts read and write the register.',
   [SETTINGS_SECTION.scoring]: 'How health scores are worked out, and what switching to the weighted scoring would change.',
   [SETTINGS_SECTION.notifications]: 'Who gets the 90, 60 and 30-day deadline reminders, whether they are sent, and what was sent.',
+  [SETTINGS_SECTION.users]: 'Who can sign in to this workspace, and whether they are an Admin or a Member.',
 };
 
-/** Settings frame: one tab per section; the section in the URL, so it can be linked to and survives Back. */
-export function SettingsView({section, children}: {section: SettingsSection; children: React.ReactNode}) {
+/** Settings frame: one tab per section the user may open ([37]: Members see fewer); the section in the URL, so it can be linked to and survives Back. */
+export function SettingsView({section, sections, children}: {section: SettingsSection; sections: readonly SettingsSection[]; children: React.ReactNode}) {
   const router = useRouter();
   return (
     <PageFrame crumbs={[{label: 'Settings', href: settingsRoute(SETTINGS_SECTION.sources)}, {label: SECTION_LABEL[section]}]}>
@@ -33,7 +35,7 @@ export function SettingsView({section, children}: {section: SettingsSection; chi
         onChange={(value) => router.push(settingsRoute(value as SettingsSection), {scroll: false})}
         role="tablist"
         hasDivider>
-        {Object.values(SETTINGS_SECTION).map((value) => (
+        {sections.map((value) => (
           <Tab key={value} value={value} label={SECTION_LABEL[value]} />
         ))}
       </TabList>

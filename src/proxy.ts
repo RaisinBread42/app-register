@@ -1,27 +1,19 @@
 import {NextResponse, type NextRequest} from 'next/server';
-import {API_HEADER, BASIC_AUTH_VERDICT, ENV, HTTP_STATUS, UI_BASIC_AUTH_REALM} from '@/lib/constants';
-import {checkBasicAuth, isApiPath} from '@/lib/ui/basic-auth';
+import {ROUTES, SESSION_COOKIE, UI_QUERY} from '@/lib/constants';
+import {isApiPath, isOpenUiPath} from '@/lib/ui/ui-access';
 
 /**
- * Every UI route (pages, server actions, assets) needs the shared UI_PASSWORD
- * over HTTP Basic auth. `/api/*` is left alone: it has its own bearer keys.
- * Fails closed: with no UI_PASSWORD set, the UI answers 503 instead of opening up.
+ * [37] Every UI route needs a signed-in session: without the session cookie, the browser
+ * is sent to sign in and comes back afterwards. Whether the session is still valid is
+ * checked by the API on the first call the page makes; an ended one lands on sign-in too.
+ * `/api/*` is left alone: it has its own bearer tokens.
  */
 export function proxy(request: NextRequest): NextResponse {
-  if (isApiPath(request.nextUrl.pathname)) {
+  const {pathname, search} = request.nextUrl;
+  if (isApiPath(pathname) || isOpenUiPath(pathname) || request.cookies.get(SESSION_COOKIE)?.value) {
     return NextResponse.next();
   }
-  const verdict = checkBasicAuth(request.headers.get(API_HEADER.authorization), process.env[ENV.uiPassword]);
-  if (verdict === BASIC_AUTH_VERDICT.allow) {
-    return NextResponse.next();
-  }
-  if (verdict === BASIC_AUTH_VERDICT.notConfigured) {
-    return new NextResponse(`The UI is locked: ${ENV.uiPassword} is not set.`, {
-      status: HTTP_STATUS.serviceUnavailable,
-    });
-  }
-  return new NextResponse('Password required.', {
-    status: HTTP_STATUS.unauthorized,
-    headers: {[API_HEADER.wwwAuthenticate]: `Basic realm="${UI_BASIC_AUTH_REALM}", charset="UTF-8"`},
-  });
+  const signIn = new URL(ROUTES.signIn, request.url);
+  signIn.searchParams.set(UI_QUERY.next, `${pathname}${search}`);
+  return NextResponse.redirect(signIn);
 }

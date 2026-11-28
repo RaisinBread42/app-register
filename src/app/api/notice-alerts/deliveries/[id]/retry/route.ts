@@ -11,10 +11,10 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId}) => {
-      await retryDelivery(db, workspaceId, id);
+    async ({db, workspaceId, actor}) => {
+      await retryDelivery(db, workspaceId, id, actor);
       return ok({deliveries: await listDeliveries(db, workspaceId)});
     },
-    {isSafeToRepeat: true},
+    {isSafeToRepeat: true, isAdminOnly: true},
   );
 }

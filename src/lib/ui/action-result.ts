@@ -1,3 +1,4 @@
+import {unstable_rethrow} from 'next/navigation';
 import {HTTP_STATUS} from '@/lib/constants';
 import {ApiError} from './api-client';
 
@@ -17,6 +18,8 @@ export async function runAction(call: () => Promise<unknown>): Promise<ActionRes
     await call();
     return {ok: true};
   } catch (error) {
+    // A redirect (an ended session goes to sign in) is not a failure: let Next carry it out.
+    unstable_rethrow(error);
     return {ok: false, error: messageFor(error)};
   }
 }
@@ -26,7 +29,8 @@ function messageFor(error: unknown): string {
     console.error('UI action failed', {name: (error as Error | undefined)?.name});
     return ACTION_MESSAGE.unexpected;
   }
-  if (error.status === HTTP_STATUS.badRequest) {
+  // [37] A wrong password, an ended session or a Member trying an Admin action: the API's message says what to do.
+  if (error.status === HTTP_STATUS.badRequest || error.status === HTTP_STATUS.unauthorized || error.status === HTTP_STATUS.forbidden) {
     return error.message;
   }
   if (error.status === HTTP_STATUS.unprocessable) {

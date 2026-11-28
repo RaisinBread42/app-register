@@ -20,3 +20,9 @@ async function findDefaultWorkspaceId(db: AppDatabase): Promise<string | undefin
     .where(eq(workspaces.slug, DEFAULT_WORKSPACE_SLUG));
   return row?.id;
 }
+
+/** [37] The workspace's id and name, as the signed-in shell shows it. */
+export async function getWorkspace(db: AppDatabase, workspaceId: string): Promise<{id: string; name: string}> {
+  const [row] = await db.select({id: workspaces.id, name: workspaces.name}).from(workspaces).where(eq(workspaces.id, workspaceId));
+  return row;
+}

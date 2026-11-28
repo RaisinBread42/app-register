@@ -25,10 +25,12 @@ import {isUuid, newId} from '@/lib/db/ids';
 import {alertDeliveries, alertRecipients, apps, auditEvents, noticeAlerts, people, workspaces} from '@/lib/db/schema';
 import type {EmailPort} from '@/lib/email';
 import {addDaysIso} from '@/lib/notice-alerts';
-import {SYSTEM_ACTOR, type Actor} from './actor';
+import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {contractSummaries, type ContractSummary} from './contracts';
 import {NotFoundError, ValidationError} from './errors';
+import {recordAppEvent} from './notice-actions';
+import {reminderWords} from './notice-alerts';
 
 /**
  * [35] Deadline alerts (Journey D): 90, 60 and 30 days before each cancellation deadline.
@@ -200,8 +202,7 @@ async function recordSettingsEvent(tx: AppDatabase, workspaceId: string, before:
     id: newId(),
     workspaceId,
     occurredAt: new Date(),
-    actor: actor.name,
-    actorKeyId: actor.keyId,
+    ...actorColumns(actor),
     action: AUDIT_ACTION.notificationsChanged,
     subjectKind: AUDIT_SUBJECT.workspace,
     subjectId: workspaceId,
@@ -271,7 +272,7 @@ const deliveryKey = (alert: Pick<DueAlert, 'appId' | 'deadline' | 'offsetDays'>,
  * What the next run would send, sending nothing. It counts as the dry run only when the
  * recipients did not change while it ran; a change in between leaves sending needing another.
  */
-export async function dryRunNoticeAlerts(db: AppDatabase, workspaceId: string, now = new Date()): Promise<PlannedEmail[]> {
+export async function dryRunNoticeAlerts(db: AppDatabase, workspaceId: string, now = new Date(), actor: Actor = SYSTEM_ACTOR): Promise<PlannedEmail[]> {
   const settings = await getNotificationSettings(db, workspaceId);
   const plan: PlannedEmail[] = [];
   for (const {latest, isPassed} of await dueDeadlines(db, workspaceId, now)) {
@@ -293,6 +294,16 @@ export async function dryRunNoticeAlerts(db: AppDatabase, workspaceId: string, n
     await lockSettings(tx, workspaceId);
     if (sameRecipients(settings, await getNotificationSettings(tx, workspaceId))) {
       await tx.update(workspaces).set({alertsDryRunAt: now}).where(eq(workspaces.id, workspaceId));
+      await tx.insert(auditEvents).values({
+        id: newId(),
+        workspaceId,
+        occurredAt: now,
+        ...actorColumns(actor),
+        action: AUDIT_ACTION.alertsDryRun,
+        subjectKind: AUDIT_SUBJECT.workspace,
+        subjectId: workspaceId,
+        note: `${plan.length} ${plan.length === 1 ? 'reminder' : 'reminders'} would be sent`,
+      });
     }
   });
   return plan;
@@ -485,18 +496,28 @@ async function sendOne(db: AppDatabase, workspaceId: string, id: string, from: s
 }
 
 /** Puts a failed or interrupted delivery back in the queue for the next run (a person decided to retry); one already queued stays as it is. */
-export async function retryDelivery(db: AppDatabase, workspaceId: string, id: string): Promise<void> {
+export async function retryDelivery(db: AppDatabase, workspaceId: string, id: string, actor: Actor = SYSTEM_ACTOR): Promise<void> {
   const retryable = [DELIVERY_STATUS.failed, DELIVERY_STATUS.interrupted];
   const [row] = isUuid(id)
-    ? await db.select({status: alertDeliveries.status}).from(alertDeliveries).where(and(eq(alertDeliveries.workspaceId, workspaceId), eq(alertDeliveries.id, id)))
+    ? await db
+        .select({status: alertDeliveries.status, appId: alertDeliveries.appId, deadline: alertDeliveries.deadline, offsetDays: alertDeliveries.offsetDays})
+        .from(alertDeliveries)
+        .where(and(eq(alertDeliveries.workspaceId, workspaceId), eq(alertDeliveries.id, id)))
     : [];
   if (!row || !(retryable as DeliveryStatus[]).includes(row.status)) {
     throw new NotFoundError('No failed or interrupted delivery with this id');
   }
-  await db
-    .update(alertDeliveries)
-    .set({status: DELIVERY_STATUS.pending, nextAttemptAt: null, attempts: 0, lastError: null})
-    .where(and(eq(alertDeliveries.id, id), inArray(alertDeliveries.status, retryable)));
+  await db.transaction(async (tx) => {
+    const retried = await tx
+      .update(alertDeliveries)
+      .set({status: DELIVERY_STATUS.pending, nextAttemptAt: null, attempts: 0, lastError: null})
+      .where(and(eq(alertDeliveries.id, id), inArray(alertDeliveries.status, retryable)))
+      .returning({id: alertDeliveries.id});
+    if (retried.length > 0) {
+      const event = {action: AUDIT_ACTION.alertRetried, actor, fromValue: row.status, toValue: DELIVERY_STATUS.pending, note: reminderWords(row.offsetDays, row.deadline)};
+      await recordAppEvent(tx, workspaceId, row.appId, event);
+    }
+  });
 }
 
 /** The latest deliveries, newest first, for Settings › Notifications (names, never addresses). */

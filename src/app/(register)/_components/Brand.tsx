@@ -1,3 +1,7 @@
+'use client';
+
+// [37] A client component: the sign-in and setup pages render BrandMark from a server component, and an
+// icon (a function) can only be handed to Astryx's client Icon from the client side.
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Icon} from '@astryxdesign/core/Icon';
@@ -27,8 +31,8 @@ export function BrandMark() {
   );
 }
 
-/** The workspace card at the foot of the sidebar. */
-export function WorkspaceCard() {
+/** The workspace card at the foot of the sidebar: the workspace, and who is signed in with their role ([37]). */
+export function WorkspaceCard({subtitle}: {subtitle: string}) {
   return (
     <HStack
       gap={2}
@@ -46,7 +50,7 @@ export function WorkspaceCard() {
           {WORKSPACE_NAME}
         </Text>
         <Text type="supporting" color="inherit">
-          App Register · Shared access
+          {subtitle}
         </Text>
       </VStack>
     </HStack>

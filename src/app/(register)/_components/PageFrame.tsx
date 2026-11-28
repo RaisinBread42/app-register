@@ -2,7 +2,6 @@
 
 import {useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {Avatar} from '@astryxdesign/core/Avatar';
 import {BreadcrumbItem, Breadcrumbs} from '@astryxdesign/core/Breadcrumbs';
 import {HStack} from '@astryxdesign/core/HStack';
 import {IconButton} from '@astryxdesign/core/IconButton';
@@ -11,7 +10,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {ROUTES, UI_QUERY} from '@/lib/constants';
 import {LIVE_DATA_NOTE} from '@/lib/ui/copy';
 import {InfoIcon} from '@/lib/ui/icons';
-import {WORKSPACE_NAME} from './Brand';
+import {AccountMenu} from './AccountMenu';
 
 export type Crumb = {label: string; href?: string};
 
@@ -72,7 +71,7 @@ function Topbar({crumbs}: {crumbs: Crumb[]}) {
           />
         </HStack>
         <IconButton label="About this data" tooltip={LIVE_DATA_NOTE} icon={<InfoIcon />} variant="secondary" size="sm" />
-        <Avatar name={WORKSPACE_NAME} size={32} tooltip={false} />
+        <AccountMenu />
       </HStack>
     </HStack>
   );

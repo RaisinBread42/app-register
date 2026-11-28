@@ -207,7 +207,7 @@ export async function insertVersion(tx: AppDatabase, workspaceId: string, appId:
   if (current && isSameContract(current, fields)) {
     return;
   }
-  await tx.insert(appContracts).values({id: newId(), workspaceId, appId, ...fields, createdBy: actor.name});
+  await tx.insert(appContracts).values({id: newId(), workspaceId, appId, ...fields, createdBy: actor.name, createdByUserId: actor.userId ?? null});
 }
 
 /**
@@ -290,7 +290,7 @@ export async function recordDecision(
     if (!current || !deadline) {
       throw new ValidationError('Decision: this application has no cancellation deadline to decide on. Add the contract first.');
     }
-    await tx.insert(contractDecisions).values({id: newId(), workspaceId, appId, contractId: current.id, deadline, decision, note, decidedBy: actor.name, decidedAt: now});
+    await tx.insert(contractDecisions).values({id: newId(), workspaceId, appId, contractId: current.id, deadline, decision, note, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedAt: now});
     // Decided: the reminders for this deadline are no longer needed (a new deadline schedules its own).
     await removeScheduledAlerts(tx, workspaceId, appId);
     await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.contractDecided, actor, fromValue: deadline, toValue: decision, note}, now);

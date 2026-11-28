@@ -30,7 +30,7 @@ npm ci
 npm run dev          # http://localhost:3000
 ```
 
-The UI needs `DATABASE_URL`, `APP_URL`, `APP_REGISTER_API_KEY` (from `npm run api-key:create -- "UI"`) and `UI_PASSWORD` in the environment ([docs/environments.md](docs/environments.md)). The browser asks for a password: any username, the `UI_PASSWORD` value. Without `UI_PASSWORD` set, every page answers 503.
+The UI needs `DATABASE_URL` and `APP_URL` in the environment ([docs/environments.md](docs/environments.md)). Each person signs in with their own email and password ([37]). On a new database, open `/setup` with `UI_PASSWORD` set to create the first Admin; after that `UI_PASSWORD` can be removed. Scripts and the daily job use a full-access key from `npm run api-key:create -- "Jobs"` as `APP_REGISTER_API_KEY`.
 
 ## Database
 

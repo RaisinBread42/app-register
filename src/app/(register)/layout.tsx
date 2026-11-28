@@ -1,4 +1,6 @@
-import {apiClient} from '@/lib/ui/api-client';
+import {redirect} from 'next/navigation';
+import {HTTP_STATUS, ROUTES} from '@/lib/constants';
+import {ApiError, apiClient, type SignedInUser} from '@/lib/ui/api-client';
 import {openCount} from '@/lib/ui/notice-inbox';
 import {RegisterShell} from './_components/RegisterShell';
 
@@ -6,7 +8,28 @@ import {RegisterShell} from './_components/RegisterShell';
 export const dynamic = 'force-dynamic';
 
 export default async function RegisterLayout({children}: {children: React.ReactNode}) {
-  return <RegisterShell openNotices={await openNoticeCount()}>{children}</RegisterShell>;
+  const user = await signedInUser();
+  return (
+    <RegisterShell openNotices={await openNoticeCount()} user={user}>
+      {children}
+    </RegisterShell>
+  );
+}
+
+/** [37] Who is signed in; an ended or missing session goes to sign in. */
+async function signedInUser(): Promise<SignedInUser> {
+  let user: SignedInUser | null = null;
+  try {
+    user = (await apiClient().currentSession()).user;
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === HTTP_STATUS.unauthorized)) {
+      throw error;
+    }
+  }
+  if (!user) {
+    redirect(ROUTES.signIn);
+  }
+  return user;
 }
 
 /** Notices that need attention, for the side nav; the nav simply shows no count if the API is unreachable. */

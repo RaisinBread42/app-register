@@ -56,6 +56,9 @@ import {
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   SCORING_VERSIONS,
   SCORE_CAUSES,
+  MEMBER_ROLES,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
   RANGE_VERSION_POINTS,
   IDEMPOTENCY_KEY_MAX_LENGTH,
@@ -398,6 +401,25 @@ const schemas = {
     label: text,
     detail: text,
     points: {type: 'integer', minimum: 0, description: 'Points taken off the score'},
+  }),
+  SignedInUser: strict({
+    id,
+    name: text,
+    email: {type: 'string', format: 'email'},
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+  }),
+  SessionStart: strict({
+    token: {...text, description: 'The bearer token for every later request (the UI keeps it in an httpOnly cookie). Shown only here.'},
+    expiresAt: timestamp,
+    user: ref('SignedInUser'),
+    workspace: strict({id, name: text}),
+  }),
+  WorkspaceUser: strict({
+    id,
+    name: text,
+    email: {type: 'string', format: 'email'},
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+    createdAt: timestamp,
   }),
   ScoreSnapshot: strict({
     id,
@@ -762,6 +784,75 @@ export const openApiSpec = {
         summary: 'Unarchive an app: active again (its name must be free), notice alerts rescheduled, notices checked again; appends an audit event',
         parameters: [appId, idempotencyKey],
         responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
+      },
+    },
+    '/api/sessions': {
+      post: {
+        summary: '[37] Sign in with email and password (no token needed). A wrong email or password is a 401 that never says which; the account locks for a while after repeated failures',
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({email: text, password: text}, ['email', 'password'])}}},
+        responses: {201: json(ref('SessionStart'), 'Signed in'), 400: errors[400], 401: errors[401], 500: errors[500]},
+      },
+    },
+    '/api/sessions/current': {
+      get: {
+        summary: '[37] Who is signed in, with their role in the workspace (user is null for an API key)',
+        responses: {200: json(strict({user: {oneOf: [ref('SignedInUser'), {type: 'null'}]}, workspace: strict({id, name: text})}), 'Session'), 401: errors[401], 500: errors[500]},
+      },
+      delete: {
+        summary: '[37] Sign out: the session token stops working at once',
+        responses: {204: {description: 'Signed out'}, 400: errors[400], 401: errors[401], 500: errors[500]},
+      },
+    },
+    '/api/sessions/current/password': {
+      post: {
+        summary: "[37] Change the signed-in user's own password; their other sessions end",
+        requestBody: {required: true, content: {'application/json': {schema: input({currentPassword: text, newPassword: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['currentPassword', 'newPassword'])}}},
+        responses: {204: {description: 'Changed'}, 400: errors[400], 401: errors[401], 500: errors[500]},
+      },
+    },
+    '/api/setup': {
+      get: {
+        summary: '[37] Whether first-run setup is still needed (no user exists yet). No token needed',
+        security: [],
+        responses: {200: json(strict({isNeeded: {type: 'boolean'}}), 'Setup state'), 500: errors[500]},
+      },
+      post: {
+        summary: '[37] First-run setup: creates the first Admin, signed in at once. Needs the old shared UI_PASSWORD; refused once any user exists',
+        security: [],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({setupPassword: text, name: text, email: text, password: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['setupPassword', 'name', 'email', 'password'])}},
+        },
+        responses: {201: json(ref('SessionStart'), 'Created and signed in'), 400: errors[400], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/users': {
+      get: {
+        summary: '[37] Everyone with access to the workspace and their role (Admin only)',
+        responses: {200: json(strict({users: {type: 'array', items: ref('WorkspaceUser')}}), 'Users'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary: '[37] Give someone access with a role (Admin only). A new email gets an account with the starting password; an email whose account has access elsewhere is a 400',
+        parameters: [idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({name: text, email: text, password: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}, role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['email', 'role'])}},
+        },
+        responses: {201: json(strict({user: ref('WorkspaceUser')}), 'Added'), ...errors},
+      },
+    },
+    '/api/users/{id}': {
+      patch: {
+        summary: "[37] Change a user's role (Admin only); the last Admin cannot become a Member",
+        parameters: [pathId('id', 'User id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['role'])}}},
+        responses: {200: json(strict({user: ref('WorkspaceUser')}), 'Changed'), ...errors},
+      },
+      delete: {
+        summary: "[37] Remove a user's access and end their sessions here (Admin only); the last Admin cannot be removed",
+        parameters: [pathId('id', 'User id')],
+        responses: {204: {description: 'Removed'}, 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/apps/{id}/score-history': {

@@ -5,9 +5,9 @@ import {
 import {created, handle, jsonObject, ok} from '@/lib/api/http';
 import {createApiKey, listApiKeys} from '@/lib/services/api-keys';
 
-/** GET /api/api-keys → `{ apiKeys: ListedApiKey[] }` (unrestricted keys only). */
+/** GET /api/api-keys → `{ apiKeys: ListedApiKey[] }` (Admins and unrestricted keys only). */
 export function GET(request: Request): Promise<Response> {
-  return handle(request, async ({db, workspaceId}) => ok({apiKeys: await listApiKeys(db, workspaceId)}));
+  return handle(request, async ({db, workspaceId}) => ok({apiKeys: await listApiKeys(db, workspaceId)}), {isAdminOnly: true});
 }
 
 /**
@@ -25,5 +25,5 @@ export function POST(request: Request): Promise<Response> {
     const listed = (await listApiKeys(db, workspaceId)).find((row) => row.id === createdKey.id);
     const apiKey = {...(listed ?? createdKey), key: createdKey.key};
     return created({apiKey}, {kind: RESOURCE_KIND.apiKey, id: createdKey.id});
-  });
+  }, {isAdminOnly: true});
 }

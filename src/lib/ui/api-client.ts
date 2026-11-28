@@ -1,3 +1,5 @@
+import {cookies} from 'next/headers';
+import {redirect} from 'next/navigation';
 import {
   API_HEADER,
   API_HOSTING_CATALOG,
@@ -8,7 +10,10 @@ import {
   APP_STATE,
   AUDIT_ACTION,
   BEARER_PREFIX,
+  CURRENT_SESSION,
   ENV,
+  ROUTES,
+  SESSION_COOKIE,
   HTTP_METHOD,
   HTTP_STATUS,
   JSON_CONTENT_TYPE,
@@ -41,11 +46,12 @@ import {
   type MonitoringSourceStatus,
   type NoticeAlertStatus,
   type PersonStatus,
+  type MemberRole,
 } from '@/lib/constants';
 
 /**
- * The one way the UI talks to the JSON API: server side only, over HTTP, with
- * the bearer key from APP_REGISTER_API_KEY. Never import this from a client
+ * The one way the UI talks to the JSON API: server side only, over HTTP, with the
+ * signed-in user's session token as the bearer ([37]). Never import this from a client
  * component. Types mirror the schemas in `src/lib/api/openapi.ts`.
  */
 
@@ -375,7 +381,22 @@ export class ApiError extends Error {
 
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
-export type ApiClientConfig = {baseUrl: string; apiKey: string; fetch?: Fetch};
+/** [37] `token` is an API key or a session token, or a function that reads the signed-in user's token per request. */
+export type ApiClientConfig = {
+  baseUrl: string;
+  apiKey: string | (() => Promise<string>);
+  fetch?: Fetch;
+  /** [37] Called on a 401 before the error is thrown: the UI sends the browser to sign in. */
+  onUnauthorized?: () => Promise<void>;
+};
+
+/** [37] Who is signed in, and a fresh sign-in's token (kept in an httpOnly cookie by the UI). */
+export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
+export type CurrentSession = {user: SignedInUser | null; workspace: {id: string; name: string}};
+export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
+export type WorkspaceUser = {id: string; name: string; email: string; role: MemberRole; createdAt: string};
+export type NewUserInput = {name: string; email: string; password: string; role: MemberRole};
+export type FirstAdminInput = {setupPassword: string; name: string; email: string; password: string};
 
 /** Ids are UUIDs. Anything else (a slash, `..`) could step into another API path, so it is a 404 here. */
 const ID_SEGMENT = /^[A-Za-z0-9-]+$/;
@@ -387,7 +408,7 @@ function segment(id: string): string {
 }
 const appPath = (id: string) => `${API_ROUTES.apps}/${segment(id)}`;
 
-export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClientConfig) {
+export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnauthorized}: ApiClientConfig) {
   /** `body` is sent as JSON; `text` is sent as it is (a file that already is JSON). */
   async function request<T>(
     method: string,
@@ -395,7 +416,8 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     options: {body?: unknown; text?: string; idempotencyKey?: string} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
-    const headers: Record<string, string> = {[API_HEADER.authorization]: BEARER_PREFIX + apiKey};
+    const token = typeof apiKey === 'string' ? apiKey : await apiKey();
+    const headers: Record<string, string> = token ? {[API_HEADER.authorization]: BEARER_PREFIX + token} : {};
     if (options.idempotencyKey !== undefined) {
       headers[API_HEADER.idempotencyKey] = options.idempotencyKey;
     }
@@ -412,6 +434,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
       return undefined as T;
     }
     const json = await response.json().catch(() => ({}));
+    if (response.status === HTTP_STATUS.unauthorized && onUnauthorized) {
+      await onUnauthorized();
+    }
     if (!response.ok) {
       throw new ApiError(response.status, typeof json.error === 'string' ? json.error : response.statusText);
     }
@@ -425,7 +450,39 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     request<T>(HTTP_METHOD.patch, path, {idempotencyKey, body});
   const remove = (path: string) => request<void>(HTTP_METHOD.delete, path);
 
+  const currentSessionPath = `${API_ROUTES.sessions}/${CURRENT_SESSION}`;
+
   return {
+    async signIn(email: string, password: string): Promise<SessionStart> {
+      return request<SessionStart>(HTTP_METHOD.post, API_ROUTES.sessions, {body: {email, password}});
+    },
+    async isSetupNeeded(): Promise<boolean> {
+      return (await get<{isNeeded: boolean}>(API_ROUTES.setup)).isNeeded;
+    },
+    async setUp(input: FirstAdminInput): Promise<SessionStart> {
+      return request<SessionStart>(HTTP_METHOD.post, API_ROUTES.setup, {body: input});
+    },
+    async currentSession(): Promise<CurrentSession> {
+      return get<CurrentSession>(currentSessionPath);
+    },
+    async signOut(): Promise<void> {
+      return remove(currentSessionPath);
+    },
+    async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+      return request<void>(HTTP_METHOD.post, `${currentSessionPath}/${API_SUB_ROUTE.password}`, {body: {currentPassword, newPassword}});
+    },
+    async listUsers(): Promise<WorkspaceUser[]> {
+      return (await get<{users: WorkspaceUser[]}>(API_ROUTES.users)).users;
+    },
+    async addUser(idempotencyKey: string, input: NewUserInput): Promise<WorkspaceUser> {
+      return (await post<{user: WorkspaceUser}>(API_ROUTES.users, idempotencyKey, input)).user;
+    },
+    async changeRole(idempotencyKey: string, userId: string, role: MemberRole): Promise<WorkspaceUser> {
+      return (await patch<{user: WorkspaceUser}>(`${API_ROUTES.users}/${segment(userId)}`, idempotencyKey, {role})).user;
+    },
+    async removeUser(userId: string): Promise<void> {
+      return remove(`${API_ROUTES.users}/${segment(userId)}`);
+    },
     async listApps(filter: AppListFilter = {}): Promise<App[]> {
       const query = new URLSearchParams();
       if (filter.kind) query.set(API_QUERY.kind, filter.kind);
@@ -579,12 +636,33 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 
-/** The client the UI server uses, configured from APP_URL and APP_REGISTER_API_KEY. */
+/**
+ * The client the UI server uses: it acts as the signed-in user ([37]), sending the session token
+ * from their httpOnly cookie on each request. No cookie means no token: the API answers 401.
+ */
 export function apiClient(): ApiClient {
   const baseUrl = process.env[ENV.appUrl];
-  const apiKey = process.env[ENV.apiKey];
-  if (!baseUrl || !apiKey) {
-    throw new Error(`${ENV.appUrl} and ${ENV.apiKey} must be set for the UI to reach the API`);
+  if (!baseUrl) {
+    throw new Error(`${ENV.appUrl} must be set for the UI to reach the API`);
   }
-  return createApiClient({baseUrl, apiKey});
+  return createApiClient({baseUrl, apiKey: sessionToken, onUnauthorized: toSignIn});
+}
+
+/** An ended or missing session, on any page or form: sign in again. */
+async function toSignIn(): Promise<void> {
+  redirect(ROUTES.signIn);
+}
+
+/** [37] For signing in and first-run setup, before there is a session: no token at all. */
+export function publicApiClient(): ApiClient {
+  const baseUrl = process.env[ENV.appUrl];
+  if (!baseUrl) {
+    throw new Error(`${ENV.appUrl} must be set for the UI to reach the API`);
+  }
+  return createApiClient({baseUrl, apiKey: ''});
+}
+
+/** The signed-in user's session token, from the request's cookie (server side only). */
+async function sessionToken(): Promise<string> {
+  return (await cookies()).get(SESSION_COOKIE)?.value ?? '';
 }

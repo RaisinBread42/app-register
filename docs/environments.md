@@ -6,7 +6,7 @@ Variable **names** only, never values.
 | --- | --- | --- |
 | URL | TBD (preview / single VM) | TBD |
 | Hosting | Single Node process (Next.js) | Same shape; human-promoted |
-| Auth | API: bearer API keys (hashed in `api_keys`, one workspace per key). UI: one shared password over HTTP Basic auth (`UI_PASSWORD`) until user sign-in | Same |
+| Auth | UI: each person signs in with their own email and password ([37]); roles Admin and Member per workspace; sessions in an httpOnly cookie. API: bearer API keys (hashed in `api_keys`, one workspace per key) or a session token | Same |
 | Database | Postgres 18 via `DATABASE_URL` | Postgres 18 via `DATABASE_URL` |
 | Other services | Email sink / provider via `EMAIL_*` | Real email provider |
 | Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable` | Same |
@@ -21,8 +21,8 @@ Variable **names** only, never values.
 | `EMAIL_PROVIDER` | `sink` (tests / early UAT) or provider id. With `sink`, reminders are recorded but nobody receives them; Settings › Notifications says so | Host env |
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email; falls back to `APP_URL` when unset | Host env |
-| `APP_REGISTER_API_KEY` | Bearer key the UI server sends to the JSON API. Server side only, never `NEXT_PUBLIC_*`. Create it with `npm run api-key:create -- "UI"` | Host secrets |
-| `UI_PASSWORD` | Shared password for every UI page (HTTP Basic auth; any username). Unset means the UI answers 503 to everyone. `/api/*` is not behind it | Host secrets |
+| `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
+| `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.
 
@@ -38,11 +38,21 @@ Copy names into `.env.example` when the skeleton lands. Never commit `.env` file
 
 Not environment variables: keys live hashed in the database (`api_keys`), with optional `expires_at` and relational scopes in `api_key_scopes`.
 
-- **Full access** (no scope rows): `npm run api-key:create -- "<name>"` against that environment's `DATABASE_URL`. Use this for the UI server's `APP_REGISTER_API_KEY`. Store the printed key in the client's secret store, never in the repo.
+- **Full access** (no scope rows): `npm run api-key:create -- "<name>"` against that environment's `DATABASE_URL`. Use this for the daily job's `APP_REGISTER_API_KEY` (the UI needs no key: it acts with each user's session). Store the printed key in the client's secret store, never in the repo.
 - **Applications register** (Settings / `POST /api/api-keys`): scoped to apps, dependencies and hosting only; optional expiry date or no expiry. The full key is shown once in Settings (copyable). Revoke from Settings or with `npm run api-key:revoke -- <prefix|id>`.
 - Expired and revoked keys get `401`. A scoped key on an out-of-scope route gets `403`.
 
-Until user sign-in exists, anyone with `UI_PASSWORD` can open Settings and mint keys; that is the same trust boundary as every other UI write.
+Only Admins can list, create or revoke keys from Settings ([37]).
+
+## Moving off the shared password ([37])
+
+1. Deploy. The UI now asks everyone to sign in; with no user yet, `/sign-in` sends you to `/setup`.
+2. On `/setup`, enter the current `UI_PASSWORD` and your own name, email and password. You are the first Admin, signed in at once.
+3. In Settings › Users, add everyone else with a starting password and a role (Admin or Member). They change it after signing in (account menu › Change password).
+4. Remove `UI_PASSWORD` from the host secrets: in UAT, deploy with the `uiPassword` parameter empty (`infra/main.bicep` then sets no `UI_PASSWORD` on the app). Setup is refused once any user exists, and with no `UI_PASSWORD` it is locked even on an empty database.
+5. The UI no longer uses `APP_REGISTER_API_KEY`; only the daily job and scripts do.
+
+Sessions last 7 days or until sign-out; removing someone's access ends their sessions at once; five wrong passwords in a row (signing in or changing the password) lock an account for 15 minutes. There is no rate limit on signing in yet: put one in front of `POST /api/sessions` at the ingress before a public pilot.
 
 ## Deploy flow
 
