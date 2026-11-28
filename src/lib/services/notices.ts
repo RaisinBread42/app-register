@@ -1,6 +1,7 @@
 import {and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql} from 'drizzle-orm';
 import {alias} from 'drizzle-orm/pg-core';
 import {
+  AUDIT_ACTION,
   CONTRACT_COMPONENT,
   END_OF_SUPPORT_SOURCE,
   END_OF_SUPPORT_SOON_DAYS,
@@ -41,7 +42,8 @@ import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
-import {effectiveStatus, reopenBySource} from './notice-actions';
+import {SYSTEM_ACTOR} from './actor';
+import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
 
 /**
  * Notices (spec §3 P0): durable, explainable records of what changed or is due,
@@ -357,11 +359,20 @@ export async function syncAppNotices(
           isNotNull(appNoticeMatches.resolvedAt),
         ),
       );
+    // [50] Which matches are open before this sync, so each new or returning one is recorded once.
+    const openBefore = await tx
+      .select({noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component})
+      .from(appNoticeMatches)
+      .where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.appId, appId), isNull(appNoticeMatches.resolvedAt)));
     const seenMatchIds: string[] = [];
     for (const {match, ...facts} of derived) {
       const noticeId = await upsertNotice(tx, workspaceId, facts, now);
       const matchId = await upsertMatch(tx, workspaceId, noticeId, appId, match, now);
       seenMatchIds.push(matchId);
+      if (!openBefore.some((row) => row.noticeId === noticeId && row.component === match.component)) {
+        const event = {action: AUDIT_ACTION.noticeOpened, actor: SYSTEM_ACTOR, fromValue: null, toValue: facts.severity, snoozedUntil: null, note: match.matchReason, now};
+        await recordMatchEvent(tx, workspaceId, {id: matchId, appId, noticeId}, event);
+      }
       const returning = handledAndResolved.find((row) => row.id === matchId);
       if (returning) {
         await reopenBySource(tx, workspaceId, returning, now);
@@ -386,7 +397,12 @@ export async function syncAppNotices(
           ),
         ),
       )
-      .returning({noticeId: appNoticeMatches.noticeId});
+      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
+    // An archived app's notices close because of the archiving (its own event), not because a source stopped.
+    for (const row of app.archivedAt ? [] : resolved) {
+      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: null, toValue: row.severity, snoozedUntil: null, note: row.matchReason, now};
+      await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
+    }
     await markResolvedUpstream(tx, workspaceId, [...new Set(resolved.map((row) => row.noticeId))], now);
   });
 }

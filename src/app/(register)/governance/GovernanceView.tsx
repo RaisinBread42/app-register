@@ -61,7 +61,11 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
 
   return (
     <PageFrame crumbs={[{label: 'Governance'}]}>
-      <PageHeader title="Governance" description={`As of ${formatDateTime(now)} · ${checkStatusLine(sources)}`} />
+      <PageHeader
+        title="Governance"
+        description={`As of ${formatDateTime(now)} · ${checkStatusLine(sources)}`}
+        actions={<Link href={ROUTES.governanceHistory}>History: what changed, and who did it</Link>}
+      />
       <Card padding={5}>
         <VStack gap={2}>
           <Heading level={2}>Executive summary</Heading>

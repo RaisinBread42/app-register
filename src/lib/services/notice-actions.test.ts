@@ -98,6 +98,8 @@ describe('notice actions and audit history', () => {
     expect(events.map((event) => [event.action, event.fromValue, event.toValue, event.note, event.actor])).toEqual([
       [AUDIT_ACTION.noticeStatusChanged, MATCH_STATUS.reviewing, MATCH_STATUS.handled, 'Patched', ACTOR.name],
       [AUDIT_ACTION.noticeStatusChanged, MATCH_STATUS.new, MATCH_STATUS.reviewing, null, ACTOR.name],
+      // [50] The match's history starts when its source reported it.
+      [AUDIT_ACTION.noticeOpened, null, expect.any(String), expect.any(String), ACTOR_SYSTEM_NAME],
     ]);
     await expect(t.db.update(auditEvents).set({note: 'rewritten'}).where(eq(auditEvents.id, events[0].id))).rejects.toThrow();
   });
@@ -118,7 +120,7 @@ describe('notice actions and audit history', () => {
     await undoLastAction(t.db, t.workspaceId, matchId, ACTOR, {}, NOW, TODAY);
     expect(await getMatch(t.db, t.workspaceId, matchId)).toMatchObject({status: MATCH_STATUS.snoozed, snoozedUntil: '2099-12-15'});
     const actions = (await listAuditEvents(t.db, t.workspaceId, {matchId})).map((event) => event.action);
-    expect(actions).toEqual([AUDIT_ACTION.noticeStatusUndone, AUDIT_ACTION.noticeStatusChanged, AUDIT_ACTION.noticeStatusChanged]);
+    expect(actions).toEqual([AUDIT_ACTION.noticeStatusUndone, AUDIT_ACTION.noticeStatusChanged, AUDIT_ACTION.noticeStatusChanged, AUDIT_ACTION.noticeOpened]);
     await expect(undoLastAction(t.db, t.workspaceId, matchId, ACTOR, {}, NOW, TODAY)).rejects.toThrow(/nothing to undo/);
   });
 

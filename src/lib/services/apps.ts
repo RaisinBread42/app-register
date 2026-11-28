@@ -401,6 +401,7 @@ export async function updateApp(
         await assertActivePeople(tx, workspaceId, newlyAssigned);
       }
       await tx.update(apps).set(values).where(eq(apps.id, id));
+      await recordOwnerChanges(tx, workspaceId, id, current, values, actor);
       if (contract) {
         await insertVersion(tx, workspaceId, id, contract, contractNow, actor);
       }
@@ -416,6 +417,24 @@ export async function updateApp(
     }),
   );
   return getApp(db, workspaceId, id);
+}
+
+/** [50] Each change of owner or backup owner is an audit event holding the person ids (names are read when shown). */
+async function recordOwnerChanges(
+  tx: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  before: {ownerId: string; backupOwnerId: string | null},
+  after: {ownerId: string; backupOwnerId: string | null},
+  actor: Actor,
+): Promise<void> {
+  const changes = [
+    {action: AUDIT_ACTION.appOwnerChanged, fromValue: before.ownerId, toValue: after.ownerId},
+    {action: AUDIT_ACTION.appBackupOwnerChanged, fromValue: before.backupOwnerId, toValue: after.backupOwnerId},
+  ];
+  for (const change of changes.filter(({fromValue, toValue}) => fromValue !== toValue)) {
+    await recordAppEvent(tx, workspaceId, appId, {...change, actor, note: null});
+  }
 }
 
 /** Soft delete: hides the app, frees its name and drops alerts not yet sent. */
@@ -492,8 +511,9 @@ export function validateCreateAppInput(input: CreateAppInput) {
   }
   const kind = input.kind;
 
-  const ownerId = optionalText(input.ownerId, 'owner');
-  const backupOwnerId = optionalText(input.backupOwnerId, 'backup owner');
+  // [50] Ids are stored in lower case, as Postgres writes uuids, so the same person never reads as a change.
+  const ownerId = optionalText(input.ownerId, 'owner')?.toLowerCase() ?? null;
+  const backupOwnerId = optionalText(input.backupOwnerId, 'backup owner')?.toLowerCase() ?? null;
   if (!ownerId) {
     throw new ValidationError('Owner is required');
   }

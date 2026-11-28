@@ -134,6 +134,10 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.alertAcknowledged]: "acknowledged a deadline reminder for",
   [AUDIT_ACTION.alertRetried]: "retried a deadline reminder for",
   [AUDIT_ACTION.alertsDryRun]: "ran the deadline reminder dry run for",
+  [AUDIT_ACTION.appOwnerChanged]: "changed the owner of",
+  [AUDIT_ACTION.appBackupOwnerChanged]: "changed the backup owner of",
+  [AUDIT_ACTION.noticeOpened]: "reported",
+  [AUDIT_ACTION.noticeResolved]: "stopped reporting",
 };
 
 /** [34] What was decided at a cancellation deadline. */

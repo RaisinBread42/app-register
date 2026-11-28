@@ -7,8 +7,15 @@ import {formatDate, formatDateTime} from './register-view';
 const NO_SCORE = 'none';
 
 const USER_ACTIONS: readonly string[] = [AUDIT_ACTION.userAdded, AUDIT_ACTION.userRoleChanged, AUDIT_ACTION.userRemoved];
+const OWNER_ACTIONS: readonly string[] = [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged];
+const ASSIGN_ACTIONS: readonly string[] = [AUDIT_ACTION.noticeAssigned, AUDIT_ACTION.noticeAssignmentUndone];
+const SOURCE_ACTIONS: readonly string[] = [AUDIT_ACTION.noticeOpened, AUDIT_ACTION.noticeResolved];
+/** A person an event names by id: their name now, "nobody" for none, or a note that they are gone. */
+const who = (id: string | null, name: string | null) => (id ? (name ?? 'someone no longer in People') : 'nobody');
 /** Actions whose summary already ends with the note. */
 const NOTE_IN_SUMMARY: readonly string[] = [
+  AUDIT_ACTION.noticeOpened,
+  AUDIT_ACTION.noticeResolved,
   AUDIT_ACTION.scoreChanged,
   AUDIT_ACTION.notificationsChanged,
   AUDIT_ACTION.alertsDryRun,
@@ -35,6 +42,15 @@ export function activitySummary(event: AuditEvent): string {
     // [37] "Ada Admin changed a user's role in the workspace: member → admin"
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${[event.fromValue, event.toValue].filter(Boolean).join(' → ')}`;
   }
+  if (SOURCE_ACTIONS.includes(event.action)) {
+    // [50] "OSV reported “Prototype pollution in lodash” for Portal (critical): Portal uses lodash 4.17.20, …"
+    const severity = event.toValue ? ` (${event.toValue})` : '';
+    return `${event.noticeSource ?? 'A source'} ${AUDIT_ACTION_LABEL[event.action]} ${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'} for ${event.appName ?? 'an application'}${severity}${event.note ? `: ${event.note}` : ''}`;
+  }
+  if (OWNER_ACTIONS.includes(event.action)) {
+    // [50] "Ada changed the owner of Portal: Ben Backup → Cara New"
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${who(event.fromValue, event.fromName)} → ${who(event.toValue, event.toName)}`;
+  }
   if (event.action === AUDIT_ACTION.contractDecided) {
     const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${CONTRACT_DECISION_LABEL[event.toValue as ContractDecision]}${deadline}`;
@@ -45,7 +61,9 @@ export function activitySummary(event: AuditEvent): string {
     APP_ACTIONS.includes(event.action)
       ? `${event.appName ?? 'an application'}${event.note ? `: ${event.note}` : ''}`
       : `${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'}${event.appName ? `${event.action === AUDIT_ACTION.noticeLinked ? ' to' : ' on'} ${event.appName}` : ''}`;
-  return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${target}${status}`;
+  // [50] An assignment names who it moved from and to.
+  const people = ASSIGN_ACTIONS.includes(event.action) ? `: ${who(event.fromValue, event.fromName)} → ${who(event.toValue, event.toName)}` : '';
+  return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${target}${status}${people}`;
 }
 
 /** The line under a summary in a full list: when, and the note unless the summary already says it (a score change). */

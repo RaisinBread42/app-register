@@ -200,15 +200,17 @@ describe('app domain model', () => {
     expect((await listActiveApps(t.db, t.workspaceId)).map((row) => row.id)).toEqual([app.id]);
     expect(await listArchivedApps(t.db, t.workspaceId)).toEqual([]);
     expect(await alertsByStatus(app.id, NOTICE_ALERT_STATUS.scheduled)).toHaveLength(scheduled);
+    // The app's own history (its notices, such as the deadline found again on unarchiving, have their own events).
     const history = await listAuditEvents(t.db, t.workspaceId, {appId: app.id});
-    expect(history.map((event) => [event.action, event.actor, event.appName])).toEqual([
+    const archiving = history.filter((event) => event.action === AUDIT_ACTION.appArchived || event.action === AUDIT_ACTION.appUnarchived);
+    expect(archiving.map((event) => [event.action, event.actor, event.appName])).toEqual([
       [AUDIT_ACTION.appUnarchived, actor.name, 'Fabrikam Drive'],
       [AUDIT_ACTION.appArchived, actor.name, 'Fabrikam Drive'],
     ]);
 
     // Unarchiving an active app changes nothing and records nothing.
     await unarchiveApp(t.db, t.workspaceId, app.id, actor, TODAY);
-    expect(await listAuditEvents(t.db, t.workspaceId, {appId: app.id})).toHaveLength(2);
+    expect(await listAuditEvents(t.db, t.workspaceId, {appId: app.id})).toHaveLength(history.length);
   });
 
   it('[24] an app cannot be unarchived while an active app has its name; nothing changes and nothing is recorded', async () => {
