@@ -126,6 +126,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",
   [AUDIT_ACTION.scoreChanged]: "recorded a score change on",
   [AUDIT_ACTION.notificationsChanged]: "changed the deadline reminders of",
+  [AUDIT_ACTION.noticeEntered]: "entered",
+  [AUDIT_ACTION.noticeLinked]: "linked",
 };
 
 /** [34] What was decided at a cancellation deadline. */
@@ -166,7 +168,10 @@ export const HEALTH_FILTER_OPTIONS = [
 /** For parts of the prototype that have no API yet. */
 export const COMING_SOON = "Coming soon";
 export const LIVE_DATA_NOTE =
-  "Health scores come from dependency and hosting checks; licence and pricing checks are coming soon.";
+  "Health scores come from dependency and hosting checks, plus contract deadlines and the licensing and pricing notices people enter.";
+/** [36] Shown wherever licence or pricing health is: their coverage is manual (spec §10 item 32). */
+export const MANUAL_COVERAGE =
+  "Licensing and pricing are not monitored: no public source reports these changes. Only the notices people enter, and contract deadlines, count here.";
 
 export const NO_SCORE_TITLE = "Insufficient data";
 export const NO_SCORE_HINT =

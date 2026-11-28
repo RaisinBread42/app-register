@@ -28,7 +28,7 @@ export function activitySummary(event: AuditEvent): string {
   const target =
     event.action === AUDIT_ACTION.appArchived || event.action === AUDIT_ACTION.appUnarchived
       ? (event.appName ?? 'an application')
-      : `${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'}${event.appName ? ` on ${event.appName}` : ''}`;
+      : `${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'}${event.appName ? `${event.action === AUDIT_ACTION.noticeLinked ? ' to' : ' on'} ${event.appName}` : ''}`;
   return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${target}${status}`;
 }
 

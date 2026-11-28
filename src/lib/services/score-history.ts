@@ -28,6 +28,8 @@ const CAUSE_LABEL: Record<ScoreCause, string> = {
   [SCORE_CAUSE.contractEdit]: 'Contract edited',
   [SCORE_CAUSE.scoringChange]: 'Scoring version switched',
   [SCORE_CAUSE.timePassed]: 'Dates passed since the last reading',
+  [SCORE_CAUSE.noticeEntered]: 'Notice entered',
+  [SCORE_CAUSE.noticeAction]: 'Notice status changed',
 };
 
 const STATUS_WORD: Record<HealthStatus, string> = {
@@ -190,6 +192,18 @@ export async function recordScoreChangeSafely(db: AppDatabase, workspaceId: stri
  */
 export function recordDriftBeforeEdit(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
   return recordScoreChangeSafely(db, workspaceId, appId, SCORE_CAUSE.timePassed);
+}
+
+/**
+ * [36] After a route that answers `{ notice }` or `{ match }`: the score of each app the notice
+ * concerns, since a notice a person entered is its own finding.
+ */
+export async function recordNoticeScores(db: AppDatabase, workspaceId: string, body: unknown, cause: ScoreCause): Promise<void> {
+  const {notice, match} = body as {notice?: {matches: {app: {id: string}}[]}; match?: {app: {id: string}}};
+  const appIds = notice ? notice.matches.map((row) => row.app.id) : match ? [match.app.id] : [];
+  for (const appId of appIds) {
+    await recordScoreChangeSafely(db, workspaceId, appId, cause);
+  }
 }
 
 /** Every active app's score, after something that changes them all (the scoring version, the daily check). */

@@ -8,29 +8,31 @@ import {Drawer} from '@astryxdesign/core/Drawer';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {MultiSelector} from '@astryxdesign/core/MultiSelector';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, MATCH_STATUS, NOTICE_ORIGIN, appRoute, type MatchStatus} from '@/lib/constants';
+import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_ORIGIN, appRoute, type MatchStatus} from '@/lib/constants';
 import {
   MATCH_CONFIDENCE_LABEL,
   MATCH_STATUS_LABEL,
   NOTICE_CATEGORY_LABEL,
   NOTICE_SEVERITY_LABEL,
+  MANUAL_COVERAGE,
   NOTICE_SEVERITY_VARIANT,
   NOT_SET,
 } from '@/lib/ui/copy';
 import {nextStep, tomorrow, type InboxRow} from '@/lib/ui/notice-inbox';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
-import {assignMatchAction, changeMatchStatusAction} from '../actions';
+import {assignMatchAction, changeMatchStatusAction, linkNoticeAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
 import {FormError} from '../_components/FormError';
 import {isoDate} from '../_components/iso-date';
 import {useAction} from '../_components/use-action';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
 
-type Mode = 'snooze' | 'handle' | 'assign' | null;
+type Mode = 'snooze' | 'handle' | 'assign' | 'link' | null;
 
 const ORIGIN_LABEL = {[NOTICE_ORIGIN.external]: 'Outside source', [NOTICE_ORIGIN.person]: 'Entered by a person'} as const;
 export const DONE_MESSAGE: Record<MatchStatus, string> = {
@@ -40,7 +42,16 @@ export const DONE_MESSAGE: Record<MatchStatus, string> = {
   [MATCH_STATUS.handled]: 'Marked handled',
 };
 
-type Props = {row: InboxRow | null; people: PersonOption[]; keys: MatchKeys; today: string; onClose: () => void};
+type Props = {
+  row: InboxRow | null;
+  people: PersonOption[];
+  keys: MatchKeys;
+  today: string;
+  onClose: () => void;
+  /** [36] Active applications an entered notice can also be linked to, and the key for linking. */
+  activeApps: {id: string; name: string}[];
+  linkKey: string;
+};
 
 /**
  * The notice drawer, in the order spec §6 sets: what happened → which app → why we
@@ -48,11 +59,12 @@ type Props = {row: InboxRow | null; people: PersonOption[]; keys: MatchKeys; tod
  * that offers Undo. The page mounts one per notice (keyed by match), so nothing typed
  * for one notice carries over to the next.
  */
-export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
+export function NoticeDrawer({row, people, keys, today, onClose, activeApps, linkKey}: Props) {
   const [mode, setMode] = useState<Mode>(null);
   const [note, setNote] = useState('');
   const [until, setUntil] = useState('');
   const [assignee, setAssignee] = useState<string | null>(null);
+  const [linkIds, setLinkIds] = useState<string[]>([]);
   const action = useAction();
   const confirm = useConfirmWithUndo(keys);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -68,12 +80,21 @@ export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
     return null;
   }
   const {notice, match} = row;
+  // [36] A licensing or pricing notice a person entered: no source checks it again.
+  const isEntered = (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(notice.category);
   const reset = () => {
     setMode(null);
     setNote('');
     setUntil('');
+    setLinkIds([]);
     action.clearError();
   };
+  const linkable = activeApps.filter((app) => !notice.matches.some((other) => other.app.id === app.id));
+  const link = () =>
+    action.run(
+      () => linkNoticeAction(linkKey, notice.id, linkIds),
+      () => reset(),
+    );
   const setStatus = (status: MatchStatus, extra: {note?: string; snoozedUntil?: string} = {}) =>
     action.run(
       () => changeMatchStatusAction(keys.status[match.id], match.id, {status, ...extra}),
@@ -112,7 +133,7 @@ export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
 
         <Section title="What happened">
           <Text>{notice.summary || notice.title}</Text>
-          {notice.dueOn && <Text type="supporting" color="secondary">{`Date: ${formatDate(notice.dueOn)}`}</Text>}
+          {notice.dueOn && <Text type="supporting" color="secondary">{`${isEntered ? 'Effective' : 'Date'}: ${formatDate(notice.dueOn)}`}</Text>}
         </Section>
 
         <Section title="Which application">
@@ -134,19 +155,22 @@ export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
         <Section title="Source">
           {notice.sourceUrl ? (
             <Link href={notice.sourceUrl} target="_blank">
-              {`View source: ${notice.sourceName}`}
+              {isEntered ? 'Open the link given' : `View source: ${notice.sourceName}`}
             </Link>
           ) : (
             <Text>{notice.sourceName}</Text>
           )}
           <Text type="supporting" color="secondary">
-            {[
-              ORIGIN_LABEL[notice.origin],
-              notice.externalId,
-              notice.publishedAt ? `Published ${formatDateTime(notice.publishedAt)}` : null,
-              `First detected ${formatDateTime(notice.firstSeenAt)}`,
-              `Last checked ${formatDateTime(notice.lastSeenAt)}`,
-            ]
+            {(isEntered
+              ? [ORIGIN_LABEL[notice.origin], `Entered ${formatDateTime(notice.firstSeenAt)}`, MANUAL_COVERAGE]
+              : [
+                  ORIGIN_LABEL[notice.origin],
+                  notice.externalId,
+                  notice.publishedAt ? `Published ${formatDateTime(notice.publishedAt)}` : null,
+                  `First detected ${formatDateTime(notice.firstSeenAt)}`,
+                  `Last checked ${formatDateTime(notice.lastSeenAt)}`,
+                ]
+            )
               .filter(Boolean)
               .join(' · ')}
           </Text>
@@ -189,6 +213,24 @@ export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
             </HStack>
           </VStack>
         )}
+        {mode === 'link' && (
+          <VStack gap={3}>
+            <MultiSelector
+              label="Also affects"
+              options={linkable.map(({id, name}) => ({value: id, label: name}))}
+              value={linkIds}
+              onChange={setLinkIds}
+              triggerDisplay="labels"
+              placeholder="Choose applications"
+              hasSearch
+              width="100%"
+            />
+            <HStack gap={2}>
+              <Button label="Link applications" variant="primary" isDisabled={linkIds.length === 0} isLoading={action.isPending} onClick={link} />
+              <Button label="Cancel" variant="ghost" onClick={reset} />
+            </HStack>
+          </VStack>
+        )}
         {mode === null && (
           <HStack gap={2} wrap="wrap">
             {match.status === MATCH_STATUS.new && (
@@ -211,6 +253,7 @@ export function NoticeDrawer({row, people, keys, today, onClose}: Props) {
                 setMode('assign');
               }}
             />
+            {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="secondary" onClick={() => setMode('link')} />}
           </HStack>
         )}
       </VStack>

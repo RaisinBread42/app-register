@@ -188,6 +188,10 @@ export function nextStep(notice: Notice, match: NoticeMatch, today: string): str
       return hasPassed
         ? `The deadline for ${app} passed on ${date}: check whether it renewed, and record what was decided.`
         : `Decide whether to renew, cancel or renegotiate ${app}${date ? ` before ${date}` : ' before the deadline'}, and record the decision.`;
+    case NOTICE_CATEGORY.pricing:
+      return `Check what the change costs ${app}${date ? ` from ${date}` : ''}, then budget for it or renegotiate. Mark it handled with what you decided: until then it counts towards ${app}'s pricing health.`;
+    case NOTICE_CATEGORY.licensing:
+      return `Check that ${app} still meets the new terms${date ? ` from ${date}` : ''}. Mark it handled with what you decided: until then it counts towards ${app}'s licence health.`;
     default:
       return `Review what changed and record what you decide for ${match.app.name}.`;
   }

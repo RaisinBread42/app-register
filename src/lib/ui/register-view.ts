@@ -278,7 +278,10 @@ export function scoreBasis(health: Health): string {
   const notMonitored = dimensions.filter((entry) => entry.health === null).map((entry) => DIMENSION_NAME[entry.dimension]);
   const basis = checked.length ? `Based on ${listWords(checked)} (${checked.length} of ${monitored.length} checks)` : '';
   const gaps = unchecked.length ? `${checked.length ? '; ' : ''}${checked.length ? listWords(unchecked) : capitalise(listWords(unchecked))} not checked yet` : '';
-  const later = notMonitored.length ? ` ${capitalise(listWords(notMonitored))} checks are coming soon.` : '';
+  // [36] Only licence and pricing can be not monitored: nothing checks them, so they count only what people enter.
+  const later = notMonitored.length
+    ? ` ${capitalise(listWords(notMonitored))} ${notMonitored.length > 1 ? 'are' : 'is'} not monitored: nothing has been entered for ${notMonitored.length > 1 ? 'them' : 'it'}.`
+    : '';
   return `${basis}${gaps}.${later}`;
 }
 

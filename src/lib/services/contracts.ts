@@ -4,15 +4,20 @@ import {
   CONTRACT_DECISIONS,
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
+  DEADLINE_NOTICE_DAYS,
+  DEADLINE_NOTICE_SOON_DAYS,
   DEFAULT_CONTRACT_TIME_ZONE,
+  NOTICE_SEVERITY,
   type ContractDecision,
+  type NoticeSeverity,
 } from '@/lib/constants';
-import {canonicalTimeZone, cancellationDeadline, daysBetween, isDeadlinePassed} from '@/lib/contract-dates';
+import {canonicalTimeZone, cancellationDeadline, daysBetween, isDeadlinePassed, todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appContracts, apps, contractDecisions} from '@/lib/db/schema';
-import {todayIso} from '@/lib/notice-alerts';
+import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import type {Actor} from './actor';
+import type {DeadlineFacts} from './entered-health';
 import {lockActiveApp} from './app-scope';
 import {ValidationError} from './errors';
 import {removeScheduledAlerts, scheduleAlerts} from './notice-alerts';
@@ -84,6 +89,33 @@ export function summarize(fields: ContractFields, decisions: DecisionView[], now
     isOverdue: isPassed && decision === null,
     decision,
   };
+}
+
+/**
+ * How pressing an undecided cancellation deadline is, in the contract's time zone: high once it
+ * has passed (it stays until someone decides), medium within 30 days, low within 90. Null when
+ * there is no deadline, it is decided, or it is further off. The Deadline notice ([34]) and the
+ * licence score ([36]) both read it.
+ */
+export function deadlineSeverity(contract: ContractSummary | null, now: Date): NoticeSeverity | null {
+  const deadline = contract?.cancellationDeadline;
+  if (!contract || !deadline || contract.decision) {
+    return null;
+  }
+  const today = todayIn(contract.timeZone, now);
+  if (deadline > addDaysIso(today, DEADLINE_NOTICE_DAYS)) {
+    return null;
+  }
+  if (contract.isOverdue) {
+    return NOTICE_SEVERITY.high;
+  }
+  return deadline <= addDaysIso(today, DEADLINE_NOTICE_SOON_DAYS) ? NOTICE_SEVERITY.medium : NOTICE_SEVERITY.low;
+}
+
+/** [36] What the licence score reads about the contract: its deadline when it is pressing, else null. */
+export function deadlineFacts(contract: ContractSummary | null, now: Date): DeadlineFacts | null {
+  const severity = deadlineSeverity(contract, now);
+  return contract?.cancellationDeadline && severity ? {on: contract.cancellationDeadline, severity, isOverdue: contract.isOverdue} : null;
 }
 
 /** The newest contract version and every decision of several apps, two queries in all. */

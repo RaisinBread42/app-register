@@ -2,7 +2,7 @@ import {Badge} from '@astryxdesign/core/Badge';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {HEALTH_STATUS, type HealthStatus} from '@/lib/constants';
 import type {DimensionHealth, Health} from '@/lib/ui/api-client';
-import {HEALTH_STATUS_LABEL, HEALTH_STATUS_VARIANT, NOTHING_TO_CHECK, NOT_SET, type StatusVariant} from '@/lib/ui/copy';
+import {HEALTH_STATUS_LABEL, HEALTH_STATUS_VARIANT, MANUAL_COVERAGE, NOTHING_TO_CHECK, NOT_MONITORED, NOT_SET, type StatusVariant} from '@/lib/ui/copy';
 import {PendingPill} from './AppIdentity';
 
 /** Text colour of a status, for the big score number. */
@@ -41,4 +41,15 @@ export function CheckPill({status}: {status: HealthStatus}) {
 /** One dimension's pill; a dimension that is not monitored yet keeps the coming-soon pill. */
 export function DimensionPill({dimension}: {dimension: DimensionHealth | null}) {
   return dimension ? <CheckPill status={dimension.status} /> : <PendingPill />;
+}
+
+/** [36] Licence or pricing: its status when a person entered something for it, else "Not monitored", since coverage is manual. */
+export function ManualDimensionPill({dimension}: {dimension: DimensionHealth | null}) {
+  return dimension ? (
+    <CheckPill status={dimension.status} />
+  ) : (
+    <Tooltip content={MANUAL_COVERAGE}>
+      <Badge label={NOT_MONITORED} variant="neutral" />
+    </Tooltip>
+  );
 }

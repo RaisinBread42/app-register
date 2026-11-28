@@ -101,6 +101,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0016 = '0016_entered_notices.down.sql';
 const ROLLBACK_0015 = '0015_alert_deliveries.down.sql';
 const ROLLBACK_0014 = '0014_score_snapshots.down.sql';
 const ROLLBACK_0013 = '0013_contracts.down.sql';
@@ -123,7 +124,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -647,6 +648,25 @@ describe('database schema', () => {
     const kept = await t.client.query<{n: number}>(`select count(*)::int as n from app_hosting where health_checked_at is not null and service in ('Clean', 'Failed')`);
     expect(kept.rows[0].n).toBe(2);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+  });
+
+  it('migration 0016 only widens the audit actions for entered notices; its rollback keeps every event and refuses new ones', async () => {
+    const w = await seedWorkspace(t, t.workspaceId);
+    const insert = () =>
+      t.client.query(
+        `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id) values ($1, $2, now(), 'System', $3, 'app', $4, $4)`,
+        [newId(), t.workspaceId, AUDIT_ACTION.noticeEntered, w.appId],
+      );
+    await insert();
+
+    await rollBackThrough(t, ROLLBACK_0016);
+    const count = async () => (await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = $1`, [AUDIT_ACTION.noticeEntered])).rows[0].n;
+    expect(await count()).toBe(1);
+    await expect(insert()).rejects.toThrow(/audit_events_action_allowed/);
+
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    await insert();
+    expect(await count()).toBe(2);
   });
 
   it('migration 0010 only widens the audit actions (app.unarchived); its rollback keeps every event and refuses new unarchive events', async () => {

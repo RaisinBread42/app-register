@@ -175,6 +175,8 @@ export const API_SUB_ROUTE = {
   dryRun: 'dry-run',
   deliveries: 'deliveries',
   retry: 'retry',
+  /** `POST /api/notices/:id/links` ([36]) links an entered notice to more applications. */
+  links: 'links',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -329,6 +331,13 @@ export const NOTICE_CATEGORY = {
 export const NOTICE_CATEGORIES = Object.values(NOTICE_CATEGORY);
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
 
+/**
+ * [36] The kinds of notice only a person enters: no free public source reports licensing or
+ * pricing changes, so App Register never claims to monitor them (spec §9, §10 item 32).
+ */
+export const ENTERED_NOTICE_CATEGORIES = [NOTICE_CATEGORY.licensing, NOTICE_CATEGORY.pricing] as const;
+export type EnteredNoticeCategory = (typeof ENTERED_NOTICE_CATEGORIES)[number];
+
 /** Potential impact, kept apart from status (spec §6): handling a critical notice leaves it critical. */
 export const NOTICE_SEVERITY = {
   critical: 'critical',
@@ -340,6 +349,8 @@ export const NOTICE_SEVERITY = {
 } as const;
 export const NOTICE_SEVERITIES = Object.values(NOTICE_SEVERITY);
 export type NoticeSeverity = (typeof NOTICE_SEVERITIES)[number];
+/** [36] The severities a person picks for a notice they enter ("unknown" is for sources that give none). */
+export const ENTERED_NOTICE_SEVERITIES = [NOTICE_SEVERITY.critical, NOTICE_SEVERITY.high, NOTICE_SEVERITY.medium, NOTICE_SEVERITY.low] as const;
 
 /** Where a notice came from. `manual` is a fact a person entered; the rest are outside claims (spec §9). */
 export const NOTICE_SOURCE = {
@@ -407,6 +418,10 @@ export const AUDIT_ACTION = {
   scoreChanged: 'app.score_changed',
   /** [35] Who gets deadline reminders, or whether they are sent, changed (the note says how; never an address). */
   notificationsChanged: 'workspace.notifications_changed',
+  /** [36] A person entered a licensing or pricing notice for the app. */
+  noticeEntered: 'notice.entered',
+  /** [36] A person linked an entered notice to one more app. */
+  noticeLinked: 'notice.linked',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -666,6 +681,7 @@ export const RESOURCE_KIND = {
   dependencyImport: 'dependency_import',
   apiKey: 'api_key',
   noticeMatch: 'notice_match',
+  notice: 'notice',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -782,6 +798,23 @@ export const MAJOR_BEHIND_POINTS = 3;
 export const MINOR_BEHIND_POINTS = 1;
 /** Points a dependency costs when its tracked version is a range or tag: its advisories cannot be checked. */
 export const RANGE_VERSION_POINTS = 1;
+/**
+ * [36] Points a licensing or pricing notice a person entered, or an undecided cancellation deadline,
+ * takes off, by severity. On the hosting scale, so a critical one makes the app critical and a
+ * high or medium one makes it need attention.
+ */
+export const ENTERED_NOTICE_POINTS: Record<NoticeSeverity, number> = {critical: 25, high: 12, medium: 6, low: 2, unknown: 6};
+/** [36] Which health dimension an entered notice counts under. */
+export const ENTERED_NOTICE_DIMENSION: Record<EnteredNoticeCategory, HealthDimension> = {
+  [NOTICE_CATEGORY.licensing]: HEALTH_DIMENSION.licence,
+  [NOTICE_CATEGORY.pricing]: HEALTH_DIMENSION.pricing,
+};
+/** [36] What the match of an entered notice names as the part of the app it concerns. */
+export const ENTERED_NOTICE_COMPONENT: Record<EnteredNoticeCategory, string> = {[NOTICE_CATEGORY.licensing]: 'Licence terms', [NOTICE_CATEGORY.pricing]: 'Pricing'};
+/** [36] Longest link a person can give with an entered notice. */
+export const ENTERED_NOTICE_URL_MAX_LENGTH = 500;
+/** [36] Most apps one entered notice can be linked to in one request. */
+export const ENTERED_NOTICE_APPS_MAX = 100;
 
 /**
  * [32] Which scoring a workspace uses. v1 is 100 minus fixed points per finding (the
@@ -807,8 +840,9 @@ export const SCORING_DEADLINE_FACTOR: readonly {withinDays: number; factor: numb
 ];
 /**
  * [33] What made a score change (spec §8 check 24): a source check, an edit to the data
- * the score reads, or time passing (a date such as an end of support came). Notices do not
- * move scores; the findings behind them do.
+ * the score reads, or time passing (a date such as an end of support came). Notices from a
+ * source do not move scores; the findings behind them do. [36] A notice a person entered is
+ * its own finding: entering, linking or handling it does.
  */
 export const SCORE_CAUSE = {
   dependencyCheck: 'dependency_check',
@@ -821,6 +855,8 @@ export const SCORE_CAUSE = {
   scoringChange: 'scoring_change',
   /** Recorded just before an edit, so a change that dates brought since the last reading is not blamed on the edit. */
   timePassed: 'time_passed',
+  noticeEntered: 'notice_entered',
+  noticeAction: 'notice_action',
 } as const;
 export const SCORE_CAUSES = Object.values(SCORE_CAUSE);
 export type ScoreCause = (typeof SCORE_CAUSES)[number];

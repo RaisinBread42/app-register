@@ -27,6 +27,7 @@ import {
   type NoticeCategory,
   type NoticeOrigin,
   type ScoringVersion,
+  type EnteredNoticeCategory,
   type NoticeSeverity,
   type NoticeSource,
   type AppSort,
@@ -332,6 +333,16 @@ export type Notice = {
 };
 
 export type NoticeQuery = {appId?: string; severity?: string; category?: string; state?: string};
+/** [36] A licensing or pricing notice a person enters, for one or more apps. */
+export type EnteredNoticeInput = {
+  category: EnteredNoticeCategory;
+  severity: NoticeSeverity;
+  title: string;
+  summary: string;
+  effectiveOn: string | null;
+  sourceUrl: string | null;
+  appIds: string[];
+};
 export type StatusChangeInput = {status: string; note?: string | null; snoozedUntil?: string | null};
 
 export type AuditEvent = {
@@ -541,6 +552,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
       const suffix = search.size ? `?${search}` : '';
       return (await get<{notices: Notice[]}>(`${API_ROUTES.notices}${suffix}`)).notices;
+    },
+    async enterNotice(idempotencyKey: string, input: EnteredNoticeInput): Promise<Notice> {
+      return (await post<{notice: Notice}>(API_ROUTES.notices, idempotencyKey, input)).notice;
+    },
+    async linkNotice(idempotencyKey: string, noticeId: string, appIds: string[]): Promise<Notice> {
+      return (await post<{notice: Notice}>(`${API_ROUTES.notices}/${segment(noticeId)}/${API_SUB_ROUTE.links}`, idempotencyKey, {appIds})).notice;
     },
     async changeMatchStatus(idempotencyKey: string, matchId: string, input: StatusChangeInput): Promise<NoticeMatch> {
       return (await post<{match: NoticeMatch}>(`${API_ROUTES.noticeMatches}/${segment(matchId)}/${API_SUB_ROUTE.status}`, idempotencyKey, input)).match;

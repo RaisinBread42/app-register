@@ -40,6 +40,7 @@ import {changeMatchStatusAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
+import {AddNoticeDialog} from './AddNoticeDialog';
 import {DONE_MESSAGE, NoticeDrawer} from './NoticeDrawer';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
 
@@ -87,16 +88,21 @@ type Props = {
   /** False until any source has answered, so an empty inbox is not taken for an all clear. */
   hasAnySourceAnswered: boolean;
   today: string;
+  /** [36] Active applications a person can enter a licensing or pricing notice for, and the key for adding one. */
+  activeApps: {id: string; name: string}[];
+  addKey: string;
+  linkKey: string;
 };
 
 /** The inbox: one row per notice on one app (status belongs to the app), filtered by the URL. */
-export function NoticesView({notices, people, keys, staleSources, hasAnySourceAnswered, today}: Props) {
+export function NoticesView({notices, people, keys, staleSources, hasAnySourceAnswered, today, activeApps, addKey, linkKey}: Props) {
   const searchParams = useSearchParams();
   const view = inboxViewFrom(Object.fromEntries(searchParams.entries()));
   const rows = inboxRows(notices, view);
   const allRows = inboxRows(notices, {...view, status: INBOX_STATUS.all, severity: FILTER_ALL, category: FILTER_ALL, app: FILTER_ALL});
   const open = allRows.find((row) => row.match.id === view.notice) ?? null;
   const [isHelpOpen, setHelpOpen] = useState(false);
+  const [isAddOpen, setAddOpen] = useState(false);
   const apps = [...new Map(allRows.map(({match}) => [match.app.id, match.app.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const appOptions = [{value: FILTER_ALL, label: 'All applications'}, ...apps.map(([value, label]) => ({value, label}))];
   const confirm = useConfirmWithUndo(keys);
@@ -156,7 +162,7 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
   };
 
   useEffect(() => {
-    if (open || isHelpOpen) {
+    if (open || isHelpOpen || isAddOpen) {
       return;
     }
     const byMatch = new Map(rows.map((row) => [row.match.id, row]));
@@ -252,7 +258,12 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       <PageHeader
         title="Notices"
         description="What changed or is due for your applications, most severe first, with where it came from and what to do."
-        actions={<Button label="Keyboard shortcuts" variant="secondary" onClick={() => setHelpOpen(true)} />}
+        actions={
+          <HStack gap={2} wrap="wrap">
+            <Button label="Keyboard shortcuts" variant="secondary" onClick={() => setHelpOpen(true)} />
+            <Button label="Add a notice" variant="primary" isDisabled={activeApps.length === 0} onClick={() => setAddOpen(true)} />
+          </HStack>
+        }
       />
       {staleSources.length > 0 && (
         <Banner
@@ -293,7 +304,8 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
           {groups.length === 0 && <Table data={[] as TableRow[]} idKey="id" emptyState={emptyState} columns={columns} />}
         </VStack>
       </Card>
-      <NoticeDrawer key={open?.match.id ?? ''} row={open} people={people} keys={keys} today={today} onClose={closeNotice} />
+      <NoticeDrawer key={open?.match.id ?? ''} row={open} people={people} keys={keys} today={today} onClose={closeNotice} activeApps={activeApps} linkKey={linkKey} />
+      <AddNoticeDialog apps={activeApps} saveKey={addKey} isOpen={isAddOpen} onClose={() => setAddOpen(false)} />
       <Dialog isOpen={isHelpOpen} onOpenChange={setHelpOpen} purpose="info" width={420} padding={4}>
         <VStack gap={4}>
           <DialogHeader title="Keyboard shortcuts" onOpenChange={setHelpOpen} />

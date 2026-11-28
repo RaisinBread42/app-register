@@ -22,6 +22,12 @@ import {
   NOTICE_ORIGINS,
   NOTICE_SEVERITIES,
   NOTICE_SOURCES,
+  NOTICE_SUMMARY_MAX_LENGTH,
+  NOTICE_TITLE_MAX_LENGTH,
+  ENTERED_NOTICE_APPS_MAX,
+  ENTERED_NOTICE_CATEGORIES,
+  ENTERED_NOTICE_SEVERITIES,
+  ENTERED_NOTICE_URL_MAX_LENGTH,
   NOTICE_STATES,
   APP_SORTS,
   DEPENDENCY_CHECK_ERRORS,
@@ -442,7 +448,8 @@ const schemas = {
       `Starts at ${HEALTH_MAX_SCORE} and loses the points of every deduction (floor 0). ` +
       `Below ${HEALTH_CRITICAL_BELOW} is critical, below ${HEALTH_ATTENTION_BELOW} is attention, otherwise ok. ` +
       `\`${HEALTH_DIMENSION.dependencies}\` and \`${HEALTH_DIMENSION.hosting}\` are monitored; ` +
-      `\`${HEALTH_DIMENSION.licence}\` and \`${HEALTH_DIMENSION.pricing}\` are not yet (null). ` +
+      `\`${HEALTH_DIMENSION.licence}\` and \`${HEALTH_DIMENSION.pricing}\` count only the licensing and pricing notices a person entered (until handled) ` +
+      `and, for licence, an undecided cancellation deadline; with none they are null (not monitored). ` +
       `Hosting loses ${HOSTING_POINTS.pastEndOfSupport} per row past its end-of-support date, ` +
       `${HOSTING_POINTS.endOfSupportSoon} per row within ${END_OF_SUPPORT_SOON_DAYS} days of it, ` +
       `${HOSTING_POINTS.outage} per outage and ${HOSTING_POINTS.notice} per other provider notice (each incident once).`,
@@ -1080,6 +1087,41 @@ export const openApiSpec = {
           {name: 'state', in: 'query', schema: {type: 'string', enum: [...NOTICE_STATES]}},
         ],
         responses: {200: json(strict({notices: {type: 'array', items: ref('Notice')}}), 'Notices'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary: '[36] Enter a licensing or pricing notice by hand for one or more active apps (no source reports these); appends an audit event per app',
+        parameters: [idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  category: {type: 'string', enum: [...ENTERED_NOTICE_CATEGORIES]},
+                  severity: {type: 'string', enum: [...ENTERED_NOTICE_SEVERITIES]},
+                  title: {type: 'string', maxLength: NOTICE_TITLE_MAX_LENGTH},
+                  summary: {type: 'string', maxLength: NOTICE_SUMMARY_MAX_LENGTH, description: 'What changed'},
+                  effectiveOn: {...nullable('string', {format: 'date'}), description: 'When the change takes effect; stored as dueOn'},
+                  sourceUrl: {...nullable('string', {maxLength: ENTERED_NOTICE_URL_MAX_LENGTH}), description: 'Where the person read it: https only'},
+                  appIds: {type: 'array', items: id, minItems: 1, maxItems: ENTERED_NOTICE_APPS_MAX},
+                },
+                ['category', 'severity', 'title', 'summary', 'appIds'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({notice: ref('Notice')}), 'Entered'), ...errors},
+      },
+    },
+    '/api/notices/{id}/links': {
+      post: {
+        summary: '[36] Link a licensing or pricing notice a person entered to more active apps; appends an audit event per new app',
+        parameters: [pathId('id', 'Notice id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({appIds: {type: 'array', items: id, minItems: 1, maxItems: ENTERED_NOTICE_APPS_MAX}}, ['appIds'])}},
+        },
+        responses: {200: json(strict({notice: ref('Notice')}), 'Linked'), ...errors},
       },
     },
     '/api/notices/{id}': {

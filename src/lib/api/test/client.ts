@@ -32,6 +32,7 @@ import * as people from '@/app/api/people/route';
 import * as monitoringSources from '@/app/api/settings/monitoring-sources/route';
 import * as scoringSettings from '@/app/api/settings/scoring/route';
 import * as noticeById from '@/app/api/notices/[id]/route';
+import * as noticeLinks from '@/app/api/notices/[id]/links/route';
 import * as noticesRoute from '@/app/api/notices/route';
 import * as matchStatus from '@/app/api/notice-matches/[id]/status/route';
 import * as matchAssign from '@/app/api/notice-matches/[id]/assign/route';
@@ -80,6 +81,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/settings/scoring': scoringSettings,
   '/api/notices': noticesRoute,
   '/api/notices/{id}': noticeById,
+  '/api/notices/{id}/links': noticeLinks,
   '/api/notice-matches/{id}/status': matchStatus,
   '/api/notice-matches/{id}/assign': matchAssign,
   '/api/notice-matches/{id}/undo': matchUndo,

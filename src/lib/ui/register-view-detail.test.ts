@@ -37,7 +37,7 @@ describe('application detail helpers', () => {
         [HEALTH_DIMENSION.pricing]: null,
       },
     } as unknown as Health;
-    expect(scoreBasis(health)).toBe('Based on dependencies (1 of 2 checks); hosting not checked yet. Licence and pricing checks are coming soon.');
+    expect(scoreBasis(health)).toBe('Based on dependencies (1 of 2 checks); hosting not checked yet. Licence and pricing are not monitored: nothing has been entered for them.');
   });
 
   it('[32] coverage is shown beside the score; under v2 too little checked reads "Insufficient data" (v1 keeps "Not monitored"); the dry run shows each change', () => {

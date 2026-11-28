@@ -282,6 +282,28 @@ describe('JSON API', () => {
 
   // New endpoints.
 
+  it('[36] a pricing notice entered by a person is created once per Idempotency-Key, counts on the pricing health of each app it names, links to more apps, and records the score change', async () => {
+    const {app} = await seedApp();
+    const {app: other} = await seedApp('Ledgerline');
+    const body = {category: 'pricing', severity: 'high', title: 'Per-seat price rises 8%', summary: 'From £10 to £10.80 a seat.', effectiveOn: '2027-01-01', sourceUrl: 'https://supplier.example/2027', appIds: [app.id]};
+    const created = await api('POST', '/api/notices', {body, idempotencyKey: 'enter-1'});
+    expect(created.status).toBe(201);
+    expect(created.body.notice).toMatchObject({category: 'pricing', origin: 'person', sourceName: 'Entered by a person', dueOn: '2027-01-01'});
+    const replay = await api('POST', '/api/notices', {body, idempotencyKey: 'enter-1'});
+    expect(replay.body.notice.id).toBe(created.body.notice.id);
+    expect((await api('GET', '/api/notices')).body.notices).toHaveLength(1);
+
+    const pricing = (await api('GET', `/api/apps/${app.id}`)).body.app.health.dimensions.pricing;
+    expect(pricing.deductions).toEqual([expect.objectContaining({dimension: 'pricing', label: 'Per-seat price rises 8%', points: 12})]);
+    const linked = await api('POST', `/api/notices/${created.body.notice.id}/links`, {body: {appIds: [other.id]}});
+    expect(linked.body.notice.matches.map((match: {app: {name: string}}) => match.app.name)).toEqual(['Contoso CRM', 'Ledgerline']);
+    const events = (await api('GET', `/api/audit-events?appId=${other.id}`)).body.events.map((event: {action: string}) => event.action);
+    expect(events).toEqual(expect.arrayContaining(['notice.linked', 'app.score_changed']));
+
+    expect((await api('POST', '/api/notices', {body: {...body, category: 'security'}})).status).toBe(400);
+    expect((await api('POST', `/api/notices/${newId()}/links`, {body: {appIds: [other.id]}})).status).toBe(404);
+  });
+
   it('apps can be archived and people marked as left through the API', async () => {
     const {ada, app} = await seedApp();
 

@@ -45,9 +45,9 @@ import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import {allDeductions, checkTimesLine, coverageLine, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
 import {archiveAppAction, unarchiveAppAction} from '../../actions';
-import {AppIcon, PendingPill} from '../../_components/AppIdentity';
+import {AppIcon} from '../../_components/AppIdentity';
 import {FootNote, KeyValueRows, PanelCard} from '../../_components/Cards';
-import {DimensionPill, STATUS_TEXT_COLOR, ScorePill} from '../../_components/Health';
+import {DimensionPill, ManualDimensionPill, STATUS_TEXT_COLOR, ScorePill} from '../../_components/Health';
 import {FormError} from '../../_components/FormError';
 import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
@@ -427,8 +427,8 @@ function OverviewTab({app, hosting, notices, onOpenTab}: {app: AppDetail; hostin
             rows={[
               {label: 'Dependencies', value: <DimensionPill dimension={app.health.dimensions.dependencies} />},
               {label: 'Hosting & infrastructure', value: <DimensionPill dimension={app.health.dimensions.hosting} />},
-              {label: 'Licence', value: <PendingPill />},
-              {label: 'Pricing', value: <PendingPill />},
+              {label: 'Licence', value: <ManualDimensionPill dimension={app.health.dimensions.licence} />},
+              {label: 'Pricing', value: <ManualDimensionPill dimension={app.health.dimensions.pricing} />},
             ]}
           />
         </PanelCard>
