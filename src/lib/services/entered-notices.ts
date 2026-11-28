@@ -25,6 +25,7 @@ import type {EnteredNoticeFacts} from './entered-health';
 import {NotFoundError, ValidationError} from './errors';
 import {recordMatchEvent} from './notice-actions';
 import {SOURCE_NAME} from './notices';
+import {recordDriftBeforeEdit} from './score-history';
 import {atMost, optionalDate, optionalHttpsUrl, requiredText} from './validation';
 
 /**
@@ -52,6 +53,7 @@ const ONLY_ENTERED = 'Only a licensing or pricing notice entered by a person can
 export async function enterNotice(db: AppDatabase, workspaceId: string, input: EnteredNoticeInput, actor: Actor, now = new Date()): Promise<string> {
   const notice = validateNotice(input);
   const appIds = validateAppIds(input.appIds);
+  await recordDriftFor(db, workspaceId, appIds);
   const id = newId();
   await db.transaction(async (tx) => {
     await assertActiveApps(tx, workspaceId, appIds);
@@ -83,6 +85,7 @@ export async function linkEnteredNotice(
   now = new Date(),
 ): Promise<string[]> {
   const appIds = validateAppIds(input.appIds);
+  await recordDriftFor(db, workspaceId, appIds);
   return db.transaction(async (tx) => {
     const [notice] = isUuid(noticeId)
       ? await tx
@@ -124,6 +127,13 @@ export async function enteredNoticesByApp(db: AppDatabase, workspaceId: string, 
     byApp.set(appId, [...(byApp.get(appId) ?? []), facts]);
   }
   return byApp;
+}
+
+/** [33] Dates that passed since each app's last reading are recorded as such before the notice moves its score. */
+async function recordDriftFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<void> {
+  for (const appId of appIds) {
+    await recordDriftBeforeEdit(db, workspaceId, appId);
+  }
 }
 
 function validateNotice(input: EnteredNoticeInput) {
