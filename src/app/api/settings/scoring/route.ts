@@ -13,12 +13,16 @@ export function GET(request: Request): Promise<Response> {
   return handle(request, async ({db, workspaceId}) => ok(await scoringSettings(db, workspaceId)));
 }
 
-/** PATCH /api/settings/scoring `{ version }` → as GET. It sets a value, so repeating it is safe (no Idempotency-Key needed). */
+/**
+ * PATCH /api/settings/scoring `{ version, note }` → as GET. Switching to v2 needs a note saying who approved it;
+ * the switch is an audit event. Choosing the version already in use changes nothing, so a repeat is harmless and
+ * no Idempotency-Key is needed.
+ */
 export function PATCH(request: Request): Promise<Response> {
   return handle(
     request,
-    async ({db, workspaceId, body}) => {
-      await setScoringVersion(db, workspaceId, jsonObject<{version?: unknown}>(body));
+    async ({db, workspaceId, body, actor}) => {
+      await setScoringVersion(db, workspaceId, jsonObject<{version?: unknown; note?: unknown}>(body), actor);
       return ok(await scoringSettings(db, workspaceId));
     },
     {isSafeToRepeat: true},

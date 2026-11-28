@@ -14,9 +14,10 @@ A score is a 0–100 operational-health indicator, not a guarantee of safety. Ev
 | Where | Every workspace starts here | Settings › Health scoring, after approval |
 | Points per finding | Fixed by kind | v1 points weighed for the application |
 | Provider-wide notice | 3 points | 0 points (low confidence) |
-| Coverage below 50% | Score shown | "Insufficient data", no score |
+| Coverage below 50% | Score shown | "Insufficient data" when it would read healthy; known findings still show |
 
 - The setting is `workspaces.scoring_version`, readable and writable through `GET` / `PATCH /api/settings/scoring`.
+- Switching to v2 needs a note saying who approved it. Each switch is an audit event (`workspace.scoring_changed`, with from, to and the note). Choosing the version already in use changes nothing.
 - Switching changes nothing stored: every score is worked out again from the same facts.
 - The same page shows a **dry run** that scores every active application both ways. Review it before you switch.
 - The version is `SCORING_VERSION` in `src/lib/constants.ts`, and every health object says which version produced it (`health.scoringVersion`).
@@ -42,16 +43,20 @@ Each finding keeps its v1 points as the **severity** base. It is then multiplied
 | Factor | Values | Unknown |
 | --- | --- | --- |
 | Business criticality | low 0.75 · medium 1 · high 1.25 · critical 1.5 | Not set → 1 |
-| Production exposure | Production recorded → 1 · only non-production environments → 0.5 | No environments → 1 |
+| Production exposure | Production recorded → 1 · only staging or development → 0.5 | No environments, or "other" → 1 |
 | Time to deadline (end of support still ahead) | Within 30 days → 1.5 · 31–60 → 1 · 61–90 → 0.5 · already past → 1 | — |
 | Confidence | High 1 · medium 0.75 (a date matched to several releases) · low 0 (a notice that only names the provider) | — |
 | Exploitability | **Not weighed yet**: no connected source says whether a flaw is exploited. The base keeps the source's severity. | — |
 
-- **Points:** `round(base × criticality × exposure × deadline × confidence)` for each finding. The score is 100 minus the sum, with a floor of 0, and the same status thresholds as v1.
+- **Points:** `round(base × criticality × exposure × deadline × confidence)` for each finding, but **at least 1** when the weight is above 0, so rounding never turns known risk into "healthy". The score is 100 minus the sum, with a floor of 0, and the same status thresholds as v1.
+- **Findings worth 0** (a provider-wide notice) stay in the deductions list with 0 points, so "See scoring details" still explains them.
 - **Explanations:** each deduction's detail names the factors that changed it, so every point can be explained, e.g. "Base 10 × critical criticality 1.5 × not in production 0.5 = 8".
-- **Coverage:** monitorable items with a reading (current or stale) out of those a source can check. These are npm dependencies and hosting rows that have an end-of-support date or a watched status feed.
-  - Below 50% (`SCORING_MIN_COVERAGE_PERCENT`), v2 shows **Insufficient data** instead of a number.
-  - Unknown never counts as healthy.
+- **Coverage:** monitorable items with a reading (current or stale) out of those a source can check. Coverage is shown beside the score: in the list, on the app's page and in the dry run.
+  - **Counted:** npm dependencies, and hosting rows that have an end-of-support date or a watched status feed.
+  - **Not counted:** a package the registry says it does not know (a private one), since no source can check it.
+  - **Counted but never covered:** a version that is a range, since its advisories cannot be checked.
+  - **Below 50%** (`SCORING_MIN_COVERAGE_PERCENT`), an app that would read healthy shows **Insufficient data** instead of a number.
+  - **Known findings still show:** an app whose known findings already make it critical or needing attention keeps that score and status, with its coverage beside it. Unknown never counts as healthy, and known risk is never hidden.
 
 ### Worked examples
 
@@ -60,7 +65,9 @@ Each finding keeps its v1 points as the **severity** base. It is then multiplied
 3. **End of support in 22 days on a high-criticality app:** 12 × 1.25 × 1.5 = 22.5, rounded to **23** (v1: 12). At 50 days: 12 × 1.25 × 1 = **15**. At 80 days: 12 × 1.25 × 0.5 = 7.5, rounded to **8**.
 4. **End of support passed, version matched several releases:** 25 × 1 × 0.75 = 18.75, rounded to **19** (v1: 25).
 5. **A provider-wide incident** (not tied to the app's service or region): **0** (v1: 3). It still shows on the Hosting tab and as a notice. It just does not lower the score (§8: generic news must not silently lower health).
-6. **One of three dependencies checked** (33% coverage): **Insufficient data** under v2; v1 still shows its score.
+6. **One of three dependencies checked, nothing found** (33% coverage): **Insufficient data** under v2; v1 still shows its score.
+7. **One of three dependencies checked, with a critical advisory:** 10 points. It stays visible as **90, needs attention**, with "1 of 3 checked" beside it.
+8. **Twelve range versions on a low-criticality staging app:** 1 × 0.75 × 0.5 = 0.375, raised to the minimum of **1** each, so **88, needs attention** with 0 of 12 covered (v2 never calls it healthy).
 
 ## Rules every version keeps (spec §8)
 
@@ -73,6 +80,7 @@ Tests are in `src/lib/services/scoring-v2.test.ts` (checks 20–23 by name, plus
 
 ## Not yet
 
-- **Exploitability:** needs a known-exploited source, such as CISA KEV.
+- **Exploitability:** needs a known-exploited source, such as CISA KEV. No stored field says whether a flaw is exploited or fixed, so AC2's exploitability factor waits on that source. This is part of the stakeholder decision.
+- **Enforcement:** the approval is recorded, not enforced. Anyone who can change Settings can switch, and the audit history says who did, when and who approved.
 - **Licence and pricing findings:** [36].
 - **Score history with an audit event for each change:** check 24, [33].

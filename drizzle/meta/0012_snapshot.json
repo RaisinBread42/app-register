@@ -1,5 +1,5 @@
 {
-  "id": "5198e2ad-a729-494b-8286-e8d2722bd69f",
+  "id": "d86bf1e3-a8c2-451d-a3ef-9a606bba83f4",
   "prevId": "61014b3f-dd79-4baf-8c52-688555b9987e",
   "version": "7",
   "dialect": "postgresql",
@@ -1474,11 +1474,11 @@
       "checkConstraints": {
         "audit_events_action_allowed": {
           "name": "audit_events_action_allowed",
-          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived')"
+          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed')"
         },
         "audit_events_subject_kind_allowed": {
           "name": "audit_events_subject_kind_allowed",
-          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app')"
+          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app', 'workspace')"
         }
       },
       "isRLSEnabled": false

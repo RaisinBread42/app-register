@@ -7,6 +7,7 @@ import {
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
   MS_PER_DAY,
+  SCORING_VERSION,
 } from "@/lib/constants";
 import type {
   Advisory,
@@ -17,7 +18,7 @@ import type {
   Hosting,
   HostingIncident,
 } from "./api-client";
-import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, INSUFFICIENT_DATA, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
+import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, NO_SCORE_TITLE, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
 
 /**
  * Display-only shaping of data the pages already loaded: dates, statuses,
@@ -293,8 +294,8 @@ export function healthWord(health: Health): string {
     if (health.hasFailedCheck) {
       return CHECK_FAILED;
     }
-    // Something could be checked but too little has been: unknown, never healthy (spec §8).
-    return health.coverage.total > 0 ? INSUFFICIENT_DATA : NOT_MONITORED;
+    // v2: something could be checked but too little has been: unknown, never healthy (spec §8). v1 keeps its word.
+    return health.scoringVersion === SCORING_VERSION.v2 && health.coverage.total > 0 ? NO_SCORE_TITLE : NOT_MONITORED;
   }
   if (health.staleSince) {
     // A clean reading says only that it is stale; a worse one keeps its verdict as well.
@@ -302,6 +303,11 @@ export function healthWord(health: Health): string {
     return health.status === HEALTH_STATUS.stale ? capitalise(stale) : `${healthVerdict(health.score)}, ${stale}`;
   }
   return healthVerdict(health.score);
+}
+
+/** [32] "3 of 4 checked", for a list row beside the score; null when nothing can be checked. */
+export function coverageShort(health: Health): string | null {
+  return health.coverage.total > 0 ? `${health.coverage.checked} of ${health.coverage.total} checked` : null;
 }
 
 /** [32] "Coverage: 3 of 4 monitorable items have a reading", shown beside the score; null when nothing can be checked. */

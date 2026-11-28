@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_CRITICALITY, APP_ENVIRONMENT, APP_KIND, APPLICATIONS_REGISTER_SCOPES, SCORING_VERSION} from '@/lib/constants';
+import {APP_CRITICALITY, APP_ENVIRONMENT, APP_KIND, APPLICATIONS_REGISTER_SCOPES, AUDIT_ACTION, SCORING_VERSION} from '@/lib/constants';
 import {callApi, type RequestOptions} from '@/lib/api/test/client';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -32,7 +32,7 @@ describe('scoring setting API', () => {
     return app.body.app.id as string;
   }
 
-  it('v1 is the default; the dry run scores every active app both ways and changes nothing; switching to v2 rescores every app; an unknown version is a 400', async () => {
+  it('v1 is the default; the dry run scores every active app both ways and changes nothing; switching to v2 needs an approval note, is audited once, and rescores every app; an unknown version is a 400', async () => {
     vi.stubGlobal('fetch', fakeRegistry({latest: {express: '5.0.0'}}).fetch);
     const critical = await appWithDependency('Ledger', APP_CRITICALITY.critical, '3.0.0');
     const low = await appWithDependency('Intranet', APP_CRITICALITY.low, '5.0.0');
@@ -47,8 +47,17 @@ describe('scoring setting API', () => {
     ]);
     expect((await api('GET', `/api/apps/${critical}`)).body.app.health).toMatchObject({score: 97, scoringVersion: SCORING_VERSION.v1});
 
-    const switched = await api('PATCH', '/api/settings/scoring', {body: {version: SCORING_VERSION.v2}});
+    // v2 needs a stakeholder's approval: the switch says who approved it, and is an audit event.
+    const unapproved = await api('PATCH', '/api/settings/scoring', {body: {version: SCORING_VERSION.v2}});
+    expect(unapproved.status).toBe(400);
+    expect(unapproved.body.error).toMatch(/who approved scoring v2/);
+    const note = 'Approved by the IT director on 2 Dec 2026';
+    const switched = await api('PATCH', '/api/settings/scoring', {body: {version: SCORING_VERSION.v2, note}});
     expect(switched.status).toBe(200);
+    await api('PATCH', '/api/settings/scoring', {body: {version: SCORING_VERSION.v2, note}});
+    const events = (await api('GET', '/api/audit-events')).body.events.filter((event: {action: string}) => event.action === AUDIT_ACTION.scoringChanged);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({fromValue: SCORING_VERSION.v1, toValue: SCORING_VERSION.v2, note, subjectKind: 'workspace'});
     expect(switched.body.version).toBe(SCORING_VERSION.v2);
     expect((await api('GET', `/api/apps/${critical}`)).body.app.health).toMatchObject({score: 95, scoringVersion: SCORING_VERSION.v2});
     expect((await api('GET', '/api/apps')).body.apps.map((app: {health: {scoringVersion: string}}) => app.health.scoringVersion)).toEqual([SCORING_VERSION.v2, SCORING_VERSION.v2]);

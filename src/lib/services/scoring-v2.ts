@@ -18,6 +18,7 @@ import type {Deduction, Finding} from './health';
  * - production exposure (an app recorded only outside production counts half);
  * - time to deadline (an end of support still ahead counts more the closer it is);
  * - confidence (a provider-wide notice never lowers the score).
+ * A finding that counts at all costs at least 1 point, so rounding never turns known risk into healthy.
  * Exploitability is not weighed yet: no connected source says whether a flaw is exploited.
  */
 
@@ -26,10 +27,13 @@ export type AppContext = {criticality: AppCriticality | null; environments: AppE
 
 type Factor = {label: string; value: number};
 
+const NON_PRODUCTION: AppEnvironment[] = [APP_ENVIRONMENT.staging, APP_ENVIRONMENT.development];
+
 /** One finding's points for this app, with the factors that changed them named in the detail. */
 export function weigh(finding: Finding, app: AppContext, today: string): Deduction {
   const factors = [criticality(app), exposure(app), deadline(finding, today), confidence(finding)].filter((factor) => factor.value !== 1);
-  const points = Math.round(factors.reduce((total, factor) => total * factor.value, finding.points));
+  const weight = factors.reduce((total, factor) => total * factor.value, 1);
+  const points = weight === 0 ? 0 : Math.max(1, Math.round(finding.points * weight));
   const working = factors.length ? `Base ${finding.points} × ${factors.map((factor) => `${factor.label} ${factor.value}`).join(' × ')} = ${points}` : `Base ${finding.points}`;
   return {dimension: finding.dimension, label: finding.label, detail: `${finding.detail} · ${working}`, points};
 }
@@ -38,8 +42,9 @@ function criticality(app: AppContext): Factor {
   return app.criticality ? {label: `${app.criticality} criticality`, value: SCORING_CRITICALITY_FACTOR[app.criticality]} : {label: 'criticality not set', value: 1};
 }
 
+/** Halved only when every environment recorded is a known non-production one; "other" is unknown and counts in full. */
 function exposure(app: AppContext): Factor {
-  const isOutsideProductionOnly = app.environments.length > 0 && !app.environments.includes(APP_ENVIRONMENT.production);
+  const isOutsideProductionOnly = app.environments.length > 0 && app.environments.every((environment) => NON_PRODUCTION.includes(environment));
   return isOutsideProductionOnly ? {label: 'not in production', value: SCORING_NON_PRODUCTION_FACTOR} : {label: 'in production', value: 1};
 }
 

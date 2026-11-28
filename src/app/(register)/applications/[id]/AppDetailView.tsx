@@ -18,7 +18,7 @@ import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
+import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
 import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice} from '@/lib/ui/api-client';
 import {
   CRITICALITY_LABEL,
@@ -27,6 +27,7 @@ import {
   HEALTH_STATUS_VARIANT,
   KIND_LABEL,
   MATCH_STATUS_LABEL,
+  CHECK_FAILED,
   NO_BACKUP_OWNER,
   NO_SCORE_HINT,
   NO_SCORE_TITLE,
@@ -262,7 +263,7 @@ function HeroScore({health}: {health: Health}) {
           </Text>
         )}
       </HStack>
-      <Badge label={health.score === null && !health.hasFailedCheck && health.coverage.total === 0 ? NO_SCORE_TITLE : healthWord(health)} variant={variant} />
+      <Badge label={health.score === null ? (health.hasFailedCheck ? CHECK_FAILED : NO_SCORE_TITLE) : healthWord(health)} variant={variant} />
       <Text type="supporting" color="secondary">
         {[scoreBasis(health), coverageLine(health)].filter(Boolean).join(' ')}
       </Text>
@@ -273,7 +274,9 @@ function HeroScore({health}: {health: Health}) {
 /** The prototype's deductions list: the starting score, each deduction with its points, then the score. */
 function HealthBreakdown({health, limit}: {health: Health; limit?: number}) {
   if (health.score === null) {
-    return <EmptyState title={NO_SCORE_TITLE} description={NO_SCORE_HINT} isCompact />;
+    // v2 with too little checked: say so, rather than ask for data the app may already have.
+    const description = health.scoringVersion === SCORING_VERSION.v2 && health.coverage.total > 0 ? `${coverageLine(health)}: too few to give a score yet. Known findings still show when they put it below healthy.` : NO_SCORE_HINT;
+    return <EmptyState title={NO_SCORE_TITLE} description={description} isCompact />;
   }
   const all = allDeductions(health);
   const deductions = all.slice(0, limit);

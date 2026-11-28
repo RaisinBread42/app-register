@@ -215,8 +215,8 @@ export async function undoMatchAction(idempotencyKey: string, matchId: string, t
 }
 
 /** [32] Switches the workspace's health scoring; every page with a score shows the new one. */
-export async function setScoringVersionAction(idempotencyKey: string, version: ScoringVersion): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().setScoringVersion(idempotencyKey, version));
+export async function setScoringVersionAction(idempotencyKey: string, version: ScoringVersion, note: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setScoringVersion(idempotencyKey, version, note));
   refreshApps();
   return result;
 }

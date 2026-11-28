@@ -101,7 +101,10 @@ function incidentDeductions(rows: HostingFacts[]): Finding[] {
     for (const incident of row.incidents) {
       const key = `${incident.url} ${incident.title}`;
       const points = incidentPoints(incident);
-      if (points > (byIncident.get(key)?.points ?? 0)) {
+      const known = byIncident.get(key);
+      // The heaviest wins; at equal points, the one tied to the row's own service (high confidence), whatever the row order.
+      const isSurer = known !== undefined && points === known.points && incident.scope === INCIDENT_SCOPE.service && known.confidence !== MATCH_CONFIDENCE.high;
+      if (points > (known?.points ?? 0) || isSurer) {
         byIncident.set(key, {
           dimension: HEALTH_DIMENSION.hosting,
           label: incident.title,

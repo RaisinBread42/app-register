@@ -5,6 +5,9 @@ import {formatDate, formatDateTime} from './register-view';
 
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {
+  if (event.action === AUDIT_ACTION.scoringChanged) {
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace from ${event.fromValue} to ${event.toValue}`;
+  }
   const until = event.toValue === MATCH_STATUS.snoozed && event.snoozedUntil ? ` until ${formatDate(event.snoozedUntil)}` : '';
   const status = event.toValue && event.toValue in MATCH_STATUS_LABEL ? ` (now ${MATCH_STATUS_LABEL[event.toValue as MatchStatus]}${until})` : '';
   const target =

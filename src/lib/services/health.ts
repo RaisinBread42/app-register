@@ -113,10 +113,9 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
   const all: Deduction[] = [];
   const staleTimes: Date[] = [];
   let isChecked = false;
+  // v2 keeps a finding that weighs 0 (a provider-wide notice) in the list, so its rationale is still shown.
   const score = (findings: Finding[]): Deduction[] =>
-    version === SCORING_VERSION.v2
-      ? findings.map((finding) => weigh(finding, facts.app ?? UNKNOWN_APP, facts.today)).filter((deduction) => deduction.points > 0)
-      : findings.map(toDeduction);
+    version === SCORING_VERSION.v2 ? findings.map((finding) => weigh(finding, facts.app ?? UNKNOWN_APP, facts.today)) : findings.map(toDeduction);
 
   for (const dimension of HEALTH_DIMENSIONS) {
     const reporter = REPORTERS[dimension];
@@ -141,21 +140,30 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
     facts.hosting.some((row) => row.healthError !== null);
   const covered = coverage(facts);
   const known = {dimensions, hasFailedCheck, scoringVersion: version, coverage: covered};
-  if (!isChecked || (version === SCORING_VERSION.v2 && !isCoverageEnough(covered))) {
+  if (!isChecked) {
     return {score: null, status: HEALTH_STATUS.na, staleSince: null, ...known};
   }
   const health = computeHealth(all);
-  return {...health, status: staleUnlessWorse(health.status, staleSince), staleSince: staleSince?.toISOString() ?? null, ...known};
+  const status = staleUnlessWorse(health.status, staleSince);
+  // v2: too little checked to call an app healthy, so no score ("Insufficient data"). Known findings that
+  // already make it critical or needing attention still show: unknown is never healthy, and known risk is never hidden.
+  if (version === SCORING_VERSION.v2 && !isCoverageEnough(covered) && (status === HEALTH_STATUS.ok || status === HEALTH_STATUS.stale)) {
+    return {score: null, status: HEALTH_STATUS.na, staleSince: null, ...known};
+  }
+  return {...health, status, staleSince: staleSince?.toISOString() ?? null, ...known};
 }
 
-/** Items with a reading (current or stale) out of those a source can check; unknown never counts as covered. */
+/**
+ * Items with a reading (current or stale) out of those a source can check; unknown never counts as covered.
+ * A package the registry does not know (a private one) cannot be checked, so it is not counted; a version
+ * that is a range is counted but never covered, since its advisories cannot be checked.
+ */
 export function coverage(facts: HealthFacts): Coverage {
-  const dependencies = facts.dependencies.filter((dependency) => isNpmPackageName(dependency.name));
+  const dependencies = facts.dependencies.filter((dependency) => isNpmPackageName(dependency.name) && dependency.checkError !== DEPENDENCY_CHECK_ERROR.notFound);
   const hosting = facts.hosting.filter(isMonitored);
+  const hasReading = (dependency: DependencyFacts) => dependencyStatus(dependency) !== HEALTH_STATUS.na && dependency.checkError !== DEPENDENCY_CHECK_ERROR.invalidVersion;
   return {
-    checked:
-      dependencies.filter((dependency) => dependencyStatus(dependency) !== HEALTH_STATUS.na).length +
-      hosting.filter((row) => hostingStatus(row, facts.today) !== HEALTH_STATUS.na).length,
+    checked: dependencies.filter(hasReading).length + hosting.filter((row) => hostingStatus(row, facts.today) !== HEALTH_STATUS.na).length,
     total: dependencies.length + hosting.length,
   };
 }

@@ -374,6 +374,8 @@ export const AUDIT_ACTION = {
   noticeReopened: 'notice.reopened',
   appArchived: 'app.archived',
   appUnarchived: 'app.unarchived',
+  /** [32] The workspace switched its health scoring (the note says who approved it). */
+  scoringChanged: 'workspace.scoring_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -381,6 +383,7 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 export const AUDIT_SUBJECT = {
   noticeMatch: 'notice_match',
   app: 'app',
+  workspace: 'workspace',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -724,7 +727,9 @@ export const SCORING_DEADLINE_FACTOR: readonly {withinDays: number; factor: numb
   {withinDays: 60, factor: 1},
   {withinDays: 90, factor: 0.5},
 ];
-/** v2: below this share of monitorable items with a reading, the app shows "Insufficient data" instead of a score. */
+/** Longest approval note when switching scoring; longer is a 400. */
+export const SCORING_APPROVAL_NOTE_MAX_LENGTH = 500;
+/** v2: below this share of monitorable items with a reading, an app that would read healthy shows "Insufficient data" instead. */
 export const SCORING_MIN_COVERAGE_PERCENT = 50;
 
 export const VERSION_LAG = {

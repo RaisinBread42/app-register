@@ -470,8 +470,8 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch}: ApiClien
     async getScoringSettings(): Promise<ScoringSettings> {
       return get<ScoringSettings>(API_ROUTES.scoringSettings);
     },
-    async setScoringVersion(idempotencyKey: string, version: ScoringVersion): Promise<ScoringSettings> {
-      return patch<ScoringSettings>(API_ROUTES.scoringSettings, idempotencyKey, {version});
+    async setScoringVersion(idempotencyKey: string, version: ScoringVersion, note: string): Promise<ScoringSettings> {
+      return patch<ScoringSettings>(API_ROUTES.scoringSettings, idempotencyKey, {version, note});
     },
     async listNotices(query: NoticeQuery = {}): Promise<Notice[]> {
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));

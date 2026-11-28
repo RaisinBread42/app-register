@@ -44,6 +44,7 @@ import {
   HEALTH_MAX_SCORE,
   HEALTH_STATUSES,
   SCORING_VERSIONS,
+  SCORING_APPROVAL_NOTE_MAX_LENGTH,
   RANGE_VERSION_POINTS,
   IDEMPOTENCY_KEY_MAX_LENGTH,
   IDEMPOTENCY_KEY_TTL_HOURS,
@@ -966,8 +967,18 @@ export const openApiSpec = {
         responses: {200: json(ref('ScoringSettings'), 'Scoring'), 401: errors[401], 403: errors[403]},
       },
       patch: {
-        summary: 'Switch the workspace scoring. Safe to repeat: it sets a value, so no Idempotency-Key is needed',
-        requestBody: {required: true, content: {'application/json': {schema: strict({version: {type: 'string', enum: [...SCORING_VERSIONS]}})}}},
+        summary: 'Switch the workspace scoring (an audit event). v2 needs a note saying who approved it. Choosing the version in use changes nothing, so no Idempotency-Key is needed',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: strict(
+                {version: {type: 'string', enum: [...SCORING_VERSIONS]}, note: {type: 'string', maxLength: SCORING_APPROVAL_NOTE_MAX_LENGTH, description: 'Who approved, and when; required for v2'}},
+                ['note'],
+              ),
+            },
+          },
+        },
         responses: {200: json(ref('ScoringSettings'), 'Scoring'), 400: errors[400], 401: errors[401], 403: errors[403]},
       },
     },

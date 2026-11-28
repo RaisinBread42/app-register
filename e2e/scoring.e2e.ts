@@ -1,7 +1,15 @@
-import {expect, test} from '@playwright/test';
+import {expect, test, type APIRequestContext} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /** [32] Settings › Health scoring: the version in use, the dry run against v2, and switching (then back to v1 for the other suites). */
+
+const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
+const versionNow = async (request: APIRequestContext) => ((await (await request.get('/api/settings/scoring', {headers: API})).json()) as {version: string}).version;
+
+// Whatever happens in a test, the suites after this one score with v1.
+test.afterEach(async ({request}) => {
+  await request.patch('/api/settings/scoring', {headers: API, data: {version: 'v1'}});
+});
 
 test('the dry run lists every active application under v1 and v2 with coverage, and v1 stays in use until someone switches', async ({page}) => {
   await page.goto('/settings?section=scoring');
@@ -18,21 +26,25 @@ test('the dry run lists every active application under v1 and v2 with coverage, 
   await captureAtAllWidths(page, 'settings-scoring');
 });
 
-test('switching to v2 rescores the applications and shows coverage beside the score; switching back restores v1', async ({page}) => {
+test('switching to v2 needs who approved it, rescores the applications and shows coverage beside the score; switching back restores v1', async ({page, request}) => {
   await page.goto('/settings?section=scoring');
-  const choose = async (label: RegExp) => {
+  const choose = async (label: RegExp, version: string, note?: string) => {
     await page.getByRole('combobox', {name: 'Scoring'}).click();
     await page.getByRole('option', {name: label}).click();
+    if (note) {
+      await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
+      await page.getByRole('textbox', {name: /Who approved v2/}).fill(note);
+    }
     await page.getByRole('button', {name: 'Save'}).click();
-    await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
+    await expect.poll(() => versionNow(request)).toBe(version);
   };
-  await choose(/^v2/);
+  await choose(/^v2/, 'v2', 'Approved by the IT director on 2 Dec 2026');
   await page.goto('/applications');
+  await expect(page.getByText(/\d+ of \d+ checked/).first()).toBeVisible();
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await expect(page.getByText(/Coverage: \d+ of \d+ monitorable/)).toBeVisible();
   await expect(page.getByText(/· Base \d+/).first()).toBeAttached();
 
   await page.goto('/settings?section=scoring');
-  await choose(/^v1/);
-  await expect(page.getByRole('combobox', {name: 'Scoring'})).toContainText('v1');
+  await choose(/^v1/, 'v1');
 });

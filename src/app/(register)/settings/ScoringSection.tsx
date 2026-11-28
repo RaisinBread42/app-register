@@ -8,10 +8,11 @@ import {Link} from '@astryxdesign/core/Link';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
+import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
 import {SCORING_VERSION, appRoute, type ScoringVersion} from '@/lib/constants';
 import type {ScoringSettings} from '@/lib/ui/api-client';
-import {INSUFFICIENT_DATA, NOT_SET} from '@/lib/ui/copy';
+import {NOT_MONITORED, NO_SCORE_TITLE, NOT_SET} from '@/lib/ui/copy';
 import {scoreChange} from '@/lib/ui/register-view';
 import {setScoringVersionAction} from '../actions';
 import {FootNote, PanelCard} from '../_components/Cards';
@@ -24,6 +25,8 @@ const VERSION_OPTIONS = [
 ];
 type Row = ScoringSettings['comparison'][number];
 const column = (share: number) => proportional(share, {minWidth: 96});
+/** A v2 score, or why there is none: too little checked, or nothing to check at all (as every other page says). */
+const v2Word = (row: Row) => (row.v2.score !== null ? String(row.v2.score) : row.v2.coverage.total > 0 ? NO_SCORE_TITLE : NOT_MONITORED);
 
 /**
  * Settings › Health scoring ([32]): which scoring the workspace shows, and the dry run
@@ -31,9 +34,11 @@ const column = (share: number) => proportional(share, {minWidth: 96});
  */
 export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; saveKey: string}) {
   const [version, setVersion] = useState<ScoringVersion>(settings.version);
+  const [note, setNote] = useState('');
   const save = useAction();
   const changed = settings.comparison.filter((row) => row.v1.score !== row.v2.score).length;
-  const insufficient = settings.comparison.filter((row) => row.v2.score === null && row.v1.score !== null).length;
+  const insufficient = settings.comparison.filter((row) => row.v2.score === null && row.v2.coverage.total > 0).length;
+  const needsApproval = version === SCORING_VERSION.v2 && settings.version !== SCORING_VERSION.v2;
 
   return (
     <VStack gap={4}>
@@ -44,13 +49,22 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
           <FormError error={save.error} />
           <HStack gap={2} vAlign="end" wrap="wrap">
             <Selector label="Scoring" options={VERSION_OPTIONS} value={version} onChange={(value) => setVersion((value as ScoringVersion | undefined) ?? settings.version)} width={360} />
-            <Button label="Save" variant="primary" isDisabled={version === settings.version} isLoading={save.isPending} onClick={() => save.run(() => setScoringVersionAction(saveKey, version))} />
+            <Button
+              label="Save"
+              variant="primary"
+              isDisabled={version === settings.version || (needsApproval && note.trim() === '')}
+              isLoading={save.isPending}
+              onClick={() => save.run(() => setScoringVersionAction(saveKey, version, note))}
+            />
           </HStack>
+          {needsApproval && (
+            <TextInput label="Who approved v2, and when" value={note} onChange={(value) => setNote(value ?? '')} placeholder="e.g. Approved by the IT director on 2 Dec 2026" isRequired />
+          )}
           <FootNote>A stakeholder must approve v2 and its weights before it is turned on in UAT or PROD. Switching changes nothing stored: every score is worked out again from the same data.</FootNote>
         </VStack>
       </PanelCard>
 
-      <PanelCard title="Dry run: v1 against v2" subtitle={`${changed} of ${settings.comparison.length} active applications would change score; ${insufficient} would show "${INSUFFICIENT_DATA}" under v2.`} isFlush>
+      <PanelCard title="Dry run: v1 against v2" subtitle={`${changed} of ${settings.comparison.length} active applications would change score; ${insufficient} would show "${NO_SCORE_TITLE}" under v2.`} isFlush>
         <Table
           aria-label="Health score under v1 and v2"
           data={settings.comparison}
@@ -58,8 +72,8 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
           emptyState={<EmptyState title="No active applications" description="Add an application to compare its score under both versions." isCompact />}
           columns={[
             {key: 'name', header: 'Application', width: proportional(2, {minWidth: 160}), renderCell: (row: Row) => <Link href={appRoute(row.appId)}>{row.name}</Link>},
-            {key: 'v1', header: 'v1 score', width: column(1), renderCell: (row: Row) => (row.v1.score === null ? NOT_SET : String(row.v1.score))},
-            {key: 'v2', header: 'v2 score', width: column(1), renderCell: (row: Row) => (row.v2.score === null ? INSUFFICIENT_DATA : String(row.v2.score))},
+            {key: SCORING_VERSION.v1, header: 'v1 score', width: column(1), renderCell: (row: Row) => (row.v1.score === null ? NOT_SET : String(row.v1.score))},
+            {key: SCORING_VERSION.v2, header: 'v2 score', width: column(1), renderCell: v2Word},
             {key: 'change', header: 'Change', width: column(1), renderCell: (row: Row) => scoreChange(row.v1.score, row.v2.score)},
             {
               key: 'coverage',

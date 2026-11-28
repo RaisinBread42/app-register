@@ -31,7 +31,7 @@ import {
 import {appListQuery, appListViewFrom} from '@/lib/ui/list-filters';
 import {rememberListQuery} from '@/lib/ui/list-memory';
 import {DEFAULT_INBOX_VIEW, inboxQuery} from '@/lib/ui/notice-inbox';
-import {formatDate, healthWord} from '@/lib/ui/register-view';
+import {coverageShort, formatDate, healthWord} from '@/lib/ui/register-view';
 import {unarchiveAppAction} from '../actions';
 import {AppCell} from '../_components/AppIdentity';
 import {ScorePill} from '../_components/Health';
@@ -251,15 +251,23 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   );
 }
 
-/** The score with a word ("Healthy", "Needs attention"), or "Not monitored" when nothing has been checked. */
+/** The score with a word ("Healthy", "Needs attention"), or "Not monitored" when nothing has been checked; its coverage below. */
 function HealthCell({app}: {app: App}) {
+  const coverage = coverageShort(app.health);
   return (
-    <HStack gap={2} vAlign="center" wrap="wrap">
-      <ScorePill health={app.health} />
-      <Text size="sm" color="secondary">
-        {healthWord(app.health)}
-      </Text>
-    </HStack>
+    <VStack gap={0.5}>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <ScorePill health={app.health} />
+        <Text size="sm" color="secondary">
+          {healthWord(app.health)}
+        </Text>
+      </HStack>
+      {coverage && (
+        <Text type="supporting" color="secondary">
+          {coverage}
+        </Text>
+      )}
+    </VStack>
   );
 }
 
