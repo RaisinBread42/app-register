@@ -43,6 +43,8 @@ import {
   HEALTH_DIMENSIONS,
   HEALTH_MAX_SCORE,
   HEALTH_STATUSES,
+  SCORING_VERSIONS,
+  SCORING_APPROVAL_NOTE_MAX_LENGTH,
   RANGE_VERSION_POINTS,
   IDEMPOTENCY_KEY_MAX_LENGTH,
   IDEMPOTENCY_KEY_TTL_HOURS,
@@ -374,9 +376,14 @@ const schemas = {
       ),
       staleSince: {
         ...nullable('string', {format: 'date-time'}),
-        description: 'When the oldest reading still shown was taken, if a later check of its source failed; status is then stale, never ok',
+        description: 'When the oldest reading still shown was taken, if a later check of its source failed; a clean reading is then stale, never ok',
       },
       hasFailedCheck: {type: 'boolean', description: 'A check of some source failed on its latest attempt, even with no good reading before it'},
+      scoringVersion: {type: 'string', enum: [...SCORING_VERSIONS], description: 'The scoring that produced the score (the workspace setting; docs/product/scoring.md)'},
+      coverage: strict({
+        checked: {type: 'integer', minimum: 0, description: 'Monitorable items (npm dependencies, monitored hosting rows) with a reading, current or stale'},
+        total: {type: 'integer', minimum: 0, description: 'Monitorable items the app records'},
+      }),
     }),
     description:
       `Starts at ${HEALTH_MAX_SCORE} and loses the points of every deduction (floor 0). ` +
@@ -478,6 +485,23 @@ const schemas = {
     lastError: {...nullable('string'), description: 'Why the latest attempt failed; null when it answered'},
     appNames: {type: 'array', items: text, description: 'The active apps whose findings come from it'},
     url: text,
+  }),
+  ScoringSettings: strict({
+    version: {type: 'string', enum: [...SCORING_VERSIONS], description: 'The scoring every health score in this workspace uses (docs/product/scoring.md)'},
+    comparison: {
+      type: 'array',
+      description: 'The dry run: every active app scored by v1 and by v2 from the same facts. Nothing is changed by reading it',
+      items: strict({
+        appId: id,
+        name: text,
+        v1: strict({score: nullable('integer'), status: healthStatus}),
+        v2: strict({
+          score: {...nullable('integer'), description: 'null below the coverage threshold (Insufficient data)'},
+          status: healthStatus,
+          coverage: strict({checked: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
+        }),
+      }),
+    },
   }),
   NoticeMatch: strict({
     id,
@@ -935,6 +959,27 @@ export const openApiSpec = {
           401: errors[401],
           403: errors[403],
         },
+      },
+    },
+    '/api/settings/scoring': {
+      get: {
+        summary: 'The workspace health scoring (v1 default; v2 needs stakeholder approval) and the dry run comparing both for every active app',
+        responses: {200: json(ref('ScoringSettings'), 'Scoring'), 401: errors[401], 403: errors[403]},
+      },
+      patch: {
+        summary: 'Switch the workspace scoring (an audit event). v2 needs a note saying who approved it. Choosing the version in use changes nothing, so no Idempotency-Key is needed',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: strict(
+                {version: {type: 'string', enum: [...SCORING_VERSIONS]}, note: {type: 'string', maxLength: SCORING_APPROVAL_NOTE_MAX_LENGTH, description: 'Who approved, and when; required for v2'}},
+                ['note'],
+              ),
+            },
+          },
+        },
+        responses: {200: json(ref('ScoringSettings'), 'Scoring'), 400: errors[400], 401: errors[401], 403: errors[403]},
       },
     },
     '/api/openapi.json': {

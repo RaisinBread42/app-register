@@ -329,7 +329,7 @@ describe('review regressions: hosting health', () => {
 
   it('score maths: one incident on several rows counts once at its heaviest, floor 0, 79/80 and 94/95, null when nothing is checked (kept as a guard)', () => {
     const outage = {title: 'Down', impact: INCIDENT_IMPACT.major, scope: INCIDENT_SCOPE.service, url: null, startedAt: null};
-    const base = {provider: 'AWS', service: 'EC2', version: null, runtime: null, runtimeVersion: null, endOfSupportOn: null, lastGoodCheckAt: NOW, healthError: null};
+    const base = {provider: 'AWS', service: 'EC2', version: null, runtime: null, runtimeVersion: null, endOfSupportOn: null, isVersionInexact: false, lastGoodCheckAt: NOW, healthError: null};
     const row = (extra: object) => ({...base, incidents: [], ...extra}) as HostingFacts;
     const health = (hosting: HostingFacts[], dependencies: DependencyFacts[] = []) => appHealth({hosting, dependencies, today: '2026-11-23'});
     expect(health([row({incidents: [outage]}), row({incidents: [{...outage, scope: INCIDENT_SCOPE.provider}]}), row({incidents: [outage, outage]})])).toMatchObject({score: 92, status: 'attention'});

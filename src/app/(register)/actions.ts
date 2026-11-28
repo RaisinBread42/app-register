@@ -1,7 +1,7 @@
 'use server';
 
 import {revalidatePath} from 'next/cache';
-import {PERSON_STATUS, ROUTES} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
@@ -211,5 +211,12 @@ export async function assignMatchAction(idempotencyKey: string, matchId: string,
 export async function undoMatchAction(idempotencyKey: string, matchId: string, target: UndoTarget): Promise<ActionResult> {
   const result = await runAction(() => apiClient().undoMatch(idempotencyKey, matchId, target));
   refreshNotices();
+  return result;
+}
+
+/** [32] Switches the workspace's health scoring; every page with a score shows the new one. */
+export async function setScoringVersionAction(idempotencyKey: string, version: ScoringVersion, note: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setScoringVersion(idempotencyKey, version, note));
+  refreshApps();
   return result;
 }

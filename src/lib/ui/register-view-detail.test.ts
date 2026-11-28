@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {HEALTH_DIMENSION, HEALTH_STATUS} from '@/lib/constants';
 import type {AppDetail, Health} from './api-client';
-import {allDeductions, checkTimes, checkTimesLine, scoreBasis} from './register-view';
+import {allDeductions, checkTimes, checkTimesLine, coverageLine, coverageShort, healthWord, scoreBasis, scoreChange} from './register-view';
 
 describe('application detail helpers', () => {
   it('lists every deduction biggest first, so the page can show the top three and the rest on request', () => {
@@ -38,5 +38,19 @@ describe('application detail helpers', () => {
       },
     } as unknown as Health;
     expect(scoreBasis(health)).toBe('Based on dependencies (1 of 2 checks); hosting not checked yet. Licence and pricing checks are coming soon.');
+  });
+
+  it('[32] coverage is shown beside the score; under v2 too little checked reads "Insufficient data" (v1 keeps "Not monitored"); the dry run shows each change', () => {
+    const health = (score: number | null, checked: number, total: number, hasFailedCheck = false, scoringVersion = 'v2') =>
+      ({score, status: 'na', staleSince: null, hasFailedCheck, coverage: {checked, total}, scoringVersion, dimensions: {}}) as unknown as Health;
+    expect(coverageLine(health(100, 3, 4))).toBe('Coverage: 3 of 4 monitorable items have a reading');
+    expect(coverageLine(health(100, 1, 1))).toBe('Coverage: 1 of 1 monitorable item has a reading');
+    expect(coverageLine(health(null, 0, 0))).toBeNull();
+    expect(healthWord(health(null, 1, 3))).toBe('Insufficient data');
+    expect(healthWord(health(null, 1, 3, false, 'v1'))).toBe('Not monitored');
+    expect(coverageShort(health(90, 1, 3))).toBe('1 of 3 checked');
+    expect(healthWord(health(null, 0, 0))).toBe('Not monitored');
+    expect(healthWord(health(null, 0, 2, true))).toBe('Check failed');
+    expect([scoreChange(97, 95), scoreChange(90, 93), scoreChange(100, 100), scoreChange(100, null)]).toEqual(['−2', '+3', 'No change', '—']);
   });
 });

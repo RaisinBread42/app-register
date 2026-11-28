@@ -82,6 +82,8 @@ How it works: the key is claimed inside the same database transaction as the wri
 | GET / POST | `/api/api-keys` | List keys / create a Settings-scoped key (`expiresOn` date or null); full key only on create |
 | POST | `/api/api-keys/:id/revoke` | Revoke an active key |
 | GET | `/api/settings/monitoring-sources` | Monitoring data sources in use (npm, OSV, endoflife.date, provider status feeds): status (`reachable` when its latest attempt answered, `unavailable` when it failed, `configured` when never asked), `lastRefreshedAt` (last answer), `lastAttemptAt`, `lastError` and `appNames` (the active apps that rely on it) |
+| GET | `/api/settings/scoring` | ([32]) The workspace's health scoring (`version`: `v1` default, `v2` needs stakeholder approval) and the dry run: every active app's score and status under v1 and v2, with v2 coverage. Unrestricted keys only |
+| PATCH | `/api/settings/scoring` | `{version}` switches the scoring; answers as GET. Safe to repeat (no Idempotency-Key needed). Scores are worked out again, nothing stored changes. See [product/scoring.md](product/scoring.md) |
 | GET | `/api/openapi.json` | The spec (no key needed) |
 
 ## Business rules

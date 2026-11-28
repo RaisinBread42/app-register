@@ -647,6 +647,8 @@ describe('JSON API', () => {
       dimensions: {dependencies: {status: HEALTH_STATUS.na, deductions: []}, ...unmonitored},
       staleSince: null,
       hasFailedCheck: false,
+      scoringVersion: 'v1',
+      coverage: {checked: 0, total: 0},
     });
 
     await api('POST', `/api/apps/${app.id}/dependencies/import`, {body: PACKAGE_JSON});
@@ -666,6 +668,8 @@ describe('JSON API', () => {
       },
       staleSince: null,
       hasFailedCheck: false,
+      scoringVersion: 'v1',
+      coverage: {checked: expect.any(Number), total: expect.any(Number)},
     });
     expect((await api('GET', `/api/apps/${app.id}`)).body.app.health).toEqual(listed);
   });

@@ -21,6 +21,7 @@ function row(patch: Partial<HostingFacts>): HostingFacts {
     runtime: null,
     runtimeVersion: null,
     endOfSupportOn: null,
+    isVersionInexact: false,
     incidents: [],
     lastGoodCheckAt: CHECKED,
     healthError: null,
@@ -79,13 +80,14 @@ describe('hosting health', () => {
       TODAY,
     );
 
+    // [32] Each finding also says how sure it is (a provider-wide notice is low) and its date, for scoring v2.
     expect(deductions).toEqual([
-      {dimension, label: 'Azure Database for PostgreSQL 12 is past end of support', detail: 'Support ended 2026-07-31', points: 25},
-      {dimension, label: 'Azure App Service (Node.js 20) nears end of support', detail: 'Support ends 2027-02-04', points: 12},
-      {dimension, label: 'Connection failures in Central US', detail: 'Azure outage', points: 8},
-      {dimension, label: 'BRU (Brussels) on 2026-11-23', detail: 'Cloudflare maintenance', points: 3},
-      {dimension, label: 'Delays in dashboard analytics', detail: 'Cloudflare notice', points: 3},
-      {dimension, label: 'Network issues in some regions', detail: 'Cloudflare notice', points: 3},
+      {dimension, label: 'Azure Database for PostgreSQL 12 is past end of support', detail: 'Support ended 2026-07-31', points: 25, confidence: 'high', dueOn: '2026-07-31'},
+      {dimension, label: 'Azure App Service (Node.js 20) nears end of support', detail: 'Support ends 2027-02-04', points: 12, confidence: 'high', dueOn: '2027-02-04'},
+      {dimension, label: 'Connection failures in Central US', detail: 'Azure outage', points: 8, confidence: 'high', dueOn: null},
+      {dimension, label: 'BRU (Brussels) on 2026-11-23', detail: 'Cloudflare maintenance', points: 3, confidence: 'high', dueOn: null},
+      {dimension, label: 'Delays in dashboard analytics', detail: 'Cloudflare notice', points: 3, confidence: 'high', dueOn: null},
+      {dimension, label: 'Network issues in some regions', detail: 'Cloudflare notice', points: 3, confidence: 'low', dueOn: null},
     ]);
   });
 

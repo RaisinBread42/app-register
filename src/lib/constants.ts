@@ -19,6 +19,7 @@ export const SETTINGS_SECTION = {
   sources: 'sources',
   people: 'people',
   apiKeys: 'api-keys',
+  scoring: 'scoring',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -127,6 +128,7 @@ export const API_ROUTES = {
   noticeAlerts: `${API_PATH_PREFIX}/notice-alerts`,
   apiKeys: `${API_PATH_PREFIX}/api-keys`,
   monitoringSources: `${API_PATH_PREFIX}/settings/monitoring-sources`,
+  scoringSettings: `${API_PATH_PREFIX}/settings/scoring`,
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
   auditEvents: `${API_PATH_PREFIX}/audit-events`,
@@ -372,6 +374,8 @@ export const AUDIT_ACTION = {
   noticeReopened: 'notice.reopened',
   appArchived: 'app.archived',
   appUnarchived: 'app.unarchived',
+  /** [32] The workspace switched its health scoring (the note says who approved it). */
+  scoringChanged: 'workspace.scoring_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -379,6 +383,7 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 export const AUDIT_SUBJECT = {
   noticeMatch: 'notice_match',
   app: 'app',
+  workspace: 'workspace',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -699,6 +704,33 @@ export const MAJOR_BEHIND_POINTS = 3;
 export const MINOR_BEHIND_POINTS = 1;
 /** Points a dependency costs when its tracked version is a range or tag: its advisories cannot be checked. */
 export const RANGE_VERSION_POINTS = 1;
+
+/**
+ * [32] Which scoring a workspace uses. v1 is 100 minus fixed points per finding (the
+ * default); v2 weighs each finding for the app (docs/product/scoring.md) and needs
+ * stakeholder approval before it is turned on in UAT or PROD.
+ */
+export const SCORING_VERSION = {v1: 'v1', v2: 'v2'} as const;
+export const SCORING_VERSIONS = Object.values(SCORING_VERSION);
+export type ScoringVersion = (typeof SCORING_VERSIONS)[number];
+export const DEFAULT_SCORING_VERSION: ScoringVersion = SCORING_VERSION.v1;
+
+/** v2: how much a finding counts for the app's business criticality; not set counts as medium. */
+export const SCORING_CRITICALITY_FACTOR: Record<AppCriticality, number> = {low: 0.75, medium: 1, high: 1.25, critical: 1.5};
+/** v2: a finding on an app recorded only outside production counts half; no environments recorded counts in full. */
+export const SCORING_NON_PRODUCTION_FACTOR = 0.5;
+/** v2: a finding we are less sure of counts less; a low-confidence one (a provider-wide notice) never lowers the score. */
+export const SCORING_CONFIDENCE_FACTOR: Record<MatchConfidence, number> = {high: 1, medium: 0.75, low: 0};
+/** v2: an end of support still ahead counts more the closer it is (within N days → factor); one already past counts in full. */
+export const SCORING_DEADLINE_FACTOR: readonly {withinDays: number; factor: number}[] = [
+  {withinDays: 30, factor: 1.5},
+  {withinDays: 60, factor: 1},
+  {withinDays: 90, factor: 0.5},
+];
+/** Longest approval note when switching scoring; longer is a 400. */
+export const SCORING_APPROVAL_NOTE_MAX_LENGTH = 500;
+/** v2: below this share of monitorable items with a reading, an app that would read healthy shows "Insufficient data" instead. */
+export const SCORING_MIN_COVERAGE_PERCENT = 50;
 
 export const VERSION_LAG = {
   major: 'major',

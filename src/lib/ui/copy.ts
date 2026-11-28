@@ -120,6 +120,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeReopened]: "reopened",
   [AUDIT_ACTION.appArchived]: "archived",
   [AUDIT_ACTION.appUnarchived]: "unarchived",
+  [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
 };
 
 export const NO_BACKUP_OWNER = "No backup owner";
@@ -139,6 +140,7 @@ export const NOT_MONITORED = "Not monitored";
 
 /** An app with no score because its checks failed before any answered (never "Not monitored"). */
 export const CHECK_FAILED = "Check failed";
+
 
 export const HEALTH_FILTER_OPTIONS = [
   { value: FILTER_ALL, label: "All health" },
