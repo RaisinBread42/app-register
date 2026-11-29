@@ -15,7 +15,7 @@ export async function GET(request: Request): Promise<Response> {
   const {period, from, to} = historyApiQuery(view);
   const client = apiClient();
   try {
-    const [apps, people, notices, sources, history, session, scoring] = await Promise.all([
+    const [apps, people, notices, sources, history, session, scoring, onboarding] = await Promise.all([
       client.listApps(),
       client.listPeople(),
       client.listNotices(),
@@ -23,6 +23,7 @@ export async function GET(request: Request): Promise<Response> {
       client.governanceHistory({period, from, to}),
       client.currentSession(),
       client.getScoringSettings(),
+      client.getOnboarding(),
     ]);
     const generatedAt = new Date();
     const report = governanceReport({
@@ -35,6 +36,7 @@ export async function GET(request: Request): Promise<Response> {
       scoringVersion: scoring.version,
       today: todayIso(),
       generatedAt: generatedAt.toISOString(),
+      isDemo: onboarding.demoLoadedAt !== null,
     });
     const bytes = await renderGovernancePdf(report, generatedAt);
     return new Response(new Uint8Array(bytes), {

@@ -23,7 +23,7 @@ import {isUuid} from '@/lib/db/ids';
 import {appNoticeMatches, apps, auditEvents, notices} from '@/lib/db/schema';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {ValidationError} from './errors';
-import {selectAuditEvents, toAuditEventView, type AuditEventView} from './notice-actions';
+import {isOfRemainingRecords, selectAuditEvents, toAuditEventView, type AuditEventView} from './notice-actions';
 
 /**
  * [50] Governance › History: what changed across the portfolio over a period, and who did it. It reads only the
@@ -251,6 +251,7 @@ export async function governanceHistory(db: AppDatabase, workspaceId: string, qu
     lt(auditEvents.occurredAt, window.end),
     ...appFilters(filters, auditEvents.appId),
     changeCondition(filters.change),
+    isOfRemainingRecords,
   ];
   // One more than a page says whether there is a next page.
   const rows = await selectAuditEvents(db)

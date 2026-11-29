@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export default async function RegisterLayout({children}: {children: React.ReactNode}) {
   const user = await signedInUser();
   return (
-    <RegisterShell openNotices={await openNoticeCount()} user={user}>
+    <RegisterShell openNotices={await openNoticeCount()} user={user} hasDemoData={await hasDemoData()}>
       {children}
     </RegisterShell>
   );
@@ -36,6 +36,15 @@ async function signedInUser(): Promise<SignedInUser> {
 async function openNoticeCount(): Promise<number | null> {
   try {
     return openCount(await apiClient().listNotices());
+  } catch {
+    return null;
+  }
+}
+
+/** [38] Whether the workspace holds demo data, so every page can say so; null when the API cannot answer (every page then warns). */
+async function hasDemoData(): Promise<boolean | null> {
+  try {
+    return (await apiClient().getOnboarding()).demoLoadedAt !== null;
   } catch {
     return null;
   }

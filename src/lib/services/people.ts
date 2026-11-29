@@ -4,6 +4,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {people, type PersonRow} from '@/lib/db/schema';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
+import {assertNoDemoData} from './workspaces';
 import {optionalDate, requiredText} from './validation';
 
 export type CreatePersonInput = {name: string; email: string};
@@ -36,13 +37,16 @@ export async function createPerson(
   input: CreatePersonInput,
 ): Promise<PersonView> {
   const values = validateNameAndEmail(input);
-  return withEmailCheck(async () => {
-    const [row] = await db
-      .insert(people)
-      .values({id: newId(), workspaceId, ...values})
-      .returning();
-    return toPersonView(row);
-  });
+  return withEmailCheck(() =>
+    db.transaction(async (tx) => {
+      await assertNoDemoData(tx, workspaceId);
+      const [row] = await tx
+        .insert(people)
+        .values({id: newId(), workspaceId, ...values})
+        .returning();
+      return toPersonView(row);
+    }),
+  );
 }
 
 /** Renames, re-emails or marks a person as left (or back to active). */

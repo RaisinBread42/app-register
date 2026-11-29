@@ -11,11 +11,12 @@ export default async function ApplicationsPage({searchParams}: {searchParams: Pr
   const params = await searchParams;
   const client = apiClient();
   // Notices only feed the issue column: if they fail, the list still shows and says so.
-  const [apps, archivedApps, people, notices] = await Promise.all([
+  const [apps, archivedApps, people, notices, onboarding] = await Promise.all([
     client.listApps(),
     client.listArchivedApps(),
     client.listPeople(),
     client.listNotices().catch(() => null),
+    client.getOnboarding().catch(() => null),
   ]);
   return (
     <ApplicationsView
@@ -26,6 +27,7 @@ export default async function ApplicationsPage({searchParams}: {searchParams: Pr
       people={ownerOptions(people)}
       addKey={crypto.randomUUID()}
       importKey={crypto.randomUUID()}
+      hasDemoData={Boolean(onboarding?.demoLoadedAt)}
       initialView={appListViewFrom(params)}
       isAddOpen={textParam(params, UI_QUERY.add) === UI_QUERY_ON}
       today={todayIso()}

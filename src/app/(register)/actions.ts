@@ -344,3 +344,24 @@ export async function retryDeliveryAction(idempotencyKey: string, id: string): P
   revalidatePath(ROUTES.settings);
   return result;
 }
+
+/** [38] Hides the first-run checklist for the workspace. */
+export async function dismissChecklistAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().dismissChecklist());
+  revalidatePath(ROUTES.home);
+  return result;
+}
+
+/** [38] Loads the fictional demo data into the empty workspace (Admin only); every page then says it is demo data. */
+export async function loadDemoDataAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().loadDemoData());
+  refreshApps();
+  return result;
+}
+
+/** [38] Removes every demo application, person and notice in one step (Admin only). */
+export async function removeDemoDataAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeDemoData());
+  refreshApps();
+  return result;
+}

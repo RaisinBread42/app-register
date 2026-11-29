@@ -29,6 +29,7 @@ import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {contractSummaries, type ContractSummary} from './contracts';
 import {NotFoundError, ValidationError} from './errors';
+import {hasDemoData} from './workspaces';
 import {recordAppEvent} from './notice-actions';
 import {reminderWords} from './notice-alerts';
 
@@ -371,11 +372,11 @@ async function markInterrupted(db: AppDatabase, workspaceId: string, now: Date):
   return rows.length;
 }
 
-/** The run the daily job calls. Does nothing while sending is off. */
+/** The run the daily job calls. Does nothing while sending is off, or while the workspace holds demo data ([38]: a reminder about a fictional application never reaches an inbox). */
 export async function sendDueNoticeAlerts(db: AppDatabase, workspaceId: string, options: SendOptions): Promise<SendResult> {
   const now = options.now ?? new Date();
   const settings = await getNotificationSettings(db, workspaceId);
-  if (!settings.isSendingEnabled) {
+  if (!settings.isSendingEnabled || (await hasDemoData(db, workspaceId))) {
     return {isSendingEnabled: false, queued: 0, sent: 0, failed: 0, interrupted: 0, skipped: 0};
   }
   const from = options.from.trim();

@@ -45,6 +45,8 @@ test('mark reviewing confirms with Undo, and Undo brings the notice back to new'
 
 test('the inbox works by keyboard: j moves between notices, Enter opens, ? lists the shortcuts', async ({page}) => {
   await page.goto('/notices');
+  // [38] A page-wide loading state streams first: wait for the inbox before using its keys.
+  await expect(page.locator('a[data-inbox-row]').first()).toBeVisible();
   await page.locator('body').click();
   await page.keyboard.press('j');
   await expect(page.locator('a[data-inbox-row]').first()).toBeFocused();

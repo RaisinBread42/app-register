@@ -47,6 +47,7 @@ test.afterAll(async ({request}) => resetMatches(request));
 
 test('A: the r shortcut confirms with a toast and offers Undo, like the Mark reviewing button', async ({page}) => {
   await page.goto('/notices');
+  await expect(rows(page).first()).toBeVisible();
   await page.locator('body').click();
   await page.keyboard.press('j');
   await page.keyboard.press('r');
@@ -58,6 +59,7 @@ test('B: r on a Handled row does not silently reopen it and wipe the evidence', 
   const target = await matchTitled(request, 'prototype pollution');
   await post(request, `/api/notice-matches/${target.id}/status`, {status: 'handled', note: 'Upgraded lodash in PR #12'});
   await page.goto('/notices?status=handled');
+  await expect(rows(page).first()).toBeVisible();
   await page.locator('body').click();
   await page.keyboard.press('j');
   await page.keyboard.press('r');
@@ -79,6 +81,7 @@ test('C: ? pressed inside the open drawer does not stack a second modal on it (n
 
 test('D: closing the drawer with Escape returns focus to the row that opened it (WAI-ARIA dialog)', async ({page}) => {
   await page.goto('/notices');
+  await expect(rows(page).first()).toBeVisible();
   await page.locator('body').click();
   await page.keyboard.press('j');
   await page.keyboard.press('j');

@@ -112,6 +112,10 @@ export const workspaces = pgTable(
     /** Off until someone turns it on, which needs a dry run since the recipients last changed. */
     alertsSendingEnabled: boolean('alerts_sending_enabled').notNull().default(false),
     alertsDryRunAt: timestamp('alerts_dry_run_at', {withTimezone: true}),
+    /** [38] When demo data was loaded in the app; while set, the workspace holds demo data only (D14). */
+    demoLoadedAt: timestamp('demo_loaded_at', {withTimezone: true}),
+    /** [38] When someone dismissed the first-run checklist for the workspace. */
+    checklistDismissedAt: timestamp('checklist_dismissed_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

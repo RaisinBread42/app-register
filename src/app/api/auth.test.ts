@@ -51,6 +51,8 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/monitoring/refresh'],
   ['POST', '/api/monitoring/dependencies/refresh'],
   ['POST', '/api/monitoring/hosting/refresh'],
+  ['POST', '/api/demo-data'],
+  ['DELETE', '/api/demo-data'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

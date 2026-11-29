@@ -67,6 +67,8 @@ type Props = {
   addKey: string;
   /** [39] The Idempotency-Key of the next CSV import's commit. */
   importKey: string;
+  /** [38] While the workspace holds demo data, nothing is added, imported or exported (D14). */
+  hasDemoData?: boolean;
   initialView: AppListView;
   isAddOpen: boolean;
   today: string;
@@ -76,7 +78,7 @@ type Props = {
  * The applications catalog (spec §4): one dense row per app with its highest active
  * issue, the apps that need attention first, and search, filters and sort in the URL.
  */
-export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, initialView, isAddOpen, today}: Props) {
+export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, hasDemoData = false, initialView, isAddOpen, today}: Props) {
   const searchParams = useSearchParams();
   const [view, setView] = useState<AppListView>(initialView);
   const [isAdding, setIsAdding] = useState(isAddOpen);
@@ -128,7 +130,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         title="Applications"
         description="Every application your company buys or builds, the ones that need attention first."
         actions={
-          apps.length > 0 || archivedApps.length > 0 ? (
+          !hasDemoData && (apps.length > 0 || archivedApps.length > 0) ? (
             <HStack gap={2} wrap="wrap">
               {apps.length > 0 && exportButton}
               {importButton}
