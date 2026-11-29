@@ -6,6 +6,8 @@
 # It checks the files at this commit, not history: GitHub secret scanning covers what was pushed before.
 # Usage: bash scripts/secrets-scan.sh   (exit 1 and the file and line of each match, never the line itself)
 set -uo pipefail
+# Bytes, not characters: in a UTF-8 locale grep calls a file with invalid UTF-8 "binary" and stops printing its lines.
+export LC_ALL=C
 
 ALLOW_MARKER='secrets-scan: allow'
 BINARY_FILES='\.(png|jpe?g|gif|ico|pdf|woff2?|ttf|otf|zip)$'
@@ -45,16 +47,19 @@ while IFS= read -r -d '' file; do
     failed=1
     continue
   fi
-  matches=$(tr -d '\000' < "$file" | grep -nP -- "$regex")
+  matches=$(tr -d '\000' < "$file" | grep -anP -- "$regex")
   status=$?
   if [ "$status" -gt 1 ]; then
     echo "secrets-scan: could not scan $file"
     failed=1
     continue
   fi
-  lines=$(printf '%s\n' "$matches" | grep -vF -- "$ALLOW_MARKER" | grep -oE '^[0-9]+' | paste -sd, -)
-  if [ -n "$lines" ]; then
-    echo "$file: line $lines (hidden)"
+  [ "$status" -eq 0 ] || continue
+  kept=$(printf '%s\n' "$matches" | grep -vF -- "$ALLOW_MARKER")
+  if [ -n "$kept" ]; then
+    # A match always names its line; if one ever does not, it still counts as found.
+    lines=$(printf '%s\n' "$kept" | grep -oE '^[0-9]+' | paste -sd, -)
+    echo "$file: line ${lines:-unknown} (hidden)"
     found=1
   fi
 done < <(git ls-files -z | grep -zvE "$BINARY_FILES")
