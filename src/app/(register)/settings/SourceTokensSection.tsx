@@ -11,7 +11,7 @@ import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MANIFEST_FILES} from '@/lib/constants';
+import {MANIFEST_FILES, SOURCE_PROVIDER, type SourceProvider} from '@/lib/constants';
 import type {SourceCredential} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {addSourceCredentialAction, revokeSourceCredentialAction, rotateSourceCredentialAction} from '../actions';
@@ -20,11 +20,28 @@ import {EditDialog} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
 
+/** What each code host's card says before anything is connected (AC1: exactly what is read), and how to make the token. */
+const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: string; placeholder: string}> = {
+  [SOURCE_PROVIDER.github]: {
+    title: 'GitHub',
+    read: `The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored.`,
+    token: 'Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link. A classic token with scopes is refused.',
+    placeholder: 'Read-only, portal repositories',
+  },
+  [SOURCE_PROVIDER.azureDevOps]: {
+    title: 'Azure DevOps',
+    read: `The repository's metadata (default branch, whether it is disabled), its last push (Azure DevOps names who pushed; only the date is kept), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, work items or other files are read or stored.`,
+    token: "Use a personal access token with the Code (Read) scope only, for the organization whose repositories you link. Azure DevOps does not tell App Register a token's scopes, so this cannot be checked: give it no other scope.",
+    placeholder: 'Code read, Contoso organization',
+  },
+};
+
 /**
- * [42] Settings › Monitoring sources › GitHub (Admins only): exactly what is read before anything is connected, and the
- * read-only tokens, shown by label and last four characters, which can be rotated or revoked.
+ * [42][43] Settings › Monitoring sources, one card per code host (Admins only): exactly what is read before anything is
+ * connected, and the read-only tokens, shown by label and last four characters, which can be rotated or revoked.
  */
-export function GitHubSection({credentials, isKeySet}: {credentials: SourceCredential[]; isKeySet: boolean}) {
+export function SourceTokensSection({provider, credentials, isKeySet}: {provider: SourceProvider; credentials: SourceCredential[]; isKeySet: boolean}) {
+  const copy = HOST_COPY[provider];
   const [isAdding, setIsAdding] = useState(false);
   const [label, setLabel] = useState('');
   const [token, setToken] = useState('');
@@ -42,14 +59,14 @@ export function GitHubSection({credentials, isKeySet}: {credentials: SourceCrede
 
   return (
     <PanelCard
-      title="GitHub"
+      title={copy.title}
       subtitle="Read-only. An application linked to a repository has its declared dependencies read from it every day and on demand."
       action={isKeySet ? <Button label="Add token" variant="primary" size="sm" onClick={() => setIsAdding(true)} /> : undefined}
       isFlush>
       <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
         <Text weight="bold" size="sm">What App Register reads, and nothing else</Text>
-        <Text size="sm">{`The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored.`}</Text>
-        <Text size="sm">Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link.</Text>
+        <Text size="sm">{copy.read}</Text>
+        <Text size="sm">{copy.token}</Text>
         {!isKeySet && (
           <Banner
             status="warning"
@@ -61,7 +78,7 @@ export function GitHubSection({credentials, isKeySet}: {credentials: SourceCrede
         <FormError error={revoke.error} />
       </VStack>
       <Table
-        aria-label="GitHub tokens"
+        aria-label={`${copy.title} tokens`}
         data={credentials}
         idKey="id"
         emptyState={<EmptyState title="No token yet" description="Add a read-only token, then link repositories on each application's Dependencies tab." isCompact />}
@@ -86,16 +103,16 @@ export function GitHubSection({credentials, isKeySet}: {credentials: SourceCrede
         ]}
       />
       <EditDialog
-        title={rotating ? `Rotate ${rotating.label}` : 'Add a GitHub token'}
+        title={rotating ? `Rotate ${rotating.label}` : `Add ${provider === SOURCE_PROVIDER.azureDevOps ? 'an' : 'a'} ${copy.title} token`}
         isOpen={isAdding || rotating !== null}
         onClose={close}
         onSave={() =>
-          save.run(() => (rotating ? rotateSourceCredentialAction(rotating.id, token) : addSourceCredentialAction({label, token})), close)
+          save.run(() => (rotating ? rotateSourceCredentialAction(rotating.id, token) : addSourceCredentialAction({provider, label, token})), close)
         }
         isSaving={save.isPending}
         error={save.error}
         saveLabel={rotating ? 'Replace token' : 'Add token'}>
-        {!rotating && <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder="Read-only, portal repositories" isRequired />}
+        {!rotating && <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder={copy.placeholder} isRequired />}
         <TextInput label="Token" type="password" value={token} onChange={(value) => setToken(value ?? '')} isRequired />
         <FootNote>It is encrypted before it is stored and never shown again; only its last four characters are.</FootNote>
       </EditDialog>
@@ -103,7 +120,7 @@ export function GitHubSection({credentials, isKeySet}: {credentials: SourceCrede
         isOpen={revoking !== null}
         onOpenChange={(open) => !open && setRevoking(null)}
         title={`Revoke ${revoking?.label ?? 'this token'}?`}
-        description="Its secret is wiped for good. Repositories linked with it stop syncing until they are linked with another token. Revoke it on GitHub too."
+        description={`Its secret is wiped for good. Repositories linked with it stop syncing until they are linked with another token. Revoke it on ${copy.title} too.`}
         actionLabel="Revoke"
         isActionLoading={revoke.isPending}
         onAction={() => revoking && revoke.run(() => revokeSourceCredentialAction(revoking.id), () => setRevoking(null))}

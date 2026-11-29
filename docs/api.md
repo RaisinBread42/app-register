@@ -172,7 +172,19 @@ curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer
   - Archived applications are kept.
 - **No certification claims:** App Register does not claim any compliance certification. A test fails if the product or the docs start to.
 
-## GitHub sync ([42])
+## GitHub and Azure DevOps sync ([42], [43])
+
+Azure DevOps ([43]) works the same way as GitHub below, through the same tokens, link and import:
+- **Token:** a personal access token with the **Code (Read)** scope only, added with `provider: "azure_devops"`. Azure DevOps does not report a token's scopes, so unlike GitHub this cannot be checked; the card says so.
+- **Link:** `{provider: "azure_devops", owner: <organization>, project, name, credentialId}`. The token must be for the same code host.
+  - Project and repository names follow Azure DevOps' naming rules: letters (accents too), digits and most punctuation, but no control characters, none of `\ / : * ? " ' < > ; # $ { } , + = [ ] |`, no leading or trailing space or period, and a project cannot start with `_`. Anything else is refused before a call.
+- **What is read:**
+  - `GET {organization}/{project}/_apis/git/repositories/{repo}`: default branch, and whether it is disabled. A disabled repository cannot be read further: the sync stops there, shows it as archived with a reason, and keeps the last push and dependencies read before.
+  - `…/pushes?$top=1`: the last push. The answer names who pushed; only the date is kept. If this call fails, the sync fails with the reason and nothing read before is replaced.
+  - `…/items?path=/package-lock.json` (else `/package.json`) on the default branch, as raw text.
+- **Refused token:** Azure DevOps answers one with a sign-in page (203) or a redirect; either reads as "refused the token".
+- **Relinked while reading:** if the application's link changes while a sync is reading, that sync writes nothing and says so.
+
 
 - **What is read, read-only:**
   - the repository's metadata (`GET /repos/{owner}/{repo}`: default branch, last push, archived);

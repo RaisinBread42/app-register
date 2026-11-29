@@ -169,6 +169,13 @@
       "when": 1795927234404,
       "tag": "0023_source_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795931404143,
+      "tag": "0024_azure_devops_sync",
+      "breakpoints": true
     }
   ]
 }

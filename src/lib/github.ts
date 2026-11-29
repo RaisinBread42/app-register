@@ -1,5 +1,5 @@
-import {DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES, SOURCE_TIMEOUT_MS, type ManifestFile} from '@/lib/constants';
-import {readTextUpTo} from '@/lib/capped-body';
+import {GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {parseJson, SourceReadError, timedGet, type RepositoryRead} from '@/lib/source-read';
 
 /**
  * [42] The only calls App Register makes to GitHub, all read-only, with a fine-grained token (D11):
@@ -10,15 +10,7 @@ import {readTextUpTo} from '@/lib/capped-body';
  * limit, a classic token with write scopes is refused, and the token never appears in an error.
  */
 
-export type RepositoryRead = {defaultBranch: string; pushedAt: string | null; isArchived: boolean; manifest: {file: ManifestFile; text: string} | null};
-
-/** A failure to read from GitHub, with a message safe to store and show (never the token). */
-export class SourceReadError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SourceReadError';
-  }
-}
+export {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
@@ -32,31 +24,8 @@ export function isRepositoryName(owner: string, name: string): boolean {
   return OWNER_PATTERN.test(owner) && REPOSITORY_PATTERN.test(name) && name !== '.' && name !== '..';
 }
 
-/** One call, and its body read with the same time limit: a body that keeps dripping is cut off too. */
-async function call(path: string, token: string, accept: string, send: typeof fetch): Promise<{response: Response; body: () => Promise<string | null>}> {
-  const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
-  const timedOut = new SourceReadError('GitHub did not answer in time');
-  try {
-    const response = await send(`${GITHUB_API_URL}${path}`, {
-      headers: {authorization: `Bearer ${token}`, accept, 'x-github-api-version': GITHUB_API_VERSION, 'user-agent': USER_AGENT},
-      redirect: 'manual',
-      signal,
-    });
-    const body = async () => {
-      const read = readTextUpTo(response, DEPENDENCY_IMPORT_MAX_BYTES, signal);
-      // The reader stops when the signal fires; a stream that ignores it is raced against the same limit.
-      const limit = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(timedOut), {once: true}));
-      try {
-        return await Promise.race([read, limit]);
-      } catch {
-        throw timedOut;
-      }
-    };
-    return {response, body};
-  } catch (error: unknown) {
-    throw error instanceof SourceReadError ? error : timedOut;
-  }
-}
+const call = (path: string, token: string, accept: string, send: typeof fetch) =>
+  timedGet(`${GITHUB_API_URL}${path}`, {authorization: `Bearer ${token}`, accept, 'x-github-api-version': GITHUB_API_VERSION, 'user-agent': USER_AGENT}, send, 'GitHub');
 
 function failure(status: number): SourceReadError {
   if (status === HTTP_STATUS.unauthorized) {
@@ -72,14 +41,6 @@ function failure(status: number): SourceReadError {
     return new SourceReadError('The repository moved: link it again with its new name');
   }
   return new SourceReadError(`GitHub answered ${status}`);
-}
-
-function parseJson(text: string | null): unknown {
-  try {
-    return text === null ? null : JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 /** Reads the repository's metadata, then the first agreed manifest file it has. */

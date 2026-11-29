@@ -661,7 +661,10 @@ export const appRepositories = pgTable(
     workspaceId: workspaceId(),
     appId: uuid('app_id').notNull(),
     provider: text('provider').$type<SourceProvider>().notNull(),
+    /** GitHub: the account or organization. Azure DevOps: the organization. */
     owner: text('owner').notNull(),
+    /** [43] Azure DevOps only: the project the repository is in (null for GitHub). */
+    project: text('project'),
     name: text('name').notNull(),
     credentialId: uuid('credential_id').notNull(),
     defaultBranch: text('default_branch'),

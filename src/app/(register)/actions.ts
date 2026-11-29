@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
@@ -394,7 +394,7 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
 }
 
 /** [42] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
-export async function addSourceCredentialAction(input: {label: string; token: string}): Promise<ActionResult> {
+export async function addSourceCredentialAction(input: {provider: SourceProvider; label: string; token: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().addSourceCredential(input));
   revalidatePath(ROUTES.settings);
   return result;
@@ -413,7 +413,7 @@ export async function revokeSourceCredentialAction(id: string): Promise<ActionRe
 }
 
 /** [42] Link an application to a repository (Admin only) and read it at once. */
-export async function linkRepositoryAction(appId: string, input: {owner: string; name: string; credentialId: string}): Promise<ActionResult> {
+export async function linkRepositoryAction(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().linkRepository(appId, input));
   refreshApps();
   return result;
