@@ -45,10 +45,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.auditEvents,
   schema.apiKeys,
   schema.apiKeyScopes,
+  schema.sourceCredentials,
+  schema.appRepositories,
 ];
 
 /** Columns that are secrets: never exported. */
-const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash']);
+const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
 
 function cell(value: unknown): string {
   if (value === null || value === undefined) {
@@ -93,7 +95,8 @@ const readme = (exportedAt: Date) =>
     'A cell that starts with = + - @, a tab, a carriage return or an apostrophe has one more apostrophe in front,',
     'so a spreadsheet shows it as text.',
     '',
-    'Not included: password, API key and session token hashes, signed-in sessions, and stored Idempotency-Keys.',
+    'Not included: password, API key and session token hashes, encrypted source tokens, signed-in sessions, and stored',
+    'Idempotency-Keys.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 

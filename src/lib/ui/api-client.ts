@@ -35,6 +35,7 @@ import {
   type ImportRowAction,
   type OnDuplicate,
   type OnboardingStep,
+  type SourceProvider,
   type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
@@ -366,6 +367,10 @@ export type StatusChangeInput = {status: string; note?: string | null; snoozedUn
 /** [38] The first-run checklist and whether the workspace holds demo data. */
 export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDismissed: boolean; demoLoadedAt: string | null};
 
+/** [42] A code-host token as Settings shows it (never the token), and a linked repository with what was last read of it. */
+export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
+export type Repository = {appId: string; provider: SourceProvider; owner: string; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
+
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -649,6 +654,31 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [41] Every record of the workspace, as the bytes of a ZIP file. */
     async exportWorkspace(): Promise<ArrayBuffer> {
       return request<ArrayBuffer>(HTTP_METHOD.get, API_ROUTES.workspaceExport, {isFileAnswer: true});
+    },
+    async listSourceCredentials(): Promise<{credentials: SourceCredential[]; isKeySet: boolean}> {
+      return get(API_ROUTES.sourceCredentials);
+    },
+    /** [42] No Idempotency-Key: a repeat adds a second token, which can be revoked. */
+    async addSourceCredential(input: {label: string; token: string}): Promise<SourceCredential> {
+      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, API_ROUTES.sourceCredentials, {body: input})).credential;
+    },
+    async rotateSourceCredential(id: string, token: string): Promise<SourceCredential> {
+      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, `${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.rotate}`, {body: {token}})).credential;
+    },
+    async revokeSourceCredential(id: string): Promise<SourceCredential> {
+      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, `${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`)).credential;
+    },
+    async getRepository(appId: string): Promise<Repository | null> {
+      return (await get<{repository: Repository | null}>(`${appPath(appId)}/${API_SUB_ROUTE.repository}`)).repository;
+    },
+    async linkRepository(appId: string, input: {owner: string; name: string; credentialId: string}): Promise<Repository> {
+      return (await request<{repository: Repository}>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}`, {body: input})).repository;
+    },
+    async unlinkRepository(appId: string): Promise<void> {
+      await remove(`${appPath(appId)}/${API_SUB_ROUTE.repository}`);
+    },
+    async syncRepository(appId: string): Promise<{repository: Repository; sync: {isOk: boolean; error: string | null}}> {
+      return request(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}/${API_SUB_ROUTE.sync}`);
     },
     async getDigest(): Promise<DigestView> {
       return get<DigestView>(API_ROUTES.digestSettings);

@@ -19,7 +19,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
-import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice} from '@/lib/ui/api-client';
+import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, Repository, SourceCredential} from '@/lib/ui/api-client';
 import {
   CRITICALITY_LABEL,
   CRITICALITY_NOT_SET,
@@ -52,6 +52,7 @@ import {FormError} from '../../_components/FormError';
 import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
+import {RepositoryPanel} from './RepositoryPanel';
 import {HostingTab} from './HostingTab';
 import {LicenceTab} from './LicenceTab';
 
@@ -67,7 +68,18 @@ export type AppDetailKeys = {
   hosting: Record<string, string>;
 };
 
-type Props = {app: AppDetail; notices: Notice[] | null; activity: AuditEvent[] | null; initialTab: AppTab; keys: AppDetailKeys; catalog: HostingCatalog; today: string};
+type Props = {
+  app: AppDetail;
+  notices: Notice[] | null;
+  activity: AuditEvent[] | null;
+  initialTab: AppTab;
+  keys: AppDetailKeys;
+  catalog: HostingCatalog;
+  today: string;
+  /** [42] The linked GitHub repository, and the tokens an Admin can link with (empty for Members). */
+  repository?: Repository | null;
+  credentials?: SourceCredential[];
+};
 
 const NOT_RECORDED = 'Not recorded';
 const TAB_PANEL_ID = 'app-tab-panel';
@@ -82,7 +94,7 @@ const TAB_LABEL: Record<AppTab, string> = {
 const TOP_DEDUCTIONS = 3;
 const dateOrDash = (iso: string | null) => (iso ? formatDate(iso) : NOT_SET);
 
-export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today}: Props) {
+export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, repository = null, credentials = []}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /** The open tab lives in the URL, so a link or Back opens the same tab; the server's choice covers the first render. */
@@ -171,6 +183,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
         </TabList>
         <VStack gap={4} role="tabpanel" id={TAB_PANEL_ID} aria-label={TAB_LABEL[tab]}>
           {tab === APP_TAB.overview && <OverviewTab app={app} hosting={hosting} notices={notices} onOpenTab={setTab} />}
+          {tab === APP_TAB.dependencies && <RepositoryPanel appId={app.id} repository={repository} credentials={credentials} isReadOnly={isArchived} />}
           {tab === APP_TAB.dependencies && (
             <DependenciesTab
               app={app}

@@ -22,6 +22,7 @@ Variable **names** only, never values.
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email; falls back to `APP_URL` when unset | Host env |
 | `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
+| `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.
@@ -57,6 +58,8 @@ Sessions last 7 days or until sign-out; removing someone's access ends their ses
 ## Deploy flow
 
 PR merged to `main` → CI gate green → human deploys/promotes UAT → human promotes PROD.
+
+The Deploy UAT workflow only builds the image and updates the app's container. Changes to `infra/main.bicep` (the daily job's calls and time limit, new secrets such as `CREDENTIALS_KEY`) take effect only when a person applies the template again. Since [40]–[42] that job also syncs GitHub repositories, sends the weekly digest and applies retention, and the app needs `credentialsKey` for GitHub tokens.
 
 ## Test accounts (UAT)
 

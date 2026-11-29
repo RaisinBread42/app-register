@@ -12,11 +12,17 @@ export default async function AppPage({params, searchParams}: Props) {
   const [{id}, query] = await Promise.all([params, searchParams]);
   const client = apiClient();
   // All at once; notices and activity are secondary, so if either fails the page still shows the app.
-  const [app, catalog, notices, activity] = await Promise.all([
+  const [app, catalog, notices, activity, repository, credentials] = await Promise.all([
     loadApp(id),
     client.getHostingCatalog(),
     client.listNotices({appId: id}).catch(() => null),
     client.listAuditEvents({appId: id, limit: APP_ACTIVITY_LIMIT}).catch(() => null),
+    client.getRepository(id).catch(() => null),
+    // [42] Only an Admin may list tokens; a Member simply gets none to link with.
+    client
+      .listSourceCredentials()
+      .then(({credentials: all}) => all.filter((credential) => !credential.isRevoked))
+      .catch(() => []),
   ]);
   return (
     <AppDetailView
@@ -24,6 +30,8 @@ export default async function AppPage({params, searchParams}: Props) {
       notices={notices}
       activity={activity}
       catalog={catalog}
+      repository={repository}
+      credentials={credentials}
       today={todayIso()}
       initialTab={appTab(query[UI_QUERY.tab])}
       keys={{

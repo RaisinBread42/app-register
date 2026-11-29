@@ -116,8 +116,21 @@ export async function handle(
     const {actor, session} = auth;
     const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session};
     const isWrite = (IDEMPOTENT_METHODS as readonly string[]).includes(request.method);
+    const followUp = async (result: ApiResult) => {
+      if (!options.afterCommit) {
+        return;
+      }
+      await options.afterCommit({db, workspaceId: auth.workspaceId, scopes: auth.scopes, actor, session}, result).catch((error: unknown) => {
+        console.error('API follow-up failed', {name: (error as Error | undefined)?.name});
+      });
+    };
     if (!isWrite || options.isSafeToRepeat) {
-      return toResponse(await run(context));
+      const result = await run(context);
+      // [42] A write that is safe to repeat runs its follow-up too (a sync's dependency check), once it has committed.
+      if (isWrite) {
+        await followUp(result);
+      }
+      return toResponse(result);
     }
     const url = new URL(request.url);
     const once = await runOnce(
@@ -130,14 +143,7 @@ export async function handle(
     if (once.isReplay) {
       return toResponse({status: once.status, body: await replayBody(db, auth.workspaceId, once.resource)});
     }
-    if (options.afterCommit) {
-      await options.afterCommit(
-        {db, workspaceId: auth.workspaceId, scopes: auth.scopes, actor, session},
-        once.result,
-      ).catch((error: unknown) => {
-        console.error('API follow-up failed', {name: (error as Error | undefined)?.name});
-      });
-    }
+    await followUp(once.result);
     return toResponse(once.result);
   } catch (error) {
     return errorResponse(error);

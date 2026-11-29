@@ -133,6 +133,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.userRemoved]: "removed a user from",
   [AUDIT_ACTION.personDataRemoved]: "removed a person's name and email from",
   [AUDIT_ACTION.workspaceExported]: "exported every record of",
+  [AUDIT_ACTION.sourceCredentialChanged]: "changed a source token of",
   [AUDIT_ACTION.alertAcknowledged]: "acknowledged a deadline reminder for",
   [AUDIT_ACTION.alertRetried]: "retried a deadline reminder for",
   [AUDIT_ACTION.alertsDryRun]: "ran the deadline reminder dry run for",

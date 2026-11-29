@@ -154,6 +154,8 @@ export const ENV = {
   emailFrom: 'EMAIL_FROM',
   /** Email backend: sink in tests and early UAT, or a real provider id later. */
   emailProvider: 'EMAIL_PROVIDER',
+  /** [42] 32 random bytes (base64) that encrypt source tokens at rest (D11). Without it no token can be added. */
+  credentialsKey: 'CREDENTIALS_KEY',
 } as const;
 
 /** Backends the email port can use. Start with a test sink; real providers come later. */
@@ -203,6 +205,10 @@ export const API_ROUTES = {
   workspaceExport: `${API_PATH_PREFIX}/workspace/export`,
   /** [41] Removes deliveries older than the retention period (the daily job; Admin only). */
   retention: `${API_PATH_PREFIX}/retention/apply`,
+  /** [42] Code-host tokens, stored encrypted: list and add; `/:id/rotate` and `/:id/revoke` (Admin only). */
+  sourceCredentials: `${API_PATH_PREFIX}/settings/source-credentials`,
+  /** [42] The daily job syncs every linked repository (Admin only). */
+  sourcesSync: `${API_PATH_PREFIX}/sources/sync`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -221,6 +227,10 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** Path segments under `/api/apps/:id` and `/api/notice-alerts/:id`. */
 export const API_SUB_ROUTE = {
+  /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
+  repository: 'repository',
+  sync: 'sync',
+  rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
   removePersonalData: 'remove-personal-data',
   status: 'status',
@@ -496,6 +506,8 @@ export const AUDIT_ACTION = {
   personDataRemoved: 'person.data_removed',
   /** [41] An Admin (or a full-access key) downloaded every record of the workspace. */
   workspaceExported: 'workspace.exported',
+  /** [42] A code-host token was added, rotated or revoked (to: which; the note names the token's label, never the token). */
+  sourceCredentialChanged: 'source.credential_changed',
   /** [37] Someone acknowledged a deadline reminder for the app (the note says which one). */
   alertAcknowledged: 'notice_alert.acknowledged',
   /** [37] Someone put a failed deadline reminder back in the queue for the app. */
@@ -1108,6 +1120,24 @@ export type VersionLag = (typeof VERSION_LAG)[keyof typeof VERSION_LAG];
 /** The free, keyless sources dependency monitoring reads. Only package names and versions are ever sent. */
 export const NPM_REGISTRY_URL = 'https://registry.npmjs.org';
 export const OSV_API_URL = 'https://api.osv.dev/v1';
+/** [42] GitHub's REST API (read-only calls only). */
+export const GITHUB_API_URL = 'https://api.github.com';
+export const GITHUB_API_VERSION = '2022-11-28';
+
+/** [42] Code hosts a repository can be linked from. */
+export const SOURCE_PROVIDER = {github: 'github'} as const;
+export const SOURCE_PROVIDERS = Object.values(SOURCE_PROVIDER);
+export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
+/**
+ * [42] The only files read from a linked repository, at its root on the default branch, in this order: the lockfile
+ * first (exact versions), else package.json (decision D18). No other content is read or stored.
+ */
+export const MANIFEST_FILES = ['package-lock.json', 'package.json'] as const;
+export type ManifestFile = (typeof MANIFEST_FILES)[number];
+/** [42] Labels and owner or repository names are short. */
+export const SOURCE_NAME_MAX_LENGTH = 100;
+/** [42] How long a call to a code host may take. */
+export const SOURCE_TIMEOUT_MS = 15_000;
 export const OSV_ADVISORY_PAGE_URL = 'https://osv.dev/vulnerability';
 export const OSV_ECOSYSTEM_NPM = 'npm';
 /** Sent as User-Agent on every monitoring request. No personal or workspace data. */

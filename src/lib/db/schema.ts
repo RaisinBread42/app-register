@@ -62,6 +62,8 @@ import {
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   DEFAULT_CONTRACT_TIME_ZONE,
   DEFAULT_DIGEST_TIME_ZONE,
+  SOURCE_PROVIDERS,
+  type SourceProvider,
   SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
@@ -619,6 +621,64 @@ export const dependencyAdvisoryAliases = pgTable(
       columns: [t.advisoryRowId, t.workspaceId],
       foreignColumns: [dependencyAdvisories.id, dependencyAdvisories.workspaceId],
     }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [42] A token for a code host (decision D11): a fine-grained, read-only token, stored only encrypted (AES-256-GCM under
+ * CREDENTIALS_KEY) as three base64 columns, with its last four characters so a person can tell tokens apart. Revoked
+ * tokens stay for the history but are never used again.
+ */
+export const sourceCredentials = pgTable(
+  'source_credentials',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    provider: text('provider').$type<SourceProvider>().notNull(),
+    label: text('label').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    secretIv: text('secret_iv').notNull(),
+    secretTag: text('secret_tag').notNull(),
+    secretHint: text('secret_hint').notNull(),
+    revokedAt: timestamp('revoked_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('source_credentials_id_workspace_unique').on(t.id, t.workspaceId),
+    check('source_credentials_provider_allowed', oneOf(t.provider, SOURCE_PROVIDERS)),
+  ],
+);
+
+/**
+ * [42] The repository an application's dependencies are read from, and what was last read of it: metadata only
+ * (default branch, last push, archived) and which manifest file the dependencies came from. One per application.
+ */
+export const appRepositories = pgTable(
+  'app_repositories',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    provider: text('provider').$type<SourceProvider>().notNull(),
+    owner: text('owner').notNull(),
+    name: text('name').notNull(),
+    credentialId: uuid('credential_id').notNull(),
+    defaultBranch: text('default_branch'),
+    lastPushAt: timestamp('last_push_at', {withTimezone: true}),
+    isArchived: boolean('is_archived'),
+    manifestFile: text('manifest_file'),
+    syncedAt: timestamp('synced_at', {withTimezone: true}),
+    syncError: text('sync_error'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('app_repositories_app_unique').on(t.workspaceId, t.appId),
+    foreignKey({name: 'app_repositories_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'app_repositories_credential_fk', columns: [t.credentialId, t.workspaceId], foreignColumns: [sourceCredentials.id, sourceCredentials.workspaceId]}).onDelete('restrict'),
+    check('app_repositories_provider_allowed', oneOf(t.provider, SOURCE_PROVIDERS)),
+    check('app_repositories_error_length', sql`char_length(${t.syncError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
   ],
 );
 

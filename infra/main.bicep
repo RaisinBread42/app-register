@@ -22,6 +22,10 @@ param uiPassword string = ''
 @description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). Empty on the first deploy, before any key exists.')
 param uiApiKey string = ''
 
+@secure()
+@description('[42] 32 random bytes in base64 that encrypt GitHub and Azure DevOps tokens at rest (D11). Empty: no token can be added.')
+param credentialsKey string = ''
+
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
 var suffix = uniqueString(resourceGroup().id)
@@ -118,7 +122,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: concat(
         [{name: 'database-url', value: databaseUrl}],
-        empty(uiPassword) ? [] : [{name: 'ui-password', value: uiPassword}]
+        empty(uiPassword) ? [] : [{name: 'ui-password', value: uiPassword}],
+        empty(credentialsKey) ? [] : [{name: 'credentials-key', value: credentialsKey}]
       )
     }
     template: {
@@ -141,7 +146,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
               {name: 'EMAIL_FROM', value: 'alerts@example.com'}
             ],
             // [37] The UI needs no API key: it acts with each user's session. UI_PASSWORD only until the first Admin exists.
-            empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}]
+            empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}],
+            // [42] Encrypts source tokens at rest; without it the GitHub sync cannot be set up.
+            empty(credentialsKey) ? [] : [{name: 'CREDENTIALS_KEY', secretRef: 'credentials-key'}]
           )
         }
       ]
@@ -164,7 +171,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
 // [40] Then the weekly digest: it sends only on the first run on or after Monday 00:00 in the digest's time
 // zone (once per person and week), and does nothing while it is off in Settings › Notifications.
 // [41] Last, the retention policy: deliveries older than two years are removed (audit events are kept).
-var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
+// [42] First of all, the linked GitHub repositories are read, so the health refresh checks what they declare.
+var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.SYNC_URL,process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
 
 resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empty(uiApiKey)) {
   name: '${name}-refresh'
@@ -178,7 +186,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
     configuration: {
       triggerType: 'Schedule'
       scheduleTriggerConfig: {cronExpression: '17 5 * * *', parallelism: 1, replicaCompletionCount: 1} // 05:17 UTC daily
-      replicaTimeout: 1200 // [41] four calls of at most 280 s each
+      replicaTimeout: 1500 // [41][42] five calls of at most 280 s each
       replicaRetryLimit: 1
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: [{name: 'ui-api-key', value: uiApiKey}]
@@ -191,6 +199,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
           command: ['node', '-e', refreshScript]
           resources: {cpu: json('0.25'), memory: '0.5Gi'}
           env: [
+            {name: 'SYNC_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/sources/sync'}
             {name: 'REFRESH_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/monitoring/refresh'}
             {name: 'SEND_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/notice-alerts/send'}
             {name: 'DIGEST_URL', value: 'https://${app!.properties.configuration.ingress.fqdn}/api/digests/send'}
