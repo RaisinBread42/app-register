@@ -51,6 +51,9 @@ import * as governanceHistoryRoute from '@/app/api/governance/history/route';
 import * as onboardingRoute from '@/app/api/onboarding/route';
 import * as onboardingDismissRoute from '@/app/api/onboarding/dismiss/route';
 import * as demoDataRoute from '@/app/api/demo-data/route';
+import * as digestSettingsRoute from '@/app/api/settings/digest/route';
+import * as digestsDryRunRoute from '@/app/api/digests/dry-run/route';
+import * as digestsSendRoute from '@/app/api/digests/send/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -106,6 +109,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/onboarding': onboardingRoute,
   '/api/onboarding/dismiss': onboardingDismissRoute,
   '/api/demo-data': demoDataRoute,
+  '/api/settings/digest': digestSettingsRoute,
+  '/api/digests/dry-run': digestsDryRunRoute,
+  '/api/digests/send': digestsSendRoute,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,

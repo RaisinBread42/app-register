@@ -191,6 +191,10 @@ export const API_ROUTES = {
   onboardingDismiss: `${API_PATH_PREFIX}/onboarding/dismiss`,
   /** [38] `POST` loads the demo data into an empty workspace, `DELETE` removes it (Admin only). */
   demoData: `${API_PATH_PREFIX}/demo-data`,
+  /** [40] Who gets the weekly digest, whether it is sent, and in which time zone its weeks run (Admin only). */
+  digestSettings: `${API_PATH_PREFIX}/settings/digest`,
+  /** [40] `POST /dry-run` lists what the next run would send; `POST /send` is the daily job's sender. */
+  digests: `${API_PATH_PREFIX}/digests`,
 } as const;
 
 /** [38] The first-run checklist (spec Journey E step 18), in order. */
@@ -608,6 +612,14 @@ export const CONTRACT_DECISION = {renew: 'renew', cancel: 'cancel', renegotiate:
 export const CONTRACT_DECISIONS = Object.values(CONTRACT_DECISION);
 export type ContractDecision = (typeof CONTRACT_DECISIONS)[number];
 export const DEFAULT_CONTRACT_TIME_ZONE = 'UTC';
+/** [40] The weekly digest covers Monday to Sunday in this time zone until a workspace picks another. */
+export const DEFAULT_DIGEST_TIME_ZONE = 'UTC';
+/** [40] The digest lists deadlines in these windows ahead of the day it is sent (spec §3 P1). */
+export const DIGEST_DEADLINE_WINDOWS_DAYS = [30, 60, 90] as const;
+/** [40] How an audit event records a setting switched on or off. */
+export const SETTING_SWITCH = {on: 'on', off: 'off'} as const;
+/** [40] Days in the week a digest covers, Monday to Sunday. */
+export const DIGEST_WEEK_DAYS = 7;
 /** Longest notice period a contract takes (10 years); longer is a 400. */
 export const CONTRACT_NOTICE_PERIOD_MAX_DAYS = 3650;
 /** Longest note on a decision; longer is a 400. */

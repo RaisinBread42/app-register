@@ -14,6 +14,8 @@ import {
   type ContractInput,
   type EnteredNoticeInput,
   type NewUserInput,
+  type DigestDryRun,
+  type DigestSettings,
   type NotificationSettings,
   type PlannedEmail,
   type DependencyImport,
@@ -364,4 +366,22 @@ export async function removeDemoDataAction(): Promise<ActionResult> {
   const result = await runAction(() => apiClient().removeDemoData());
   refreshApps();
   return result;
+}
+
+/** [40] Changes who gets the weekly digest, whether it is sent, whether empty weeks are sent, and its time zone. */
+export async function updateDigestAction(input: Partial<DigestSettings>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateDigest(input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export type DigestDryRunResult = ActionResult & {dryRun?: DigestDryRun};
+
+/** [40] Who the next run would send the weekly digest to; sends nothing. */
+export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
+  let dryRun: DigestDryRun | undefined;
+  const result = await runAction(async () => {
+    dryRun = await apiClient().dryRunDigest();
+  });
+  return {...result, dryRun};
 }

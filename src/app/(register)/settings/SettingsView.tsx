@@ -20,7 +20,7 @@ const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.people]: 'Everyone who can own an application in this workspace.',
   [SETTINGS_SECTION.apiKeys]: 'Scoped keys that let agents and scripts read and write the register.',
   [SETTINGS_SECTION.scoring]: 'How health scores are worked out, and what switching to the weighted scoring would change.',
-  [SETTINGS_SECTION.notifications]: 'Who gets the 90, 60 and 30-day deadline reminders, whether they are sent, and what was sent.',
+  [SETTINGS_SECTION.notifications]: 'Who gets the 90, 60 and 30-day deadline reminders and the weekly digest, whether they are sent, and what was sent.',
   [SETTINGS_SECTION.users]: 'Who can sign in to this workspace, and whether they are an Admin or a Member.',
 };
 
