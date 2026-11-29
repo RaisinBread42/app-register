@@ -104,6 +104,18 @@ export type Health = {
   coverage: {checked: number; total: number};
 };
 
+/** [33][45] One stored score of an app, with the deductions behind it and why it changed from the one before. */
+export type ScoreSnapshot = {
+  id: string;
+  score: number | null;
+  status: HealthStatus;
+  coverage: {checked: number; total: number};
+  scoringVersion: ScoringVersion;
+  computedAt: string;
+  deductions: Deduction[];
+  reason: string;
+};
+
 /** [35] Who gets deadline alerts, whether they are sent, and the latest deliveries (names, never addresses). */
 export type NotificationSettings = {toOwner: boolean; toBackup: boolean; extraRecipientIds: string[]; isSendingEnabled: boolean; dryRunAt: string | null};
 export type AlertDelivery = {
@@ -697,6 +709,13 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeRelationship(appId: string, relationshipId: string): Promise<void> {
       await remove(`${appPath(appId)}/${API_SUB_ROUTE.relationships}/${segment(relationshipId)}`);
+    },
+    /** [45] Oldest first, as the API answers. */
+    async getScoreHistory(appId: string): Promise<ScoreSnapshot[]> {
+      return (await get<{snapshots: ScoreSnapshot[]}>(`${appPath(appId)}/${API_SUB_ROUTE.scoreHistory}`)).snapshots;
+    },
+    async exportPortfolio(): Promise<string> {
+      return request<string>(HTTP_METHOD.get, API_ROUTES.portfolioReport, {isTextAnswer: true});
     },
     async getRepository(appId: string): Promise<Repository | null> {
       return (await get<{repository: Repository | null}>(`${appPath(appId)}/${API_SUB_ROUTE.repository}`)).repository;

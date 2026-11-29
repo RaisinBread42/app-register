@@ -1,4 +1,4 @@
-import {APP_ACTIVITY_LIMIT, UI_QUERY} from '@/lib/constants';
+import {APP_ACTIVITY_LIMIT, SCORE_HISTORY_SHOWN, UI_QUERY} from '@/lib/constants';
 import {todayIso} from '@/lib/notice-alerts';
 import {apiClient} from '@/lib/ui/api-client';
 import {appTab, type SearchParams} from '@/lib/ui/list-filters';
@@ -12,7 +12,7 @@ export default async function AppPage({params, searchParams}: Props) {
   const [{id}, query] = await Promise.all([params, searchParams]);
   const client = apiClient();
   // All at once; notices and activity are secondary, so if either fails the page still shows the app.
-  const [app, catalog, notices, activity, repository, credentials, relationships, apps] = await Promise.all([
+  const [app, catalog, notices, activity, repository, credentials, relationships, apps, scoreHistory] = await Promise.all([
     loadApp(id),
     client.getHostingCatalog(),
     client.listNotices({appId: id}).catch(() => null),
@@ -26,6 +26,11 @@ export default async function AppPage({params, searchParams}: Props) {
     // [44] Secondary too: if they fail, the tab says so and the rest of the page still shows.
     client.listRelationships(id).catch(() => null),
     client.listApps().catch(() => []),
+    // [45] Secondary too: the Activity tab says so if it fails. Only the latest changes reach the page.
+    client
+      .getScoreHistory(id)
+      .then((snapshots) => snapshots.slice(-SCORE_HISTORY_SHOWN))
+      .catch(() => null),
   ]);
   return (
     <AppDetailView
@@ -36,6 +41,7 @@ export default async function AppPage({params, searchParams}: Props) {
       repository={repository}
       credentials={credentials}
       relationships={relationships}
+      scoreHistory={scoreHistory}
       otherApps={apps.filter((other) => other.id !== id).map((other) => ({id: other.id, name: other.name}))}
       today={todayIso()}
       initialTab={appTab(query[UI_QUERY.tab])}

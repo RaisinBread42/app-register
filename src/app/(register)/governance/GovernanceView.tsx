@@ -38,7 +38,8 @@ import {CardLink, PanelCard} from '../_components/Cards';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 
-type Props = {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string};
+/** `hasDemoData`: [45] demo data is not exported (D14), so the portfolio CSV is not offered. */
+type Props = {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string; hasDemoData?: boolean};
 
 /** The board's PDF covers a recent period; a custom range is chosen on History. */
 const REPORT_PERIOD_OPTIONS = HISTORY_PERIODS.filter((value) => value !== HISTORY_PERIOD.custom).map((value) => ({value, label: HISTORY_PERIOD_LABEL[value]}));
@@ -49,7 +50,7 @@ const column = (share: number) => proportional(share, {minWidth: 72});
  * each linking to the existing list that shows exactly those items. A light oversight
  * layer: no new monitoring, no data entry, no decorative charts (spec §7).
  */
-export function GovernanceView({apps, activePersonIds, notices, sources, today, now}: Props) {
+export function GovernanceView({apps, activePersonIds, notices, sources, today, now, hasDemoData = false}: Props) {
   // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
   const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
   /** A file download, not a page: loaded as a whole page so the server answers it once. */
@@ -77,6 +78,8 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
               // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a file download: a client navigation fetched it twice
               onClick={() => window.location.assign(reportUrl)}
             />
+            {/* [45] Every active application's score, coverage, scoring version and open notices, for a spreadsheet. */}
+            {!hasDemoData && <Button label="Portfolio CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.governancePortfolio)} />}
           </HStack>
         }
       />

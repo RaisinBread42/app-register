@@ -22,6 +22,7 @@ import {
   AUDIT_ACTION,
   AUDIT_ACTIONS,
   APP_CSV_COLUMNS,
+  PORTFOLIO_CSV_COLUMNS,
   APP_CSV_REQUIRED,
   AUDIT_PAGE_MAX,
   CSV_IMPORT_MAX_BYTES,
@@ -448,6 +449,7 @@ const schemas = {
     cause: {type: 'string', enum: [...SCORE_CAUSES], description: 'What made it change: a check, an edit, dates passing, a scoring switch, or the daily run (also the first baseline)'},
     computedAt: timestamp,
     deductions: {type: 'array', items: ref('Deduction'), description: 'Largest first'},
+    reason: {type: 'string', description: '[45] Why it changed from the snapshot before: the cause and the deductions that came or went, a status, coverage or scoring version that moved. The first is the baseline.'},
   }),
   DimensionHealth: strict({
     status: {
@@ -905,6 +907,13 @@ export const openApiSpec = {
         summary: '[39] The active applications as CSV: stable headers, owners by name and email, cells safe from spreadsheet formulas',
         description: `Columns, in this order: ${APP_CSV_COLUMNS.join(', ')}. UTF-8 with a byte order mark. 400 while the workspace holds demo data. A cell starting with =, +, -, @, a tab, a carriage return or an apostrophe gets a leading apostrophe; an import removes it again. Holds owners' emails, so it needs a signed-in user or a full-access key.`,
         responses: {200: {description: 'CSV', content: {'text/csv': {schema: {type: 'string'}}}}, 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/reports/portfolio': {
+      get: {
+        summary: "[45] The portfolio report as CSV: each active application's score, status, coverage, scoring version and open notices",
+        description: `Columns, in this order: ${PORTFOLIO_CSV_COLUMNS.join(', ')}. One row per active application; score is empty when there is none. Open notices are new or in review. UTF-8 with a byte order mark; cells are escaped against spreadsheet formulas like the application export. Names no people. 400 while the workspace holds demo data.`,
+        responses: {200: {description: 'CSV', content: {'text/csv': {schema: {type: 'string'}}}}, 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/apps/{id}': {

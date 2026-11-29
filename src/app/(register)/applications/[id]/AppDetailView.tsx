@@ -19,7 +19,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
-import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, SourceCredential} from '@/lib/ui/api-client';
+import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {
   CRITICALITY_LABEL,
   CRITICALITY_NOT_SET,
@@ -54,6 +54,7 @@ import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
 import {RelationshipsTab} from './RelationshipsTab';
 import {RepositoryPanel} from './RepositoryPanel';
+import {ScoreHistoryPanel} from './ScoreHistoryPanel';
 import {HostingTab} from './HostingTab';
 import {LicenceTab} from './LicenceTab';
 
@@ -81,6 +82,8 @@ type Props = {
   /** [42] The linked GitHub repository, and the tokens an Admin can link with (empty for Members). */
   repository?: Repository | null;
   credentials?: SourceCredential[];
+  /** [45] The app's stored scores, oldest first (null when they could not be read). */
+  scoreHistory?: ScoreSnapshot[] | null;
   /** [44] Both directions of the app's verified relationships (null when they could not be read), and the apps it can point at. */
   relationships?: RelationshipsOfApp | null;
   otherApps?: {id: string; name: string}[];
@@ -100,7 +103,7 @@ const TAB_LABEL: Record<AppTab, string> = {
 const TOP_DEDUCTIONS = 3;
 const dateOrDash = (iso: string | null) => (iso ? formatDate(iso) : NOT_SET);
 
-export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, repository = null, credentials = [], relationships = null, otherApps = []}: Props) {
+export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, repository = null, credentials = [], relationships = null, otherApps = [], scoreHistory = null}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /** The open tab lives in the URL, so a link or Back opens the same tab; the server's choice covers the first render. */
@@ -211,6 +214,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
           )}
           {tab === APP_TAB.licence && <LicenceTab app={app} keys={{saveContract: keys.saveContract, recordDecision: keys.recordDecision}} isReadOnly={isArchived} />}
           {tab === APP_TAB.relationships && <RelationshipsTab appId={app.id} addKey={keys.addRelationship} relationships={relationships} otherApps={otherApps} isReadOnly={isArchived} />}
+          {tab === APP_TAB.activity && <ScoreHistoryPanel snapshots={scoreHistory} />}
           {tab === APP_TAB.activity && <ActivityTab events={activity} />}
         </VStack>
       </VStack>

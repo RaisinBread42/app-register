@@ -9,13 +9,22 @@ import {GovernanceView} from './GovernanceView';
  */
 export default async function GovernancePage() {
   const client = apiClient();
-  const [apps, people, notices, sources] = await Promise.all([
+  const [apps, people, notices, sources, onboarding] = await Promise.all([
     client.listApps(),
     client.listPeople(),
     client.listNotices(),
     client.listMonitoringSources().catch(() => null),
+    client.getOnboarding().catch(() => null),
   ]);
   return (
-    <GovernanceView apps={apps} activePersonIds={people.map((person) => person.id)} notices={notices} sources={sources} today={todayIso()} now={new Date().toISOString()} />
+    <GovernanceView
+      apps={apps}
+      activePersonIds={people.map((person) => person.id)}
+      notices={notices}
+      sources={sources}
+      today={todayIso()}
+      now={new Date().toISOString()}
+      hasDemoData={Boolean(onboarding?.demoLoadedAt)}
+    />
   );
 }

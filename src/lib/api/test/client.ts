@@ -65,6 +65,7 @@ import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/rou
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
+import * as portfolioReport from '@/app/api/reports/portfolio/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -134,6 +135,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sources/sync': sourcesSyncRoute,
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
+  '/api/reports/portfolio': portfolioReport,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,
