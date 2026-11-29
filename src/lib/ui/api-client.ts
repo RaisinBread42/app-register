@@ -369,7 +369,7 @@ export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDi
 
 /** [42] A code-host token as Settings shows it (never the token), and a linked repository with what was last read of it. */
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
-export type Repository = {appId: string; provider: SourceProvider; owner: string; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
+export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 export type AuditEvent = {
   id: string;
@@ -659,7 +659,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return get(API_ROUTES.sourceCredentials);
     },
     /** [42] No Idempotency-Key: a repeat adds a second token, which can be revoked. */
-    async addSourceCredential(input: {label: string; token: string}): Promise<SourceCredential> {
+    async addSourceCredential(input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
       return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, API_ROUTES.sourceCredentials, {body: input})).credential;
     },
     async rotateSourceCredential(id: string, token: string): Promise<SourceCredential> {
@@ -671,7 +671,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async getRepository(appId: string): Promise<Repository | null> {
       return (await get<{repository: Repository | null}>(`${appPath(appId)}/${API_SUB_ROUTE.repository}`)).repository;
     },
-    async linkRepository(appId: string, input: {owner: string; name: string; credentialId: string}): Promise<Repository> {
+    async linkRepository(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<Repository> {
       return (await request<{repository: Repository}>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}`, {body: input})).repository;
     },
     async unlinkRepository(appId: string): Promise<void> {

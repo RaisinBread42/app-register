@@ -638,7 +638,8 @@ const schemas = {
   Repository: strict({
     appId: id,
     provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
-    owner: text,
+    owner: {...text, description: 'GitHub: the account or organization. Azure DevOps: the organization'},
+    project: {...nullable('string'), description: '[43] Azure DevOps: the project; null for GitHub'},
     name: text,
     credentialId: id,
     defaultBranch: nullable('string'),
@@ -1368,9 +1369,12 @@ export const openApiSpec = {
         responses: {200: json(strict({repository: {oneOf: [ref('Repository'), {type: 'null'}]}}), 'Repository'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
       post: {
-        summary: `[42] Link a repository (replacing any earlier link) and read it at once (Admin only). Only its metadata and the first of ${MANIFEST_FILES.join(', ')} at its root are read`,
+        summary: `[42][43] Link a GitHub or Azure DevOps repository (replacing any earlier link) with a token of the same code host, and read it at once (Admin only). Only its metadata and the first of ${MANIFEST_FILES.join(', ')} at its root are read`,
         parameters: [pathId('id', 'App id')],
-        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, owner: text, name: text, credentialId: id}, ['owner', 'name', 'credentialId'])}}},
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, owner: text, project: {...text, description: '[43] Azure DevOps only'}, name: text, credentialId: id}, ['owner', 'name', 'credentialId'])}},
+        },
         responses: {200: json(strict({repository: ref('Repository'), sync: ref('RepositorySync')}), 'Linked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
       delete: {

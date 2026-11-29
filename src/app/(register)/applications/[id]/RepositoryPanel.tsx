@@ -8,7 +8,7 @@ import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE} from '@/lib/constants';
+import {MEMBER_ROLE, SOURCE_PROVIDER, SOURCE_PROVIDERS, type SourceProvider} from '@/lib/constants';
 import type {Repository, SourceCredential} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {linkRepositoryAction, syncRepositoryAction, unlinkRepositoryAction} from '../../actions';
@@ -17,38 +17,57 @@ import {useCurrentUser} from '../../_components/current-user';
 import {FormError} from '../../_components/FormError';
 import {useAction} from '../../_components/use-action';
 
+const HOST_LABEL: Record<SourceProvider, string> = {[SOURCE_PROVIDER.github]: 'GitHub', [SOURCE_PROVIDER.azureDevOps]: 'Azure DevOps'};
+
 /**
- * [42] The GitHub repository an application's dependencies come from: what was last read (metadata and which manifest
+ * [42][43] The GitHub or Azure DevOps repository an application's dependencies come from: what was last read (metadata and which manifest
  * file), Sync now, and for an Admin, linking or unlinking with one of the workspace's read-only tokens.
  */
 export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {appId: string; repository: Repository | null; credentials: SourceCredential[]; isReadOnly: boolean}) {
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
+  const [provider, setProvider] = useState<SourceProvider>(credentials[0]?.provider ?? SOURCE_PROVIDER.github);
   const [repo, setRepo] = useState('');
-  const [credentialId, setCredentialId] = useState(credentials[0]?.id ?? '');
+  const tokens = credentials.filter((credential) => credential.provider === provider);
+  const [credentialId, setCredentialId] = useState(tokens[0]?.id ?? '');
   const link = useAction();
   const sync = useAction();
   const unlink = useAction();
-  const [owner, name] = repo.split('/').map((part) => part.trim());
+  const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
+  // GitHub: owner/repository. Azure DevOps: organization/project/repository.
+  const parts = repo.split('/').map((part) => part.trim());
+  const [owner, project, name] = isAzure ? parts : [parts[0], undefined, parts[1]];
+  const isComplete = Boolean(owner && name && (!isAzure || project)) && parts.length === (isAzure ? 3 : 2);
 
   if (!repository) {
     return (
-      <PanelCard title="GitHub repository" subtitle="Link the repository to read its declared dependencies every day and on demand, read-only.">
+      <PanelCard title="Source repository" subtitle="Link the GitHub or Azure DevOps repository to read its declared dependencies every day and on demand, read-only.">
         {!isAdmin ? (
           <Text size="sm" color="secondary">No repository is linked. An Admin can link one.</Text>
         ) : credentials.length === 0 ? (
-          <Text size="sm" color="secondary">Add a read-only GitHub token in Settings › Monitoring sources first.</Text>
+          <Text size="sm" color="secondary">Add a read-only GitHub or Azure DevOps token in Settings › Monitoring sources first.</Text>
         ) : (
           <VStack gap={3}>
             <FormError error={link.error} />
             <HStack gap={3} wrap="wrap" vAlign="end">
-              <TextInput label="Repository" placeholder="octo-org/portal" value={repo} onChange={(value) => setRepo(value ?? '')} width={260} isDisabled={isReadOnly} />
-              <Selector label="Token" options={credentials.map((credential) => ({value: credential.id, label: `${credential.label} (…${credential.hint})`}))} value={credentialId} onChange={(value) => setCredentialId(value ?? '')} width={260} />
+              <Selector
+                label="Code host"
+                options={SOURCE_PROVIDERS.filter((host) => credentials.some((credential) => credential.provider === host)).map((host) => ({value: host, label: HOST_LABEL[host]}))}
+                value={provider}
+                onChange={(value) => {
+                  const next = (value as SourceProvider | null) ?? SOURCE_PROVIDER.github;
+                  setProvider(next);
+                  setCredentialId(credentials.find((credential) => credential.provider === next)?.id ?? '');
+                }}
+                width={180}
+              />
+              <TextInput label="Repository" placeholder={isAzure ? 'contoso/Portal/portal-web' : 'octo-org/portal'} value={repo} onChange={(value) => setRepo(value ?? '')} width={260} isDisabled={isReadOnly} />
+              <Selector label="Token" options={tokens.map((credential) => ({value: credential.id, label: `${credential.label} (…${credential.hint})`}))} value={credentialId} onChange={(value) => setCredentialId(value ?? '')} width={260} />
               <Button
                 label="Link and read"
                 variant="primary"
-                isDisabled={isReadOnly || !owner || !name || !credentialId}
+                isDisabled={isReadOnly || !isComplete || !credentialId}
                 isLoading={link.isPending}
-                onClick={() => link.run(() => linkRepositoryAction(appId, {owner, name, credentialId}))}
+                onClick={() => link.run(() => linkRepositoryAction(appId, {provider, owner, project, name, credentialId}))}
               />
             </HStack>
             <FootNote>Only the repository&apos;s metadata and its package-lock.json or package.json are read.</FootNote>
@@ -60,7 +79,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
 
   return (
     <PanelCard
-      title={`GitHub repository: ${repository.owner}/${repository.name}`}
+      title={`${HOST_LABEL[repository.provider]} repository: ${[repository.owner, repository.project, repository.name].filter(Boolean).join('/')}`}
       subtitle={repository.syncedAt ? `Last read ${formatDateTime(repository.syncedAt)}${repository.manifestFile ? `, from ${repository.manifestFile}` : ''}` : 'Not read yet'}
       action={
         <HStack gap={2}>
@@ -75,7 +94,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
           {[
             repository.defaultBranch ? `Default branch ${repository.defaultBranch}` : null,
             repository.lastPushAt ? `last push ${formatDateTime(repository.lastPushAt)}` : null,
-            repository.isArchived ? 'archived on GitHub' : null,
+            repository.isArchived ? `archived or disabled on ${HOST_LABEL[repository.provider]}` : null,
           ]
             .filter(Boolean)
             .join(' · ') || 'No metadata read yet.'}

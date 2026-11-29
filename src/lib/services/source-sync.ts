@@ -3,14 +3,16 @@ import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
-import {isRepositoryName, readRepository, SourceReadError} from '@/lib/github';
+import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
+import {isRepositoryName, readRepository} from '@/lib/github';
+import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 
 /**
- * [42] Read-only sync from GitHub (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
+ * [42][43] Read-only sync from GitHub and Azure DevOps (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
  * and can be rotated or revoked from Settings; each of those is an audit event (never the token). An application can be
  * linked to one repository: its metadata and the dependencies declared in the agreed manifest file are read on demand and
  * by the daily job. Nothing else from the repository is stored. A failed read keeps what was read before and says why.
@@ -21,6 +23,7 @@ export type RepositoryView = {
   appId: string;
   provider: SourceProvider;
   owner: string;
+  project: string | null;
   name: string;
   credentialId: string;
   defaultBranch: string | null;
@@ -36,6 +39,8 @@ const HINT_LENGTH = 4;
 const TOKEN_MIN_LENGTH = 20;
 const TOKEN_MAX_LENGTH = 400;
 const NO_MANIFEST = 'No package-lock.json or package.json at the repository root: no dependencies were read';
+const ARCHIVED_REPOSITORY = 'The repository is disabled: its files cannot be read, so the dependencies read before are kept';
+const LINK_CHANGED = 'The repository link changed while it was being read: nothing was written';
 
 function validText(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -172,6 +177,7 @@ function toView(row: typeof appRepositories.$inferSelect): RepositoryView {
     appId: row.appId,
     provider: row.provider,
     owner: row.owner,
+    project: row.project,
     name: row.name,
     credentialId: row.credentialId,
     defaultBranch: row.defaultBranch,
@@ -183,28 +189,46 @@ function toView(row: typeof appRepositories.$inferSelect): RepositoryView {
   };
 }
 
-/** Links (or relinks) an active application to a repository with a token that is not revoked. */
-export async function linkRepository(db: AppDatabase, workspaceId: string, appId: string, input: {provider?: unknown; owner?: unknown; name?: unknown; credentialId?: unknown}): Promise<RepositoryView> {
+/**
+ * Links (or relinks) an active application to a repository with a token of the same code host that is not revoked.
+ * GitHub takes an owner and a name; Azure DevOps an organization (owner), a project and a name.
+ */
+export async function linkRepository(
+  db: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  input: {provider?: unknown; owner?: unknown; project?: unknown; name?: unknown; credentialId?: unknown},
+): Promise<RepositoryView> {
   const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
   const owner = validText(input.owner, 'owner');
   const name = validText(input.name, 'name');
-  if (!isRepositoryName(owner, name)) {
-    throw new ValidationError('owner and name: a GitHub account and repository, such as octo-org/portal');
+  const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
+  const project = isAzure ? validText(input.project, 'project') : null;
+  if (isAzure ? !isAzureRepositoryName(owner, project!, name) : !isRepositoryName(owner, name)) {
+    throw new ValidationError(isAzure ? 'organization, project and name: an Azure DevOps repository, such as contoso / Portal / portal-web' : 'owner and name: a GitHub account and repository, such as octo-org/portal');
   }
   const credential = await findCredential(db, workspaceId, typeof input.credentialId === 'string' ? input.credentialId : '');
   if (credential.revokedAt) {
     throw new ValidationError('That token is revoked: choose another');
   }
+  if (credential.provider !== provider) {
+    throw new ValidationError(`That token is for ${credential.provider}, not ${provider}: choose a token of the same code host`);
+  }
   const [app] = isUuid(appId) ? await db.select({id: apps.id}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId), isNull(apps.archivedAt))) : [];
   if (!app) {
     throw new NotFoundError('App not found');
   }
-  const values = {provider, owner, name, credentialId: credential.id, defaultBranch: null, lastPushAt: null, isArchived: null, manifestFile: null, syncedAt: null, syncError: null};
+  const values = {provider, owner, project, name, credentialId: credential.id, defaultBranch: null, lastPushAt: null, isArchived: null, manifestFile: null, syncedAt: null, syncError: null};
   await db
     .insert(appRepositories)
     .values({id: newId(), workspaceId, appId, ...values})
     .onConflictDoUpdate({target: [appRepositories.workspaceId, appRepositories.appId], set: values});
   return (await getRepository(db, workspaceId, appId))!;
+}
+
+/** The read for the repository's code host: the same result, so one import path follows (spec: no second import path). */
+function readLinked(repo: typeof appRepositories.$inferSelect, token: string, send: typeof fetch): Promise<RepositoryRead> {
+  return repo.provider === SOURCE_PROVIDER.azureDevOps ? readAzureRepository(repo.owner, repo.project ?? '', repo.name, token, send) : readRepository(repo.owner, repo.name, token, send);
 }
 
 /** Unlinks the repository; the dependencies it brought stay until the next import or edit. */
@@ -239,22 +263,40 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   }
   try {
     const token = open({ciphertext: row.credential.secretCiphertext, iv: row.credential.secretIv, tag: row.credential.secretTag});
-    const read = await readRepository(row.repo.owner, row.repo.name, token, send);
-    if (read.manifest) {
-      await importDependencies(db, workspaceId, appId, read.manifest.text);
+    const read = await readLinked(row.repo, token, send);
+    const message = read.manifest ? null : read.isArchived ? ARCHIVED_REPOSITORY : NO_MANIFEST;
+    // The link may have changed while the code host was being read: then this read belongs to nothing, and nothing is written.
+    const isStillLinked = await db.transaction(async (tx) => {
+      const [current] = await tx.select().from(appRepositories).where(eq(appRepositories.id, row.repo.id)).for('update');
+      const isSame =
+        current !== undefined &&
+        current.provider === row.repo.provider &&
+        current.owner === row.repo.owner &&
+        current.project === row.repo.project &&
+        current.name === row.repo.name &&
+        current.credentialId === row.repo.credentialId;
+      if (!isSame) {
+        return false;
+      }
+      if (read.manifest) {
+        await importDependencies(tx, workspaceId, appId, read.manifest.text);
+      }
+      await tx
+        .update(appRepositories)
+        .set({
+          defaultBranch: read.defaultBranch,
+          ...(read.pushedAt === undefined ? {} : {lastPushAt: read.pushedAt ? new Date(read.pushedAt) : null}),
+          isArchived: read.isArchived,
+          ...(read.manifest ? {manifestFile: read.manifest.file, syncedAt: now} : {}),
+          syncError: message,
+        })
+        .where(eq(appRepositories.id, row.repo.id));
+      return true;
+    });
+    if (!isStillLinked) {
+      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED};
     }
-    await db
-      .update(appRepositories)
-      .set({
-        defaultBranch: read.defaultBranch,
-        lastPushAt: read.pushedAt ? new Date(read.pushedAt) : null,
-        isArchived: read.isArchived,
-        manifestFile: read.manifest?.file ?? null,
-        syncedAt: now,
-        syncError: read.manifest ? null : NO_MANIFEST,
-      })
-      .where(eq(appRepositories.id, row.repo.id));
-    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: read.manifest ? null : NO_MANIFEST};
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message};
   } catch (error: unknown) {
     if (error instanceof SourceReadError || error instanceof ValidationError) {
       return fail(error.message);

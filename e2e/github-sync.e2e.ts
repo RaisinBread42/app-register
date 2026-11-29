@@ -8,10 +8,10 @@ test('an Admin sees exactly what GitHub sync reads, adds a read-only token shown
   const suffix = randomUUID().slice(0, 4);
   await page.goto('/settings?section=sources');
   await expect(page.getByRole('heading', {name: 'GitHub'})).toBeVisible();
-  await expect(page.getByText(/first of package-lock\.json or package\.json at its root/)).toBeVisible();
+  await expect(page.getByText(/first of package-lock\.json or package\.json at its root/).first()).toBeVisible();
   await expect(page.getByText(/No code, issues or other files are read or stored/)).toBeVisible();
 
-  await page.getByRole('button', {name: 'Add token'}).click();
+  await page.getByRole('button', {name: 'Add token'}).first().click();
   const dialog = page.getByRole('dialog', {name: 'Add a GitHub token'});
   await dialog.getByLabel('Label').fill(`Portal read-only ${suffix}`);
   await dialog.getByLabel('Token').fill(`github_pat_11FICTIONAL0000000000_e2e${suffix}wxyz`);
@@ -36,5 +36,19 @@ test('an application with no linked repository offers the link form on its Depen
   await page.goto('/applications');
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await page.getByRole('tab', {name: /Dependencies/}).click();
-  await expect(page.getByRole('heading', {name: 'GitHub repository'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Source repository'})).toBeVisible();
+});
+
+test('[43] the Azure DevOps card says what is read and takes a Code (Read) token, shown only by its last four characters', async ({page}) => {
+  const suffix = randomUUID().slice(0, 4);
+  await page.goto('/settings?section=sources');
+  const card = page.getByRole('heading', {name: 'Azure DevOps'});
+  await expect(card).toBeVisible();
+  await expect(page.getByText(/No code, work items or other files are read or stored/)).toBeVisible();
+  await page.getByRole('button', {name: 'Add token'}).nth(1).click();
+  const dialog = page.getByRole('dialog', {name: 'Add an Azure DevOps token'});
+  await dialog.getByLabel('Label').fill(`Contoso code read ${suffix}`);
+  await dialog.getByLabel('Token').fill(`fictionalazuredevopspat0123456789${suffix}abcd`);
+  await dialog.getByRole('button', {name: 'Add token'}).click();
+  await expect(page.getByRole('table', {name: 'Azure DevOps tokens'}).getByRole('row').filter({hasText: `Contoso code read ${suffix}`})).toContainText('…abcd');
 });

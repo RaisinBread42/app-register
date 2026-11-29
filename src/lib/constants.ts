@@ -1123,9 +1123,12 @@ export const OSV_API_URL = 'https://api.osv.dev/v1';
 /** [42] GitHub's REST API (read-only calls only). */
 export const GITHUB_API_URL = 'https://api.github.com';
 export const GITHUB_API_VERSION = '2022-11-28';
+/** [43] Azure DevOps Services' REST API (read-only calls only). */
+export const AZURE_DEVOPS_URL = 'https://dev.azure.com';
+export const AZURE_DEVOPS_API_VERSION = '7.1';
 
 /** [42] Code hosts a repository can be linked from. */
-export const SOURCE_PROVIDER = {github: 'github'} as const;
+export const SOURCE_PROVIDER = {github: 'github', azureDevOps: 'azure_devops'} as const;
 export const SOURCE_PROVIDERS = Object.values(SOURCE_PROVIDER);
 export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
 /**

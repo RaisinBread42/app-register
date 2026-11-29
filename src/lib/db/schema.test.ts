@@ -111,6 +111,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
 const ROLLBACK_0021 = '0021_weekly_digest.down.sql';
@@ -141,7 +142,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -683,6 +684,24 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('migration 0024 only adds Azure DevOps as a code host and an empty project column; its rollback drops just those', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'app_repositories'`)).rows.map((row) => row.column_name);
+    expect(await columns()).toContain('project');
+    await rollBackThrough(t, ROLLBACK_0024);
+    expect(await columns()).not.toContain('project');
+    await expect(t.client.query(`insert into source_credentials (id, workspace_id, provider, label, secret_ciphertext, secret_iv, secret_tag, secret_hint) values ($1, $2, 'azure_devops', 'x', 'c', 'i', 't', 'hint')`, [newId(), t.workspaceId])).rejects.toThrow(/source_credentials_provider_allowed/);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toContain('project');
+  });
+
+  it('the 0024 rollback stops before changing anything while an Azure DevOps token remains', async () => {
+    await t.client.query(`insert into source_credentials (id, workspace_id, provider, label, secret_ciphertext, secret_iv, secret_tag, secret_hint) values ($1, $2, 'azure_devops', 'x', 'c', 'i', 't', 'hint')`, [newId(), t.workspaceId]);
+    await expect(rollBackThrough(t, ROLLBACK_0024)).rejects.toThrow(/Azure DevOps repositories or tokens remain/);
+    await t.client.exec('ROLLBACK');
+    const columns = (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'app_repositories'`)).rows.map((row) => row.column_name);
+    expect(columns).toContain('project');
   });
 
   it('migration 0023 adds the source token and linked repository tables; its rollback drops only those and keeps token events', async () => {

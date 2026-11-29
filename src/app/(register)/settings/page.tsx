@@ -1,5 +1,5 @@
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
@@ -8,7 +8,7 @@ import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
-import {GitHubSection} from './GitHubSection';
+import {SourceTokensSection} from './SourceTokensSection';
 import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
@@ -71,7 +71,9 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
   return (
     <VStack gap={6}>
       {sources}
-      <GitHubSection credentials={credentials} isKeySet={isKeySet} />
+      {SOURCE_PROVIDERS.map((provider) => (
+        <SourceTokensSection key={provider} provider={provider} credentials={credentials.filter((credential) => credential.provider === provider)} isKeySet={isKeySet} />
+      ))}
     </VStack>
   );
 }
