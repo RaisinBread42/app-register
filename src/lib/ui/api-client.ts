@@ -31,6 +31,8 @@ import {
   type MatchStatus,
   type NoticeCategory,
   type HistoryChange,
+  type ImportRowAction,
+  type OnDuplicate,
   type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
@@ -373,6 +375,16 @@ export type AuditEvent = {
   toName: string | null;
 };
 
+/** [39] What a CSV import would do (OpenAPI `ImportPlan`). */
+export type ImportPlan = {
+  rows: {line: number; name: string; action: ImportRowAction; appId: string | null; errors: string[]}[];
+  counts: Record<ImportRowAction, number>;
+  newPeople: string[];
+  planHash: string;
+};
+/** [39] What a committed import did: `added` created, `updated`, `unchanged` skipped rows. */
+export type AppImportCounts = {added: number; updated: number; unchanged: number; removed: number};
+
 /** [50] One change in Governance › History (OpenAPI `HistoryEntry`): what kind, and the audit event. */
 export type HistoryEntry = {change: HistoryChange; event: AuditEvent};
 
@@ -433,7 +445,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
   async function request<T>(
     method: string,
     path: string,
-    options: {body?: unknown; text?: string; idempotencyKey?: string} = {},
+    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     const token = typeof apiKey === 'string' ? apiKey : await apiKey();
@@ -452,6 +464,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     });
     if (response.status === HTTP_STATUS.noContent) {
       return undefined as T;
+    }
+    // [39] A CSV export answers text, not JSON.
+    if (options.isTextAnswer && response.ok) {
+      return (await response.text()) as T;
     }
     const json = await response.json().catch(() => ({}));
     if (response.status === HTTP_STATUS.unauthorized && onUnauthorized) {
@@ -644,6 +660,20 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async undoMatch(idempotencyKey: string, matchId: string, target?: UndoTarget): Promise<NoticeMatch> {
       return (await post<{match: NoticeMatch}>(`${API_ROUTES.noticeMatches}/${segment(matchId)}/${API_SUB_ROUTE.undo}`, idempotencyKey, target)).match;
+    },
+    /** [39] What a CSV import would do with each row; writes nothing, so it sends no Idempotency-Key. */
+    async dryRunAppImport(csv: string, onDuplicate: OnDuplicate): Promise<ImportPlan> {
+      const query = new URLSearchParams({[API_QUERY.onDuplicate]: onDuplicate});
+      return (await request<{plan: ImportPlan}>(HTTP_METHOD.post, `${API_ROUTES.appsImportDryRun}?${query}`, {text: csv})).plan;
+    },
+    /** [39] Applies the dry run's plan; refused (400) if the file or the register changed since. */
+    async importApps(idempotencyKey: string, csv: string, onDuplicate: OnDuplicate, planHash: string): Promise<AppImportCounts> {
+      const query = new URLSearchParams({[API_QUERY.onDuplicate]: onDuplicate, [API_QUERY.planHash]: planHash});
+      return (await request<{import: AppImportCounts}>(HTTP_METHOD.post, `${API_ROUTES.appsImport}?${query}`, {idempotencyKey, text: csv})).import;
+    },
+    /** [39] The active applications as CSV text. */
+    async exportApps(): Promise<string> {
+      return request<string>(HTTP_METHOD.get, API_ROUTES.appsExport, {isTextAnswer: true});
     },
     async governanceHistory(query: HistoryApiQuery): Promise<HistoryPage> {
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));

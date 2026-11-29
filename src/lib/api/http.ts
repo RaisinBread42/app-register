@@ -1,4 +1,4 @@
-import {readTextUpTo} from '@/lib/capped-body';
+import {readBytesUpTo} from '@/lib/capped-body';
 import {
   API_HEADER,
   BYTES_PER_MB,
@@ -48,6 +48,11 @@ export function created(body: unknown, resource?: WrittenResource): ApiResult {
   return {status: HTTP_STATUS.created, body, resource};
 }
 
+/** [39] A text body that is not JSON, such as a CSV export. */
+export function text(body: string, contentType: string): ApiResult {
+  return {status: HTTP_STATUS.ok, body, contentType};
+}
+
 export function noContent(): ApiResult {
   return {status: HTTP_STATUS.noContent, body: null};
 }
@@ -60,6 +65,8 @@ export type HandleOptions = {
   isSafeToRepeat?: boolean;
   /** Largest request body accepted, in bytes; a longer one is a 400 and is not read to the end. */
   maxBodyBytes?: number;
+  /** [39] A file upload: bytes that are not UTF-8 are refused (400), never replaced. Needs `maxBodyBytes`. */
+  isStrictUtf8?: boolean;
   /**
    * Slow follow-up work (outside calls) for a successful write. It runs after the
    * write has committed, never inside its transaction, and before the response is
@@ -100,7 +107,7 @@ export async function handle(
     if (options.isAdminOnly && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
       throw new ForbiddenError('Only an Admin can do that');
     }
-    const body = await readBody(request, options.maxBodyBytes);
+    const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
     const {actor, session} = auth;
     const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session};
     const isWrite = (IDEMPOTENT_METHODS as readonly string[]).includes(request.method);
@@ -159,17 +166,27 @@ export function jsonObject<T>(body: string): T {
   return parsed as T;
 }
 
-/** The body as text. With a cap, an oversized body is refused from its Content-Length or as soon as too much has arrived. */
-async function readBody(request: Request, maxBytes?: number): Promise<string> {
+/**
+ * The body as text. With a cap, an oversized body is refused from its Content-Length or as soon as too much has
+ * arrived. With `isStrictUtf8` ([39] a file upload), bytes that are not UTF-8 are a 400 instead of being replaced.
+ */
+async function readBody(request: Request, maxBytes?: number, isStrictUtf8 = false): Promise<string> {
   if (maxBytes === undefined) {
     return request.text();
   }
   const isDeclaredTooLarge = Number(request.headers.get(API_HEADER.contentLength)) > maxBytes;
-  const body = isDeclaredTooLarge ? null : await readTextUpTo(request, maxBytes);
-  if (body === null) {
+  const bytes = isDeclaredTooLarge ? null : await readBytesUpTo(request, maxBytes);
+  if (bytes === null) {
     throw new ValidationError(`The request body is larger than ${maxBytes / BYTES_PER_MB} MB`);
   }
-  return body;
+  if (!isStrictUtf8) {
+    return Buffer.from(bytes).toString();
+  }
+  try {
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+  } catch {
+    throw new ValidationError('The file is not UTF-8 text: save it as CSV UTF-8 and try again');
+  }
 }
 
 /** The bearer token is a signed-in user's session ([37]) or an API key; either picks the workspace. */
@@ -216,6 +233,9 @@ export async function handlePublic(request: Request, run: (context: {db: AppData
 function toResponse(result: ApiResult): Response {
   if (result.status === HTTP_STATUS.noContent) {
     return new Response(null, {status: result.status});
+  }
+  if (result.contentType) {
+    return new Response(String(result.body), {status: result.status, headers: {[API_HEADER.contentType]: result.contentType}});
   }
   return Response.json(result.body, {status: result.status});
 }

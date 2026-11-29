@@ -47,7 +47,7 @@ import {
   OWNERSHIP_ROLES,
   PERSON_STATUS,
   PERSON_STATUSES,
-  RESOURCE_KIND,
+  COUNTED_RESOURCE_KINDS,
   RESOURCE_KINDS,
   DEFAULT_SCORING_VERSION,
   CONTRACT_DECISIONS,
@@ -1047,7 +1047,7 @@ export const idempotencyKeys = pgTable(
     check('idempotency_keys_resource_kind_with_id', sql`(${t.resourceKind} is null) = (${t.resourceId} is null)`),
     check(
       'idempotency_keys_counts_only_for_import',
-      sql`num_nonnulls(${t.countAdded}, ${t.countUpdated}, ${t.countUnchanged}, ${t.countRemoved}) = case when ${t.resourceKind} = ${sql.raw(`'${RESOURCE_KIND.dependencyImport}'`)} then 4 else 0 end`,
+      sql`num_nonnulls(${t.countAdded}, ${t.countUpdated}, ${t.countUnchanged}, ${t.countRemoved}) = case when ${t.resourceKind} in (${sql.raw(COUNTED_RESOURCE_KINDS.map((kind) => `'${kind}'`).join(', '))}) then 4 else 0 end`,
     ),
     // Expiry sweep: keys older than the TTL.
     index('idempotency_keys_created_idx').on(t.createdAt),

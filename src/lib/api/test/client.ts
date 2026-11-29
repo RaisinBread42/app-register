@@ -16,6 +16,9 @@ import * as appHostingRefresh from '@/app/api/apps/[id]/hosting/refresh/route';
 import * as appHosting from '@/app/api/apps/[id]/hosting/route';
 import * as appById from '@/app/api/apps/[id]/route';
 import * as apps from '@/app/api/apps/route';
+import * as appsImport from '@/app/api/apps/import/route';
+import * as appsImportDryRun from '@/app/api/apps/import/dry-run/route';
+import * as appsExport from '@/app/api/apps/export/route';
 import * as hostingCatalog from '@/app/api/hosting/catalog/route';
 import * as monitoringDependencyRefresh from '@/app/api/monitoring/dependencies/refresh/route';
 import * as monitoringHostingRefresh from '@/app/api/monitoring/hosting/refresh/route';
@@ -45,7 +48,7 @@ import * as matchAssign from '@/app/api/notice-matches/[id]/assign/route';
 import * as matchUndo from '@/app/api/notice-matches/[id]/undo/route';
 import * as auditEventsRoute from '@/app/api/audit-events/route';
 import * as governanceHistoryRoute from '@/app/api/governance/history/route';
-import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS} from '@/lib/constants';
+import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
 /** Test-only: sends requests straight to the route handlers, as Next.js would. */
@@ -55,6 +58,9 @@ type Handler = (request: Request, context: {params: Promise<Record<string, strin
 /** Spec path template → route module. Kept in the same order as the spec. */
 export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps': apps,
+  '/api/apps/import/dry-run': appsImportDryRun,
+  '/api/apps/import': appsImport,
+  '/api/apps/export': appsExport,
   '/api/apps/{id}': appById,
   '/api/apps/{id}/archive': appArchive,
   '/api/apps/{id}/unarchive': appUnarchive,
@@ -149,15 +155,17 @@ export async function callApi(
   const body =
     options.body === undefined
       ? undefined
-      : typeof options.body === 'string'
-        ? options.body
+      : typeof options.body === 'string' || options.body instanceof Uint8Array
+        ? (options.body as BodyInit)
         : JSON.stringify(options.body);
 
   const response = await handler(new Request(`http://localhost${url}`, {method, headers, body}), {
     params: Promise.resolve(params),
   });
   const text = await response.text();
-  const call = {status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers};
+  // [39] A CSV export answers text; everything else answers JSON.
+  const isJson = (response.headers.get(API_HEADER.contentType) ?? '').includes(JSON_CONTENT_TYPE);
+  const call = {status: response.status, body: text ? (isJson ? JSON.parse(text) : text) : null, headers: response.headers};
   expectMatchesSpec(template, method, call);
   return call;
 }
@@ -170,7 +178,7 @@ function expectMatchesSpec(template: string, method: string, call: ApiCall): voi
     | {content?: Record<string, unknown>}
     | undefined;
   expect(documented, `${method} ${template} answered ${call.status}, which the spec does not list`).toBeDefined();
-  if (!documented?.content || template === '/api/openapi.json') {
+  if (!documented?.content || !(JSON_CONTENT_TYPE in documented.content) || template === '/api/openapi.json') {
     return;
   }
   const pointer = ['paths', template, method.toLowerCase(), 'responses', String(call.status), 'content', 'application/json', 'schema']

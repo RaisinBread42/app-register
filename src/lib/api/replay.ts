@@ -36,6 +36,7 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
     case RESOURCE_KIND.user:
       return {user: await getUser(db, workspaceId, resource.id)};
     case RESOURCE_KIND.dependencyImport:
+    case RESOURCE_KIND.appImport:
       return {import: resource.counts};
     case RESOURCE_KIND.apiKey: {
       const apiKey = (await listApiKeys(db, workspaceId)).find((row) => row.id === resource.id);

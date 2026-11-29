@@ -106,6 +106,21 @@ How it works: the key is claimed inside the same database transaction as the wri
 - Owners must be active people when newly assigned. An app whose owner has left can still be edited.
 - Dependencies are recorded by hand or imported; hosting is recorded by hand. Both are monitored (below).
 
+## CSV import and export of applications ([39])
+
+- **Export:** `GET /api/apps/export` → `text/csv`: every active application, with these headers in this order: `name, kind, criticality, category, supplier, description, owner_name, owner_email, backup_owner_name, backup_owner_email, renewal_date, notice_deadline, billing_cycle, cost, repository_url, environments, runtime_location, data_and_keys, what_breaks_if_stopped`. Environments are separated by `;`. The file starts with a UTF-8 byte order mark, so a spreadsheet opens it as UTF-8. A cell starting with `=`, `+`, `-`, `@`, a tab, a carriage return or an apostrophe gets a leading apostrophe, so a spreadsheet never runs it; an import removes that one apostrophe again.
+  - **Access:** the file holds owners' emails and an import adds People, so these three routes need a signed-in user or a full-access key; keys from Settings get `403`.
+  - **Not in the file:** contract terms other than the dates (auto-renew, time zone, a notice period that is not the gap between the dates), dependencies, hosting and notices.
+- **Dry run:** `POST /api/apps/import/dry-run?onDuplicate=skip|update`, with the CSV file as the body. It writes nothing. The answer is `{plan: {rows, counts, newPeople, planHash}}`, where each row is `create`, `update`, `skip` or `error` with its errors.
+  - The file must be UTF-8 (other bytes are refused, never replaced), at most 1 MB and 1000 rows. Columns come in any order, each once; `name`, `kind` and `owner_email` are required. A row with more values than the header has columns is an error (a value holding a comma needs double quotes). Each row's `line` is its line in the file.
+  - **Duplicates:** a row with the same name and supplier as a registered application (ignoring case and the spaces around them) is updated or skipped, as `onDuplicate` says (skip by default). A name registered with another supplier is an error, and so is a name that an earlier row of the file already has.
+  - **Updates** change only the columns the file has: a column it leaves out keeps the registered value; an empty cell clears it.
+  - **Skipped rows** are not checked further and add no one to People.
+  - **Owners:** matched to People by email. Someone not there yet is added with the name in the file; a later row with the same email needs no name. A person who has left blocks only a row that assigns them anew.
+- **Commit:** `POST /api/apps/import?onDuplicate=…&planHash=…`, with the same file. It applies the dry run's plan in one transaction, or answers 400 if the file or the register changed since (including an edit to an application the plan updates), or a row has an error. A repeat with the same Idempotency-Key answers the same counts (`added`, `updated`, `unchanged` = skipped; `removed` is always 0).
+- Imported text is stored as plain text and never run. Nothing from the file is logged.
+- In the UI, the Applications page has "Import CSV" (check the file, then import) and "Export CSV".
+
 ## Dependency import
 
 `POST /api/apps/:id/dependencies/import` takes the file itself as the body: an npm `package.json`, or a `package-lock.json` made by npm 7 or newer (`lockfileVersion` 2 or 3). At most 5 MB. Answers `{ "import": { "added", "updated", "unchanged", "removed" } }`.

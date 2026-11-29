@@ -25,6 +25,7 @@ export default async function ApplicationsPage({searchParams}: {searchParams: Pr
       issues={notices ? Object.fromEntries(topIssues(notices)) : null}
       people={ownerOptions(people)}
       addKey={crypto.randomUUID()}
+      importKey={crypto.randomUUID()}
       initialView={appListViewFrom(params)}
       isAddOpen={textParam(params, UI_QUERY.add) === UI_QUERY_ON}
       today={todayIso()}

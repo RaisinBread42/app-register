@@ -16,7 +16,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_CRITICALITIES, APP_LIST_SORTS, APP_STATE, CRITICALITY_FILTER_NOT_SET, DATE_KIND, FILTER_ALL, ROUTES, UI_QUERY_ON, type AppListSort, type AppState} from '@/lib/constants';
-import type {App} from '@/lib/ui/api-client';
+import type {App, AppImportCounts} from '@/lib/ui/api-client';
 import {applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, filterByName, isFiltered, nextDate, type AppListView, type IssueSummary} from '@/lib/ui/catalog';
 import {
   APP_LIST_SORT_LABEL,
@@ -38,6 +38,7 @@ import {ScorePill} from '../_components/Health';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 import {AddApplicationDialog} from './AddApplicationDialog';
+import {ImportApplicationsDialog} from './ImportApplicationsDialog';
 import type {PersonOption} from './AppForm';
 
 /** Narrow enough floors that every column fits a 1280 px screen beside the side nav. */
@@ -64,6 +65,8 @@ type Props = {
   unarchiveKeys: Record<string, string>;
   people: PersonOption[];
   addKey: string;
+  /** [39] The Idempotency-Key of the next CSV import's commit. */
+  importKey: string;
   initialView: AppListView;
   isAddOpen: boolean;
   today: string;
@@ -73,7 +76,7 @@ type Props = {
  * The applications catalog (spec §4): one dense row per app with its highest active
  * issue, the apps that need attention first, and search, filters and sort in the URL.
  */
-export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, initialView, isAddOpen, today}: Props) {
+export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, initialView, isAddOpen, today}: Props) {
   const searchParams = useSearchParams();
   const [view, setView] = useState<AppListView>(initialView);
   const [isAdding, setIsAdding] = useState(isAddOpen);
@@ -112,13 +115,27 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
     window.history.replaceState(null, '', `${ROUTES.applications}${written.current}`);
   };
   const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
+  // [39] Import from CSV (a dry run first) and export to CSV (a plain page load, so the file downloads).
+  const [isImporting, setIsImporting] = useState(false);
+  const showToast = useToast();
+  const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
+  const exportButton = <Button label="Export CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.applicationsExport)} />;
+  const imported = ({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`});
 
   return (
     <PageFrame crumbs={[{label: 'Applications'}]}>
       <PageHeader
         title="Applications"
         description="Every application your company buys or builds, the ones that need attention first."
-        actions={apps.length > 0 || archivedApps.length > 0 ? addButton : undefined}
+        actions={
+          apps.length > 0 || archivedApps.length > 0 ? (
+            <HStack gap={2} wrap="wrap">
+              {apps.length > 0 && exportButton}
+              {importButton}
+              {addButton}
+            </HStack>
+          ) : undefined
+        }
       />
       {issueRecord === null && apps.length > 0 && (
         <Banner
@@ -132,8 +149,13 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         <Card>
           <EmptyState
             title="No applications yet"
-            description="Nothing is being watched until you add an application, so an empty list does not mean all is well. Add the first one to see its health, notices and dates."
-            actions={addButton}
+            description="Nothing is being watched until you add an application, so an empty list does not mean all is well. Add the first one, or import a CSV file of them, to see their health, notices and dates."
+            actions={
+              <HStack gap={2} wrap="wrap">
+                {addButton}
+                {importButton}
+              </HStack>
+            }
           />
         </Card>
       ) : (
@@ -247,6 +269,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         </Card>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
+      <ImportApplicationsDialog isOpen={isImporting} onClose={() => setIsImporting(false)} idempotencyKey={importKey} onImported={imported} />
     </PageFrame>
   );
 }

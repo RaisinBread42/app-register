@@ -15,6 +15,8 @@ export const ROUTES = {
   governanceHistory: '/governance/history',
   /** [51] The board as a PDF for the chosen period (`?period=`, or custom `from` and `to`). */
   governanceReport: '/governance/report',
+  /** [39] The applications as a CSV file to save. */
+  applicationsExport: '/applications/export',
   settings: '/settings',
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
@@ -176,6 +178,10 @@ export const API_ROUTES = {
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
   auditEvents: `${API_PATH_PREFIX}/audit-events`,
+  /** [39] CSV import (a dry run, then the commit) and export of the applications. */
+  appsImportDryRun: `${API_PATH_PREFIX}/apps/import/dry-run`,
+  appsImport: `${API_PATH_PREFIX}/apps/import`,
+  appsExport: `${API_PATH_PREFIX}/apps/export`,
   /** [50] What changed across the portfolio over a period, a page at a time. */
   governanceHistory: `${API_PATH_PREFIX}/governance/history`,
 } as const;
@@ -507,6 +513,46 @@ export const HISTORY_MAX_DAYS = 366;
 /** No history is older than this; an earlier date is refused. */
 export const HISTORY_EARLIEST_DAY = '2000-01-01';
 export const HISTORY_PAGE_SIZE = 50;
+/**
+ * [39] The application CSV: these headers, in this order, on export; an import names any of them in any order
+ * (name, kind and owner_email are required). Owners and backup owners are matched to People by email.
+ */
+export const APP_CSV_COLUMN = {
+  name: 'name',
+  kind: 'kind',
+  criticality: 'criticality',
+  category: 'category',
+  supplier: 'supplier',
+  description: 'description',
+  ownerName: 'owner_name',
+  ownerEmail: 'owner_email',
+  backupOwnerName: 'backup_owner_name',
+  backupOwnerEmail: 'backup_owner_email',
+  renewalDate: 'renewal_date',
+  noticeDeadline: 'notice_deadline',
+  billingCycle: 'billing_cycle',
+  cost: 'cost',
+  repositoryUrl: 'repository_url',
+  environments: 'environments',
+  runtimeLocation: 'runtime_location',
+  dataAndKeys: 'data_and_keys',
+  whatBreaksIfStopped: 'what_breaks_if_stopped',
+} as const;
+export const APP_CSV_COLUMNS = Object.values(APP_CSV_COLUMN);
+export const APP_CSV_REQUIRED = [APP_CSV_COLUMN.name, APP_CSV_COLUMN.kind, APP_CSV_COLUMN.ownerEmail] as const;
+/** Several values in one CSV cell (environments). */
+export const CSV_LIST_SEPARATOR = ';';
+export const CSV_IMPORT_MAX_BYTES = 1024 * 1024;
+export const CSV_IMPORT_MAX_ROWS = 1000;
+/** What an import does with each row. */
+export const IMPORT_ROW_ACTION = {create: 'create', update: 'update', skip: 'skip', error: 'error'} as const;
+export const IMPORT_ROW_ACTIONS = Object.values(IMPORT_ROW_ACTION);
+export type ImportRowAction = (typeof IMPORT_ROW_ACTIONS)[number];
+/** What to do with a row that matches an application already registered (same name and supplier). */
+export const ON_DUPLICATE = {update: 'update', skip: 'skip'} as const;
+export const ON_DUPLICATES = Object.values(ON_DUPLICATE);
+export type OnDuplicate = (typeof ON_DUPLICATES)[number];
+
 /** [51] The longest list in the board's PDF; the rest is counted ("and 12 more"), so the document stays small. */
 export const REPORT_LIST_MAX = 25;
 /** [51] The PDF's own limits: a report bigger or slower than this is a bug (tested). */
@@ -663,6 +709,9 @@ export const API_QUERY = {
   to: 'to',
   ownerId: 'ownerId',
   change: 'change',
+  /** [39] CSV import: what to do with duplicates, and the dry run's plan the commit must still match. */
+  onDuplicate: 'onDuplicate',
+  planHash: 'planHash',
 } as const;
 
 /** Postgres error codes the services translate into user errors. */
@@ -684,6 +733,7 @@ export const API_HEADER = {
 } as const;
 
 export const JSON_CONTENT_TYPE = 'application/json';
+export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
 export const PDF_CONTENT_TYPE = 'application/pdf';
 export const NO_STORE = 'no-store';
 
@@ -800,6 +850,8 @@ export const RESOURCE_KIND = {
   noticeAlert: 'notice_alert',
   /** An import answers with counts, not a row; they are stored beside the key. */
   dependencyImport: 'dependency_import',
+  /** [39] A CSV import of applications; like a dependency import, it is replayed from its counts. */
+  appImport: 'app_import',
   apiKey: 'api_key',
   noticeMatch: 'notice_match',
   notice: 'notice',
@@ -807,6 +859,12 @@ export const RESOURCE_KIND = {
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
+/** Resource kinds whose replay is the counts stored with the key, not a row read again. */
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport] as const;
+export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
+export function isCounted(kind: string): kind is CountedResourceKind {
+  return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);
+}
 
 export const HTTP_METHOD = {
   get: 'GET',
