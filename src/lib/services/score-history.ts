@@ -33,6 +33,8 @@ const CAUSE_LABEL: Record<ScoreCause, string> = {
   [SCORE_CAUSE.startUp]: 'Re-scored at start-up (a new release can change the rules)',
 };
 
+const BASELINE_REASON = 'First score recorded';
+
 const STATUS_WORD: Record<HealthStatus, string> = {
   [HEALTH_STATUS.ok]: 'healthy',
   [HEALTH_STATUS.attention]: 'needs attention',
@@ -50,6 +52,8 @@ export type SnapshotView = {
   cause: ScoreCause;
   computedAt: Date;
   deductions: Deduction[];
+  /** [45] Why it changed from the snapshot before: the cause and what came, went or moved. The first one is the baseline. */
+  reason: string;
 };
 
 type SnapshotRow = typeof scoreSnapshots.$inferSelect;
@@ -75,24 +79,28 @@ function without(from: Deduction[], minus: Deduction[]): Deduction[] {
   });
 }
 
+type ScoreReading = {score: number | null; status: HealthStatus};
+
 /**
  * "Hosting check: new: X (−25); gone: Y (+3)". When the score stayed the same, a status change
  * is the reason and is named ("status healthy → stale"). A label shared by two findings gets
  * its detail too, so the note always says which one it was.
  */
-function changeNote(cause: ScoreCause, last: SnapshotRow, health: AppHealth, came: Deduction[], went: Deduction[]): string {
+function changeNote(cause: ScoreCause, last: ScoreReading, next: ScoreReading, came: Deduction[], went: Deduction[], moved: string[] = []): string {
   const all = [...came, ...went];
   const name = (deduction: Deduction) =>
     all.some((other) => other !== deduction && other.label === deduction.label && other.detail !== deduction.detail) ? `${deduction.label} · ${deduction.detail}` : deduction.label;
+  // [45] Past the first few, the rest are counted, so the note never reads as the whole story when it is not.
   const list = (items: Deduction[], sign: string) =>
-    items
-      .slice(0, SCORE_CHANGE_NOTE_ITEMS)
-      .map((deduction) => `${name(deduction)} (${sign}${deduction.points})`)
-      .join(', ');
+    [
+      ...items.slice(0, SCORE_CHANGE_NOTE_ITEMS).map((deduction) => `${name(deduction)} (${sign}${deduction.points})`),
+      ...(items.length > SCORE_CHANGE_NOTE_ITEMS ? [`and ${items.length - SCORE_CHANGE_NOTE_ITEMS} more`] : []),
+    ].join(', ');
   const parts = [
-    ...(last.status !== health.status && last.score === health.score ? [`status ${STATUS_WORD[last.status]} → ${STATUS_WORD[health.status]}`] : []),
+    ...(last.status !== next.status && last.score === next.score ? [`status ${STATUS_WORD[last.status]} → ${STATUS_WORD[next.status]}`] : []),
     ...(came.length ? [`new: ${list(came, '−')}`] : []),
     ...(went.length ? [`gone: ${list(went, '+')}`] : []),
+    ...moved,
   ];
   return parts.length ? `${CAUSE_LABEL[cause]}: ${parts.join('; ')}` : CAUSE_LABEL[cause];
 }
@@ -129,8 +137,10 @@ export async function recordScoreChange(db: AppDatabase, workspaceId: string, ap
     const deductions = deductionsOf(health);
     const last = await latestSnapshot(tx, workspaceId, appId);
     const before = last ? await deductionsAt(tx, last.id) : [];
-    const came = without(deductions, before);
-    const went = without(before, deductions);
+    // [45] A scoring switch re-weighs the same findings: none of them came or went, so none is listed.
+    const isSwitch = last !== undefined && last.scoringVersion !== health.scoringVersion;
+    const came = isSwitch ? [] : without(deductions, before);
+    const went = isSwitch ? [] : without(before, deductions);
     // [36] Findings that come or go under no score at all (a minor licence deadline on an app nothing checks) are kept in the snapshot, not news.
     const hasScore = last?.score != null || health.score !== null;
     const isNews = last !== undefined && (last.score !== health.score || last.status !== health.status || (hasScore && (came.length > 0 || went.length > 0)));
@@ -246,7 +256,7 @@ export async function scoreHistory(db: AppDatabase, workspaceId: string, appId: 
         .where(and(eq(scoreSnapshotDeductions.workspaceId, workspaceId), inArray(scoreSnapshotDeductions.snapshotId, ids)))
         .orderBy(asc(scoreSnapshotDeductions.position))
     : [];
-  return snapshots.map((row) => ({
+  const views = snapshots.map((row) => ({
     id: row.id,
     score: row.score,
     status: row.status,
@@ -256,4 +266,17 @@ export async function scoreHistory(db: AppDatabase, workspaceId: string, appId: 
     computedAt: row.computedAt,
     deductions: deductions.filter((deduction) => deduction.snapshotId === row.id).map(({dimension, label, detail, points}) => ({dimension, label, detail, points})),
   }));
+  return views.map((view, index) => ({...view, reason: index === 0 ? BASELINE_REASON : historyReason(views[index - 1], view)}));
+}
+
+/** The same note as the score change's audit event, plus what else made a snapshot: coverage or the scoring version moving. */
+function historyReason(before: Omit<SnapshotView, 'reason'>, after: Omit<SnapshotView, 'reason'>): string {
+  const coverage = ({checked, total}: SnapshotView['coverage']) => `${checked} of ${total}`;
+  const moved = [
+    ...(before.coverage.checked !== after.coverage.checked || before.coverage.total !== after.coverage.total ? [`coverage ${coverage(before.coverage)} → ${coverage(after.coverage)}`] : []),
+    ...(before.scoringVersion !== after.scoringVersion ? [`scoring ${before.scoringVersion} → ${after.scoringVersion}`] : []),
+  ];
+  // A scoring switch re-weighs the same findings: none came or went (as in the audit note).
+  const isSwitch = before.scoringVersion !== after.scoringVersion;
+  return changeNote(after.cause, before, after, isSwitch ? [] : without(after.deductions, before.deductions), isSwitch ? [] : without(before.deductions, after.deductions), moved);
 }

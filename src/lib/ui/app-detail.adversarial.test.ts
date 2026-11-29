@@ -75,6 +75,7 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         getRepository: async () => null,
         listSourceCredentials: async () => ({credentials: [], isKeySet: false}),
         listRelationships: async () => ({dependsOn: [], usedBy: []}),
+        getScoreHistory: async () => [],
         listApps: async () => [],
       }),
     }));
@@ -104,6 +105,7 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         getRepository: async () => (order.push('repository:start'), null),
         listSourceCredentials: async () => (order.push('credentials:start'), {credentials: [], isKeySet: false}),
         listRelationships: async () => (order.push('relationships:start'), {dependsOn: [], usedBy: []}),
+        getScoreHistory: async () => (order.push('score-history:start'), []),
         listApps: async () => (order.push('apps:start'), []),
       }),
     }));

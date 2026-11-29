@@ -110,6 +110,8 @@ test('ADV23-E5 AC3 (held?): two filters set with an app visit in between both su
   await page.getByRole('combobox', {name: 'Notices'}).click();
   await page.getByRole('option', {name: 'Open notices'}).click();
   await expect(page).toHaveURL(/kind=in_house.*open_notices=1|open_notices=1.*kind=in_house/);
+  // Count once the filtered list has arrived, not while the old one is still on screen (a race under load).
+  await page.waitForLoadState('networkidle');
   const filtered = await rows(page).count();
   await rows(page).first().getByRole('link').first().click();
   await expect(page).toHaveURL(/\/applications\/[0-9a-f-]{36}/);

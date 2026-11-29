@@ -15,6 +15,8 @@ export const ROUTES = {
   governanceHistory: '/governance/history',
   /** [51] The board as a PDF for the chosen period (`?period=`, or custom `from` and `to`). */
   governanceReport: '/governance/report',
+  /** [45] The portfolio report as a CSV download. */
+  governancePortfolio: '/governance/portfolio',
   /** [39] The applications as a CSV file to save. */
   applicationsExport: '/applications/export',
   /** [41] Every record of the workspace as a ZIP of CSV files to save. */
@@ -192,6 +194,8 @@ export const API_ROUTES = {
   appsImportDryRun: `${API_PATH_PREFIX}/apps/import/dry-run`,
   appsImport: `${API_PATH_PREFIX}/apps/import`,
   appsExport: `${API_PATH_PREFIX}/apps/export`,
+  /** [45] The portfolio report: every active application's score, coverage, scoring version and open notices, as CSV. */
+  portfolioReport: `${API_PATH_PREFIX}/reports/portfolio`,
   /** [50] What changed across the portfolio over a period, a page at a time. */
   governanceHistory: `${API_PATH_PREFIX}/governance/history`,
   /** [38] The first-run checklist and whether the workspace holds demo data; `/dismiss` hides the checklist. */
@@ -233,6 +237,8 @@ export const API_SUB_ROUTE = {
   repository: 'repository',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
   relationships: 'relationships',
+  /** [33][45] `GET /api/apps/:id/score-history`. */
+  scoreHistory: 'score-history',
   sync: 'sync',
   rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
@@ -599,6 +605,21 @@ export const APP_CSV_COLUMN = {
   whatBreaksIfStopped: 'what_breaks_if_stopped',
 } as const;
 export const APP_CSV_COLUMNS = Object.values(APP_CSV_COLUMN);
+/** [45] The portfolio report's headers, in this order: one row per active application. Coverage is how many monitorable items have a reading. */
+export const PORTFOLIO_CSV_COLUMN = {
+  name: 'name',
+  kind: 'kind',
+  criticality: 'criticality',
+  score: 'score',
+  status: 'status',
+  coverageChecked: 'coverage_checked',
+  coverageTotal: 'coverage_total',
+  scoringVersion: 'scoring_version',
+  openNotices: 'open_notices',
+} as const;
+export const PORTFOLIO_CSV_COLUMNS = Object.values(PORTFOLIO_CSV_COLUMN);
+/** [45] How many of an app's latest score changes its page shows (the API answers them all). */
+export const SCORE_HISTORY_SHOWN = 50;
 export const APP_CSV_REQUIRED = [APP_CSV_COLUMN.name, APP_CSV_COLUMN.kind, APP_CSV_COLUMN.ownerEmail] as const;
 /** Several values in one CSV cell (environments). */
 export const CSV_LIST_SEPARATOR = ';';
