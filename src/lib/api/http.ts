@@ -14,6 +14,7 @@ import {apiKeyActor, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
 import {authenticateSession} from '@/lib/services/sessions';
 import {
+  errorCode,
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
@@ -121,7 +122,7 @@ export async function handle(
         return;
       }
       await options.afterCommit({db, workspaceId: auth.workspaceId, scopes: auth.scopes, actor, session}, result).catch((error: unknown) => {
-        console.error('API follow-up failed', {name: (error as Error | undefined)?.name});
+        console.error('API follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
       });
     };
     if (!isWrite || options.isSafeToRepeat) {
@@ -275,7 +276,8 @@ function errorResponse(error: unknown): Response {
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});
   }
-  const {name, code} = (error ?? {}) as {name?: string; code?: string};
-  console.error('API request failed', {name, code});
+  // The name and the database code only: a failed query's message holds its SQL and values, which can be personal data.
+  const {name} = (error ?? {}) as {name?: string};
+  console.error('API request failed', {name, code: errorCode(error)});
   return Response.json({error: 'Internal error'}, {status: HTTP_STATUS.serverError});
 }

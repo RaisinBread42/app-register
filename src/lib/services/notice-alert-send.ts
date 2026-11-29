@@ -28,7 +28,7 @@ import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {contractSummaries, type ContractSummary} from './contracts';
-import {NotFoundError, ValidationError} from './errors';
+import {errorCode, NotFoundError, ValidationError} from './errors';
 import {hasDemoData} from './workspaces';
 import {recordAppEvent} from './notice-actions';
 import {reminderWords} from './notice-alerts';
@@ -491,7 +491,7 @@ async function sendOne(db: AppDatabase, workspaceId: string, id: string, from: s
       .set({status: DELIVERY_STATUS.sent, sentAt: now, lastError: null, nextAttemptAt: null, provider: options.provider ?? EMAIL_PROVIDER.sink})
       .where(stillMine(id, claimedAt));
   } catch (error: unknown) {
-    console.error('notice alert sent but not recorded', {deliveryId: id, name: (error as Error | undefined)?.name});
+    console.error('notice alert sent but not recorded', {deliveryId: id, name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
   return DELIVERY_STATUS.sent;
 }

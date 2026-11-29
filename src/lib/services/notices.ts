@@ -43,7 +43,7 @@ import {areNoticeSummariesEnabled} from './notice-summary-settings';
 import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
-import {NotFoundError, ValidationError} from './errors';
+import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
@@ -414,7 +414,7 @@ export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string,
   try {
     await syncAppNotices(db, workspaceId, appId, now);
   } catch (error) {
-    console.error('Notice sync failed', {name: (error as Error | undefined)?.name});
+    console.error('Notice sync failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
   // [33] The same follow-up records the score when it changed, naming what changed it. A run that records
   // the score once at its end (the daily job) passes no cause.
@@ -432,7 +432,7 @@ export async function syncWorkspaceNotices(db: AppDatabase, workspaceId: string,
       await syncAppNotices(db, workspaceId, row.id, now, today);
       synced += 1;
     } catch (error) {
-      console.error('Notice sync failed for an app', {name: (error as Error | undefined)?.name});
+      console.error('Notice sync failed for an app', {name: (error as Error | undefined)?.name, code: errorCode(error)});
     }
     await recordScoreChangeSafely(db, workspaceId, row.id, SCORE_CAUSE.dailyCheck, new Date());
   }

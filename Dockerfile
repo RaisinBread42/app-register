@@ -9,6 +9,10 @@ RUN npm ci
 
 COPY . .
 RUN npm run build
+# [47] Only what runs ships: the dev tools (test runner, linters, type checker) leave the image once it is built,
+# so the CI audit of the shipped dependencies (npm audit --omit=dev) covers everything in it. tsx runs the
+# migrations at start-up, so it is a dependency.
+RUN npm prune --omit=dev
 
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000

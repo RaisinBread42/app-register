@@ -38,6 +38,21 @@ jobs:
 
       - run: npm ci
 
+      # [47] Security gates (spec §11): what ships may have no high or critical advisory. The full audit, dev tools
+      # included, is printed for the record; dev-tool advisories are tracked in docs/quality/release-blockers.md.
+      - name: Dependency audit (shipped dependencies; fails on high or critical)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Dependency audit (everything, including dev tools; for the record)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+      - name: Secrets scan
+        run: bash scripts/secrets-scan.sh
+
+      - name: Tenant isolation (every route, two workspaces)
+        run: npx vitest run src/app/api/auth.test.ts
+
       - name: Lint, type check, tests
         run: bash scripts/gate.sh
 
@@ -50,10 +65,20 @@ jobs:
           test "$(psql "$DATABASE_URL" -Atc 'select count(*) from drizzle.__drizzle_migrations')" = \
                "$(node -p 'require("./drizzle/meta/_journal.json").entries.length')"
 
-      - name: Notice syncs under real concurrency (PGlite is single-connection)
+      - name: Concurrency suites on real Postgres (PGlite is single-connection)
         env:
           TEST_POSTGRES_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
-        run: npx vitest run src/lib/services/notices-concurrency.adversarial.test.ts
+          ADV35_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          ADV38_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          ADV40_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          ADV41_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          # Its own database: it rolls migrations back and applies them again.
+          ADV42_PG_URL: postgres://app_register:app_register_ci@localhost:5432/adv42
+          ADV44_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          ADV46_PG_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+        run: |
+          psql "$TEST_POSTGRES_URL" -c 'create database adv42'
+          npx vitest run --no-file-parallelism src/lib/services/notices-concurrency.adversarial.test.ts src/lib/services/score-history-concurrency.adversarial.test.ts src/lib/services/*.pg.adversarial.test.ts
 
       - name: Flag magic strings
         if: github.event_name == 'pull_request'

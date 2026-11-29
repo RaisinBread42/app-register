@@ -140,6 +140,16 @@ const ROLLBACK_0003 = '0003_relational_advisories.down.sql';
 const ROLLBACK_0002 = '0002_dependency_health.down.sql';
 const ROLLBACK_0001 = '0001_api_keys_idempotency_deps_hosting.down.sql';
 
+/**
+ * The database's own error for a write: drizzle 0.44+ wraps a failed query (its message is the SQL), and the Postgres
+ * error that names the constraint is its cause.
+ */
+function databaseError<T>(write: Promise<T>): Promise<T> {
+  return write.catch((error: unknown) => {
+    throw (error as {cause?: unknown}).cause ?? error;
+  });
+}
+
 function rollbackSql(file: string): string {
   return readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
 }
@@ -271,7 +281,7 @@ describe('database schema', () => {
     ];
 
     for (const [rule, write] of cases) {
-      await expect(write(), rule).rejects.toThrow(rule);
+      await expect(databaseError(write()), rule).rejects.toThrow(rule);
     }
 
     // Children cascade: deleting an app removes its alerts; deleting a workspace removes everything.
@@ -301,7 +311,7 @@ describe('database schema', () => {
     ];
 
     for (const [fk, write] of cases) {
-      await expect(write(), fk).rejects.toThrow(fk);
+      await expect(databaseError(write()), fk).rejects.toThrow(fk);
     }
   });
 
@@ -334,7 +344,7 @@ describe('database schema', () => {
       ['dependency_advisory_aliases_advisory_fk', () => t.db.insert(dependencyAdvisoryAliases).values({...alias, advisoryRowId: newId()})],
     ];
     for (const [rule, write] of cases) {
-      await expect(write(), rule).rejects.toThrow(rule);
+      await expect(databaseError(write()), rule).rejects.toThrow(rule);
     }
 
     await t.db.delete(appDependencies).where(eq(appDependencies.id, dependencyId));
@@ -354,10 +364,10 @@ describe('database schema', () => {
     await t.db.insert(dependencyAdvisories).values({id: theirAdvisoryRowId, workspaceId: b.workspaceId, ...advisory});
 
     await expect(
-      t.db.insert(dependencyAdvisories).values({id: newId(), workspaceId: a.workspaceId, ...advisory, advisoryId: 'GHSA-cross'}),
+      databaseError(t.db.insert(dependencyAdvisories).values({id: newId(), workspaceId: a.workspaceId, ...advisory, advisoryId: 'GHSA-cross'})),
     ).rejects.toThrow('dependency_advisories_dependency_fk');
     await expect(
-      t.db.insert(dependencyAdvisoryAliases).values({workspaceId: a.workspaceId, advisoryRowId: theirAdvisoryRowId, alias: 'CVE-2026-4411', position: 0}),
+      databaseError(t.db.insert(dependencyAdvisoryAliases).values({workspaceId: a.workspaceId, advisoryRowId: theirAdvisoryRowId, alias: 'CVE-2026-4411', position: 0})),
     ).rejects.toThrow('dependency_advisory_aliases_advisory_fk');
   });
 
@@ -390,7 +400,7 @@ describe('database schema', () => {
       ['hosting_incidents_hosting_fk', () => t.db.insert(hostingIncidents).values({id: newId(), ...incident, hostingId: newId(), position: 2})],
     ];
     for (const [rule, write] of cases) {
-      await expect(write(), rule).rejects.toThrow(rule);
+      await expect(databaseError(write()), rule).rejects.toThrow(rule);
     }
 
     await t.db.delete(appHosting).where(eq(appHosting.id, hostingId));
@@ -406,7 +416,7 @@ describe('database schema', () => {
     await t.db.insert(appHosting).values({id: theirHostingId, workspaceId: b.workspaceId, appId: b.appId, provider: 'AWS', service: 'S3'});
 
     await expect(
-      t.db.insert(hostingIncidents).values({
+      databaseError(t.db.insert(hostingIncidents).values({
         id: newId(),
         workspaceId: a.workspaceId,
         hostingId: theirHostingId,
@@ -414,7 +424,7 @@ describe('database schema', () => {
         impact: INCIDENT_IMPACT.major,
         scope: INCIDENT_SCOPE.service,
         position: 0,
-      }),
+      })),
     ).rejects.toThrow('hosting_incidents_hosting_fk');
   });
 
@@ -432,7 +442,7 @@ describe('database schema', () => {
       ['app_hosting_version_inexact_only_looked_up', () => t.db.insert(appHosting).values({id: newId(), ...row, service: 'S3', ...lookedUp, endOfSupportSource: END_OF_SUPPORT_SOURCE.manual, isVersionInexact: true})],
     ];
     for (const [rule, write] of cases) {
-      await expect(write(), rule).rejects.toThrow(rule);
+      await expect(databaseError(write()), rule).rejects.toThrow(rule);
     }
   });
 
@@ -534,7 +544,7 @@ describe('database schema', () => {
       ['idempotency_keys_counts_only_for_import', () => t.db.insert(idempotencyKeys).values({...row, key: 'k6', resourceKind: RESOURCE_KIND.dependencyImport, resourceId: newId(), ...counts, countRemoved: null})],
     ];
     for (const [rule, write] of cases) {
-      await expect(write(), rule).rejects.toThrow(rule);
+      await expect(databaseError(write()), rule).rejects.toThrow(rule);
     }
   });
 
