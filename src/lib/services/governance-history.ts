@@ -49,7 +49,8 @@ export type HistoryEntry = {change: HistoryChange; event: AuditEventView};
 
 export type HistorySummary = {handled: number; newCritical: number; medianSecondsToHandle: number | null};
 
-export type HistoryPage = {range: HistoryRange; summary: HistorySummary; entries: HistoryEntry[]; nextCursor: string | null};
+/** `total` counts every change the period and filters hold, so a page can say how many it leaves out ([51]). */
+export type HistoryPage = {range: HistoryRange; summary: HistorySummary; total: number; entries: HistoryEntry[]; nextCursor: string | null};
 
 /** Each audit action is one kind of change; a status change to handled is "handled" (see changeOf). */
 const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
@@ -244,25 +245,28 @@ export async function governanceHistory(db: AppDatabase, workspaceId: string, qu
   const filters = filtersOf(query);
   const cursor = cursorOf(query.before);
   const window = bounds(range);
+  const inPeriod = [
+    eq(auditEvents.workspaceId, workspaceId),
+    gte(auditEvents.occurredAt, window.start),
+    lt(auditEvents.occurredAt, window.end),
+    ...appFilters(filters, auditEvents.appId),
+    changeCondition(filters.change),
+  ];
   // One more than a page says whether there is a next page.
   const rows = await selectAuditEvents(db)
-    .where(
-      and(
-        eq(auditEvents.workspaceId, workspaceId),
-        gte(auditEvents.occurredAt, window.start),
-        lt(auditEvents.occurredAt, window.end),
-        ...appFilters(filters, auditEvents.appId),
-        changeCondition(filters.change),
-        beforeCursor(cursor),
-      ),
-    )
+    .where(and(...inPeriod, beforeCursor(cursor)))
     .orderBy(desc(at), desc(id))
     .limit(limit + 1);
+  const [count] = await db
+    .select({total: sql<number>`count(*)::int`})
+    .from(auditEvents)
+    .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
+    .where(and(...inPeriod));
   const entries = rows.slice(0, limit).map((row) => {
     const event = toAuditEventView(row);
     return {change: changeOf(event), event};
   });
   const last = entries.at(-1)?.event;
   const nextCursor = rows.length > limit && last ? `${last.occurredAt.toISOString()}${CURSOR_SEPARATOR}${last.id}` : null;
-  return {range, summary: await historySummary(db, workspaceId, window, filters), entries, nextCursor};
+  return {range, summary: await historySummary(db, workspaceId, window, filters), total: count?.total ?? 0, entries, nextCursor};
 }

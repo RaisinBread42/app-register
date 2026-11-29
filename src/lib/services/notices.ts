@@ -2,6 +2,7 @@ import {and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, sql} from 'd
 import {alias} from 'drizzle-orm/pg-core';
 import {
   AUDIT_ACTION,
+  NOTICE_SOURCE_NAME,
   CONTRACT_COMPONENT,
   END_OF_SUPPORT_SOURCE,
   END_OF_SUPPORT_SOON_DAYS,
@@ -81,11 +82,7 @@ export type MatchFacts = {
 
 export type DerivedNotice = NoticeFacts & {match: MatchFacts};
 
-export const SOURCE_NAME = {
-  osv: 'OSV',
-  endOfLifeDate: 'endoflife.date',
-  manual: 'Entered by a person',
-} as const;
+export const SOURCE_NAME = NOTICE_SOURCE_NAME;
 
 const END_OF_LIFE_PAGE = 'https://endoflife.date';
 

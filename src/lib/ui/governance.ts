@@ -47,6 +47,15 @@ export const PORTFOLIO_FIGURES = [
 ] as const;
 export type PortfolioFigure = (typeof PORTFOLIO_FIGURES)[number];
 
+/** Each portfolio figure's words: critical and out-of-date are counted among those needing attention. Shared by the board and its PDF ([51]). */
+export const PORTFOLIO_FIGURE_LABEL: Record<PortfolioFigure, string> = {
+  [APP_HEALTH_FILTER.attention]: 'Need attention',
+  [APP_HEALTH_FILTER.critical]: 'of them critical',
+  [APP_HEALTH_FILTER.stale]: 'of them on out-of-date data',
+  [APP_HEALTH_FILTER.notMonitored]: 'Insufficient data',
+  [APP_HEALTH_FILTER.healthy]: 'Healthy',
+};
+
 export type PortfolioHealth = {total: number; figures: Record<PortfolioFigure, Figure>; coverage: {checked: number; total: number}};
 
 /** Apps by health, each figure counted with the Applications list's own health filter, and how many have a score (coverage). */

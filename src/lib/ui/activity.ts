@@ -1,4 +1,4 @@
-import {AUDIT_ACTION, MATCH_STATUS, type ContractDecision, type MatchStatus} from '@/lib/constants';
+import {AUDIT_ACTION, MATCH_STATUS, NOTICE_SOURCE_NAME, type ContractDecision, type MatchStatus} from '@/lib/constants';
 import type {AuditEvent} from './api-client';
 import {AUDIT_ACTION_LABEL, CONTRACT_DECISION_LABEL, MATCH_STATUS_LABEL} from './copy';
 import {formatDate, formatDateTime} from './register-view';
@@ -45,7 +45,14 @@ export function activitySummary(event: AuditEvent): string {
   if (SOURCE_ACTIONS.includes(event.action)) {
     // [50] "OSV reported “Prototype pollution in lodash” for Portal (critical): Portal uses lodash 4.17.20, …"
     const severity = event.toValue ? ` (${event.toValue})` : '';
-    return `${event.noticeSource ?? 'A source'} ${AUDIT_ACTION_LABEL[event.action]} ${event.noticeTitle ? `“${event.noticeTitle}”` : 'a notice'} for ${event.appName ?? 'an application'}${severity}${event.note ? `: ${event.note}` : ''}`;
+    const notice = event.noticeTitle ? `“${event.noticeTitle}”` : 'A notice';
+    const reason = event.note ? `: ${event.note}` : '';
+    if (event.noticeSource === NOTICE_SOURCE_NAME.manual) {
+      // [51] From facts a person entered (a contract's deadline, an end-of-support date): no outside source spoke.
+      const happened = event.action === AUDIT_ACTION.noticeOpened ? 'now applies to' : 'no longer applies to';
+      return `${notice} ${happened} ${event.appName ?? 'an application'}${severity}, from what a person entered${reason}`;
+    }
+    return `${event.noticeSource ?? 'A source'} ${AUDIT_ACTION_LABEL[event.action]} ${notice === 'A notice' ? 'a notice' : notice} for ${event.appName ?? 'an application'}${severity}${reason}`;
   }
   if (OWNER_ACTIONS.includes(event.action)) {
     // [50] "Ada changed the owner of Portal: Ben Backup → Cara New"

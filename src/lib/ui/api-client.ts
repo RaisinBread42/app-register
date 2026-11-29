@@ -380,6 +380,7 @@ export type HistoryEntry = {change: HistoryChange; event: AuditEvent};
 export type HistoryPage = {
   range: {period: HistoryPeriod; from: string; to: string};
   summary: {handled: number; newCritical: number; medianSecondsToHandle: number | null};
+  total: number;
   entries: HistoryEntry[];
   nextCursor: string | null;
 };
