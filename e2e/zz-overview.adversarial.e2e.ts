@@ -5,9 +5,15 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test, type Page} from '@playwright/test';
 
-const keyNumber = async (page: Page) => (await page.getByText(/^\d+ needs? attention$/).textContent())!;
+/** Read only once visible: [38]'s loading state streams first, and the page's text waits hidden until it is swapped in. */
+const visibleText = async (page: Page, pattern: RegExp) => {
+  const element = page.getByText(pattern).first();
+  await expect(element).toBeVisible();
+  return (await element.textContent())!;
+};
+const keyNumber = (page: Page) => visibleText(page, /^\d+ needs? attention$/);
 /** The line under the urgent count: "1 critical · 2 in review · 1 snoozed". */
-const attentionDetail = async (page: Page) => (await page.getByText(/^(none|\d+) critical/).first().textContent())!;
+const attentionDetail = (page: Page) => visibleText(page, /^(none|\d+) critical/);
 
 test('ADV-E1 AC4: after snoozing the top critical notice, the Overview still counts it (snoozed counted separately)', async ({page}) => {
   await page.goto('/');
