@@ -392,3 +392,42 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
   revalidatePath(ROUTES.home, 'layout');
   return result;
 }
+
+/** [42] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
+export async function addSourceCredentialAction(input: {label: string; token: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addSourceCredential(input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function rotateSourceCredentialAction(id: string, token: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().rotateSourceCredential(id, token));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function revokeSourceCredentialAction(id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeSourceCredential(id));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [42] Link an application to a repository (Admin only) and read it at once. */
+export async function linkRepositoryAction(appId: string, input: {owner: string; name: string; credentialId: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkRepository(appId, input));
+  refreshApps();
+  return result;
+}
+
+export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().unlinkRepository(appId));
+  refreshApps();
+  return result;
+}
+
+/** [42] Read the linked repository now; a failure is shown on the panel, not as an error. */
+export async function syncRepositoryAction(appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncRepository(appId));
+  refreshApps();
+  return result;
+}

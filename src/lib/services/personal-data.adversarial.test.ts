@@ -77,7 +77,7 @@ describe('ADV41 personal data, retention and export', () => {
        order by c.table_name, c.ordinal_position`,
     );
     const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships']);
-    const secret = new Set(['key_hash', 'password_hash', 'token_hash']);
+    const secret = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
     const missing: string[] = [];
     for (const {table_name, column_name} of catalogue.rows) {
       if (documentedExclusions.has(table_name) || secret.has(column_name)) {

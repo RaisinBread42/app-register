@@ -57,6 +57,12 @@ import * as digestsSendRoute from '@/app/api/digests/send/route';
 import * as workspaceExportRoute from '@/app/api/workspace/export/route';
 import * as retentionRoute from '@/app/api/retention/apply/route';
 import * as removePersonalDataRoute from '@/app/api/people/[id]/remove-personal-data/route';
+import * as sourceCredentialsRoute from '@/app/api/settings/source-credentials/route';
+import * as sourceCredentialRotateRoute from '@/app/api/settings/source-credentials/[id]/rotate/route';
+import * as sourceCredentialRevokeRoute from '@/app/api/settings/source-credentials/[id]/revoke/route';
+import * as appRepositoryRoute from '@/app/api/apps/[id]/repository/route';
+import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/route';
+import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -118,6 +124,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/workspace/export': workspaceExportRoute,
   '/api/retention/apply': retentionRoute,
   '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
+  '/api/settings/source-credentials': sourceCredentialsRoute,
+  '/api/settings/source-credentials/{id}/rotate': sourceCredentialRotateRoute,
+  '/api/settings/source-credentials/{id}/revoke': sourceCredentialRevokeRoute,
+  '/api/apps/{id}/repository': appRepositoryRoute,
+  '/api/apps/{id}/repository/sync': appRepositorySyncRoute,
+  '/api/sources/sync': sourcesSyncRoute,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,

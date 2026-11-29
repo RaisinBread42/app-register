@@ -8,6 +8,7 @@ import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
+import {GitHubSection} from './GitHubSection';
 import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
@@ -21,12 +22,12 @@ export default async function SettingsPage({searchParams}: {searchParams: Promis
   const section = sections.includes(asked) ? asked : sections[0];
   return (
     <SettingsView section={section} sections={sections}>
-      {await sectionContent(section, user?.id ?? '')}
+      {await sectionContent(section, user?.id ?? '', user?.role === MEMBER_ROLE.admin)}
     </SettingsView>
   );
 }
 
-async function sectionContent(section: SettingsSection, currentUserId: string) {
+async function sectionContent(section: SettingsSection, currentUserId: string, isAdmin: boolean) {
   const client = apiClient();
   if (section === SETTINGS_SECTION.users) {
     const users = await client.listUsers();
@@ -61,5 +62,16 @@ async function sectionContent(section: SettingsSection, currentUserId: string) {
     const apiKeys = await client.listApiKeys();
     return <ApiKeysSection apiKeys={apiKeys} createKey={crypto.randomUUID()} revokeKeys={keysFor(apiKeys)} />;
   }
-  return <MonitoringSourcesSection sources={await client.listMonitoringSources()} />;
+  const sources = <MonitoringSourcesSection sources={await client.listMonitoringSources()} />;
+  if (!isAdmin) {
+    return sources;
+  }
+  // [42] Tokens are an Admin's to manage.
+  const {credentials, isKeySet} = await client.listSourceCredentials();
+  return (
+    <VStack gap={6}>
+      {sources}
+      <GitHubSection credentials={credentials} isKeySet={isKeySet} />
+    </VStack>
+  );
 }

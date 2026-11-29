@@ -1,0 +1,113 @@
+'use client';
+
+import {useState} from 'react';
+import {AlertDialog} from '@astryxdesign/core/AlertDialog';
+import {Badge} from '@astryxdesign/core/Badge';
+import {Banner} from '@astryxdesign/core/Banner';
+import {Button} from '@astryxdesign/core/Button';
+import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {HStack} from '@astryxdesign/core/HStack';
+import {Table} from '@astryxdesign/core/Table';
+import {Text} from '@astryxdesign/core/Text';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {VStack} from '@astryxdesign/core/VStack';
+import {MANIFEST_FILES} from '@/lib/constants';
+import type {SourceCredential} from '@/lib/ui/api-client';
+import {formatDateTime} from '@/lib/ui/register-view';
+import {addSourceCredentialAction, revokeSourceCredentialAction, rotateSourceCredentialAction} from '../actions';
+import {FootNote, PanelCard} from '../_components/Cards';
+import {EditDialog} from '../_components/EditDialog';
+import {FormError} from '../_components/FormError';
+import {useAction} from '../_components/use-action';
+
+/**
+ * [42] Settings › Monitoring sources › GitHub (Admins only): exactly what is read before anything is connected, and the
+ * read-only tokens, shown by label and last four characters, which can be rotated or revoked.
+ */
+export function GitHubSection({credentials, isKeySet}: {credentials: SourceCredential[]; isKeySet: boolean}) {
+  const [isAdding, setIsAdding] = useState(false);
+  const [label, setLabel] = useState('');
+  const [token, setToken] = useState('');
+  const [rotating, setRotating] = useState<SourceCredential | null>(null);
+  const [revoking, setRevoking] = useState<SourceCredential | null>(null);
+  const save = useAction();
+  const revoke = useAction();
+  const close = () => {
+    setIsAdding(false);
+    setRotating(null);
+    setLabel('');
+    setToken('');
+    save.clearError();
+  };
+
+  return (
+    <PanelCard
+      title="GitHub"
+      subtitle="Read-only. An application linked to a repository has its declared dependencies read from it every day and on demand."
+      action={isKeySet ? <Button label="Add token" variant="primary" size="sm" onClick={() => setIsAdding(true)} /> : undefined}
+      isFlush>
+      <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
+        <Text weight="bold" size="sm">What App Register reads, and nothing else</Text>
+        <Text size="sm">{`The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored.`}</Text>
+        <Text size="sm">Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link.</Text>
+        {!isKeySet && (
+          <Banner
+            status="warning"
+            title="Tokens cannot be stored yet"
+            description="The server has no CREDENTIALS_KEY, which encrypts tokens at rest. Whoever runs App Register sets it (see docs/environments.md)."
+            collapsible={false}
+          />
+        )}
+        <FormError error={revoke.error} />
+      </VStack>
+      <Table
+        aria-label="GitHub tokens"
+        data={credentials}
+        idKey="id"
+        emptyState={<EmptyState title="No token yet" description="Add a read-only token, then link repositories on each application's Dependencies tab." isCompact />}
+        columns={[
+          {key: 'label', header: 'Token'},
+          {key: 'hint', header: 'Ends with', renderCell: (row: SourceCredential) => `…${row.hint}`},
+          {key: 'repositories', header: 'Repositories', renderCell: (row: SourceCredential) => String(row.repositories)},
+          {key: 'updatedAt', header: 'Changed', renderCell: (row: SourceCredential) => formatDateTime(row.updatedAt)},
+          {
+            key: 'actions',
+            header: '',
+            renderCell: (row: SourceCredential) =>
+              row.isRevoked ? (
+                <Badge label="Revoked" variant="neutral" />
+              ) : (
+                <HStack gap={1} justify="end">
+                  <Button label="Rotate" variant="ghost" size="sm" isDisabled={!isKeySet} onClick={() => setRotating(row)} />
+                  <Button label="Revoke" variant="ghost" size="sm" onClick={() => setRevoking(row)} />
+                </HStack>
+              ),
+          },
+        ]}
+      />
+      <EditDialog
+        title={rotating ? `Rotate ${rotating.label}` : 'Add a GitHub token'}
+        isOpen={isAdding || rotating !== null}
+        onClose={close}
+        onSave={() =>
+          save.run(() => (rotating ? rotateSourceCredentialAction(rotating.id, token) : addSourceCredentialAction({label, token})), close)
+        }
+        isSaving={save.isPending}
+        error={save.error}
+        saveLabel={rotating ? 'Replace token' : 'Add token'}>
+        {!rotating && <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder="Read-only, portal repositories" isRequired />}
+        <TextInput label="Token" type="password" value={token} onChange={(value) => setToken(value ?? '')} isRequired />
+        <FootNote>It is encrypted before it is stored and never shown again; only its last four characters are.</FootNote>
+      </EditDialog>
+      <AlertDialog
+        isOpen={revoking !== null}
+        onOpenChange={(open) => !open && setRevoking(null)}
+        title={`Revoke ${revoking?.label ?? 'this token'}?`}
+        description="Its secret is wiped for good. Repositories linked with it stop syncing until they are linked with another token. Revoke it on GitHub too."
+        actionLabel="Revoke"
+        isActionLoading={revoke.isPending}
+        onAction={() => revoking && revoke.run(() => revokeSourceCredentialAction(revoking.id), () => setRevoking(null))}
+      />
+    </PanelCard>
+  );
+}

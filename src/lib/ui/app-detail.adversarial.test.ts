@@ -72,6 +72,8 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         listAuditEvents: async () => {
           throw new Error('audit-events answered 500');
         },
+        getRepository: async () => null,
+        listSourceCredentials: async () => ({credentials: [], isKeySet: false}),
       }),
     }));
     const {default: AppPage} = await import('@/app/(register)/applications/[id]/page');
@@ -96,6 +98,9 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         getHostingCatalog: async () => (order.push('catalog:start'), {providers: [], runtimes: []}),
         listNotices: async () => (order.push('notices:start'), []),
         listAuditEvents: async () => (order.push('activity:start'), []),
+        // [42] The linked repository and the tokens to link with, fetched alongside the rest.
+        getRepository: async () => (order.push('repository:start'), null),
+        listSourceCredentials: async () => (order.push('credentials:start'), {credentials: [], isKeySet: false}),
       }),
     }));
     const {default: AppPage} = await import('@/app/(register)/applications/[id]/page');

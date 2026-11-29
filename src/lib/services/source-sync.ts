@@ -1,0 +1,283 @@
+import {and, asc, count, eq, isNull} from 'drizzle-orm';
+import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import type {AppDatabase} from '@/lib/db/client';
+import {isUuid, newId} from '@/lib/db/ids';
+import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
+import {isRepositoryName, readRepository, SourceReadError} from '@/lib/github';
+import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
+import {actorColumns, type Actor} from './actor';
+import {importDependencies} from './dependency-import';
+import {NotFoundError, ValidationError} from './errors';
+
+/**
+ * [42] Read-only sync from GitHub (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
+ * and can be rotated or revoked from Settings; each of those is an audit event (never the token). An application can be
+ * linked to one repository: its metadata and the dependencies declared in the agreed manifest file are read on demand and
+ * by the daily job. Nothing else from the repository is stored. A failed read keeps what was read before and says why.
+ */
+
+export type CredentialView = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: Date; updatedAt: Date};
+export type RepositoryView = {
+  appId: string;
+  provider: SourceProvider;
+  owner: string;
+  name: string;
+  credentialId: string;
+  defaultBranch: string | null;
+  lastPushAt: Date | null;
+  isArchived: boolean | null;
+  manifestFile: ManifestFile | null;
+  syncedAt: Date | null;
+  syncError: string | null;
+};
+export type SyncResult = {appId: string; isOk: boolean; manifestFile: ManifestFile | null; error: string | null};
+
+const HINT_LENGTH = 4;
+const TOKEN_MIN_LENGTH = 20;
+const TOKEN_MAX_LENGTH = 400;
+const NO_MANIFEST = 'No package-lock.json or package.json at the repository root: no dependencies were read';
+
+function validText(value: unknown, label: string): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  // No control characters (a NUL cannot even be stored).
+  if (!text || text.length > SOURCE_NAME_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(text)) {
+    throw new ValidationError(`${label}: 1 to ${SOURCE_NAME_MAX_LENGTH} characters`);
+  }
+  return text;
+}
+
+function validToken(value: unknown): string {
+  const token = typeof value === 'string' ? value.trim() : '';
+  // GitHub tokens are printable ASCII; anything else cannot be sent in a header, and would only fail at the first sync.
+  if (token.length < TOKEN_MIN_LENGTH || token.length > TOKEN_MAX_LENGTH || !/^[\x21-\x7e]+$/.test(token)) {
+    throw new ValidationError('token: paste the whole token, without spaces');
+  }
+  return token;
+}
+
+function validProvider(value: unknown): SourceProvider {
+  if (!(SOURCE_PROVIDERS as readonly unknown[]).includes(value)) {
+    throw new ValidationError(`provider must be one of: ${SOURCE_PROVIDERS.join(', ')}`);
+  }
+  return value as SourceProvider;
+}
+
+/** Encrypts a token, or a 400 saying CREDENTIALS_KEY is missing (the server cannot store tokens without it). */
+function sealToken(token: string) {
+  try {
+    return seal(token);
+  } catch (error: unknown) {
+    if (error instanceof CredentialsKeyError) {
+      throw new ValidationError(error.message);
+    }
+    throw error;
+  }
+}
+
+async function recordCredentialEvent(db: AppDatabase, workspaceId: string, credentialId: string, change: string, label: string, actor: Actor): Promise<void> {
+  await db.insert(auditEvents).values({
+    id: newId(),
+    workspaceId,
+    occurredAt: new Date(),
+    ...actorColumns(actor),
+    action: AUDIT_ACTION.sourceCredentialChanged,
+    subjectKind: AUDIT_SUBJECT.workspace,
+    subjectId: workspaceId,
+    toValue: change,
+    note: `Token "${label}" (${credentialId.slice(0, 8)})`,
+  });
+}
+
+export async function listCredentials(db: AppDatabase, workspaceId: string): Promise<CredentialView[]> {
+  const rows = await db.select().from(sourceCredentials).where(eq(sourceCredentials.workspaceId, workspaceId)).orderBy(asc(sourceCredentials.createdAt));
+  const uses = await db.select({credentialId: appRepositories.credentialId, n: count()}).from(appRepositories).where(eq(appRepositories.workspaceId, workspaceId)).groupBy(appRepositories.credentialId);
+  const usesOf = new Map(uses.map((row) => [row.credentialId, row.n]));
+  return rows.map((row) => ({
+    id: row.id,
+    provider: row.provider,
+    label: row.label,
+    hint: row.secretHint,
+    isRevoked: row.revokedAt !== null,
+    repositories: usesOf.get(row.id) ?? 0,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  }));
+}
+
+/** Stores a token, encrypted; only its last four characters are ever shown again. */
+export async function addCredential(db: AppDatabase, workspaceId: string, input: {provider?: unknown; label?: unknown; token?: unknown}, actor: Actor): Promise<CredentialView> {
+  const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
+  const label = validText(input.label, 'label');
+  const token = validToken(input.token);
+  const sealed = sealToken(token);
+  const id = newId();
+  await db.transaction(async (tx) => {
+    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
+    await recordCredentialEvent(tx, workspaceId, id, 'added', label, actor);
+  });
+  return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
+}
+
+async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
+  const [row] = isUuid(id) ? await db.select().from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), eq(sourceCredentials.id, id))) : [];
+  if (!row) {
+    throw new NotFoundError('Token not found');
+  }
+  return row;
+}
+
+/** Replaces a token's secret (the repositories that use it keep using it). Refused once revoked. */
+export async function rotateCredential(db: AppDatabase, workspaceId: string, id: string, input: {token?: unknown}, actor: Actor): Promise<CredentialView> {
+  const row = await findCredential(db, workspaceId, id);
+  if (row.revokedAt) {
+    throw new ValidationError('A revoked token cannot be rotated: add a new one');
+  }
+  const token = validToken(input.token);
+  const sealed = sealToken(token);
+  await db.transaction(async (tx) => {
+    await tx.update(sourceCredentials).set({secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)}).where(eq(sourceCredentials.id, id));
+    await recordCredentialEvent(tx, workspaceId, id, 'rotated', row.label, actor);
+  });
+  return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
+}
+
+/** Revokes a token for good: its secret is wiped, and repositories that used it stop syncing until linked to another. */
+export async function revokeCredential(db: AppDatabase, workspaceId: string, id: string, actor: Actor): Promise<CredentialView> {
+  const row = await findCredential(db, workspaceId, id);
+  if (!row.revokedAt) {
+    await db.transaction(async (tx) => {
+      await tx.update(sourceCredentials).set({revokedAt: new Date(), secretCiphertext: '', secretIv: '', secretTag: ''}).where(eq(sourceCredentials.id, id));
+      await recordCredentialEvent(tx, workspaceId, id, 'revoked', row.label, actor);
+    });
+  }
+  return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
+}
+
+/** 404 unless the application is in this workspace (archived or not), so nothing answers for another workspace's id. */
+async function assertAppInWorkspace(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
+  const [app] = isUuid(appId) ? await db.select({id: apps.id}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId))) : [];
+  if (!app) {
+    throw new NotFoundError('App not found');
+  }
+}
+
+export async function getRepository(db: AppDatabase, workspaceId: string, appId: string): Promise<RepositoryView | null> {
+  await assertAppInWorkspace(db, workspaceId, appId);
+  const [row] = await db.select().from(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)));
+  return row ? toView(row) : null;
+}
+
+function toView(row: typeof appRepositories.$inferSelect): RepositoryView {
+  return {
+    appId: row.appId,
+    provider: row.provider,
+    owner: row.owner,
+    name: row.name,
+    credentialId: row.credentialId,
+    defaultBranch: row.defaultBranch,
+    lastPushAt: row.lastPushAt,
+    isArchived: row.isArchived,
+    manifestFile: row.manifestFile as ManifestFile | null,
+    syncedAt: row.syncedAt,
+    syncError: row.syncError,
+  };
+}
+
+/** Links (or relinks) an active application to a repository with a token that is not revoked. */
+export async function linkRepository(db: AppDatabase, workspaceId: string, appId: string, input: {provider?: unknown; owner?: unknown; name?: unknown; credentialId?: unknown}): Promise<RepositoryView> {
+  const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
+  const owner = validText(input.owner, 'owner');
+  const name = validText(input.name, 'name');
+  if (!isRepositoryName(owner, name)) {
+    throw new ValidationError('owner and name: a GitHub account and repository, such as octo-org/portal');
+  }
+  const credential = await findCredential(db, workspaceId, typeof input.credentialId === 'string' ? input.credentialId : '');
+  if (credential.revokedAt) {
+    throw new ValidationError('That token is revoked: choose another');
+  }
+  const [app] = isUuid(appId) ? await db.select({id: apps.id}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId), isNull(apps.archivedAt))) : [];
+  if (!app) {
+    throw new NotFoundError('App not found');
+  }
+  const values = {provider, owner, name, credentialId: credential.id, defaultBranch: null, lastPushAt: null, isArchived: null, manifestFile: null, syncedAt: null, syncError: null};
+  await db
+    .insert(appRepositories)
+    .values({id: newId(), workspaceId, appId, ...values})
+    .onConflictDoUpdate({target: [appRepositories.workspaceId, appRepositories.appId], set: values});
+  return (await getRepository(db, workspaceId, appId))!;
+}
+
+/** Unlinks the repository; the dependencies it brought stay until the next import or edit. */
+export async function unlinkRepository(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
+  await assertAppInWorkspace(db, workspaceId, appId);
+  await db.delete(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)));
+}
+
+/** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
+export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncResult> {
+  const [row] = isUuid(appId)
+    ? await db
+        .select({repo: appRepositories, credential: sourceCredentials})
+        .from(appRepositories)
+        .innerJoin(sourceCredentials, and(eq(sourceCredentials.id, appRepositories.credentialId), eq(sourceCredentials.workspaceId, appRepositories.workspaceId)))
+        .where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)))
+    : [];
+  if (!row) {
+    throw new NotFoundError('No repository is linked to this app');
+  }
+  const fail = async (message: string): Promise<SyncResult> => {
+    await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
+    return {appId, isOk: false, manifestFile: null, error: message};
+  };
+  if (row.credential.revokedAt) {
+    return fail('The token for this repository was revoked: link it with another token');
+  }
+  const [app] = await db.select({archivedAt: apps.archivedAt}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
+  if (!app || app.archivedAt) {
+    // An archived application is not read from GitHub, even on demand (the daily job skips it too).
+    return fail('The application is archived: unarchive it to read its repository again');
+  }
+  try {
+    const token = open({ciphertext: row.credential.secretCiphertext, iv: row.credential.secretIv, tag: row.credential.secretTag});
+    const read = await readRepository(row.repo.owner, row.repo.name, token, send);
+    if (read.manifest) {
+      await importDependencies(db, workspaceId, appId, read.manifest.text);
+    }
+    await db
+      .update(appRepositories)
+      .set({
+        defaultBranch: read.defaultBranch,
+        lastPushAt: read.pushedAt ? new Date(read.pushedAt) : null,
+        isArchived: read.isArchived,
+        manifestFile: read.manifest?.file ?? null,
+        syncedAt: now,
+        syncError: read.manifest ? null : NO_MANIFEST,
+      })
+      .where(eq(appRepositories.id, row.repo.id));
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: read.manifest ? null : NO_MANIFEST};
+  } catch (error: unknown) {
+    if (error instanceof SourceReadError || error instanceof ValidationError) {
+      return fail(error.message);
+    }
+    // Anything else (the key, the database): only its name, so nothing secret can reach the log or the row.
+    const name = error instanceof Error ? error.name : 'Error';
+    console.error('repository sync failed', {appId, name});
+    return fail(`The sync failed (${name})`);
+  }
+}
+
+/** The daily job: syncs every linked repository of an active application, one after another. */
+export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number}> {
+  const linked = await db
+    .select({appId: appRepositories.appId})
+    .from(appRepositories)
+    .innerJoin(apps, and(eq(apps.id, appRepositories.appId), eq(apps.workspaceId, appRepositories.workspaceId)))
+    .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
+    .orderBy(asc(appRepositories.createdAt));
+  const result = {synced: 0, failed: 0};
+  for (const {appId} of linked) {
+    const outcome = await syncRepository(db, workspaceId, appId, send);
+    result[outcome.isOk ? 'synced' : 'failed'] += 1;
+  }
+  return result;
+}

@@ -16,7 +16,7 @@ Authorization: Bearer ars_…   (a signed-in user's session, [37])
 - The token decides the workspace. It only ever reads or writes its own workspace's rows; an id from another workspace answers 404. `src/app/api/auth.test.ts` proves this on every route.
 - **Sessions ([37]).** `POST /api/sessions {email, password}` → 201 `{token, expiresAt, user, workspace}`. A wrong email or password is a 401 that never says which; five wrong passwords in a row lock the account for 15 minutes. A session lasts 7 days, until `DELETE /api/sessions/current` (sign out), or until the user loses access. `GET /api/sessions/current` says who is signed in, with their role (`user` is null for an API key). `POST /api/sessions/current/password {currentPassword, newPassword}` changes the user's own password and ends their other sessions. Only the token's SHA-256 hash is stored. Passwords are stored as scrypt hashes at OWASP's minimum cost (N=2^14, r=8, p=5), each with its own salt; the hash names its cost, so it can be raised later. Failed sign-ins and locks are logged with the user's id only. The UI keeps the token in an httpOnly, SameSite=Lax cookie (Secure in production) and sends it as a bearer token from the server, so the API never reads cookies (no CSRF surface).
 - **First-run setup ([37]).** `GET /api/setup` → `{isNeeded}`. `POST /api/setup {setupPassword, name, email, password}` creates the first Admin and signs them in. It needs the old shared `UI_PASSWORD` (403 without it, or with none set) and is refused once any user exists.
-- **Roles ([37]).** Each user has a role per workspace: **Admin** (manages users, sources, API keys and notification rules) or **Member** (works on notices and apps). Admin-only routes: `/api/users*`, `/api/api-keys*`, `GET`/`PATCH /api/settings/notifications`, `GET`/`PATCH /api/settings/digest`, `POST /api/digests/*`, `/api/demo-data`, `GET /api/workspace/export`, `POST /api/retention/apply`, `POST /api/people/:id/remove-personal-data`, `PATCH /api/settings/scoring`, `POST /api/notice-alerts/send`, `…/dry-run`, `…/deliveries/:id/retry`, and the workspace-wide `/api/monitoring/*refresh`. A Member gets 403 there. Users: `GET /api/users`, `POST /api/users {name, email, password, role}`, `PATCH /api/users/:id {role}`, `DELETE /api/users/:id`; a workspace always keeps one Admin. An email whose account has access to another workspace is refused (400, naming no one); someone removed from everywhere comes back with the name and password the Admin enters now. Each change is an audit event (`user.added`, `user.role_changed`, `user.removed`).
+- **Roles ([37]).** Each user has a role per workspace: **Admin** (manages users, sources, API keys and notification rules) or **Member** (works on notices and apps). Admin-only routes: `/api/users*`, `/api/api-keys*`, `GET`/`PATCH /api/settings/notifications`, `GET`/`PATCH /api/settings/digest`, `POST /api/digests/*`, `/api/demo-data`, `GET /api/workspace/export`, `POST /api/retention/apply`, `POST /api/people/:id/remove-personal-data`, `/api/settings/source-credentials*`, `POST`/`DELETE /api/apps/:id/repository`, `POST /api/sources/sync`, `PATCH /api/settings/scoring`, `POST /api/notice-alerts/send`, `…/dry-run`, `…/deliveries/:id/retry`, and the workspace-wide `/api/monitoring/*refresh`. A Member gets 403 there. Users: `GET /api/users`, `POST /api/users {name, email, password, role}`, `PATCH /api/users/:id {role}`, `DELETE /api/users/:id`; a workspace always keeps one Admin. An email whose account has access to another workspace is refused (400, naming no one); someone removed from everywhere comes back with the name and password the Admin enters now. Each change is an audit event (`user.added`, `user.role_changed`, `user.removed`).
 - **Audit.** A signed-in user's actions record their name and id (`audit_events.actor_user_id`); an API key's record the key's name and id.
 - **API keys.** Keys are 256 random bits. Only their SHA-256 hash is stored (`api_keys.key_hash`), plus the first 9 characters (`ar_` + 6) in plain text so a person can tell keys apart. Those 6 characters are part of the key (36 of its 256 bits); the rest is never stored.
 - **Scopes.** Keys from Settings (`POST /api/api-keys`) are scoped to the **Applications register**: create/read/update apps, add/import/read dependencies, and read/update hosting (including the hosting catalog). They get `403` on every other endpoint (people, notice alerts, monitoring refresh, key management, archive and unarchive, dependency/hosting deletes and refreshes). Keys from `npm run api-key:create` (such as the daily job's `APP_REGISTER_API_KEY`) have **full access**: no rows in `api_key_scopes`, and they pass Admin-only routes.
@@ -171,6 +171,28 @@ curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer
   - Alert and digest deliveries are kept for two years: `POST /api/retention/apply` (Admin only, the daily job's last call) removes those created before the same calendar day two years back (28 Feb when that day is 29 Feb), and nothing else.
   - Archived applications are kept.
 - **No certification claims:** App Register does not claim any compliance certification. A test fails if the product or the docs start to.
+
+## GitHub sync ([42])
+
+- **What is read, read-only:**
+  - the repository's metadata (`GET /repos/{owner}/{repo}`: default branch, last push, archived);
+  - the first of `package-lock.json` or `package.json` at its root on the default branch, as raw text, at most 5 MB.
+  - Nothing else is requested or stored. Settings › Monitoring sources › GitHub says so before anything is connected.
+- **Tokens (Admin only):** `GET`/`POST /api/settings/source-credentials`, `POST …/:id/rotate {token}`, `POST …/:id/revoke`.
+  - Use a fine-grained token with read-only Metadata and Contents access to the linked repositories only. A classic token that carries any OAuth scope can change repositories, so a sync with it is refused with that reason.
+  - A token must be printable ASCII, and a label has no control characters; both are checked when they are added.
+  - It is encrypted before it is stored (AES-256-GCM under `CREDENTIALS_KEY`, D11), never answered again (only its last four characters) and never logged. Without the key, adding one is a 400 and the list says `isKeySet: false`.
+  - Revoking wipes the secret. Each add, rotation and revocation is an audit event (`source.credential_changed`, naming the label only).
+- **Linking:**
+  - `POST /api/apps/:id/repository {owner, name, credentialId}` (Admin only) links one repository per application and reads it at once. `DELETE` unlinks it; the dependencies it brought stay. `GET` shows what was last read.
+  - Owner and repository names are checked before any call, so they cannot steer the URL.
+- **Sync:**
+  - `POST /api/apps/:id/repository/sync` reads it now.
+  - The daily job calls `POST /api/sources/sync` first, before the health refresh.
+  - Dependencies are imported as through the import API, then checked.
+  - A failed read keeps what was read before and stores the reason: the token refused, the repository missing or moved, a file over the limit, or an answer that does not finish within 15 seconds (a body that keeps dripping is cut off too). Redirects are not followed.
+  - An archived application is never read, not even on demand.
+- **No webhooks** (D18): reads happen daily and on demand, so there is no public endpoint to secure.
 
 ## Dependency import
 

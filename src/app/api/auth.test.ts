@@ -60,6 +60,13 @@ const ADMIN_ONLY: [string, string][] = [
   ['GET', '/api/workspace/export'],
   ['POST', '/api/retention/apply'],
   ['POST', '/api/people/{id}/remove-personal-data'],
+  ['GET', '/api/settings/source-credentials'],
+  ['POST', '/api/settings/source-credentials'],
+  ['POST', '/api/settings/source-credentials/{id}/rotate'],
+  ['POST', '/api/settings/source-credentials/{id}/revoke'],
+  ['POST', '/api/apps/{id}/repository'],
+  ['DELETE', '/api/apps/{id}/repository'],
+  ['POST', '/api/sources/sync'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

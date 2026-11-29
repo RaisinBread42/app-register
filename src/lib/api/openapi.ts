@@ -8,6 +8,8 @@ import {
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
   ZIP_CONTENT_TYPE,
+  SOURCE_PROVIDERS,
+  MANIFEST_FILES,
   BYTES_PER_MB,
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
@@ -623,6 +625,30 @@ const schemas = {
     provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
   }),
   DigestWeek: strict({start: {type: 'string', format: 'date'}, end: {type: 'string', format: 'date'}}),
+  SourceCredential: strict({
+    id,
+    provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
+    label: text,
+    hint: {...text, description: 'The last four characters of the token; the token itself is never answered'},
+    isRevoked: {type: 'boolean'},
+    repositories: {type: 'integer', description: 'How many linked repositories use it'},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  Repository: strict({
+    appId: id,
+    provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
+    owner: text,
+    name: text,
+    credentialId: id,
+    defaultBranch: nullable('string'),
+    lastPushAt: nullable('string', {format: 'date-time'}),
+    isArchived: nullable('boolean'),
+    manifestFile: {...nullable('string', {enum: [...MANIFEST_FILES, null]}), description: 'Which agreed file the dependencies came from'},
+    syncedAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that worked'},
+    syncError: {...nullable('string'), description: 'Why the last read failed, or that no manifest was found'},
+  }),
+  RepositorySync: strict({appId: id, isOk: {type: 'boolean'}, manifestFile: nullable('string', {enum: [...MANIFEST_FILES, null]}), error: nullable('string')}),
   NotificationSettingsView: strict({
     settings: strict({
       toOwner: {type: 'boolean'},
@@ -1307,6 +1333,63 @@ export const openApiSpec = {
           401: errors[401],
           403: errors[403],
         },
+      },
+    },
+    '/api/settings/source-credentials': {
+      get: {
+        summary: '[42] Code-host tokens by label and last four characters, never the token (Admin only)',
+        responses: {200: json(strict({credentials: {type: 'array', items: ref('SourceCredential')}, isKeySet: {type: 'boolean', description: 'Whether CREDENTIALS_KEY is set, so a token can be added'}}), 'Tokens'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary: '[42] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. No Idempotency-Key',
+        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
+        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/settings/source-credentials/{id}/rotate': {
+      post: {
+        summary: '[42] Replace a token (Admin only); linked repositories keep using it. Refused once revoked',
+        parameters: [pathId('id', 'Token id')],
+        requestBody: {required: true, content: {'application/json': {schema: strict({token: text}, ['token'])}}},
+        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Rotated'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/settings/source-credentials/{id}/revoke': {
+      post: {
+        summary: '[42] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. A repeat changes nothing',
+        parameters: [pathId('id', 'Token id')],
+        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/repository': {
+      get: {
+        summary: '[42] The linked repository and what was last read of it (metadata only), or null',
+        parameters: [pathId('id', 'App id')],
+        responses: {200: json(strict({repository: {oneOf: [ref('Repository'), {type: 'null'}]}}), 'Repository'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+      post: {
+        summary: `[42] Link a repository (replacing any earlier link) and read it at once (Admin only). Only its metadata and the first of ${MANIFEST_FILES.join(', ')} at its root are read`,
+        parameters: [pathId('id', 'App id')],
+        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, owner: text, name: text, credentialId: id}, ['owner', 'name', 'credentialId'])}}},
+        responses: {200: json(strict({repository: ref('Repository'), sync: ref('RepositorySync')}), 'Linked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+      delete: {
+        summary: '[42] Unlink the repository (Admin only); the dependencies it brought stay',
+        parameters: [pathId('id', 'App id')],
+        responses: {204: {description: 'Unlinked'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/repository/sync': {
+      post: {
+        summary: '[42] Read the linked repository now; its dependencies are then checked. Safe to repeat',
+        parameters: [pathId('id', 'App id')],
+        responses: {200: json(strict({repository: ref('Repository'), sync: ref('RepositorySync')}), 'Synced'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/sources/sync': {
+      post: {
+        summary: '[42] The daily job reads every linked repository of an active application (Admin only). Safe to repeat',
+        responses: {200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}})}), 'Synced'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/workspace/export': {
