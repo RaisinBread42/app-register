@@ -26,14 +26,18 @@ async function pickUp(pollToken: string) {
 
 const appsAs = async (token: string) => (await fetch(`${ORIGIN}/api/apps`, {headers: {authorization: `Bearer ${token}`}})).status;
 
-test('AC1: Connect an AI agent downloads a Markdown guide with this address; approving the agent\'s code gives it a session until the user disconnects it', async ({page}) => {
+test('AC1: Download AI agent guide (with a tooltip that says what it is) downloads a Markdown guide with this address; approving the agent\'s code gives it a session until the user disconnects it', async ({page}) => {
   await page.goto('/applications');
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name: 'Connect an AI agent'}).click()]);
+  const button = page.getByRole('button', {name: 'Download AI agent guide'});
+  await button.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Markdown (.md) file to give your AI agent');
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   expect(download.suggestedFilename()).toBe('app-register-agent-guide.md');
   const path = `${E2E.artifactsDir}/app-register-agent-guide.md`;
   await download.saveAs(path);
   const guide = readFileSync(path, 'utf8');
-  expect(guide).toContain('# Connecting to App Register: a guide for AI agents');
+  expect(guide).toContain('# App Register: a guide for AI agents');
+  expect(guide).toContain(`GET ${ORIGIN}/api/openapi.json`);
   expect(guide).toContain(`POST ${ORIGIN}/api/agent-connections`);
 
   const agentName = `E2E agent ${randomUUID().slice(0, 6)}`;

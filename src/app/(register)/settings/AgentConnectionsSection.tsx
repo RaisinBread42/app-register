@@ -38,7 +38,7 @@ export function AgentConnectionsSection({sessions, isAdmin}: Props) {
           emptyState={
             <EmptyState
               title="No AI agents connected"
-              description="To connect one, use Connect an AI agent on Applications and give the guide to your agent. You approve it in the browser; no key goes in the chat."
+              description="To connect one, use Download AI agent guide on Applications and give the file to your agent. You approve it in the browser; no key goes in the chat."
               isCompact
             />
           }
