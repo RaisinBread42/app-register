@@ -7,7 +7,10 @@ import {agentGuide} from './agent-guide';
 /** [59] The Markdown guide an AI agent follows. */
 
 const ORIGIN = 'https://uat.example.test';
-const csvBlocks = (guide: string) => [...guide.matchAll(/```csv\n([\s\S]*?)```/g)].map((match) => match[1]);
+/** The first ```csv block after a heading or label in the guide. */
+const csvAfter = (guide: string, marker: string) => /```csv\n([\s\S]*?)```/.exec(guide.slice(guide.indexOf(marker)))?.[1] ?? '';
+/** The collection brief, as the agent hands it over (between its four-backtick fences). */
+const brief = (guide: string) => /````markdown\n([\s\S]*?)````/.exec(guide)?.[1] ?? '';
 
 describe('[59] AI agent guide', () => {
   it('AC5: tells the agent never to ask for secrets in the chat, to interview its user, and to save only after a yes; the API-key fallback lives in an environment variable', () => {
@@ -21,8 +24,9 @@ describe('[59] AI agent guide', () => {
     expect(guide).toMatch(/never paste it in the chat/);
   });
 
-  it('first, the agent tests whether it can reach App Register from where it runs and tells its user what it can and cannot do, before anything else', () => {
+  it('first, without being asked, the agent tests whether it can reach App Register from where it runs and tells its user what it can and cannot do', () => {
     const guide = agentGuide(ORIGIN);
+    expect(guide).toMatch(/As soon as your user gives you this file, do Step 0 and report what you found in your first reply\. Do not\s+ask whether to start/);
     const check = guide.indexOf('## Step 0');
     expect(check).toBeGreaterThan(-1);
     expect(check).toBeLessThan(guide.indexOf('## Rules'));
@@ -35,9 +39,28 @@ describe('[59] AI agent guide', () => {
     expect(guide).toMatch(/Never pretend that you saved, connected or checked something\s+you could not/);
   });
 
+  it('when it cannot connect, it hands its user, in the same reply, a brief for another agent that asks for App Register\'s exact columns and no secrets; the results come back to be checked', () => {
+    const guide = agentGuide(ORIGIN);
+    expect(guide).toMatch(/Give the brief \(B1\) right away/);
+    expect(guide).toContain('`app-register-collection-brief.md`');
+    const handover = brief(guide);
+    expect(handover).toContain('# App Register: application inventory brief');
+    expect(handover).toContain(APP_CSV_COLUMNS.join(','));
+    for (const column of APP_CSV_COLUMNS) {
+      expect(handover).toContain(`| \`${column}\` |`);
+    }
+    expect(handover).toMatch(/Never collect, copy or show passwords, API keys, tokens or any other secret/);
+    expect(handover).toMatch(/Do not guess/);
+    expect(handover).toContain('**Details for later**');
+    expect(handover).toContain('**Gaps**');
+    expect(guide).toMatch(/When your user pastes the results back/);
+    expect(guide).toMatch(/Never invent a value/);
+  });
+
   it('when it cannot connect, the CSV it builds has App Register\'s exact columns, and the guide\'s example passes the real import check', async () => {
     const guide = agentGuide(ORIGIN);
-    const [header, example] = csvBlocks(guide);
+    const header = csvAfter(guide, '### B3');
+    const example = csvAfter(guide, 'Example (fictional):');
     expect(header.trim()).toBe(APP_CSV_COLUMNS.join(','));
     for (const column of APP_CSV_COLUMNS) {
       expect(guide).toContain(`| \`${column}\` |`);

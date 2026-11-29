@@ -20,17 +20,109 @@ import {
  * it saves what the user confirms; if it cannot (a web chat whose code has no internet), it builds an import CSV with
  * the user. It never asks the user for a secret.
  */
+const list = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ');
+
+const COLUMNS_INTRO = 'Use this first line, exactly (columns may come in any order, but each only once, and no others):';
+
+/** Every import column, whether it is required, and what to write: the same in the guide and in the brief. */
+function columnTable(): string {
+  return `| Column | Required | What to write |
+| --- | --- | --- |
+| \`name\` | yes | The application's name, unique within the file |
+| \`kind\` | yes | ${list(APP_KINDS)}: \`${APP_KIND.saas}\` is bought software used online, \`${APP_KIND.inHouse}\` is built by the company, \`${APP_KIND.citizenBuilt}\` is built by staff outside IT (spreadsheets, low-code), \`${APP_KIND.vendorService}\` is a service run by a supplier |
+| \`criticality\` | no | ${list(APP_CRITICALITIES)} |
+| \`category\` | no | Free text, for example Finance or HR |
+| \`supplier\` | no | Who sells or runs it; empty for something built in-house |
+| \`description\` | no | What it is for, in a sentence |
+| \`owner_name\` | the first time | The owner's full name |
+| \`owner_email\` | yes | The owner's work email; it matches the person in App Register |
+| \`backup_owner_name\` | the first time | Optional; must be someone other than the owner |
+| \`backup_owner_email\` | no | Optional |
+| \`renewal_date\` | no | \`YYYY-MM-DD\` |
+| \`notice_deadline\` | no | \`YYYY-MM-DD\`, the last day to cancel; on or before the renewal date |
+| \`billing_cycle\` | no | Free text, for example monthly or annual |
+| \`cost\` | no | A number with no currency sign or thousands separator: \`1200\` or \`1200.50\` |
+| \`repository_url\` | no | Where its code lives, an address starting with \`https://\` |
+| \`environments\` | no | ${list(APP_ENVIRONMENTS)}; several separated by \`${CSV_LIST_SEPARATOR}\`, for example \`production${CSV_LIST_SEPARATOR}staging\` |
+| \`runtime_location\` | no | Where it runs, in words, for example "Azure App Service, UK South" |
+| \`data_and_keys\` | no | What data and keys it holds (describe them; never copy a key) |
+| \`what_breaks_if_stopped\` | no | What stops working if it goes down |
+
+Required columns: ${list(APP_CSV_REQUIRED)}.`;
+}
+
+/** How a row is written, so App Register reads the file the first time. */
+function formatRules(): string {
+  return `- Save the file as UTF-8. The first line is the header above; then one line per application, at most ${CSV_IMPORT_MAX_ROWS}.
+- Put a value that holds a comma, a double quote or a line break in double quotes, and double any quote inside it:
+  \`"Payroll, UK"\`, \`"The ""old"" portal"\`.
+- Leave a cell empty when it is not known. Do not write "N/A", "unknown" or "TBC".
+- An application already in App Register with the same name and supplier is skipped, or updated if your user chooses
+  so when importing. When updating, an empty cell clears that value, so for those rows keep only the columns that change.`;
+}
+
+/**
+ * The brief an agent that cannot reach App Register hands its user, for another agent (one that can see the company's
+ * systems) or the team to fill in. What comes back is pasted into the first agent, which builds the import file.
+ */
+function collectionBrief(): string {
+  return `# App Register: application inventory brief
+
+You are collecting facts about your company's applications so that they can be imported into App Register. Use what you
+can see in your company's systems, and ask your user for the rest. Return the results in the format at the end, so they
+can be pasted back to the assistant that builds the import file.
+
+## Rules
+
+- Never collect, copy or show passwords, API keys, tokens or any other secret. Describe what data and keys an
+  application holds; never copy them.
+- Do not guess. Leave a value empty when you cannot confirm it, and say where each fact came from.
+- Ask your user before you look in a system they have not asked you to use.
+
+## Where to look (whatever you can see)
+
+- The sign-in (identity) provider's list of applications, for example Microsoft Entra ID or Okta: what people use.
+- Cloud subscriptions and accounts, for example Azure, AWS or Google Cloud: what runs where.
+- Code repositories, for example GitHub, Azure DevOps or GitLab: applications built in-house, their repository
+  addresses and their package files.
+- Finance, purchasing or contract records: suppliers, costs, billing cycles, renewal and notice dates.
+- Team pages, an IT asset list or a CMDB: who owns each application and what it is for.
+
+## What to collect, for each application
+
+${columnTable()}
+
+## What to return
+
+1. **One CSV block** with exactly this first line, then one line per application:
+
+   \`\`\`csv
+   ${APP_CSV_COLUMNS.join(',')}
+   \`\`\`
+
+   Follow these rules:
+
+${formatRules().replace(/^/gm, '   ')}
+
+2. **Details for later**, per application, for what the CSV cannot hold: hosting (provider, service, region, runtime
+   and its version); whether the contract renews by itself, its notice period in days and its time zone; dependencies
+   (or where its package.json is); and the other applications, APIs, data stores or services it depends on.
+3. **Gaps**, per application: what you could not find, and who might know.
+`;
+}
+
 export function agentGuide(origin: string): string {
-  const list = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ');
   return `# App Register: a guide for AI agents
 
 You are helping your user record their company's applications in **App Register** at ${origin}: what they use, who owns
 it, what it depends on, where it runs and when its contract renews. Follow this guide in order.
 
+**Start now.** As soon as your user gives you this file, do Step 0 and report what you found in your first reply. Do not
+ask whether to start, and do not ask anything else first.
+
 ## Step 0: check what you can do from here, and tell your user first
 
-Before you ask your user anything else, find out whether you can reach App Register from where you run. **Test it; do
-not guess.**
+Find out whether you can reach App Register from where you run. **Test it; do not guess.**
 
 1. Do you have a tool that sends HTTP requests to an internet address, with any method (including POST), a JSON body
    and headers, and reads the answer? For example a terminal, code that runs with internet access, or an HTTP tool.
@@ -48,9 +140,11 @@ Then tell your user, in plain words, which of these is true, before anything els
   - you can only search or read web pages, and cannot send the POST requests App Register needs;
   - the address did not answer, or answered with an error (say which).
 
-  Then say what you **can** do: *"I can build a CSV file with you that you upload in App Register on Applications ›
-  Import CSV. To have an agent save directly, use one that can run commands on your computer, such as a desktop or
-  terminal AI agent."* Then follow **Path B**.
+  Then say what you **can** do, and do it in the same reply: *"Here is a short brief to give an AI agent that can see
+  your company's systems (or to work through with your team). Paste what it returns back here, and I will turn it into
+  a CSV file that you upload in App Register on Applications › Import CSV. If you would rather answer my questions here,
+  say so."* Give the brief (B1) right away. Also say once: *"To have an agent save to App Register directly, use one that
+  can run commands on your computer, such as a desktop or terminal AI agent."* Then follow **Path B**.
 
 This is a limit of where you run, not of App Register. Never pretend that you saved, connected or checked something
 you could not.
@@ -158,61 +252,44 @@ Ask in plain words, a few questions at a time. Skip what they do not know; it ca
 
 The full API reference, for every field and answer: ${origin}/api/openapi.json
 
-## Path B: build the import CSV with your user
+## Path B: collect the facts, then build the import CSV
 
-You cannot save anything, so help your user make a file that App Register accepts the first time.
+You cannot save anything, so help your user collect the facts and make a file that App Register accepts the first time.
 
-### B1. Say what the file holds
+### B1. Give your user the collection brief
 
-One row per application, with its owners, supplier, criticality, renewal dates, cost, environments and a few notes.
-Dependencies, structured hosting details, the contract's auto-renewal, notice period and time zone, and relationships
-are added afterwards on each application's page; you will give your user a list of those at the end.
+In your first reply, give your user the brief below **as it is**, as a downloadable file named
+\`app-register-collection-brief.md\` if you can create files, otherwise in one code block with nothing else inside. They give
+it to an AI agent that can see their company's systems, or work through it with their team, and paste back what it
+returns.
 
-### B2. Interview your user
+\`\`\`\`markdown
+${collectionBrief()}\`\`\`\`
 
-Ask about one application at a time, or let them paste a list or a spreadsheet and fill the gaps with them. Every row
-needs at least a **name**, a **kind** and the **owner's email** (and the owner's name the first time that person appears).
+### B2. When your user pastes the results back
+
+1. Check every row against the columns and format rules in B3 and B4: the required columns, the allowed values, dates as
+   \`YYYY-MM-DD\`, the cost as a plain number, one row per application and no name twice.
+2. List what is missing or wrong, row by row, and ask your user to fill it in or confirm it. Never invent a value: leave it
+   empty when nobody knows it.
+3. Keep the "Details for later" for B6.
+
+If your user would rather not use the brief, interview them here instead: one application at a time, a few questions at
+a time, asking for at least the name, the kind and the owner's name and email.
 
 ### B3. The columns
 
-Use this first line, exactly (columns may come in any order, but each only once, and no others):
+${COLUMNS_INTRO}
 
 \`\`\`csv
 ${APP_CSV_COLUMNS.join(',')}
 \`\`\`
 
-| Column | Required | What to write |
-| --- | --- | --- |
-| \`name\` | yes | The application's name, unique within the file |
-| \`kind\` | yes | ${list(APP_KINDS)}: \`${APP_KIND.saas}\` is bought software used online, \`${APP_KIND.inHouse}\` is built by the company, \`${APP_KIND.citizenBuilt}\` is built by staff outside IT (spreadsheets, low-code), \`${APP_KIND.vendorService}\` is a service run by a supplier |
-| \`criticality\` | no | ${list(APP_CRITICALITIES)} |
-| \`category\` | no | Free text, for example Finance or HR |
-| \`supplier\` | no | Who sells or runs it; empty for something built in-house |
-| \`description\` | no | What it is for, in a sentence |
-| \`owner_name\` | the first time | The owner's full name |
-| \`owner_email\` | yes | The owner's work email; it matches the person in App Register |
-| \`backup_owner_name\` | the first time | Optional; must be someone other than the owner |
-| \`backup_owner_email\` | no | Optional |
-| \`renewal_date\` | no | \`YYYY-MM-DD\` |
-| \`notice_deadline\` | no | \`YYYY-MM-DD\`, the last day to cancel; on or before the renewal date |
-| \`billing_cycle\` | no | Free text, for example monthly or annual |
-| \`cost\` | no | A number with no currency sign or thousands separator: \`1200\` or \`1200.50\` |
-| \`repository_url\` | no | Where its code lives, an address starting with \`https://\` |
-| \`environments\` | no | ${list(APP_ENVIRONMENTS)}; several separated by \`${CSV_LIST_SEPARATOR}\`, for example \`production${CSV_LIST_SEPARATOR}staging\` |
-| \`runtime_location\` | no | Where it runs, in words, for example "Azure App Service, UK South" |
-| \`data_and_keys\` | no | What data and keys it holds |
-| \`what_breaks_if_stopped\` | no | What stops working if it goes down |
-
-Required columns: ${list(APP_CSV_REQUIRED)}.
+${columnTable()}
 
 ### B4. Format rules
 
-- Save the file as UTF-8. The first line is the header above; then one line per application, at most ${CSV_IMPORT_MAX_ROWS}.
-- Put a value that holds a comma, a double quote or a line break in double quotes, and double any quote inside it:
-  \`"Payroll, UK"\`, \`"The ""old"" portal"\`.
-- Leave a cell empty when it is not known. Do not write "N/A", "unknown" or "TBC".
-- An application already in App Register with the same name and supplier is skipped, or updated if your user chooses
-  so when importing. When updating, an empty cell clears that value, so for those rows keep only the columns that change.
+${formatRules()}
 
 Example (fictional):
 
@@ -233,7 +310,7 @@ Payroll Cloud,${APP_KIND.saas},Fabrikam,critical,Blake Owner,blake@example.com,2
 
 ### B6. What to add by hand afterwards
 
-Give your user a short list, per application, of what the file could not hold:
+Give your user a short list, per application, of what the file could not hold, filled in from the "Details for later":
 - **Dependencies** tab: *Import package.json / package-lock.json*, or *Add dependency*.
 - **Hosting & infrastructure** tab: *Add hosting* (provider, service, region, runtime and its version).
 - **Licences** tab: *Add contract* (renewal date, auto-renewal, notice period, time zone).
