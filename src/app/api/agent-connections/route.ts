@@ -10,7 +10,8 @@ import {agentApprovalUrl} from '@/lib/public-origin';
  */
 export function POST(request: Request): Promise<Response> {
   return handlePublic(request, async ({db, body}) => {
-    const started = await startAgentRequest(db, jsonObject(body));
+    // The body is optional: an agent that sends none is called "AI agent".
+    const started = await startAgentRequest(db, body.trim() === '' ? {} : jsonObject(body));
     return created({request: {...started, approveUrl: agentApprovalUrl(request, started.userCode)}});
   });
 }

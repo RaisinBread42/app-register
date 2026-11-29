@@ -48,7 +48,18 @@ function RequestPanel({request, userName}: {request: AgentRequest; userName: str
   const decide = useAction();
   const answer = (decision: AgentDecision) => decide.run(() => decideAgentRequestAction(request.userCode, decision));
 
-  if (request.status === AGENT_PICKUP_STATUS.approved || request.status === AGENT_PICKUP_STATUS.delivered) {
+  const isApproved = request.status === AGENT_PICKUP_STATUS.approved || request.status === AGENT_PICKUP_STATUS.delivered;
+  if (isApproved && !request.isAnsweredByYou) {
+    return (
+      <Banner
+        status="warning"
+        title="Someone else already approved this request"
+        description="If your agent says it is connected, tell it to stop: it may be saving into someone else's account. Then ask it to start again, and keep the new link to yourself."
+        collapsible={false}
+      />
+    );
+  }
+  if (isApproved) {
     return (
       <Banner
         status="success"
@@ -78,7 +89,7 @@ function RequestPanel({request, userName}: {request: AgentRequest; userName: str
         </Text>
         <Text>
           It will act as you, {userName}, for {AGENT_SESSION_MINUTES} minutes. It can add and update applications, owners, dependencies, hosting, contracts and
-          relationships, and everything it saves is recorded as made by you via the agent. It cannot delete anything, or change settings, users or keys. You can
+          relationships, and everything it saves is recorded as made by you via the agent. It cannot delete or archive anything, or change settings, users or keys. You can
           disconnect it at any time in {agentsLink}.
         </Text>
         <FormError error={decide.error} />

@@ -19,7 +19,7 @@ it, what it depends on, where it runs and when its contract renews. Follow this 
 2. **Save nothing until your user has seen exactly what you will save and said yes.** Show a short summary, ask, then
    save. If they change something, show the summary again.
 3. You act as your user, with fewer rights: you can add and update applications, owners, dependencies, hosting,
-   contracts and relationships. You **cannot delete anything** or change settings, users or keys; App Register refuses
+   contracts and relationships. You **cannot delete or archive anything** or change settings, users or keys; App Register refuses
    those (403). Tell your user to do them themselves.
 4. Keep going until your user says they are done: after each save, ask what is next.
 
@@ -87,7 +87,7 @@ Look each owner up by email in \`GET /api/people\`. Someone new is added with
 ### Dependencies (software it is built on)
 
 Ask for its \`package-lock.json\` or \`package.json\`: send the file as it is, as the body of
-\`POST /api/apps/<appId>/dependencies/import\`. Or add one at a time with \`POST /api/apps/<appId>/dependencies\`
+\`POST /api/apps/<appId>/dependencies/import\`. Your import adds and updates; it never removes a dependency. Or add one at a time with \`POST /api/apps/<appId>/dependencies\`
 \`{"name", "currentVersion"}\`.
 
 ### Hosting (where it runs)

@@ -20,7 +20,7 @@ import {
   type MemberRole,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
-import {newId} from '@/lib/db/ids';
+import {isUuid, newId} from '@/lib/db/ids';
 import {agentConnections, auditEvents, userSessions, users} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {actorColumns, type Actor} from './actor';
@@ -43,10 +43,12 @@ const CODE_SEPARATOR = '-';
 const CODE_INPUT = /^[A-Za-z0-9]{8}$/;
 
 export type AgentRequestStart = {userCode: string; pollToken: string; expiresAt: Date; pollIntervalSeconds: number};
-export type AgentRequestView = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: Date};
+/** `isAnsweredByYou`: false while it waits, and when someone else answered it (they may have taken the agent). */
+export type AgentRequestView = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: Date; isAnsweredByYou: boolean};
 export type AgentPickup = {status: AgentPickupStatus; token?: string; expiresAt?: Date};
 export type AgentSessionView = {id: string; agentName: string; userId: string; userName: string; startedAt: Date; expiresAt: Date};
 type Viewer = {userId: string; role: MemberRole};
+type AgentConnectionRow = typeof agentConnections.$inferSelect;
 
 function newUserCode(): string {
   const letters = Array.from({length: AGENT_CODE_GROUP * 2}, () => AGENT_CODE_ALPHABET[randomInt(AGENT_CODE_ALPHABET.length)]).join('');
@@ -68,13 +70,24 @@ function agentName(value: unknown): string {
   if (text === '') {
     return AGENT_DEFAULT_NAME;
   }
-  if (text.length > AGENT_NAME_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(text)) {
+  if (text.length > AGENT_NAME_MAX_LENGTH || /[\u0000-\u001f\u007f-\u009f]/.test(text)) {
     throw new ValidationError(`agentName: at most ${AGENT_NAME_MAX_LENGTH} characters, no control characters`);
   }
   return text;
 }
 
 const isExpired = (row: {expiresAt: Date}, now: Date) => row.expiresAt.getTime() <= now.getTime();
+
+/** What a request is now: one still waiting, or approved but never collected, has expired once its time is up. */
+function currentStatus(row: AgentConnectionRow, now: Date): AgentPickupStatus {
+  const isOpen = row.status === AGENT_CONNECTION_STATUS.pending || row.status === AGENT_CONNECTION_STATUS.approved;
+  return isOpen && isExpired(row, now) ? AGENT_PICKUP_STATUS.expired : row.status;
+}
+
+function requestView(row: AgentConnectionRow, viewer: {userId: string; workspaceId: string}, now: Date): AgentRequestView {
+  const isAnsweredByYou = row.userId === viewer.userId && row.workspaceId === viewer.workspaceId;
+  return {userCode: row.userCode, agentName: row.agentName, status: currentStatus(row, now), expiresAt: row.expiresAt, isAnsweredByYou};
+}
 
 /** An agent asks to connect. No token needed: nothing happens until a signed-in user approves the code. */
 export async function startAgentRequest(db: AppDatabase, input: {agentName?: unknown}, now = new Date()): Promise<AgentRequestStart> {
@@ -95,11 +108,9 @@ async function findByCode(db: AppDatabase, code: unknown) {
   return row;
 }
 
-/** What the approval page shows a signed-in user for a code. A request someone else answered says only that it is answered. */
-export async function getAgentRequest(db: AppDatabase, code: unknown, now = new Date()): Promise<AgentRequestView> {
-  const row = await findByCode(db, code);
-  const status = row.status === AGENT_CONNECTION_STATUS.pending && isExpired(row, now) ? AGENT_PICKUP_STATUS.expired : row.status;
-  return {userCode: row.userCode, agentName: row.agentName, status, expiresAt: row.expiresAt};
+/** What the approval page shows a signed-in user for a code, and whether they are the one who answered it. */
+export async function getAgentRequest(db: AppDatabase, code: unknown, viewer: {userId: string; workspaceId: string}, now = new Date()): Promise<AgentRequestView> {
+  return requestView(await findByCode(db, code), viewer, now);
 }
 
 /** The signed-in user approves or denies a pending request; approving ties it to their workspace and is an audit event. */
@@ -125,11 +136,14 @@ export async function decideAgentRequest(
       .where(and(eq(agentConnections.id, row.id), eq(agentConnections.status, AGENT_CONNECTION_STATUS.pending), gt(agentConnections.expiresAt, now)))
       .returning();
     if (!decided) {
+      // Read again now: a click at the same moment, or the agent's pickup, may have just answered or collected it.
+      const [current] = await tx.select().from(agentConnections).where(eq(agentConnections.id, row.id));
+      const answer = current.status === AGENT_CONNECTION_STATUS.delivered ? AGENT_CONNECTION_STATUS.approved : current.status;
       // Answering again the same way (a double click, a retry) is not an error.
-      if (row.status === status && row.userId === viewer.userId && row.workspaceId === workspaceId) {
-        return {userCode: row.userCode, agentName: row.agentName, status, expiresAt: row.expiresAt};
+      if (answer === status && current.userId === viewer.userId && current.workspaceId === workspaceId) {
+        return requestView(current, {userId: viewer.userId, workspaceId}, now);
       }
-      throw new ValidationError(isExpired(row, now) ? 'This request has expired: ask the agent to start again' : 'This request was already answered');
+      throw new ValidationError(current.status === AGENT_CONNECTION_STATUS.pending ? 'This request has expired: ask the agent to start again' : 'This request was already answered');
     }
     if (status === AGENT_CONNECTION_STATUS.approved) {
       await tx.insert(auditEvents).values({
@@ -144,7 +158,7 @@ export async function decideAgentRequest(
         note: `for ${AGENT_SESSION_MINUTES} minutes`,
       });
     }
-    return {userCode: decided.userCode, agentName: decided.agentName, status, expiresAt: decided.expiresAt};
+    return requestView(decided, {userId: viewer.userId, workspaceId}, now);
   });
 }
 
@@ -207,6 +221,9 @@ export async function listAgentSessions(db: AppDatabase, workspaceId: string, vi
 
 /** Ends an agent's session at once: its own user, or an Admin, may. A repeat changes nothing. */
 export async function revokeAgentSession(db: AppDatabase, workspaceId: string, viewer: Viewer, sessionId: string, actor: Actor, now = new Date()): Promise<void> {
+  if (!isUuid(sessionId)) {
+    throw new NotFoundError('Agent connection not found');
+  }
   await db.transaction(async (tx) => {
     const [session] = await tx
       .select()
@@ -233,5 +250,22 @@ export async function revokeAgentSession(db: AppDatabase, workspaceId: string, v
       subjectId: session.userId,
       fromValue: session.agentName,
     });
+  });
+}
+
+/**
+ * Records one change an AI agent saved, in the transaction that saved it: the user via the agent, when, and the call
+ * (method and path, never the query or the body). Many changes have no audit event of their own; an agent's always do.
+ */
+export async function recordAgentChange(db: AppDatabase, workspaceId: string, userId: string, actor: Actor, call: string, now = new Date()): Promise<void> {
+  await db.insert(auditEvents).values({
+    id: newId(),
+    workspaceId,
+    occurredAt: now,
+    ...actorColumns(actor),
+    action: AUDIT_ACTION.agentChanged,
+    subjectKind: AUDIT_SUBJECT.user,
+    subjectId: userId,
+    toValue: call,
   });
 }

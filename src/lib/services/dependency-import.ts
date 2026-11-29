@@ -72,7 +72,7 @@ export function parsePackageFile(text: string): ImportedPackage[] {
  * Makes an app's dependencies match a package file, by name (case-insensitive):
  * new names are added, known names get the file's version, and names the file no
  * longer lists are removed, but only if an earlier import created them.
- * Dependencies added by hand are never removed.
+ * Dependencies added by hand are never removed, and an add-only import (an AI agent's, [59]) removes nothing.
  *
  * Imports of one app run one at a time: each holds the app's row until it
  * commits, so two builds posting at once both succeed.
@@ -82,6 +82,7 @@ export async function importDependencies(
   workspaceId: string,
   appId: string,
   fileText: string,
+  options: {isAddOnly?: boolean} = {},
 ): Promise<ImportSummary> {
   const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
   await recordDriftBeforeEdit(db, workspaceId, appId);
@@ -120,7 +121,8 @@ export async function importDependencies(
       }
     }
 
-    const gone = [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import).map((row) => row.id);
+    // An add-only import ([59], an AI agent's) keeps what the file leaves out.
+    const gone = options.isAddOnly ? [] : [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import).map((row) => row.id);
     if (gone.length > 0) {
       await tx.delete(appDependencies).where(inArray(appDependencies.id, gone));
     }

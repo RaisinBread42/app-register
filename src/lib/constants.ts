@@ -536,6 +536,8 @@ export const AUDIT_ACTION = {
   /** [59] A user approved an AI agent's request (to: the agent's name), or revoked its session. */
   agentApproved: 'agent.approved',
   agentRevoked: 'agent.revoked',
+  /** [59] Every change an AI agent saves, whatever it changed: who, when, and which call. */
+  agentChanged: 'agent.changed',
   /** [41] An Admin removed a person's name and email; their entries now read "Removed person". */
   personDataRemoved: 'person.data_removed',
   /** [41] An Admin (or a full-access key) downloaded every record of the workspace. */

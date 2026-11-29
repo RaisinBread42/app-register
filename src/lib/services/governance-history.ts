@@ -81,6 +81,7 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.userRemoved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.agentApproved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.agentRevoked]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.agentChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.personDataRemoved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.workspaceExported]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.sourceCredentialChanged]: HISTORY_CHANGE.workspace,

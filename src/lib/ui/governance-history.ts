@@ -145,6 +145,7 @@ const SETTINGS_OF_ACTION: Partial<Record<AuditAction, SettingsSection>> = {
   [AUDIT_ACTION.userRemoved]: SETTINGS_SECTION.users,
   [AUDIT_ACTION.agentApproved]: SETTINGS_SECTION.agents,
   [AUDIT_ACTION.agentRevoked]: SETTINGS_SECTION.agents,
+  [AUDIT_ACTION.agentChanged]: SETTINGS_SECTION.agents,
 };
 
 /**

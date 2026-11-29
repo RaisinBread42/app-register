@@ -7,11 +7,11 @@ export async function GET(request: Request, {params}: {params: Promise<{code: st
   const {code} = await params;
   return handle(
     request,
-    async ({db, session}) => {
+    async ({db, workspaceId, session}) => {
       if (!session) {
         throw new ForbiddenError('Sign in to answer an AI agent');
       }
-      return ok({request: await getAgentRequest(db, code)});
+      return ok({request: await getAgentRequest(db, code, {userId: session.userId, workspaceId})});
     },
     {isRefusedToAgents: true},
   );

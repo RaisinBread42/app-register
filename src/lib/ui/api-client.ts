@@ -319,7 +319,7 @@ export type ApiKey = {
 export type ApiKeyInput = {name: string; expiresOn?: string | null};
 
 /** [59] An AI agent's request to connect, as the approval page shows it. */
-export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string};
+export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean};
 /** [59] An AI agent's running session, and whose account it acts for. */
 export type AgentSession = {id: string; agentName: string; userId: string; userName: string; startedAt: string; expiresAt: string};
 

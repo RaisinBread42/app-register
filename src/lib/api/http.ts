@@ -13,6 +13,7 @@ import {
 import {getDb, type AppDatabase} from '@/lib/db/client';
 import {apiKeyActor, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
+import {recordAgentChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
 import {
   errorCode,
@@ -136,21 +137,32 @@ export async function handle(
         console.error('API follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
       });
     };
+    const url = new URL(request.url);
+    // [59] Every change an AI agent saves is an audit event, in the same transaction as the change.
+    const recordIfAgent = async (writer: AppDatabase) => {
+      if (session?.agentName) {
+        await recordAgentChange(writer, auth.workspaceId, session.userId, actor, `${request.method} ${url.pathname}`);
+      }
+    };
     if (!isWrite || options.isSafeToRepeat) {
       const result = await run(context);
       // [42] A write that is safe to repeat runs its follow-up too (a sync's dependency check), once it has committed.
       if (isWrite) {
+        await recordIfAgent(db);
         await followUp(result);
       }
       return toResponse(result);
     }
-    const url = new URL(request.url);
     const once = await runOnce(
       db,
       auth.workspaceId,
       request.headers.get(API_HEADER.idempotencyKey),
       {method: request.method, path: url.pathname + url.search, body},
-      (tx) => run({db: tx, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session}),
+      async (tx) => {
+        const result = await run({db: tx, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session});
+        await recordIfAgent(tx);
+        return result;
+      },
     );
     if (once.isReplay) {
       return toResponse({status: once.status, body: await replayBody(db, auth.workspaceId, once.resource)});

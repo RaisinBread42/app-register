@@ -56,7 +56,7 @@ describe('[59] AI agent connections', () => {
     expect(await pickUpAgentSession(t.db, {pollToken: denied.pollToken}, minutes(2))).toEqual({status: AGENT_PICKUP_STATUS.denied});
 
     const late = await startAgentRequest(t.db, {}, NOW);
-    expect((await getAgentRequest(t.db, late.userCode, minutes(AGENT_REQUEST_MINUTES))).status).toBe(AGENT_PICKUP_STATUS.expired);
+    expect((await getAgentRequest(t.db, late.userCode, {userId: admin.userId, workspaceId}, minutes(AGENT_REQUEST_MINUTES))).status).toBe(AGENT_PICKUP_STATUS.expired);
     await expect(decideAgentRequest(t.db, workspaceId, admin, late.userCode, {decision: AGENT_DECISION.approve}, actor, minutes(AGENT_REQUEST_MINUTES))).rejects.toThrow(/expired/);
     expect(await pickUpAgentSession(t.db, {pollToken: late.pollToken}, minutes(AGENT_REQUEST_MINUTES))).toEqual({status: AGENT_PICKUP_STATUS.expired});
 
@@ -81,8 +81,8 @@ describe('[59] AI agent connections', () => {
   });
 
   it('an unknown or malformed code, a long or control-character agent name, and an unknown poll secret are refused', async () => {
-    await expect(getAgentRequest(t.db, 'ZZZZ-ZZZZ', NOW)).rejects.toThrow(/No agent request has that code/);
-    await expect(getAgentRequest(t.db, "'; drop table users; --", NOW)).rejects.toThrow(/No agent request has that code/);
+    await expect(getAgentRequest(t.db, 'ZZZZ-ZZZZ', {userId: admin.userId, workspaceId}, NOW)).rejects.toThrow(/No agent request has that code/);
+    await expect(getAgentRequest(t.db, "'; drop table users; --", {userId: admin.userId, workspaceId}, NOW)).rejects.toThrow(/No agent request has that code/);
     await expect(startAgentRequest(t.db, {agentName: 'x'.repeat(61)}, NOW)).rejects.toThrow(/agentName/);
     await expect(startAgentRequest(t.db, {agentName: 'Claude\u0007'}, NOW)).rejects.toThrow(/agentName/);
     await expect(pickUpAgentSession(t.db, {pollToken: 'not-a-real-secret'}, NOW)).rejects.toThrow(/Unknown request/);

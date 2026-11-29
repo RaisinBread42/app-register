@@ -384,7 +384,13 @@ const schemas = {
     updatedAt: timestamp,
   }),
   PersonInput: input({name: text, email: text}, ['name', 'email']),
-  AgentRequest: strict({userCode: text, agentName: text, status: {type: 'string', enum: [...AGENT_PICKUP_STATUSES]}, expiresAt: timestamp}),
+  AgentRequest: strict({
+    userCode: text,
+    agentName: text,
+    status: {type: 'string', enum: [...AGENT_PICKUP_STATUSES]},
+    expiresAt: timestamp,
+    isAnsweredByYou: {type: 'boolean', description: 'False while it waits, and when someone else answered it'},
+  }),
   AgentSession: strict({id, agentName: text, userId: id, userName: text, startedAt: timestamp, expiresAt: timestamp}),
   PersonPatch: input({
     name: text,
