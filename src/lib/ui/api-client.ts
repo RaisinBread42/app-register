@@ -121,6 +121,12 @@ export type AlertDelivery = {
 export type PlannedEmail = {appId: string; appName: string; deadline: string; offsetDays: number; dueOn: string; recipients: string[]};
 export type NotificationsView = {settings: NotificationSettings; deliveries: AlertDelivery[]; emailProvider: EmailProvider};
 
+/** [40] The weekly digest: who gets it, whether it is sent, its week's time zone, and the latest digests (names only). */
+export type DigestSettings = {isSendingEnabled: boolean; isSentWhenEmpty: boolean; timeZone: string; recipientIds: string[]};
+export type DigestDelivery = {id: string; recipient: string; weekStart: string; status: DeliveryStatus; itemCount: number; attempts: number; lastError: string | null; sentAt: string | null; provider: EmailProvider | null};
+export type DigestView = {settings: DigestSettings; deliveries: DigestDelivery[]};
+export type DigestDryRun = {week: {start: string; end: string}; plan: {personId: string; name: string; itemCount: number; willSend: boolean; note: string}[]};
+
 /** [32] The workspace's scoring, and every active app scored both ways (the dry run). */
 export type ScoringSettings = {
   version: ScoringVersion;
@@ -626,6 +632,16 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;
+    },
+    async getDigest(): Promise<DigestView> {
+      return get<DigestView>(API_ROUTES.digestSettings);
+    },
+    /** [40] Sets values, and the dry run writes nothing, so neither sends an Idempotency-Key. */
+    async updateDigest(input: Partial<DigestSettings>): Promise<DigestView> {
+      return request<DigestView>(HTTP_METHOD.patch, API_ROUTES.digestSettings, {body: input});
+    },
+    async dryRunDigest(): Promise<DigestDryRun> {
+      return (await request<{digest: DigestDryRun}>(HTTP_METHOD.post, `${API_ROUTES.digests}/${API_SUB_ROUTE.dryRun}`)).digest;
     },
     async getNotifications(): Promise<NotificationsView> {
       return get<NotificationsView>(API_ROUTES.notificationSettings);

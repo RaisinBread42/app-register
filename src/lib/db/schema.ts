@@ -61,6 +61,7 @@ import {
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   DEFAULT_CONTRACT_TIME_ZONE,
+  DEFAULT_DIGEST_TIME_ZONE,
   SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
@@ -116,6 +117,12 @@ export const workspaces = pgTable(
     demoLoadedAt: timestamp('demo_loaded_at', {withTimezone: true}),
     /** [38] When someone dismissed the first-run checklist for the workspace. */
     checklistDismissedAt: timestamp('checklist_dismissed_at', {withTimezone: true}),
+    /** [40] Whether the daily job sends the weekly digest; off until someone turns it on. */
+    digestSendingEnabled: boolean('digest_sending_enabled').notNull().default(false),
+    /** [40] Whether a recipient with nothing new still gets the digest (off: no email for an empty week). */
+    digestWhenEmpty: boolean('digest_when_empty').notNull().default(false),
+    /** [40] The IANA time zone whose Monday-to-Sunday weeks the digest covers. */
+    digestTimeZone: text('digest_time_zone').notNull().default(DEFAULT_DIGEST_TIME_ZONE),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -899,6 +906,56 @@ export const alertDeliveries = pgTable(
     check('alert_deliveries_status_allowed', oneOf(t.status, DELIVERY_STATUSES)),
     check('alert_deliveries_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
     check('alert_deliveries_provider_allowed', oneOf(t.provider, EMAIL_PROVIDERS)),
+  ],
+);
+
+/** [40] The people who get the weekly digest (they opt in through Settings › Notifications). */
+export const digestRecipients = pgTable(
+  'digest_recipients',
+  {
+    workspaceId: workspaceId(),
+    personId: uuid('person_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({name: 'digest_recipients_pk', columns: [t.workspaceId, t.personId]}),
+    foreignKey({name: 'digest_recipients_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [40] One weekly digest to one person for one week. The key (person, week) is unique, so a retry
+ * or a second run in the same week never sends it twice. The address is not stored: it is read
+ * from the person when sending.
+ */
+export const digestDeliveries = pgTable(
+  'digest_deliveries',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    personId: uuid('person_id').notNull(),
+    /** The Monday of the week the digest covers, in the workspace's digest time zone. */
+    weekStart: date('week_start', {mode: 'string'}).notNull(),
+    status: text('status').$type<DeliveryStatus>().notNull().default(DELIVERY_STATUS.sending),
+    /** How many things the digest listed (new notices, deadlines, out-of-date sources, handled). */
+    itemCount: integer('item_count').notNull().default(0),
+    attempts: integer('attempts').notNull().default(1),
+    claimedAt: timestamp('claimed_at', {withTimezone: true}),
+    nextAttemptAt: timestamp('next_attempt_at', {withTimezone: true}),
+    lastError: text('last_error'),
+    sentAt: timestamp('sent_at', {withTimezone: true}),
+    provider: text('provider').$type<EmailProvider>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('digest_deliveries_person_week_unique').on(t.workspaceId, t.personId, t.weekStart),
+    foreignKey({name: 'digest_deliveries_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('cascade'),
+    index('digest_deliveries_week_idx').on(t.workspaceId, t.weekStart),
+    check('digest_deliveries_status_allowed', oneOf(t.status, DELIVERY_STATUSES)),
+    check('digest_deliveries_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
+    check('digest_deliveries_provider_allowed', oneOf(t.provider, EMAIL_PROVIDERS)),
+    check('digest_deliveries_item_count_not_negative', sql`${t.itemCount} >= 0`),
   ],
 );
 

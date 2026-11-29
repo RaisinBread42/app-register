@@ -602,6 +602,24 @@ const schemas = {
     provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
     createdAt: timestamp,
   }),
+  DigestSettings: strict({
+    isSendingEnabled: {type: 'boolean', description: 'Whether the daily job sends the weekly digest'},
+    isSentWhenEmpty: {type: 'boolean', description: 'Whether someone with nothing new still gets it (off: no email for an empty week)'},
+    timeZone: {...text, description: 'The IANA time zone whose Monday-to-Sunday weeks the digest covers'},
+    recipientIds: {type: 'array', items: id, description: 'Active people who get it'},
+  }),
+  DigestDelivery: strict({
+    id,
+    recipient: {...text, description: 'Name (never an address)'},
+    weekStart: {type: 'string', format: 'date', description: 'The Monday of the week it covers'},
+    status: {type: 'string', enum: [...DELIVERY_STATUSES], description: 'skipped: nothing new for their applications'},
+    itemCount: {type: 'integer', minimum: 0},
+    attempts: {type: 'integer', minimum: 0},
+    lastError: {...nullable('string'), description: "The error's name only, or why it was skipped"},
+    sentAt: nullable('string', {format: 'date-time'}),
+    provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
+  }),
+  DigestWeek: strict({start: {type: 'string', format: 'date'}, end: {type: 'string', format: 'date'}}),
   NotificationSettingsView: strict({
     settings: strict({
       toOwner: {type: 'boolean'},
@@ -1225,6 +1243,66 @@ export const openApiSpec = {
           },
         },
         responses: {200: json(ref('NotificationSettingsView'), 'Notifications'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    '/api/settings/digest': {
+      get: {
+        summary: '[40] Who gets the weekly digest, whether it is sent, in which time zone its weeks run, and the latest digests (Admin only)',
+        responses: {200: json(strict({settings: ref('DigestSettings'), deliveries: {type: 'array', items: ref('DigestDelivery')}}), 'Weekly digest'), 401: errors[401], 403: errors[403]},
+      },
+      patch: {
+        summary: '[40] Change who gets the weekly digest (people opt in and out here), whether it is sent, whether empty weeks are sent, and its time zone, with an audit event (Admin only). Sets values, so no Idempotency-Key is needed',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: strict({isSendingEnabled: {type: 'boolean'}, isSentWhenEmpty: {type: 'boolean'}, timeZone: text, recipientIds: {type: 'array', items: id}}, ['isSendingEnabled', 'isSentWhenEmpty', 'timeZone', 'recipientIds']),
+            },
+          },
+        },
+        responses: {200: json(strict({settings: ref('DigestSettings'), deliveries: {type: 'array', items: ref('DigestDelivery')}}), 'Weekly digest'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    '/api/digests/dry-run': {
+      post: {
+        summary: '[40] Who the next run would send the weekly digest of the last complete week to, and why not to the others (Admin only). Sends and records nothing',
+        responses: {
+          200: json(
+            strict({
+              digest: strict({
+                week: ref('DigestWeek'),
+                plan: {type: 'array', items: strict({personId: id, name: text, itemCount: {type: 'integer', minimum: 0}, willSend: {type: 'boolean'}, note: text})},
+              }),
+            }),
+            'Dry run',
+          ),
+          401: errors[401],
+          403: errors[403],
+        },
+      },
+    },
+    '/api/digests/send': {
+      post: {
+        summary:
+          '[40] The daily job sends each recipient the digest of the last complete week (Monday to Sunday in the digest time zone), once per person and week (Admin only). Does nothing while the digest is off or the workspace holds demo data; safe to repeat, no Idempotency-Key',
+        responses: {
+          200: json(
+            strict({
+              digest: strict({
+                isSendingEnabled: {type: 'boolean'},
+                week: {oneOf: [ref('DigestWeek'), {type: 'null'}], description: 'Null when the digest is off or the workspace holds demo data'},
+                sent: {type: 'integer'},
+                skipped: {type: 'integer'},
+                failed: {type: 'integer'},
+                interrupted: {type: 'integer'},
+              }),
+            }),
+            'Run',
+          ),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+        },
       },
     },
     '/api/notice-alerts/{id}/acknowledge': {

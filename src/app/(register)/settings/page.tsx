@@ -1,3 +1,4 @@
+import {VStack} from '@astryxdesign/core/VStack';
 import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
@@ -5,6 +6,7 @@ import {keysFor} from '../_components/idempotency-keys';
 import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
+import {DigestSection} from './DigestSection';
 import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
@@ -39,8 +41,14 @@ async function sectionContent(section: SettingsSection, currentUserId: string) {
     );
   }
   if (section === SETTINGS_SECTION.notifications) {
-    const [view, people] = await Promise.all([client.getNotifications(), client.listPeople()]);
-    return <NotificationsSection view={view} people={people.map(({id, name}) => ({id, name}))} keys={{save: crypto.randomUUID(), dryRun: crypto.randomUUID(), retry: crypto.randomUUID()}} />;
+    const [view, digest, people] = await Promise.all([client.getNotifications(), client.getDigest(), client.listPeople()]);
+    const options = people.map(({id, name}) => ({id, name}));
+    return (
+      <VStack gap={6}>
+        <NotificationsSection view={view} people={options} keys={{save: crypto.randomUUID(), dryRun: crypto.randomUUID(), retry: crypto.randomUUID()}} />
+        <DigestSection view={digest} people={options} />
+      </VStack>
+    );
   }
   if (section === SETTINGS_SECTION.scoring) {
     return <ScoringSection settings={await client.getScoringSettings()} saveKey={crypto.randomUUID()} />;
