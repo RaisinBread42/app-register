@@ -47,6 +47,7 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.apiKeyScopes,
   schema.sourceCredentials,
   schema.appRepositories,
+  schema.appRelationships,
 ];
 
 /** Columns that are secrets: never exported. */

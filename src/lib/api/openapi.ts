@@ -10,6 +10,8 @@ import {
   ZIP_CONTENT_TYPE,
   SOURCE_PROVIDERS,
   MANIFEST_FILES,
+  RELATIONSHIP_TARGETS,
+  RELATIONSHIP_VERIFICATIONS,
   BYTES_PER_MB,
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
@@ -648,6 +650,20 @@ const schemas = {
     manifestFile: {...nullable('string', {enum: [...MANIFEST_FILES, null]}), description: 'Which agreed file the dependencies came from'},
     syncedAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that worked'},
     syncError: {...nullable('string'), description: 'Why the last read failed, or that no manifest was found'},
+  }),
+  Relationship: strict({
+    id,
+    appId: id,
+    appName: text,
+    isAppArchived: {type: 'boolean', description: 'The app that depends is archived'},
+    targetKind: {type: 'string', enum: [...RELATIONSHIP_TARGETS]},
+    targetAppId: {...nullable('string', {format: 'uuid'}), description: 'When the target is another app'},
+    targetName: {...text, description: "The other app's name, or the API, data store or service"},
+    isTargetArchived: {type: 'boolean'},
+    description: nullable('string'),
+    verification: {type: 'string', enum: [...RELATIONSHIP_VERIFICATIONS], description: 'How it is known: entered by a person, or imported from a source. Nothing unverified is stored'},
+    verifiedBy: {...text, description: 'Who entered it, or the source it was imported from'},
+    createdAt: timestamp,
   }),
   RepositorySync: strict({appId: id, isOk: {type: 'boolean'}, manifestFile: nullable('string', {enum: [...MANIFEST_FILES, null]}), error: nullable('string')}),
   NotificationSettingsView: strict({
@@ -1381,6 +1397,39 @@ export const openApiSpec = {
         summary: '[42] Unlink the repository (Admin only); the dependencies it brought stay',
         parameters: [pathId('id', 'App id')],
         responses: {204: {description: 'Unlinked'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/relationships': {
+      get: {
+        summary: '[44] What the app depends on and what depends on it: verified relationships only (removed ones left out)',
+        parameters: [pathId('id', 'App id')],
+        responses: {200: json(strict({relationships: strict({dependsOn: {type: 'array', items: ref('Relationship')}, usedBy: {type: 'array', items: ref('Relationship')}})}), 'Relationships'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[44] Record a verified relationship from an active app to an active target, with an audit event',
+        description:
+          'verification is required: person (a signed-in person only; an API key gets 400), or source with sourceName. targetAppId for an app, targetName for an API, data store or service. The same target cannot be recorded twice while the first is in place (400).',
+        parameters: [pathId('id', 'App id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: strict(
+                {targetKind: {type: 'string', enum: [...RELATIONSHIP_TARGETS]}, targetAppId: id, targetName: text, description: text, verification: {type: 'string', enum: [...RELATIONSHIP_VERIFICATIONS]}, sourceName: text},
+                ['targetAppId', 'targetName', 'description', 'sourceName'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({relationship: ref('Relationship')}), 'Recorded'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/relationships/{relationshipId}': {
+      delete: {
+        summary: '[44] Remove a relationship of an active app; the record and its history stay. A repeat changes nothing. Needs a signed-in user or a full-access key, like every delete',
+        description: '400 while the app it points at is archived: an archived app\'s relationships stay as they are until it is unarchived.',
+        parameters: [pathId('id', 'App id'), pathId('relationshipId', 'Relationship id')],
+        responses: {204: {description: 'Removed'}, 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/apps/{id}/repository/sync': {

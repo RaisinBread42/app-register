@@ -10,6 +10,7 @@ import {getAlert} from '@/lib/services/notice-alerts';
 import {getMatch, getNotice} from '@/lib/services/notices';
 import {getUser} from '@/lib/services/users';
 import {getPerson} from '@/lib/services/people';
+import {getRelationship} from '@/lib/services/relationships';
 
 /**
  * The response body for a repeated POST or PATCH: the resource the first run
@@ -35,6 +36,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {notice: await getNotice(db, workspaceId, resource.id)};
     case RESOURCE_KIND.user:
       return {user: await getUser(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.relationship:
+      return {relationship: await getRelationship(db, workspaceId, resource.id)};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
       return {import: resource.counts};

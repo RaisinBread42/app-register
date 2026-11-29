@@ -56,6 +56,7 @@ export const HISTORY_CHANGE_LABEL: Record<HistoryChange, string> = {
   [HISTORY_CHANGE.owner]: 'Ownership changed',
   [HISTORY_CHANGE.reminder]: 'Deadline reminder',
   [HISTORY_CHANGE.workspace]: 'Settings and users',
+  [HISTORY_CHANGE.relationship]: 'Relationship changed',
 };
 
 const oneOf = <T extends string>(allowed: readonly T[], value: string): T | undefined => (allowed.includes(value as T) ? (value as T) : undefined);

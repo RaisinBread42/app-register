@@ -64,6 +64,11 @@ import {
   DEFAULT_DIGEST_TIME_ZONE,
   SOURCE_PROVIDERS,
   type SourceProvider,
+  RELATIONSHIP_TARGET,
+  RELATIONSHIP_TARGETS,
+  RELATIONSHIP_VERIFICATIONS,
+  type RelationshipTarget,
+  type RelationshipVerification,
   SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
@@ -621,6 +626,45 @@ export const dependencyAdvisoryAliases = pgTable(
       columns: [t.advisoryRowId, t.workspaceId],
       foreignColumns: [dependencyAdvisories.id, dependencyAdvisories.workspaceId],
     }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [44] A verified relationship (spec §3 P1, "only where verified"): the app depends on another app, an API, a data store
+ * or a service, and says how that is known (entered by a person, or imported from a named source). Nothing inferred is
+ * stored. Removing one sets removed_at, so archiving an app or removing a link keeps the record and its audit history.
+ */
+export const appRelationships = pgTable(
+  'app_relationships',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    targetKind: text('target_kind').$type<RelationshipTarget>().notNull(),
+    /** When the target is another app. */
+    targetAppId: uuid('target_app_id'),
+    /** When the target is an API, a data store or a service. */
+    targetName: text('target_name'),
+    description: text('description'),
+    verification: text('verification').$type<RelationshipVerification>().notNull(),
+    /** Who entered it, or which source it was imported from. */
+    verifiedBy: text('verified_by').notNull(),
+    removedAt: timestamp('removed_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'app_relationships_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'app_relationships_target_app_fk', columns: [t.targetAppId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    check('app_relationships_target_kind_allowed', oneOf(t.targetKind, RELATIONSHIP_TARGETS)),
+    check('app_relationships_verification_allowed', oneOf(t.verification, RELATIONSHIP_VERIFICATIONS)),
+    check(
+      'app_relationships_target_shape',
+      sql`(${t.targetKind} = ${sql.raw(`'${RELATIONSHIP_TARGET.app}'`)} and ${t.targetAppId} is not null and ${t.targetName} is null) or (${t.targetKind} <> ${sql.raw(`'${RELATIONSHIP_TARGET.app}'`)} and ${t.targetAppId} is null and ${t.targetName} is not null)`,
+    ),
+    check('app_relationships_not_self', sql`${t.targetAppId} is distinct from ${t.appId}`),
+    index('app_relationships_app_idx').on(t.workspaceId, t.appId),
+    index('app_relationships_target_app_idx').on(t.workspaceId, t.targetAppId),
   ],
 );
 

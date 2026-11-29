@@ -15,6 +15,7 @@ import {
   type EnteredNoticeInput,
   type NewUserInput,
   type DigestDryRun,
+  type RelationshipInput,
   type DigestSettings,
   type NotificationSettings,
   type PlannedEmail,
@@ -428,6 +429,19 @@ export async function unlinkRepositoryAction(appId: string): Promise<ActionResul
 /** [42] Read the linked repository now; a failure is shown on the panel, not as an error. */
 export async function syncRepositoryAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().syncRepository(appId));
+  refreshApps();
+  return result;
+}
+
+/** [44] Records a relationship entered by the signed-in person (verification: person). */
+export async function addRelationshipAction(idempotencyKey: string, appId: string, input: RelationshipInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addRelationship(idempotencyKey, appId, input));
+  refreshApps();
+  return result;
+}
+
+export async function removeRelationshipAction(appId: string, relationshipId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeRelationship(appId, relationshipId));
   refreshApps();
   return result;
 }
