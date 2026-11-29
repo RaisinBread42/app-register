@@ -118,12 +118,12 @@ export async function createApp(
   const contract = contractAfterAppEdit(null, {renewalDate: null, noticeDeadline: null}, {renewalDate: input.renewalDate ?? null, noticeDeadline: input.noticeDeadline ?? null});
   const values = validateCreateAppInput(input);
   const environments = validateEnvironments(input.environments ?? []);
-  await assertActivePeople(db, workspaceId, assignedPeople(values));
   const id = newId();
 
   await withNameCheck(() =>
     db.transaction(async (tx) => {
       await assertNoDemoData(tx, workspaceId);
+      await assertActivePeople(tx, workspaceId, assignedPeople(values));
       await tx.insert(apps).values({id, workspaceId, ...values});
       await replaceEnvironments(tx, workspaceId, id, environments);
       if (contract) {

@@ -53,6 +53,11 @@ export function text(body: string, contentType: string): ApiResult {
   return {status: HTTP_STATUS.ok, body, contentType};
 }
 
+/** [41] A file answer (a ZIP archive): the bytes as they are, with their content type. */
+export function file(body: Uint8Array, contentType: string): ApiResult {
+  return {status: HTTP_STATUS.ok, body, contentType};
+}
+
 export function noContent(): ApiResult {
   return {status: HTTP_STATUS.noContent, body: null};
 }
@@ -235,7 +240,8 @@ function toResponse(result: ApiResult): Response {
     return new Response(null, {status: result.status});
   }
   if (result.contentType) {
-    return new Response(String(result.body), {status: result.status, headers: {[API_HEADER.contentType]: result.contentType}});
+    const body = result.body instanceof Uint8Array ? new Uint8Array(result.body) : String(result.body);
+    return new Response(body, {status: result.status, headers: {[API_HEADER.contentType]: result.contentType}});
   }
   return Response.json(result.body, {status: result.status});
 }

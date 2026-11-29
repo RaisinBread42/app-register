@@ -54,7 +54,10 @@ import * as demoDataRoute from '@/app/api/demo-data/route';
 import * as digestSettingsRoute from '@/app/api/settings/digest/route';
 import * as digestsDryRunRoute from '@/app/api/digests/dry-run/route';
 import * as digestsSendRoute from '@/app/api/digests/send/route';
-import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE} from '@/lib/constants';
+import * as workspaceExportRoute from '@/app/api/workspace/export/route';
+import * as retentionRoute from '@/app/api/retention/apply/route';
+import * as removePersonalDataRoute from '@/app/api/people/[id]/remove-personal-data/route';
+import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
 /** Test-only: sends requests straight to the route handlers, as Next.js would. */
@@ -112,6 +115,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/settings/digest': digestSettingsRoute,
   '/api/digests/dry-run': digestsDryRunRoute,
   '/api/digests/send': digestsSendRoute,
+  '/api/workspace/export': workspaceExportRoute,
+  '/api/retention/apply': retentionRoute,
+  '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,
@@ -174,9 +180,15 @@ export async function callApi(
   const response = await handler(new Request(`http://localhost${url}`, {method, headers, body}), {
     params: Promise.resolve(params),
   });
+  // [41] A ZIP answer is bytes; [39] a CSV export answers text; everything else answers JSON.
+  const contentType = response.headers.get(API_HEADER.contentType) ?? '';
+  if (contentType === ZIP_CONTENT_TYPE) {
+    const call = {status: response.status, body: Buffer.from(await response.arrayBuffer()), headers: response.headers};
+    expectMatchesSpec(template, method, call);
+    return call;
+  }
   const text = await response.text();
-  // [39] A CSV export answers text; everything else answers JSON.
-  const isJson = (response.headers.get(API_HEADER.contentType) ?? '').includes(JSON_CONTENT_TYPE);
+  const isJson = contentType.includes(JSON_CONTENT_TYPE);
   const call = {status: response.status, body: text ? (isJson ? JSON.parse(text) : text) : null, headers: response.headers};
   expectMatchesSpec(template, method, call);
   return call;

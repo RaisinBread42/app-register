@@ -1,0 +1,90 @@
+import {and, count, eq, isNull, lt, or} from 'drizzle-orm';
+import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
+import type {AppDatabase} from '@/lib/db/client';
+import {isUuid, newId} from '@/lib/db/ids';
+import {alertDeliveries, alertRecipients, apps, auditEvents, digestDeliveries, digestRecipients, people} from '@/lib/db/schema';
+import {todayIso} from '@/lib/notice-alerts';
+import {actorColumns, type Actor} from './actor';
+import {NotFoundError, ValidationError} from './errors';
+import {getPerson, type PersonView} from './people';
+
+/**
+ * [41] Removing a person's personal data, and the retention policy (spec §9, decision D10).
+ *
+ * A person's name and email are replaced: the name by "Removed person", the email by an address that can never
+ * receive mail. Their record stays (marked as left), so every application, notice and audit event that names them
+ * by id still holds together, and now reads "Removed person": history stores person ids, never names. The audit
+ * trail itself is never changed; one more event says the data was removed, without naming anyone. Free text people
+ * wrote (a note, a decision) is not searched.
+ *
+ * Retention: audit events and score history are kept for good; alert and digest deliveries older than
+ * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
+ */
+
+/** The address a removed person gets: unique per person, on a domain reserved never to resolve (RFC 2606). */
+const removedEmail = (personId: string) => `removed-${personId}@${REMOVED_EMAIL_DOMAIN}`;
+
+export async function removePersonalData(db: AppDatabase, workspaceId: string, personId: string, actor: Actor, today = todayIso()): Promise<PersonView> {
+  if (!isUuid(personId)) {
+    throw new NotFoundError('Person not found');
+  }
+  await db.transaction(async (tx) => {
+    const [person] = await tx
+      .select()
+      .from(people)
+      .where(and(eq(people.workspaceId, workspaceId), eq(people.id, personId)))
+      .for('update');
+    if (!person) {
+      throw new NotFoundError('Person not found');
+    }
+    if (person.email === removedEmail(personId)) {
+      return;
+    }
+    const [{n}] = await tx
+      .select({n: count()})
+      .from(apps)
+      .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), or(eq(apps.ownerId, personId), eq(apps.backupOwnerId, personId))));
+    if (n > 0) {
+      throw new ValidationError(`They still own or back up ${n} active ${n === 1 ? 'application' : 'applications'}: give ${n === 1 ? 'it' : 'them'} another owner first`);
+    }
+    await tx
+      .update(people)
+      .set({name: REMOVED_PERSON_NAME, email: removedEmail(personId), status: PERSON_STATUS.left, leftOn: person.leftOn ?? today})
+      .where(eq(people.id, personId));
+    await tx.delete(alertRecipients).where(and(eq(alertRecipients.workspaceId, workspaceId), eq(alertRecipients.personId, personId)));
+    await tx.delete(digestRecipients).where(and(eq(digestRecipients.workspaceId, workspaceId), eq(digestRecipients.personId, personId)));
+    await tx.insert(auditEvents).values({
+      id: newId(),
+      workspaceId,
+      occurredAt: new Date(),
+      ...actorColumns(actor),
+      action: AUDIT_ACTION.personDataRemoved,
+      subjectKind: AUDIT_SUBJECT.person,
+      subjectId: personId,
+      fromValue: null,
+      toValue: null,
+      note: null,
+    });
+  });
+  return getPerson(db, workspaceId, personId);
+}
+
+export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};
+
+/** Removes alert and digest deliveries created before the retention period; nothing else. Safe to repeat. */
+export async function applyRetention(db: AppDatabase, workspaceId: string, now = new Date()): Promise<RetentionResult> {
+  // The same calendar day that many years back, or the month's last day when it has no such day (29 Feb to 28 Feb).
+  const year = now.getUTCFullYear() - DELIVERY_RETENTION_YEARS;
+  const lastDay = new Date(Date.UTC(year, now.getUTCMonth() + 1, 0)).getUTCDate();
+  const before = new Date(now);
+  before.setUTCFullYear(year, now.getUTCMonth(), Math.min(now.getUTCDate(), lastDay));
+  const alerts = await db
+    .delete(alertDeliveries)
+    .where(and(eq(alertDeliveries.workspaceId, workspaceId), lt(alertDeliveries.createdAt, before)))
+    .returning({id: alertDeliveries.id});
+  const digests = await db
+    .delete(digestDeliveries)
+    .where(and(eq(digestDeliveries.workspaceId, workspaceId), lt(digestDeliveries.createdAt, before)))
+    .returning({id: digestDeliveries.id});
+  return {before: before.toISOString(), alertDeliveries: alerts.length, digestDeliveries: digests.length};
+}

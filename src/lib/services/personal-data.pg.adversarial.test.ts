@@ -1,0 +1,109 @@
+import {and, eq, isNull} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/postgres-js';
+import {migrate} from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {APP_KIND, REMOVED_PERSON_NAME} from '@/lib/constants';
+import {MIGRATIONS_FOLDER, type AppDatabase} from '@/lib/db/client';
+import {newId} from '@/lib/db/ids';
+import * as schema from '@/lib/db/schema';
+import {createApp, updateApp} from './apps';
+import {removePersonalData} from './personal-data';
+import {createPerson} from './people';
+import {exportWorkspace} from './workspace-export';
+
+/**
+ * ADV41 against real Postgres (PGlite runs one transaction at a time). Runs only with ADV41_PG_URL set to a throwaway
+ * database. A third connection holds the leaver's row (FOR UPDATE) so the removal and an owner change queue on it in
+ * a known order: the removal first. Fictional data only.
+ */
+const URL = process.env.ADV41_PG_URL;
+const TODAY = '2026-11-29';
+const ACTOR = {name: 'Morgan Admin', keyId: null};
+
+describe.skipIf(!URL)('ADV41 real Postgres: removing personal data while someone assigns the person', () => {
+  const clients: postgres.Sql[] = [];
+  const connect = () => {
+    const client = postgres(URL!, {max: 1, onnotice: () => {}});
+    clients.push(client);
+    return drizzle(client, {schema}) as unknown as AppDatabase;
+  };
+  let admin: postgres.Sql;
+  let db: AppDatabase;
+  let workspaceId: string;
+
+  beforeAll(async () => {
+    admin = postgres(URL!, {max: 2, onnotice: () => {}});
+    db = connect();
+    await migrate(db as never, {migrationsFolder: MIGRATIONS_FOLDER});
+  });
+  afterAll(async () => {
+    await Promise.all([admin, ...clients].map((client) => client.end()));
+  });
+  beforeEach(async () => {
+    workspaceId = newId();
+    await db.insert(schema.workspaces).values({id: workspaceId, name: `ADV41 ${workspaceId}`, slug: `adv41-${workspaceId}`});
+  });
+
+  async function waitForLockWaiters(count: number) {
+    for (let i = 0; i < 400; i++) {
+      const [row] = await admin`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`;
+      if (row.n >= count) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`never saw ${count} lock waiters`);
+  }
+  async function holdPersonRow(personId: string) {
+    const holder = await admin.reserve();
+    await holder`begin`;
+    await holder`select id from people where id = ${personId} for update`;
+    return async () => {
+      await holder`commit`;
+      holder.release();
+    };
+  }
+  const settle = <T,>(promise: Promise<T>) => promise.then((value) => ({ok: true as const, value}), (error: Error) => ({ok: false as const, error: error.message}));
+
+  it('ADV41-14 an owner change to the person being removed is never let through: no active application ends up owned by "Removed person"', async () => {
+    const avery = await createPerson(db, workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
+    const blake = await createPerson(db, workspaceId, {name: 'Blake Leaver', email: 'blake@example.test'});
+    const app = await createApp(db, workspaceId, {name: 'Northwind Portal', kind: APP_KIND.saas, ownerId: avery.id});
+
+    const release = await holdPersonRow(blake.id);
+    const removal = settle(removePersonalData(connect(), workspaceId, blake.id, ACTOR, TODAY));
+    await waitForLockWaiters(1);
+    const ownerChange = settle(updateApp(connect(), workspaceId, app.id, {ownerId: blake.id}, TODAY, ACTOR));
+    await waitForLockWaiters(2);
+    await release();
+    const [removed, changed] = await Promise.all([removal, ownerChange]);
+
+    const owned = await db
+      .select({app: schema.apps.name, owner: schema.people.name})
+      .from(schema.apps)
+      .innerJoin(schema.people, eq(schema.people.id, schema.apps.ownerId))
+      .where(and(eq(schema.apps.workspaceId, workspaceId), isNull(schema.apps.archivedAt), eq(schema.people.name, REMOVED_PERSON_NAME)));
+    expect({removalOk: removed.ok, ownerChangeOk: changed.ok, activeAppsOwnedByRemovedPerson: owned}).toMatchObject({activeAppsOwnedByRemovedPerson: []});
+  }, 60_000);
+
+  it('ADV41-8b measured on real Postgres: memory the API holds while exporting 60,000 audit events', async () => {
+    const owner = await createPerson(db, workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
+    const app = await createApp(db, workspaceId, {name: 'Northwind Portal', kind: APP_KIND.saas, ownerId: owner.id});
+    await admin.unsafe(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, from_value, to_value, note)
+      select gen_random_uuid(), '${workspaceId}', now(), 'System', 'app.score_changed', 'app', '${app.id}', '${app.id}', '80', '75', 'Dependencies: 2 known advisories (lodash, minimist); hosting: end of support in 60 days'
+      from generate_series(1, 60000)`);
+    const start = process.memoryUsage();
+    let peak = 0;
+    const sample = () => {
+      const now = process.memoryUsage();
+      peak = Math.max(peak, now.rss - start.rss);
+    };
+    const timer = setInterval(sample, 5);
+    const zip = await exportWorkspace(db, workspaceId, {name: 'Morgan Admin', keyId: null});
+    clearInterval(timer);
+    sample();
+    console.info(`ADV41-8b zip ${(zip.length / 1e6).toFixed(1)} MB; resident memory grew by up to ${(peak / 1e6).toFixed(0)} MB (${(peak / zip.length).toFixed(1)}x the file) before the API copies it into the response and the UI server buffers it again`);
+    expect(zip.length).toBeGreaterThan(0);
+  }, 120_000);
+});

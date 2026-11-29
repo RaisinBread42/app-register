@@ -65,6 +65,10 @@ E2E_SKIP_BUILD=1 DATABASE_URL=postgres://… npm run e2e   # reuse the last buil
 
 `npm run e2e` runs the journeys in `e2e/`, an axe WCAG 2.2 A/AA audit and a no-sideways-scroll check on every primary screen, and saves screenshots at 360, 768 and 1280 px to `e2e-artifacts/screenshots/`. Point it at a throwaway database: local Docker or CI, never UAT. Outside sources are blocked in the app server during the run. CI runs it on every PR and uploads `e2e-artifacts/`.
 
+## Your data ([41])
+
+An Admin can export every record of a workspace from Settings › Data as a ZIP of CSV files. A person who has left can have their name and email removed there: they then read "Removed person" everywhere, and the audit trail stays complete. Audit events and score history are kept for good; deadline reminder and digest deliveries are kept for two years, then removed by the daily job. App Register does not claim any compliance certification. Details: [docs/api.md](docs/api.md#export-personal-data-and-retention-41).
+
 ## Checks
 
 ```bash

@@ -6,6 +6,7 @@ import {keysFor} from '../_components/idempotency-keys';
 import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
+import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
 import {NotificationsSection} from './NotificationsSection';
 import {ScoringSection} from './ScoringSection';
@@ -49,6 +50,9 @@ async function sectionContent(section: SettingsSection, currentUserId: string) {
         <DigestSection view={digest} people={options} />
       </VStack>
     );
+  }
+  if (section === SETTINGS_SECTION.data) {
+    return <DataSection peopleWhoLeft={await client.listPeopleWhoLeft()} />;
   }
   if (section === SETTINGS_SECTION.scoring) {
     return <ScoringSection settings={await client.getScoringSettings()} saveKey={crypto.randomUUID()} />;

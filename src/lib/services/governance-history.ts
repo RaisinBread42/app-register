@@ -78,6 +78,8 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.userAdded]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.userRoleChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.userRemoved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.personDataRemoved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.workspaceExported]: HISTORY_CHANGE.workspace,
 };
 
 const CURSOR_SEPARATOR = '~';

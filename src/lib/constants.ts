@@ -17,6 +17,8 @@ export const ROUTES = {
   governanceReport: '/governance/report',
   /** [39] The applications as a CSV file to save. */
   applicationsExport: '/applications/export',
+  /** [41] Every record of the workspace as a ZIP of CSV files to save. */
+  workspaceExport: '/settings/export',
   /** [38] Whether the workspace holds demo data, read by the Demo banner on each page change. */
   demoState: '/demo-state',
   settings: '/settings',
@@ -35,6 +37,8 @@ export const SETTINGS_SECTION = {
   scoring: 'scoring',
   notifications: 'notifications',
   users: 'users',
+  /** [41] Export everything, and the retention policy (Admin only). */
+  data: 'data',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 /** [37] The Settings sections a Member sees; Admins see them all. */
@@ -195,7 +199,20 @@ export const API_ROUTES = {
   digestSettings: `${API_PATH_PREFIX}/settings/digest`,
   /** [40] `POST /dry-run` lists what the next run would send; `POST /send` is the daily job's sender. */
   digests: `${API_PATH_PREFIX}/digests`,
+  /** [41] Every record of the workspace as a ZIP of CSV files (Admin only). */
+  workspaceExport: `${API_PATH_PREFIX}/workspace/export`,
+  /** [41] Removes deliveries older than the retention period (the daily job; Admin only). */
+  retention: `${API_PATH_PREFIX}/retention/apply`,
 } as const;
+
+/** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
+export const DELIVERY_RETENTION_YEARS = 2;
+/** [41] The workspace export's file type. */
+export const ZIP_CONTENT_TYPE = 'application/zip';
+/** [41] What a person whose personal data was removed is called everywhere they still appear. */
+export const REMOVED_PERSON_NAME = 'Removed person';
+/** [41] The domain of a removed person's address: reserved never to resolve (RFC 2606), so no mail can reach it. */
+export const REMOVED_EMAIL_DOMAIN = 'removed.invalid';
 
 /** [38] The first-run checklist (spec Journey E step 18), in order. */
 export const ONBOARDING_STEP = {addApps: 'add_apps', connectSources: 'connect_sources', configureNotices: 'configure_notices'} as const;
@@ -204,6 +221,8 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** Path segments under `/api/apps/:id` and `/api/notice-alerts/:id`. */
 export const API_SUB_ROUTE = {
+  /** [41] `POST /api/people/:id/remove-personal-data`. */
+  removePersonalData: 'remove-personal-data',
   status: 'status',
   assign: 'assign',
   undo: 'undo',
@@ -473,6 +492,10 @@ export const AUDIT_ACTION = {
   userAdded: 'user.added',
   userRoleChanged: 'user.role_changed',
   userRemoved: 'user.removed',
+  /** [41] An Admin removed a person's name and email; their entries now read "Removed person". */
+  personDataRemoved: 'person.data_removed',
+  /** [41] An Admin (or a full-access key) downloaded every record of the workspace. */
+  workspaceExported: 'workspace.exported',
   /** [37] Someone acknowledged a deadline reminder for the app (the note says which one). */
   alertAcknowledged: 'notice_alert.acknowledged',
   /** [37] Someone put a failed deadline reminder back in the queue for the app. */
@@ -501,6 +524,8 @@ export const AUDIT_SUBJECT = {
   app: 'app',
   workspace: 'workspace',
   user: 'user',
+  /** [41] A person in People (an application's owner or backup). */
+  person: 'person',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];

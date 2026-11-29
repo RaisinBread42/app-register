@@ -16,7 +16,7 @@ Authorization: Bearer ars_…   (a signed-in user's session, [37])
 - The token decides the workspace. It only ever reads or writes its own workspace's rows; an id from another workspace answers 404. `src/app/api/auth.test.ts` proves this on every route.
 - **Sessions ([37]).** `POST /api/sessions {email, password}` → 201 `{token, expiresAt, user, workspace}`. A wrong email or password is a 401 that never says which; five wrong passwords in a row lock the account for 15 minutes. A session lasts 7 days, until `DELETE /api/sessions/current` (sign out), or until the user loses access. `GET /api/sessions/current` says who is signed in, with their role (`user` is null for an API key). `POST /api/sessions/current/password {currentPassword, newPassword}` changes the user's own password and ends their other sessions. Only the token's SHA-256 hash is stored. Passwords are stored as scrypt hashes at OWASP's minimum cost (N=2^14, r=8, p=5), each with its own salt; the hash names its cost, so it can be raised later. Failed sign-ins and locks are logged with the user's id only. The UI keeps the token in an httpOnly, SameSite=Lax cookie (Secure in production) and sends it as a bearer token from the server, so the API never reads cookies (no CSRF surface).
 - **First-run setup ([37]).** `GET /api/setup` → `{isNeeded}`. `POST /api/setup {setupPassword, name, email, password}` creates the first Admin and signs them in. It needs the old shared `UI_PASSWORD` (403 without it, or with none set) and is refused once any user exists.
-- **Roles ([37]).** Each user has a role per workspace: **Admin** (manages users, sources, API keys and notification rules) or **Member** (works on notices and apps). Admin-only routes: `/api/users*`, `/api/api-keys*`, `GET`/`PATCH /api/settings/notifications`, `GET`/`PATCH /api/settings/digest`, `POST /api/digests/*`, `/api/demo-data`, `PATCH /api/settings/scoring`, `POST /api/notice-alerts/send`, `…/dry-run`, `…/deliveries/:id/retry`, and the workspace-wide `/api/monitoring/*refresh`. A Member gets 403 there. Users: `GET /api/users`, `POST /api/users {name, email, password, role}`, `PATCH /api/users/:id {role}`, `DELETE /api/users/:id`; a workspace always keeps one Admin. An email whose account has access to another workspace is refused (400, naming no one); someone removed from everywhere comes back with the name and password the Admin enters now. Each change is an audit event (`user.added`, `user.role_changed`, `user.removed`).
+- **Roles ([37]).** Each user has a role per workspace: **Admin** (manages users, sources, API keys and notification rules) or **Member** (works on notices and apps). Admin-only routes: `/api/users*`, `/api/api-keys*`, `GET`/`PATCH /api/settings/notifications`, `GET`/`PATCH /api/settings/digest`, `POST /api/digests/*`, `/api/demo-data`, `GET /api/workspace/export`, `POST /api/retention/apply`, `POST /api/people/:id/remove-personal-data`, `PATCH /api/settings/scoring`, `POST /api/notice-alerts/send`, `…/dry-run`, `…/deliveries/:id/retry`, and the workspace-wide `/api/monitoring/*refresh`. A Member gets 403 there. Users: `GET /api/users`, `POST /api/users {name, email, password, role}`, `PATCH /api/users/:id {role}`, `DELETE /api/users/:id`; a workspace always keeps one Admin. An email whose account has access to another workspace is refused (400, naming no one); someone removed from everywhere comes back with the name and password the Admin enters now. Each change is an audit event (`user.added`, `user.role_changed`, `user.removed`).
 - **Audit.** A signed-in user's actions record their name and id (`audit_events.actor_user_id`); an API key's record the key's name and id.
 - **API keys.** Keys are 256 random bits. Only their SHA-256 hash is stored (`api_keys.key_hash`), plus the first 9 characters (`ar_` + 6) in plain text so a person can tell keys apart. Those 6 characters are part of the key (36 of its 256 bits); the rest is never stored.
 - **Scopes.** Keys from Settings (`POST /api/api-keys`) are scoped to the **Applications register**: create/read/update apps, add/import/read dependencies, and read/update hosting (including the hosting catalog). They get `403` on every other endpoint (people, notice alerts, monitoring refresh, key management, archive and unarchive, dependency/hosting deletes and refreshes). Keys from `npm run api-key:create` (such as the daily job's `APP_REGISTER_API_KEY`) have **full access**: no rows in `api_key_scopes`, and they pass Admin-only routes.
@@ -149,6 +149,28 @@ How it works: the key is claimed inside the same database transaction as the wri
 ```bash
 curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer $APP_REGISTER_API_KEY"
 ```
+
+## Export, personal data and retention ([41])
+
+- **Export (Admin only):** `GET /api/workspace/export` → `application/zip`.
+  - One CSV file per table, holding every row of this workspace under its database column names, plus `workspace.csv`, `users.csv` (name, email, role) and a `README.txt`.
+  - Never included: password, API key and session token hashes, signed-in sessions, and stored Idempotency-Keys.
+  - Cells are escaped against spreadsheet formulas as in the applications CSV.
+  - Everything is read as one snapshot (a read-only, repeatable-read transaction), so the ids in one file always find their rows in the others. Each export is an audit event (`workspace.exported`).
+  - In the UI: Settings › Data › Export all data.
+- **Removing a person's personal data (Admin only):** `POST /api/people/:id/remove-personal-data` → `{person}`.
+  - The name becomes "Removed person" and the email `removed-<id>@removed.invalid`, an address that can never receive mail. The person is marked as left and taken off the reminder and digest lists.
+  - History stores person ids, never names, so every application, notice and audit event still holds together and now reads "Removed person".
+  - The audit trail is never changed: one more event (`person.data_removed`) records the removal without naming anyone.
+  - It is refused (400) while they own or back up an active application. That check and owner changes take the person's row lock in turn, so a removal and an owner change made at the same moment can never both succeed.
+  - A repeat changes nothing. A removed record cannot be edited any more, and no one can be given an address on the `removed.invalid` domain. Notes people typed are not searched.
+  - `GET /api/people?status=left` (Admins and full-access keys only) lists the people who left and still have their name and email. In the UI: Settings › Data.
+  - Users (sign-in accounts) are removed from a workspace in Settings › Users; the name an action was recorded under stays in the trail.
+- **Retention (D10):**
+  - Audit events and score history are kept for good.
+  - Alert and digest deliveries are kept for two years: `POST /api/retention/apply` (Admin only, the daily job's last call) removes those created before the same calendar day two years back (28 Feb when that day is 29 Feb), and nothing else.
+  - Archived applications are kept.
+- **No certification claims:** App Register does not claim any compliance certification. A test fails if the product or the docs start to.
 
 ## Dependency import
 
