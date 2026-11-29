@@ -166,7 +166,7 @@ curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer
 
 - **Export (Admin only):** `GET /api/workspace/export` → `application/zip`.
   - One CSV file per table, holding every row of this workspace under its database column names, plus `workspace.csv`, `users.csv` (name, email, role) and a `README.txt`.
-  - Never included: password, API key and session token hashes, signed-in sessions, and stored Idempotency-Keys.
+  - Never included: password, API key and session token hashes, signed-in sessions, AI agent connection requests ([59]), and stored Idempotency-Keys. Approving and disconnecting an agent are audit events, so they are in `audit_events.csv`.
   - Cells are escaped against spreadsheet formulas as in the applications CSV.
   - Everything is read as one snapshot (a read-only, repeatable-read transaction), so the ids in one file always find their rows in the others. Each export is an audit event (`workspace.exported`).
   - In the UI: Settings › Data › Export all data.

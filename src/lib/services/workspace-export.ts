@@ -11,7 +11,8 @@ import {actorColumns, type Actor} from './actor';
 /**
  * [41] Everything the workspace holds, as a ZIP of CSV files (spec §9: user-visible export): one file per table, every
  * row of this workspace, every column under its database name. Secrets never leave: password, key and session token
- * hashes are left out, and so are sessions and stored Idempotency-Keys (operational, not the workspace's data).
+ * hashes are left out, and so are sessions, AI agent connection requests ([59]) and stored Idempotency-Keys (operational,
+ * not the workspace's data; approving and disconnecting an agent are in the audit trail).
  * Users come from their memberships of this workspace. Cells are escaped against spreadsheet formulas, like every
  * CSV export here.
  */
@@ -96,8 +97,8 @@ const readme = (exportedAt: Date) =>
     'A cell that starts with = + - @, a tab, a carriage return or an apostrophe has one more apostrophe in front,',
     'so a spreadsheet shows it as text.',
     '',
-    'Not included: password, API key and session token hashes, encrypted source tokens, signed-in sessions, and stored',
-    'Idempotency-Keys.',
+    'Not included: password, API key and session token hashes, encrypted source tokens, signed-in sessions, AI agent',
+    'connection requests, and stored Idempotency-Keys. Approving and disconnecting an AI agent are in the audit trail.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 
