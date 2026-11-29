@@ -63,3 +63,13 @@ No one has done the manual pass yet; this review was automated. What the automat
 
   Check that each step is announced with its name, role and state. Record the result here, with the date and the reader and browser versions.
 - **Zoom to 200% and 400%** (WCAG 1.4.4 and 1.4.10): the 360 px checks cover most of reflow, but a person should check text spacing and zoom in a real browser.
+
+## Visual regression ([47])
+
+`e2e/visual-regression.e2e.ts` compares six states that do not move with the clock with baselines, allowing at most 20 pixels' difference:
+- sign-in and page not found;
+- the empty filtered list;
+- the Add application, Add a notice and Add a relationship dialogs.
+
+The baselines are rendered on CI's Ubuntu runner, and the comparison runs only there, because text is anti-aliased differently on other machines. To update them after an intended change, commit the "-actual.png" files from the failed run's `e2e-artifacts`.
+

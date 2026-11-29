@@ -4,8 +4,13 @@ import {expect, test, type Locator, type Page} from '@playwright/test';
  * [47] AC6: a visual-regression baseline of the major states that do not move with the clock (spec §11 Regression):
  * sign-in, page not found, an empty filtered list, and the main dialogs. Pages built from the seeded data say "in 12 days" and "2 hours ago",
  * which change every day, so they are covered by axe and the screenshots at every width instead (docs/quality/accessibility.md).
- * Baselines live next to this file; after an intended change, update them with `bash scripts/e2e.sh visual-regression --update-snapshots`.
+ *
+ * The baselines next to this file are rendered by CI's Ubuntu runner, and the comparison runs there (CI is set). Text is
+ * anti-aliased differently on other machines, so a pixel comparison anywhere else only shows that, not a regression.
+ * After an intended change, take the "-actual.png" files from the failed CI run's e2e-artifacts and commit them here.
  */
+
+test.skip(!process.env.CI, 'The baselines are rendered by CI, where this comparison runs; text renders differently on other machines');
 
 const signedOut = {cookies: [], origins: []};
 /** At most a few pixels of anti-aliasing: a missing close control, label or changed button text all fail it. */
