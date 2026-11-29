@@ -1,10 +1,22 @@
 import {describe, expect, it} from 'vitest';
 import {AGENT_SESSION_MINUTES, API_ROUTES} from '@/lib/constants';
-import {agentGuide} from './agent-guide';
+import {openApiSpec} from '@/lib/api/openapi';
+import {agentGuide, GUIDE_EXAMPLE} from './agent-guide';
 
 /** [59] The Markdown guide an AI agent follows. */
 
 const ORIGIN = 'https://uat.example.test';
+type ObjectSchema = {properties: Record<string, unknown>};
+const schemas = openApiSpec.components.schemas as unknown as Record<string, ObjectSchema>;
+const relationshipBody = (openApiSpec.paths['/api/apps/{id}/relationships'].post.requestBody.content['application/json'].schema as unknown) as ObjectSchema;
+
+/** The JSON field names the guide quotes in one save step (from its label to the next numbered step). */
+function fieldsIn(guide: string, label: string): string[] {
+  const rest = guide.slice(guide.indexOf(label) + label.length);
+  const step = rest.slice(0, rest.search(/\n {3}\d\. |\n\d\. /));
+  // A quoted word after a colon is a value ("verification": "person"), not a field.
+  return [...new Set([...step.matchAll(/(?<!:\s?)"([a-zA-Z]+)"/g)].map((match) => match[1]))];
+}
 
 describe('[59] AI agent guide', () => {
   it('AC5: tells the agent never to ask for secrets in the chat, to interview its user, and to save only after a yes; the API-key fallback lives in an environment variable', () => {
@@ -18,11 +30,69 @@ describe('[59] AI agent guide', () => {
     expect(guide).toMatch(/never paste it in the chat/);
   });
 
+  it('first, without being asked, the agent tests whether it can reach App Register; if it cannot, it says why, says what to use instead, and stops (no workaround)', () => {
+    const guide = agentGuide(ORIGIN);
+    expect(guide).toMatch(/As soon as your user gives you this file, do Step 0 and report what you found in your first reply\. Do not\s+ask whether to start/);
+    expect(guide.indexOf('## Step 0')).toBeLessThan(guide.indexOf('## Rules'));
+    expect(guide).toContain(`\`GET ${ORIGIN}/api/openapi.json\``);
+    expect(guide).toMatch(/Test it; do not guess/);
+    expect(guide).toMatch(/connecting needs POST requests/);
+    expect(guide).toMatch(/I cannot reach App Register from here, so I cannot add your applications/);
+    expect(guide).toMatch(/sandbox with no internet access/);
+    expect(guide).toMatch(/give it this same file\."\* \*\*Then stop\.\*\*/);
+    expect(guide).not.toMatch(/CSV/);
+  });
+
+  it('one project is one application: its hosting, repository, dependencies and the services it calls are recorded on it, and a supplier becomes an application only when the user asks', () => {
+    const guide = agentGuide(ORIGIN);
+    expect(guide).toMatch(/One project is one application/);
+    expect(guide).toMatch(/where it runs .*: its \*\*hosting\*\*/);
+    expect(guide).toMatch(/where its code lives .*: its \*\*repository URL\*\*/);
+    expect(guide).toMatch(/its software packages: its \*\*dependencies\*\*/);
+    expect(guide).toMatch(/the services and APIs it calls[\s\S]*?: its \*\*relationships\*\*, by name/);
+    expect(guide).toMatch(/Add a supplier as an application of its own \*\*only when your user asks\*\*/);
+    expect(guide).toMatch(/update an existing application instead of adding a\s+second one/);
+  });
+
+  it('a worked example shows one project saved as one application with its hosting, dependencies and relationships, names the services that are not applications, and the agent checks its plan and what it saved', () => {
+    const guide = agentGuide(ORIGIN);
+    const example = guide.slice(guide.indexOf('## Worked example (fictional): a correct save'));
+    expect(example).toContain(JSON.stringify(GUIDE_EXAMPLE.app, null, 2).split('\n')[1].trim());
+    for (const relationship of GUIDE_EXAMPLE.relationships) {
+      expect(example).toContain(`"targetName":"${relationship.targetName}"`);
+    }
+    expect(example).toContain(`**Not these:** ${GUIDE_EXAMPLE.notApplications.map((name) => `"${name}"`).join(', ')} are **not** applications`);
+    expect(guide).toMatch(/\*\*Check your plan\*\* before you show it/);
+    expect(guide).toMatch(/Is there exactly one application for each project your user named, and no other\?/);
+    expect(guide).toMatch(/\*\*Check what you saved:\*\*/);
+    expect(guide).toMatch(/to make sure no other application was added/);
+  });
+
+  it('the agent finds what it can itself first, reading the names of settings but never a secret\'s value, and asks only for the rest', () => {
+    const guide = agentGuide(ORIGIN);
+    expect(guide.indexOf('## Step 2: find out what you can yourself')).toBeLessThan(guide.indexOf('## Step 3: interview your user for what you could not find'));
+    expect(guide).toContain('`git remote get-url origin`');
+    expect(guide).toMatch(/Read names only/);
+    expect(guide).toMatch(/never copy, show or send a secret's value/);
+  });
+
+  it('every field the guide tells the agent to send exists in the API, and the cost is sent in cents', () => {
+    const guide = agentGuide(ORIGIN);
+    const app = fieldsIn(guide, '**The application:**');
+    expect(app).toEqual(expect.arrayContaining(['name', 'kind', 'ownerId', 'vendor', 'costCents', 'environments']));
+    expect(app.filter((field) => !(field in schemas.AppInput.properties))).toEqual([]);
+    expect(fieldsIn(guide, '**Hosting:**').filter((field) => !(field in schemas.HostingInput.properties))).toEqual([]);
+    expect(fieldsIn(guide, '**Contract**').filter((field) => !(field in schemas.ContractInput.properties))).toEqual([]);
+    expect(fieldsIn(guide, '**Relationships:**').filter((field) => !(field in relationshipBody.properties))).toEqual([]);
+    expect(guide).toContain('`costCents` is whole cents: 1200.50 is `120050`');
+  });
+
   it('every address in the guide is this environment\'s, it names the connection routes and how long a connection lasts, and the agent checks whose session it got before saving', () => {
     const guide = agentGuide(ORIGIN);
     const addresses = guide.match(/https?:\/\/[^\s)`"]+/g) ?? [];
     expect(addresses.length).toBeGreaterThan(5);
-    expect(addresses.filter((address) => !address.startsWith(ORIGIN))).toEqual([]);
+    // The worked example's fictional repository is on example.com; every other address is this environment's.
+    expect(addresses.filter((address) => !address.startsWith(ORIGIN) && new URL(address).hostname !== 'git.example.com')).toEqual([]);
     expect(guide).toContain(`POST ${ORIGIN}${API_ROUTES.agentConnections}\n`);
     expect(guide).toContain(`POST ${ORIGIN}${API_ROUTES.agentConnections}/token`);
     expect(guide).toContain(`lasts ${AGENT_SESSION_MINUTES} minutes`);

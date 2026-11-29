@@ -1,27 +1,165 @@
-import {AGENT_POLL_SECONDS, AGENT_REQUEST_MINUTES, AGENT_SESSION_MINUTES, APP_CRITICALITIES, APP_ENVIRONMENTS, APP_KINDS, RELATIONSHIP_TARGETS} from '@/lib/constants';
+import {
+  AGENT_POLL_SECONDS,
+  AGENT_REQUEST_MINUTES,
+  AGENT_SESSION_MINUTES,
+  APP_CRITICALITIES,
+  APP_ENVIRONMENTS,
+  APP_KIND,
+  RELATIONSHIP_TARGET,
+  RELATIONSHIP_VERIFICATION,
+} from '@/lib/constants';
 
 /**
- * [59] The guide an AI agent follows to connect to App Register and help its user fill in the register: written for
- * the agent, in Markdown, with this environment's address in every example. It never asks the user for a secret: the
- * user approves the agent in the browser, and the agent picks up a short-lived session it keeps out of the chat.
+ * [59] The guide an AI agent follows to add its user's applications to App Register, written for the agent, in
+ * Markdown, with this environment's address in every example. The agent first checks that it can reach App Register
+ * and says plainly if it cannot. It connects after the user approves it in the browser, gathers what it can find
+ * itself, asks only for the rest, and saves each application with everything it uses in one go: one project is one
+ * application, and the services it uses are recorded on it, never as applications of their own.
  */
+
+const list = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ');
+
+/**
+ * The guide's worked example (fictional): one project and everything it uses, saved as exactly one application. The
+ * guide shows these as the requests to send, and a test sends them through the API as an agent, so the example can
+ * never drift from what App Register accepts.
+ */
+export const GUIDE_EXAMPLE = {
+  owner: {name: 'Avery Owner', email: 'avery@example.com'},
+  app: {
+    name: 'Harbour Bookings',
+    kind: APP_KIND.inHouse,
+    category: 'Bookings',
+    description: 'Online booking site for the marina',
+    criticality: 'high',
+    environments: ['production', 'staging'],
+    repositoryUrl: 'https://git.example.com/acme/harbour-bookings',
+    runtimeLocation: 'Production on Vercel; a test copy on Azure Container Apps, West Europe',
+    whatBreaksIfStopped: 'Customers cannot book or pay for berths',
+  },
+  packageFile: {name: 'harbour-bookings', dependencies: {next: '16.0.0', react: '19.0.0'}},
+  hosting: [
+    {provider: 'Vercel', service: 'Hosting', region: null, runtime: 'Node.js', runtimeVersion: '22'},
+    {provider: 'Azure', service: 'Container Apps', region: 'West Europe', runtime: 'Node.js', runtimeVersion: '22'},
+  ],
+  relationships: [
+    {targetKind: RELATIONSHIP_TARGET.service, targetName: 'AWS Cognito', description: 'Sign-in and sign-up'},
+    {targetKind: RELATIONSHIP_TARGET.service, targetName: 'Resend', description: 'Sends booking emails'},
+    {targetKind: RELATIONSHIP_TARGET.service, targetName: 'Sanity', description: 'Content for the public pages'},
+    {targetKind: RELATIONSHIP_TARGET.api, targetName: 'Anthropic API', description: 'AI booking assistant'},
+    {targetKind: RELATIONSHIP_TARGET.dataStore, targetName: 'Azure Database for PostgreSQL', description: 'Bookings and customers'},
+  ],
+  /** What the project uses that must never be added as applications of their own. */
+  notApplications: ['Vercel', 'Microsoft Azure', 'AWS Cognito', 'Resend', 'Sanity', 'Anthropic API', 'GitHub'],
+} as const;
+
+const json = (value: unknown) => JSON.stringify(value, null, 2);
+
+/** The worked example as the requests the agent sends, in order. */
+function workedExample(origin: string): string {
+  const {owner, app, packageFile, hosting, relationships, notApplications} = GUIDE_EXAMPLE;
+  const withVerification = relationships.map((relationship) => ({...relationship, verification: RELATIONSHIP_VERIFICATION.person}));
+  return `Your user says: *"Add Harbour Bookings."* You run in its repository. You find that it is built by the company, its
+code is on a git host, it runs in production on Vercel and has a test copy on Azure Container Apps, and its settings name
+AWS Cognito, Resend, Sanity, the Anthropic API and an Azure PostgreSQL database. Your user tells you the owner and the
+criticality. The right result is **one application**, with everything it uses recorded on it:
+
+1. The owner, if \`GET /api/people\` does not have them yet: \`POST ${origin}/api/people\`
+
+   \`\`\`json
+${indent(json(owner))}
+   \`\`\`
+2. The application: \`POST ${origin}/api/apps\`
+
+   \`\`\`json
+${indent(json({...app, ownerId: '<the owner\'s id>'}))}
+   \`\`\`
+3. Its dependencies: \`POST ${origin}/api/apps/<appId>/dependencies/import\` with its package file as the body, for example
+
+   \`\`\`json
+${indent(json(packageFile))}
+   \`\`\`
+4. Its hosting, one request per place it runs: \`POST ${origin}/api/apps/<appId>/hosting\`
+
+   \`\`\`json
+${indent(hosting.map((entry) => json(entry)).join('\n'))}
+   \`\`\`
+5. Its relationships, one request per service, API or data store: \`POST ${origin}/api/apps/<appId>/relationships\`
+
+   \`\`\`json
+${indent(withVerification.map((relationship) => JSON.stringify(relationship)).join('\n'))}
+   \`\`\`
+
+**Not these:** ${notApplications.map((name) => `"${name}"`).join(', ')} are **not** applications. Adding them as
+applications is the mistake to avoid: they are the hosting, the repository and the relationships above. An
+application built in-house needs no contract; for bought software, add one (Step 4).`;
+}
+
+const indent = (text: string) => text.replace(/^/gm, '   ');
+
 export function agentGuide(origin: string): string {
-  const list = (values: readonly string[]) => values.map((value) => `\`${value}\``).join(', ');
-  return `# Connecting to App Register: a guide for AI agents
+  return `# App Register: a guide for AI agents
 
-You are helping your user record their company's applications in **App Register** at ${origin}: what they use, who owns
-it, what it depends on, where it runs and when its contract renews. Follow this guide step by step.
+You are adding your user's applications to **App Register** at ${origin}: what each one is, who owns it, what it is built
+on, where it runs, what it calls and what it costs. You connect after your user approves you in their browser, find out
+what you can yourself, ask your user only for the rest, and save it all in one go. Follow this guide in order.
 
-## Rules (read first)
+**Start now.** As soon as your user gives you this file, do Step 0 and report what you found in your first reply. Do not
+ask whether to start, and do not ask anything else first.
+
+## Step 0: check that you can reach App Register, and tell your user first
+
+**Test it; do not guess.**
+
+1. Do you have a tool that sends HTTP requests to an internet address, with any method (including POST), a JSON body
+   and headers, and reads the answer? For example a terminal, code that runs with internet access, or an HTTP tool.
+   A tool that only searches the web or reads pages is **not** enough: connecting needs POST requests.
+2. If you do, call \`GET ${origin}/api/openapi.json\` with that tool. It needs no token. An answer in JSON means you can
+   reach App Register.
+
+Then tell your user which of these is true:
+
+- **You can connect.** Say: *"I can reach App Register from here. I will connect once you approve me in your browser,
+  find out what I can about your application, ask you for the rest, and save only what you confirm."* Go on to Step 1.
+- **You cannot connect.** Say: *"I cannot reach App Register from here, so I cannot add your applications,"* and give the
+  real reason in one sentence. Common reasons:
+  - your code runs in a sandbox with no internet access, so the address does not resolve;
+  - you can only search or read web pages, and cannot send the POST requests App Register needs;
+  - the address did not answer, or answered with an error (say which).
+
+  Then say: *"To do this, open an AI agent that can make web requests from your computer, such as Claude Code or
+  another desktop or terminal AI agent, and give it this same file."* **Then stop.** Do not collect details you cannot
+  save, and never pretend that you saved, connected or checked something you could not.
+
+## Rules
 
 1. **Never ask your user for a password, an API key, a session token or any other secret, and never show a token in
-   the chat.** Your user approves you in their browser instead (step 1).
-2. **Save nothing until your user has seen exactly what you will save and said yes.** Show a short summary, ask, then
-   save. If they change something, show the summary again.
-3. You act as your user, with fewer rights: you can add and update applications, owners, dependencies, hosting,
-   contracts and relationships. You **cannot delete or archive anything** or change settings, users or keys; App Register refuses
-   those (403). Tell your user to do them themselves.
-4. Keep going until your user says they are done: after each save, ask what is next.
+   the chat.** Your user approves you in their browser instead.
+2. **Save nothing until your user has seen exactly what you will save and said yes.** Show one summary, ask, then save.
+   If they change something, show the summary again.
+3. You act as your user, with fewer rights. You can add and update applications, owners, dependencies, hosting,
+   contracts and relationships. You **cannot delete or archive anything**, or change settings, users or keys; App
+   Register refuses those (403). Tell your user to do them themselves.
+4. **One project is one application.** Read the next section before you add anything.
+5. Never invent a value. Leave out what nobody knows; it can be added later.
+
+## What counts as an application
+
+- An application is a product or system the company runs or uses **as a whole**: the project your user names, or the
+  repository you are working in. One project is one application.
+- What it is built on and what it uses are **part of that application**, recorded on it, never as applications of their
+  own:
+  - where it runs (for example Vercel, Azure Container Apps or AWS): its **hosting**, one entry per place;
+  - where its code lives (for example GitHub or Azure DevOps): its **repository URL**;
+  - its software packages: its **dependencies**, from its package file;
+  - the services and APIs it calls (for example sign-in such as AWS Cognito, email such as Resend, a content system such
+    as Sanity, an AI API such as Anthropic, payments): its **relationships**, by name;
+  - its databases and file storage: its **relationships** (a data store), by name.
+- Add a supplier as an application of its own **only when your user asks**, for example a company-wide subscription they
+  want to track with its own contract and cost. Never do it on your own.
+- Check what is already registered (\`GET ${origin}/api/apps\`) and update an existing application instead of adding a
+  second one with the same name.
+- The worked example at the end shows a correct save. Follow it.
 
 ## Step 1: connect (your user approves you in their browser)
 
@@ -54,75 +192,92 @@ it, what it depends on, where it runs and when its contract renews. Follow this 
 4. Check who approved you: \`GET ${origin}/api/sessions/current\` answers \`user.name\` and \`workspace.name\`. Tell your user
    *"I am connected as <user.name> in <workspace.name>"*. If that is not them, or not their workspace, stop, save nothing,
    and ask them to start again.
-5. The connection lasts ${AGENT_SESSION_MINUTES} minutes. When a call answers **401**, connect again (step 1). Your user
-   can disconnect you any time in Settings › AI agents.
+5. The connection lasts ${AGENT_SESSION_MINUTES} minutes. When a call answers **401**, connect again. Your user can
+   disconnect you any time in Settings › AI agents.
 
 **Only if you cannot make HTTP calls without the token passing through the chat**, use an API key instead: ask your user
 to have an Admin create one in Settings › API keys and store it **in your environment or secret store** (for example an
 environment variable \`APP_REGISTER_API_KEY\`), never paste it in the chat, and revoke it when you are done. Adding owners
 needs a full-access key; a key limited to the register can add applications, dependencies and hosting only.
 
-## Step 2: see what is already there
+## Step 2: find out what you can yourself
 
-- \`GET ${origin}/api/apps\`: the active applications (\`?state=archived\` for archived ones). Check names before you
-  add one, so you never add the same application twice.
-- \`GET ${origin}/api/people\`: the people who can own applications, with their email addresses.
-- \`GET ${origin}/api/hosting/catalog\`: the hosting providers and services App Register monitors.
+1. See what is registered: \`GET ${origin}/api/apps\` (add \`?state=archived\` for archived ones), \`GET ${origin}/api/people\`
+   (the people who can own applications, with their emails) and \`GET ${origin}/api/hosting/catalog\` (the hosting
+   providers and services App Register monitors).
+2. If you can read the project's files (you run in its repository or folder), collect the facts before you ask:
+   - its name and what it is for, from its README;
+   - its repository URL, from \`git remote get-url origin\`;
+   - its package file (\`package-lock.json\`, or \`package.json\`) for the dependency import;
+   - where it runs, from its deployment files (for example a Dockerfile, Bicep or Terraform files, \`vercel.json\`, CI
+     workflows), and its environments;
+   - the services it calls, from its SDK packages and the **names** of its settings (for example a setting named
+     \`RESEND_API_KEY\` means it sends email with Resend). Read names only, from example or configuration files such as
+     \`.env.example\`. Never open a file that holds real secrets, and never copy, show or send a secret's value.
+3. Tell your user briefly what you found.
 
-## Step 3: interview your user, one topic at a time
+## Step 3: interview your user for what you could not find
 
-Ask in plain words, a few questions at a time. Skip what they do not know; it can be added later.
+Ask in plain words, a few questions at a time. Usually that is:
+- the **owner** (name and work email) and a **backup owner**;
+- the **criticality** (${list(APP_CRITICALITIES)});
+- for bought software, the **licence and pricing**: supplier, cost and billing cycle, renewal date, whether it renews by
+  itself, notice period in days and the contract's time zone;
+- what breaks if it stops, and what data and keys it holds (described, never copied).
 
-### Applications
+The type of application:
+- \`${APP_KIND.inHouse}\`: built by the company;
+- \`${APP_KIND.saas}\`: bought software the company uses online;
+- \`${APP_KIND.citizenBuilt}\`: built by staff outside IT, for example spreadsheets or low-code apps;
+- \`${APP_KIND.vendorService}\`: a whole service a supplier runs for the company, for example outsourced payroll. Not a
+  service that one of your user's applications calls: that is a relationship.
 
-Name; type (${list(APP_KINDS)}); supplier; criticality (${list(APP_CRITICALITIES)}); category; what it is for; owner and
-backup owner (name and email); environments (${list(APP_ENVIRONMENTS)}); repository URL; where it runs; cost and billing
-cycle; what breaks if it stops; what data and keys it holds.
+## Step 4: check your plan, show one summary, get a yes, save it all
 
-### Owners
+1. **Check your plan** before you show it, and fix it if any answer is no:
+   - Is there exactly one application for each project your user named, and no other?
+   - Is every supplier, platform and service the project uses (its host, its code host, the services and APIs it
+     calls, its databases) recorded as its hosting, its repository URL or a relationship, and **not** as an
+     application? Only a supplier your user asked for by name may be an application.
+   - Does each application that is already registered get an update, not a second copy?
+   - Does every owner have a work email, and is every value something you found or your user told you?
+2. Show one short summary of everything you will save: the application and its fields, its owners, how many
+   dependencies the package file holds, each hosting entry, the contract, and each relationship.
+3. Ask: *"Shall I save this?"* Save only after a clear yes.
+4. Save in this order. **Every POST and PATCH needs an \`Idempotency-Key\` header**: a new random UUID for each change. Send
+   the same key again only when you retry the very same request, so nothing is saved twice.
+   1. **Owners:** find each by email in \`GET /api/people\`; add someone new with \`POST ${origin}/api/people\`
+      \`{"name", "email"}\`, and use their \`id\`.
+   2. **The application:** \`POST ${origin}/api/apps\` with \`{"name", "kind", "ownerId", "backupOwnerId", "vendor" (the
+      supplier), "category", "description", "criticality", "environments": [${list(APP_ENVIRONMENTS)}],
+      "repositoryUrl", "runtimeLocation", "dataAndKeys", "whatBreaksIfStopped", "billingCycle", "costCents"}\`. Leave out
+      what is not known. \`costCents\` is whole cents: 1200.50 is \`120050\`. If it is already registered, send
+      \`PATCH ${origin}/api/apps/<appId>\` with only what changes.
+   3. **Dependencies:** send the package file as it is, as the body of \`POST ${origin}/api/apps/<appId>/dependencies/import\`
+      (\`Content-Type: application/json\`). Your import adds and updates; it never removes a dependency.
+   4. **Hosting:** \`POST ${origin}/api/apps/<appId>/hosting\` with \`{"provider", "service", "region", "version", "runtime",
+      "runtimeVersion"}\`, once for each place it runs, for example production on Vercel and a test copy on Azure
+      Container Apps.
+   5. **Contract** (bought software): \`POST ${origin}/api/apps/<appId>/contract\` with
+      \`{"renewalDate": "YYYY-MM-DD", "isAutoRenew", "noticePeriodDays", "timeZone"}\`.
+   6. **Relationships:** \`POST ${origin}/api/apps/<appId>/relationships\` with \`{"targetKind", "targetName", "description",
+      "verification": "${RELATIONSHIP_VERIFICATION.person}"}\`, once for each service, API or data store it uses. \`targetKind\`
+      is \`${RELATIONSHIP_TARGET.service}\`, \`${RELATIONSHIP_TARGET.api}\` or \`${RELATIONSHIP_TARGET.dataStore}\`; for another registered
+      application use \`"targetKind": "${RELATIONSHIP_TARGET.app}"\` with its \`"targetAppId"\` instead of \`targetName\`.
+5. **Check what you saved:** read back \`GET ${origin}/api/apps/<appId>\`, its \`/hosting\`, \`/dependencies\` and
+   \`/relationships\`, and \`GET ${origin}/api/apps\` to make sure no other application was added. If something was added
+   by mistake, tell your user: you cannot archive it, they can.
+6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
+   missing, then ask whether there is another application to add.
 
-Look each owner up by email in \`GET /api/people\`. Someone new is added with
-\`POST /api/people\` \`{"name", "email"}\`; use the person's \`id\` as \`ownerId\` or \`backupOwnerId\`.
+## Worked example (fictional): a correct save
 
-### Dependencies (software it is built on)
-
-Ask for its \`package-lock.json\` or \`package.json\`: send the file as it is, as the body of
-\`POST /api/apps/<appId>/dependencies/import\`. Your import adds and updates; it never removes a dependency. Or add one at a time with \`POST /api/apps/<appId>/dependencies\`
-\`{"name", "currentVersion"}\`.
-
-### Hosting (where it runs)
-
-Provider, service, region, version, runtime and runtime version, for example Azure App Service in UK South on
-Node.js 22: \`POST /api/apps/<appId>/hosting\` \`{"provider", "service", "region", "version", "runtime", "runtimeVersion"}\`.
-
-### Contract
-
-Renewal date, whether it renews by itself, notice period in days and the contract's time zone:
-\`POST /api/apps/<appId>/contract\` \`{"renewalDate": "YYYY-MM-DD", "isAutoRenew", "noticePeriodDays", "timeZone"}\`.
-
-### Relationships
-
-Other applications, APIs, data stores or services it depends on (${list(RELATIONSHIP_TARGETS)}):
-\`POST /api/apps/<appId>/relationships\` \`{"targetKind", "targetAppId" or "targetName", "description", "verification": "person"}\`.
-
-## Step 4: show, confirm, save
-
-1. Show a short summary of exactly what you will create or change: one line per application and per detail.
-2. Ask: *"Shall I save this?"* Save only after a clear yes.
-3. Add or update the application first (\`POST /api/apps\` with \`{"name", "kind", "ownerId", …}\`, or
-   \`PATCH /api/apps/<appId>\` with only what changes), then its details.
-4. **Every POST and PATCH needs an \`Idempotency-Key\` header**: a new random UUID for each change. Send the same key again
-   only when you retry the very same request, so nothing is saved twice.
-5. Tell your user what was saved, with a link to each application: \`${origin}/applications/<appId>\`. Then ask what is next.
-
-**Many applications at once** (a spreadsheet): use the CSV import. \`POST /api/apps/import/dry-run\` with the CSV as the
-body (\`Content-Type: text/csv\`) shows what would happen; show that to your user; after their yes, send the same file to
-\`POST /api/apps/import?planHash=<planHash from the dry run>\`. The columns are listed in the API reference.
+${workedExample(origin)}
 
 ## When something goes wrong
 
 - **400**: read \`error\`, explain it to your user in plain words, and ask how to fix it.
-- **401**: your connection ended; connect again (step 1).
+- **401**: your connection ended; connect again (Step 1).
 - **403**: you are not allowed to do that as an agent; ask your user to do it in App Register.
 - **422**: an Idempotency-Key was reused for a different change; use a new key for each new change.
 

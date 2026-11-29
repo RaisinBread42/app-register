@@ -5,6 +5,7 @@ import {useRouter, useSearchParams} from 'next/navigation';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
+import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {Card} from '@astryxdesign/core/Card';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
@@ -122,8 +123,13 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   const showToast = useToast();
   const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
   const exportButton = <Button label="Export CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.applicationsExport)} />;
-  // [59] A Markdown guide for an AI agent: it connects after the user approves it in the browser, then interviews them.
-  const agentButton = <Button label="Connect an AI agent" variant="secondary" onClick={() => window.location.assign(ROUTES.agentGuide)} />;
+  // [59] A Markdown guide for an AI agent: it checks that it can reach App Register, connects after the user approves it
+  // in the browser, and adds their applications with them.
+  const agentButton = (
+    <Tooltip content="Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.">
+      <Button label="Download AI agent guide" variant="secondary" onClick={() => window.location.assign(ROUTES.agentGuide)} />
+    </Tooltip>
+  );
   const imported = ({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`});
 
   return (

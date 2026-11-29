@@ -8,6 +8,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {GUIDE_EXAMPLE} from '@/lib/agent-guide';
 
 let t: TestDb;
 
@@ -106,6 +107,32 @@ describe('[59] AI agent connections API', () => {
     expect((await callApi(tokens.admin, 'DELETE', `/api/agent-connections/${mine[0].id}`)).status).toBe(204);
     expect((await callApi(memberAgent, 'GET', '/api/apps')).status).toBe(401);
     expect((await callApi(adminAgent, 'GET', '/api/apps')).status).toBe(200);
+  });
+
+  it('the guide\'s worked example, sent as written by an agent, adds exactly one application with its hosting, dependencies and relationships, and no other application', async () => {
+    const agent = await connect(tokens.member);
+    const before = (await callApi(agent, 'GET', '/api/apps')).body.apps.length;
+    const owner = (await callApi(agent, 'POST', '/api/people', {body: GUIDE_EXAMPLE.owner})).body.person;
+    const created = await callApi(agent, 'POST', '/api/apps', {body: {...GUIDE_EXAMPLE.app, ownerId: owner.id}});
+    expect(created.status).toBe(201);
+    const appId = created.body.app.id;
+    expect((await callApi(agent, 'POST', `/api/apps/${appId}/dependencies/import`, {body: GUIDE_EXAMPLE.packageFile})).status).toBe(200);
+    for (const entry of GUIDE_EXAMPLE.hosting) {
+      expect((await callApi(agent, 'POST', `/api/apps/${appId}/hosting`, {body: entry})).status).toBe(201);
+    }
+    for (const relationship of GUIDE_EXAMPLE.relationships) {
+      expect((await callApi(agent, 'POST', `/api/apps/${appId}/relationships`, {body: {...relationship, verification: RELATIONSHIP_VERIFICATION.person}})).status).toBe(201);
+    }
+
+    // What the guide's "check what you saved" step reads back.
+    const apps = (await callApi(agent, 'GET', '/api/apps')).body.apps as {name: string}[];
+    expect(apps.length).toBe(before + 1);
+    expect(apps.filter((app) => (GUIDE_EXAMPLE.notApplications as readonly string[]).includes(app.name))).toEqual([]);
+    expect((await callApi(agent, 'GET', `/api/apps/${appId}`)).body.app).toMatchObject({name: GUIDE_EXAMPLE.app.name, repositoryUrl: GUIDE_EXAMPLE.app.repositoryUrl});
+    expect((await callApi(agent, 'GET', `/api/apps/${appId}/hosting`)).body.hosting).toHaveLength(GUIDE_EXAMPLE.hosting.length);
+    expect((await callApi(agent, 'GET', `/api/apps/${appId}/dependencies`)).body.dependencies).toHaveLength(Object.keys(GUIDE_EXAMPLE.packageFile.dependencies).length);
+    const dependsOn = (await callApi(agent, 'GET', `/api/apps/${appId}/relationships`)).body.relationships.dependsOn as {targetName: string}[];
+    expect(dependsOn.map((relationship) => relationship.targetName).sort()).toEqual(GUIDE_EXAMPLE.relationships.map((relationship) => relationship.targetName).sort());
   });
 
   it('an agent approved in one workspace sees nothing of another, and a signed-out caller can neither look at nor answer a request', async () => {
