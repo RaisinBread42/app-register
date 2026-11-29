@@ -1,6 +1,6 @@
 # Design tokens — Obsidian theme inventory
 
-There is one visual system: the Obsidian Astryx theme. It is edited with the theme editor in `themes/obsidian/` (`obsidian.settings.json` holds the source values) and compiled into `src/themes/obsidian/`. Components take tokens through props and `var(--…)`; never use raw hex or px in `src/app` (CLAUDE.md).
+There is one visual system: the Obsidian Astryx theme. How to use it is in [brand.md](brand.md); what each screen puts first is in [screens.md](screens.md). It is edited with the theme editor in `themes/obsidian/` (`obsidian.settings.json` holds the source values) and compiled into `src/themes/obsidian/`. Components take tokens through props and `var(--…)`; never use raw hex or px in `src/app` (CLAUDE.md).
 
 ## Brand
 
@@ -9,8 +9,9 @@ There is one visual system: the Obsidian Astryx theme. It is edited with the the
 | `--color-accent`, `--color-text-accent` | `#612CCC` (brand purple) | Primary actions, selected tab, links. Use sparingly |
 | `--color-accent-muted` | `#F0E9FC` | Accent backgrounds |
 | Side nav `background-color` | `#130F1C` (dark plum) | The brand shell. Data surfaces stay light |
-| `--color-background-body` / `-surface` / `-card` | `#F8F9FC` / `#FFFFFF` / `#FFFFFF` | Low-noise surfaces |
-| `--color-text-primary` / `-secondary` | `#1E1830` / `#6E697E` | Body text |
+| `--color-background-body` / `-surface` / `-card` | `#F7F6FA` / `#FFFFFF` / `#FFFFFF` | The page (a faint plum bias, never pure grey) / what the user reads or acts on |
+| `--color-background-muted` | `#F2F0F6` | Quiet wells inside a surface: table headers, summaries |
+| `--color-text-primary` / `-secondary` | `#1E1830` / `#6A6479` | Headings, titles, key numbers / meta text |
 | `--color-border` | `#E7E4EE` | Subtle borders |
 
 ## Type
@@ -34,16 +35,31 @@ There is one visual system: the Obsidian Astryx theme. It is edited with the the
 
 | Meaning | Text / icon | Muted background |
 | --- | --- | --- |
-| Success / healthy | `--color-success`, `--color-text-success` `#167C4B` | `--color-success-muted` `#E4F5EB` |
-| Warning / attention | `--color-text-warning` `#9D5E08` | `--color-warning-muted` `#FFF0D7` |
-| Danger / critical | `--color-error`, `--color-text-error` `#C43045` | `--color-error-muted` `#FCE7EB` |
-| Info | `--color-info`, `--color-text-info` `#285CB7` | `--color-info-muted` `#E8F0FF` |
+| Danger / critical | `--color-text-error` `#B42A3E`; solid fill `--color-error` `#C4314A` | `--color-error-muted` `#FCE8EC` |
+| Warning / due soon | `--color-text-warning` `#8F5407` | `--color-warning-muted` `#FFF2DB` |
+| Info / new | `--color-info`, `--color-text-info` `#2556AD` | `--color-info-muted` `#E7EEFB` |
+| Success / healthy | `--color-success`, `--color-text-success` `#13703F` | `--color-success-muted` `#E3F4EA` |
+
+The matching `--color-text-red`, `-yellow`, `-blue`, `-green` (and their icons and backgrounds) use the same values, so badges and status text agree. The order above is the urgency ramp, loudest first ([brand.md](brand.md)).
 
 Every status is shown with a word as well as a colour (spec §6). Contrast is checked by a test in [30].
 
 ## Modes
 
-Light only: `mode="light"` in `src/app/providers.tsx`. The theme generates dark values, but they are not designed yet; that is #24.
+Light only in the app: `mode="light"` in `src/app/providers.tsx`. Since [67] the theme also holds a designed dark palette built on plum, not neutral grey:
+
+| Token | Dark value |
+| --- | --- |
+| `--color-background-body` / `-surface`, `-card` / `-popover` / `-muted` | `#0E0B14` / `#17131F` / `#1F1A29` / `#120E19` |
+| `--color-border` | `#2B2536` |
+| `--color-text-primary` / `-secondary` | `#F3F0F8` / `#A097AF` |
+| `--color-accent` (fill, white text on it) / `--color-text-accent` / `--color-accent-muted` | `#7A4BE3` / `#B9A2FF` / `#2B2046` |
+| Error text / fill / muted | `#FF919D` / `#C4314A` / `#3B1921` |
+| Warning text / muted | `#F3C463` / `#3A2B11` |
+| Info text / muted | `#93B8FF` / `#182641` |
+| Success text / muted | `#82D9AB` / `#123020` |
+
+Turning dark mode on in the app is #24.
 
 ## Accessibility baseline ([30])
 
