@@ -123,10 +123,10 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   const showToast = useToast();
   const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
   const exportButton = <Button label="Export CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.applicationsExport)} />;
-  // [59] A Markdown guide for an AI agent: it checks what it can do where it runs, then connects after the user approves
-  // it in the browser, or builds an import CSV with them.
+  // [59] A Markdown guide for an AI agent: it checks that it can reach App Register, connects after the user approves it
+  // in the browser, and adds their applications with them.
   const agentButton = (
-    <Tooltip content="Downloads a Markdown (.md) file to give your AI agent. It checks what it can do from where it runs, then connects after you approve it in your browser, or helps you build a CSV file to import.">
+    <Tooltip content="Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.">
       <Button label="Download AI agent guide" variant="secondary" onClick={() => window.location.assign(ROUTES.agentGuide)} />
     </Tooltip>
   );
