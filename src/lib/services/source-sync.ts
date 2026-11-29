@@ -9,7 +9,7 @@ import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
-import {NotFoundError, ValidationError} from './errors';
+import {errorCode, NotFoundError, ValidationError} from './errors';
 
 /**
  * [42][43] Read-only sync from GitHub and Azure DevOps (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
@@ -301,10 +301,11 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     if (error instanceof SourceReadError || error instanceof ValidationError) {
       return fail(error.message);
     }
-    // Anything else (the key, the database): only its name, so nothing secret can reach the log or the row.
+    // Anything else (the key, the database): only its name and database code, so nothing secret can reach the log or the row.
     const name = error instanceof Error ? error.name : 'Error';
-    console.error('repository sync failed', {appId, name});
-    return fail(`The sync failed (${name})`);
+    const code = errorCode(error);
+    console.error('repository sync failed', {appId, name, code});
+    return fail(`The sync failed (${code ? `database error ${code}` : name})`);
   }
 }
 

@@ -7,6 +7,7 @@ import {SYSTEM_ACTOR, actorColumns} from './actor';
 import {activeAppsIn} from './app-scope';
 import {getAppHealth} from './apps';
 import type {AppHealth, Deduction} from './health';
+import {errorCode} from './errors';
 
 /**
  * [33] Score history (spec §8 check 24, §9 ScoreSnapshot). After a check or an edit, an
@@ -193,7 +194,7 @@ export async function recordScoreChangeSafely(db: AppDatabase, workspaceId: stri
   try {
     await recordScoreChange(db, workspaceId, appId, cause, now);
   } catch (error) {
-    console.error('Score history failed', {name: (error as Error | undefined)?.name});
+    console.error('Score history failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
 }
 

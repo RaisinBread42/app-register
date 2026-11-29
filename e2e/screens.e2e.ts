@@ -1,7 +1,11 @@
 import {expect, test} from '@playwright/test';
+import {VIEWPORTS} from './e2e-config';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
-/** Every primary screen: loads, passes axe, has no sideways scroll on a phone, and is captured at three widths. */
+/**
+ * Every primary screen: loads, passes axe, has no sideways scroll at 360, 768 or 1280 px, and is captured at those widths.
+ * [47] AC2/AC3: the list covers every screen in the navigation and every Settings section (docs/quality/accessibility.md).
+ */
 const SCREENS = [
   {name: 'overview', path: '/', heading: 'Overview'},
   {name: 'applications', path: '/applications', heading: 'Applications'},
@@ -9,6 +13,12 @@ const SCREENS = [
   {name: 'settings-sources', path: '/settings?section=sources', heading: 'Settings'},
   {name: 'settings-people', path: '/settings?section=people', heading: 'Settings'},
   {name: 'settings-api-keys', path: '/settings?section=api-keys', heading: 'Settings'},
+  {name: 'settings-scoring', path: '/settings?section=scoring', heading: 'Settings'},
+  {name: 'settings-notifications', path: '/settings?section=notifications', heading: 'Settings'},
+  {name: 'settings-users', path: '/settings?section=users', heading: 'Settings'},
+  {name: 'settings-data', path: '/settings?section=data', heading: 'Settings'},
+  {name: 'governance', path: '/governance', heading: 'Governance'},
+  {name: 'governance-history', path: '/governance/history', heading: 'History'},
   {name: 'not-found', path: '/no-such-page', heading: 'Page not found'},
 ] as const;
 
@@ -17,8 +27,11 @@ for (const screen of SCREENS) {
     await page.goto(screen.path);
     await expect(page.getByRole('heading', {level: 1, name: screen.heading})).toBeVisible();
     await expectNoAxeViolations(page);
+    for (const viewport of VIEWPORTS) {
+      await page.setViewportSize(viewport);
+      await expectNoHorizontalScroll(page);
+    }
     await page.setViewportSize({width: 360, height: 780});
-    await expectNoHorizontalScroll(page);
     await expectNoAxeViolations(page);
     await captureAtAllWidths(page, screen.name);
   });
@@ -29,8 +42,11 @@ test('application detail: loads, is accessible and fits every width', async ({pa
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
   await expectNoAxeViolations(page);
+  for (const viewport of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await expectNoHorizontalScroll(page);
+  }
   await page.setViewportSize({width: 360, height: 780});
-  await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'application-detail');
 });

@@ -32,7 +32,7 @@ import {staleSources} from '@/lib/ui/freshness';
 import {formatDate} from '@/lib/ui/register-view';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {listActiveApps, type AppView} from './apps';
-import {ValidationError} from './errors';
+import {errorCode, ValidationError} from './errors';
 import {listMonitoringSources, type MonitoringSource} from './monitoring-sources';
 import type {SendOptions} from './notice-alert-send';
 import {assertActivePeople} from './people';
@@ -392,7 +392,7 @@ export async function sendWeeklyDigests(db: AppDatabase, workspaceId: string, op
       .update(digestDeliveries)
       .set({status: DELIVERY_STATUS.sent, itemCount: count, sentAt: now, lastError: null, nextAttemptAt: null, provider: options.provider ?? EMAIL_PROVIDER.sink})
       .where(mine(DELIVERY_STATUS.sending))
-      .catch((error: unknown) => console.error('weekly digest sent but not recorded', {deliveryId: claimed.id, name: (error as Error | undefined)?.name}));
+      .catch((error: unknown) => console.error('weekly digest sent but not recorded', {deliveryId: claimed.id, name: (error as Error | undefined)?.name, code: errorCode(error)}));
     result.sent += 1;
   }
   return result;

@@ -45,7 +45,8 @@ export function isUniqueViolation(error: unknown): boolean {
 }
 
 /** postgres.js and PGlite put the SQLSTATE on `code`; Drizzle may wrap it in `cause`. */
-function errorCode(error: unknown): string | undefined {
+/** The database error code, wherever the error carries it (drizzle wraps a failed query; the code is on its cause). */
+export function errorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) {
     return undefined;
   }

@@ -91,7 +91,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
   }, 60_000);
 
   it('ADV42-3 (REASONED, AC1 "Access is read-only"): a token GitHub reports as able to write and administer the repository is not accepted silently', async () => {
-    const classic = 'ghp_FICTIONAL0123456789abcdefghijklmnopqr';
+    const classic = 'ghp_FICTIONAL0123456789abcdefghijklmnopqr'; // secrets-scan: allow
     const credentialId = await credential(classic);
     const appId = await newApp('Northwind Portal');
     await linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId});
