@@ -809,6 +809,11 @@ const schemas = {
     lastSeenAt: {...timestamp, description: 'The last time the stored check results still showed it'},
     resolvedUpstreamAt: {...nullable('string', {format: 'date-time'}), description: 'Set when no app is affected any more: the source stopped reporting it, or the apps no longer have what matched'},
     matches: {type: 'array', items: ref('NoticeMatch')},
+    generatedSummary: {
+      ...nullable('string'),
+      description:
+        "[46] Generated, extractive: the first sentences of `summary`, quoted as they are, when the workspace turned summaries on and the text is long. Never stored, and never changes severity, matching or score",
+    },
   }),
 };
 
@@ -1671,6 +1676,17 @@ export const openApiSpec = {
           },
         },
         responses: {200: json(ref('ScoringSettings'), 'Scoring'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    '/api/settings/notice-summaries': {
+      get: {
+        summary: '[46] Whether long notices show a generated summary: their first sentences, quoted as they are (extractive, no AI service). Off by default',
+        responses: {200: json(strict({isEnabled: {type: 'boolean'}}), 'Notice summaries'), 401: errors[401], 403: errors[403]},
+      },
+      patch: {
+        summary: '[46] Turn generated notice summaries on or off (Admin only; an audit event). Choosing what is set changes nothing, so no Idempotency-Key is needed',
+        requestBody: {required: true, content: {'application/json': {schema: strict({isEnabled: {type: 'boolean'}})}}},
+        responses: {200: json(strict({isEnabled: {type: 'boolean'}}), 'Notice summaries'), 400: errors[400], 401: errors[401], 403: errors[403]},
       },
     },
     '/api/openapi.json': {

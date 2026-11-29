@@ -36,8 +36,10 @@ import {isUuid, newId} from '@/lib/db/ids';
 import {appDependencies, appHosting, appNoticeMatches, apps, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {findRuntime, findService} from '@/lib/hosting-catalog';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
+import {extractSummary} from '@/lib/notice-summary';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
+import {areNoticeSummariesEnabled} from './notice-summary-settings';
 import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
@@ -536,6 +538,12 @@ export type NoticeView = NoticeFacts & {
   lastSeenAt: Date;
   resolvedUpstreamAt: Date | null;
   matches: NoticeMatchView[];
+  /**
+   * [46] When the workspace turned summaries on and the source text is long: its first sentences, quoted as they are
+   * (extractive, D12). Generated, so it is labelled so; worked out on read, never stored, never used for severity,
+   * matching or score.
+   */
+  generatedSummary: string | null;
 };
 
 export type NoticeListQuery = {appId?: string | null; severity?: string | null; category?: string | null; state?: string | null};
@@ -596,9 +604,10 @@ async function loadNoticeViews(
       ),
     )
     .orderBy(asc(notices.dueOn), desc(notices.lastSeenAt), asc(apps.name));
+  const isSummarised = await areNoticeSummariesEnabled(db, workspaceId);
   const byId = new Map<string, NoticeView>();
   for (const {notice, match, app, assignee: person} of rows) {
-    const view = byId.get(notice.id) ?? toNoticeView(notice);
+    const view = byId.get(notice.id) ?? {...toNoticeView(notice), generatedSummary: isSummarised ? extractSummary(notice.summary) : null};
     view.matches.push(toMatchView(match, app, person));
     byId.set(notice.id, view);
   }
@@ -644,7 +653,7 @@ export async function getMatch(db: AppDatabase, workspaceId: string, id: string)
   return toMatchView(row.match, row.app, row.assignee);
 }
 
-function toNoticeView(notice: typeof notices.$inferSelect): NoticeView {
+function toNoticeView(notice: typeof notices.$inferSelect): Omit<NoticeView, 'generatedSummary'> {
   return {
     id: notice.id,
     dedupeKey: notice.dedupeKey,

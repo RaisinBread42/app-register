@@ -12,7 +12,7 @@ const match: NoticeMatch = {
 const notice = (category: NoticeCategory, dueOn: string | null): Notice => ({
   id: 'n1', category, severity: NOTICE_SEVERITY.high, title: 't', summary: '', source: NOTICE_SOURCE.osv, sourceName: 's', sourceUrl: null,
   externalId: null, origin: NOTICE_ORIGIN.external, publishedAt: null, dueOn, firstSeenAt: '2026-11-28T09:00:00Z', lastSeenAt: '2026-11-28T09:00:00Z',
-  resolvedUpstreamAt: null, matches: [match],
+  resolvedUpstreamAt: null, matches: [match], generatedSummary: null,
 });
 
 const TODAY = '2026-11-28';

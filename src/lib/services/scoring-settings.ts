@@ -33,6 +33,8 @@ export async function setScoringVersion(db: AppDatabase, workspaceId: string, in
     throw new ValidationError('Approval: say who approved scoring v2, and when (spec: it needs a stakeholder approval first)');
   }
   return db.transaction(async (tx) => {
+    // [46] Two switches at once wait for each other, so the second sees the first and records nothing.
+    await tx.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.id, workspaceId)).for('update');
     const current = await getScoringVersion(tx, workspaceId);
     if (current === version) {
       return version;

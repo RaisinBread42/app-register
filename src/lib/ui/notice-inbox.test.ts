@@ -53,6 +53,7 @@ function notice(title: string, severity: NoticeSeverity, matches: NoticeMatch[],
     lastSeenAt: '2026-11-28T09:00:00Z',
     resolvedUpstreamAt: null,
     matches,
+    generatedSummary: null,
   };
 }
 

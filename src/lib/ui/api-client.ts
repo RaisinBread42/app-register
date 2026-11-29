@@ -363,6 +363,8 @@ export type Notice = {
   lastSeenAt: string;
   resolvedUpstreamAt: string | null;
   matches: NoticeMatch[];
+  /** [46] Generated, extractive: the first sentences of `summary`, quoted as they are; null when summaries are off or the text is short. */
+  generatedSummary: string | null;
 };
 
 export type NoticeQuery = {appId?: string; severity?: string; category?: string; state?: string};
@@ -756,6 +758,13 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async setScoringVersion(idempotencyKey: string, version: ScoringVersion, note: string): Promise<ScoringSettings> {
       return patch<ScoringSettings>(API_ROUTES.scoringSettings, idempotencyKey, {version, note});
+    },
+    async getNoticeSummaries(): Promise<boolean> {
+      return (await get<{isEnabled: boolean}>(API_ROUTES.noticeSummarySettings)).isEnabled;
+    },
+    /** [46] Safe to repeat: the key is sent but not needed. */
+    async setNoticeSummaries(idempotencyKey: string, isEnabled: boolean): Promise<boolean> {
+      return (await patch<{isEnabled: boolean}>(API_ROUTES.noticeSummarySettings, idempotencyKey, {isEnabled})).isEnabled;
     },
     async listNotices(query: NoticeQuery = {}): Promise<Notice[]> {
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));

@@ -206,6 +206,15 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
   - An archived application is never read, not even on demand.
 - **No webhooks** (D18): reads happen daily and on demand, so there is no public endpoint to secure.
 
+## Notice summaries ([46])
+
+- **Off by default.** `GET /api/settings/notice-summaries` → `{isEnabled}`; `PATCH {isEnabled}` (Admin only, an audit event `workspace.notice_summaries_changed`; a repeat changes nothing). The switch is in Settings › Health scoring.
+- **What a summary is (D12, extractive only):** when it is on and a notice's text (`summary`) is at least 400 characters, the notice answers `generatedSummary`: its first whole sentences, at most 240 characters, quoted exactly as they are. A first sentence longer than that is cut at a word and ends with "…". A shorter text gets `null`.
+- **Labelled as generated:** the notice drawer marks it "Generated summary", in quotes, above the full text it was cut from, so anyone can check it.
+- **Nothing else changes:** it is worked out when a notice is read and never stored. It does not touch severity, matching or any score.
+- **Nothing is sent anywhere:** no AI or other service is called. It reads only the notice's own text, which the API already answers, so nothing leaves App Register: no personal data and no contract contents.
+- **Sentence ends:** a period after an abbreviation ("Ltd.", "No.", "e.g.", "U.S."), an initial, a list number or an ordinal ("1."), or an ellipsis does not end a sentence. Neither does one followed by a lower-case word. When in doubt, the summary is cut with "…" rather than offered as a whole sentence.
+
 ## Relationships ([44])
 
 - `GET /api/apps/:id/relationships` → `{relationships: {dependsOn, usedBy}}`: what the app depends on, and which apps depend on it. This works for active and archived apps.

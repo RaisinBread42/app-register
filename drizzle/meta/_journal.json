@@ -183,6 +183,13 @@
       "when": 1795936789077,
       "tag": "0025_app_relationships",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795938306637,
+      "tag": "0026_notice_summaries",
+      "breakpoints": true
     }
   ]
 }
