@@ -63,6 +63,8 @@ import * as sourceCredentialRevokeRoute from '@/app/api/settings/source-credenti
 import * as appRepositoryRoute from '@/app/api/apps/[id]/repository/route';
 import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/route';
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
+import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
+import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -130,6 +132,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/repository': appRepositoryRoute,
   '/api/apps/{id}/repository/sync': appRepositorySyncRoute,
   '/api/sources/sync': sourcesSyncRoute,
+  '/api/apps/{id}/relationships': appRelationshipsRoute,
+  '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,

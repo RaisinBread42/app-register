@@ -15,6 +15,8 @@ type EditDialogProps = {
   isSaving: boolean;
   error: string | null;
   saveLabel?: string;
+  /** Save stays off until the form has what it needs. */
+  isSaveDisabled?: boolean;
   children: React.ReactNode;
 };
 
@@ -25,7 +27,7 @@ type EditDialogProps = {
  * window height or the length of the error. The dialog traps focus and returns it to
  * the opener on close.
  */
-export function EditDialog({title, subtitle, isOpen, onClose, onSave, isSaving, error, saveLabel = 'Save', children}: EditDialogProps) {
+export function EditDialog({title, subtitle, isOpen, onClose, onSave, isSaving, error, saveLabel = 'Save', isSaveDisabled = false, children}: EditDialogProps) {
   return (
     <Dialog isOpen={isOpen} onOpenChange={(open) => !open && onClose()} purpose="form" width={520} padding={0} maxHeight="85dvh">
       <VStack gap={0} style={{maxHeight: '85dvh'}}>
@@ -38,7 +40,7 @@ export function EditDialog({title, subtitle, isOpen, onClose, onSave, isSaving, 
         </VStack>
         <HStack gap={2} justify="end" padding={4} style={{flex: 'none'}}>
           <Button label="Cancel" variant="ghost" onClick={onClose} />
-          <Button label={saveLabel} variant="primary" isLoading={isSaving} onClick={onSave} />
+          <Button label={saveLabel} variant="primary" isLoading={isSaving} isDisabled={isSaveDisabled} onClick={onSave} />
         </HStack>
       </VStack>
     </Dialog>

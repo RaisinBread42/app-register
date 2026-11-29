@@ -12,7 +12,7 @@ export default async function AppPage({params, searchParams}: Props) {
   const [{id}, query] = await Promise.all([params, searchParams]);
   const client = apiClient();
   // All at once; notices and activity are secondary, so if either fails the page still shows the app.
-  const [app, catalog, notices, activity, repository, credentials] = await Promise.all([
+  const [app, catalog, notices, activity, repository, credentials, relationships, apps] = await Promise.all([
     loadApp(id),
     client.getHostingCatalog(),
     client.listNotices({appId: id}).catch(() => null),
@@ -23,6 +23,9 @@ export default async function AppPage({params, searchParams}: Props) {
       .listSourceCredentials()
       .then(({credentials: all}) => all.filter((credential) => !credential.isRevoked))
       .catch(() => []),
+    // [44] Secondary too: if they fail, the tab says so and the rest of the page still shows.
+    client.listRelationships(id).catch(() => null),
+    client.listApps().catch(() => []),
   ]);
   return (
     <AppDetailView
@@ -32,6 +35,8 @@ export default async function AppPage({params, searchParams}: Props) {
       catalog={catalog}
       repository={repository}
       credentials={credentials}
+      relationships={relationships}
+      otherApps={apps.filter((other) => other.id !== id).map((other) => ({id: other.id, name: other.name}))}
       today={todayIso()}
       initialTab={appTab(query[UI_QUERY.tab])}
       keys={{
@@ -40,6 +45,7 @@ export default async function AppPage({params, searchParams}: Props) {
         addDependency: crypto.randomUUID(),
         importDependencies: crypto.randomUUID(),
         addHosting: crypto.randomUUID(),
+        addRelationship: crypto.randomUUID(),
         saveContract: crypto.randomUUID(),
         recordDecision: crypto.randomUUID(),
         dependencies: keysFor(app.dependencies),

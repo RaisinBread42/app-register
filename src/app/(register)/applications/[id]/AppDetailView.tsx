@@ -19,7 +19,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
-import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, Repository, SourceCredential} from '@/lib/ui/api-client';
+import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, SourceCredential} from '@/lib/ui/api-client';
 import {
   CRITICALITY_LABEL,
   CRITICALITY_NOT_SET,
@@ -52,6 +52,7 @@ import {FormError} from '../../_components/FormError';
 import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
+import {RelationshipsTab} from './RelationshipsTab';
 import {RepositoryPanel} from './RepositoryPanel';
 import {HostingTab} from './HostingTab';
 import {LicenceTab} from './LicenceTab';
@@ -62,6 +63,7 @@ export type AppDetailKeys = {
   addDependency: string;
   importDependencies: string;
   addHosting: string;
+  addRelationship: string;
   saveContract: string;
   recordDecision: string;
   dependencies: Record<string, string>;
@@ -79,6 +81,9 @@ type Props = {
   /** [42] The linked GitHub repository, and the tokens an Admin can link with (empty for Members). */
   repository?: Repository | null;
   credentials?: SourceCredential[];
+  /** [44] Both directions of the app's verified relationships (null when they could not be read), and the apps it can point at. */
+  relationships?: RelationshipsOfApp | null;
+  otherApps?: {id: string; name: string}[];
 };
 
 const NOT_RECORDED = 'Not recorded';
@@ -88,13 +93,14 @@ const TAB_LABEL: Record<AppTab, string> = {
   [APP_TAB.dependencies]: 'Dependencies',
   [APP_TAB.hosting]: 'Hosting & infrastructure',
   [APP_TAB.licence]: 'Licences',
+  [APP_TAB.relationships]: 'Relationships',
   [APP_TAB.activity]: 'Activity',
 };
 /** The breakdown shows the biggest deductions first, with the rest behind "See scoring details" (spec §8). */
 const TOP_DEDUCTIONS = 3;
 const dateOrDash = (iso: string | null) => (iso ? formatDate(iso) : NOT_SET);
 
-export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, repository = null, credentials = []}: Props) {
+export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, repository = null, credentials = [], relationships = null, otherApps = []}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /** The open tab lives in the URL, so a link or Back opens the same tab; the server's choice covers the first render. */
@@ -204,6 +210,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
             />
           )}
           {tab === APP_TAB.licence && <LicenceTab app={app} keys={{saveContract: keys.saveContract, recordDecision: keys.recordDecision}} isReadOnly={isArchived} />}
+          {tab === APP_TAB.relationships && <RelationshipsTab appId={app.id} addKey={keys.addRelationship} relationships={relationships} otherApps={otherApps} isReadOnly={isArchived} />}
           {tab === APP_TAB.activity && <ActivityTab events={activity} />}
         </VStack>
       </VStack>

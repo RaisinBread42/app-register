@@ -74,6 +74,8 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         },
         getRepository: async () => null,
         listSourceCredentials: async () => ({credentials: [], isKeySet: false}),
+        listRelationships: async () => ({dependsOn: [], usedBy: []}),
+        listApps: async () => [],
       }),
     }));
     const {default: AppPage} = await import('@/app/(register)/applications/[id]/page');
@@ -101,6 +103,8 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         // [42] The linked repository and the tokens to link with, fetched alongside the rest.
         getRepository: async () => (order.push('repository:start'), null),
         listSourceCredentials: async () => (order.push('credentials:start'), {credentials: [], isKeySet: false}),
+        listRelationships: async () => (order.push('relationships:start'), {dependsOn: [], usedBy: []}),
+        listApps: async () => (order.push('apps:start'), []),
       }),
     }));
     const {default: AppPage} = await import('@/app/(register)/applications/[id]/page');

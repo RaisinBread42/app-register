@@ -23,7 +23,14 @@ const NOTE_IN_SUMMARY: readonly string[] = [
   AUDIT_ACTION.alertRetried,
 ];
 /** Actions on an app itself, not on one of its notices: the line names the app. */
-const APP_ACTIONS: readonly string[] = [AUDIT_ACTION.appArchived, AUDIT_ACTION.appUnarchived, AUDIT_ACTION.alertAcknowledged, AUDIT_ACTION.alertRetried];
+const APP_ACTIONS: readonly string[] = [
+  AUDIT_ACTION.appArchived,
+  AUDIT_ACTION.appUnarchived,
+  AUDIT_ACTION.alertAcknowledged,
+  AUDIT_ACTION.alertRetried,
+  AUDIT_ACTION.relationshipAdded,
+  AUDIT_ACTION.relationshipRemoved,
+];
 
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */
 export function activitySummary(event: AuditEvent): string {

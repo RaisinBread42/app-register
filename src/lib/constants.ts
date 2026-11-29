@@ -103,6 +103,8 @@ export const APP_TAB = {
   dependencies: 'dependencies',
   hosting: 'hosting',
   licence: 'licence',
+  /** [44] What the app depends on, and what depends on it. */
+  relationships: 'relationships',
   activity: 'activity',
 } as const;
 export const APP_TABS = Object.values(APP_TAB);
@@ -229,6 +231,8 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 export const API_SUB_ROUTE = {
   /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
   repository: 'repository',
+  /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
+  relationships: 'relationships',
   sync: 'sync',
   rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
@@ -520,6 +524,9 @@ export const AUDIT_ACTION = {
    */
   appOwnerChanged: 'app.owner_changed',
   appBackupOwnerChanged: 'app.backup_owner_changed',
+  /** [44] A verified relationship from the app to another app, an API, a data store or a service was recorded or removed (the note says which). */
+  relationshipAdded: 'app.relationship_added',
+  relationshipRemoved: 'app.relationship_removed',
   /**
    * [50] A source reported a notice for the app (first time, or again after it stopped). `toValue` is the
    * severity and `note` the reason it matched, as they were then: history keeps them when a later check changes them.
@@ -625,6 +632,8 @@ export const HISTORY_CHANGE = {
   owner: 'owner',
   reminder: 'reminder',
   workspace: 'workspace',
+  /** [44] A relationship recorded or removed. */
+  relationship: 'relationship',
 } as const;
 export const HISTORY_CHANGES = Object.values(HISTORY_CHANGE);
 export type HistoryChange = (typeof HISTORY_CHANGES)[number];
@@ -917,6 +926,8 @@ export const RESOURCE_KIND = {
   noticeMatch: 'notice_match',
   notice: 'notice',
   user: 'user',
+  /** [44] A recorded relationship. */
+  relationship: 'relationship',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -1126,6 +1137,15 @@ export const GITHUB_API_VERSION = '2022-11-28';
 /** [43] Azure DevOps Services' REST API (read-only calls only). */
 export const AZURE_DEVOPS_URL = 'https://dev.azure.com';
 export const AZURE_DEVOPS_API_VERSION = '7.1';
+
+/** [44] What an app can depend on. */
+export const RELATIONSHIP_TARGET = {app: 'app', api: 'api', dataStore: 'data_store', service: 'service'} as const;
+export const RELATIONSHIP_TARGETS = Object.values(RELATIONSHIP_TARGET);
+export type RelationshipTarget = (typeof RELATIONSHIP_TARGETS)[number];
+/** [44] How a relationship was verified: entered by a person, or imported from a named source. There is no unverified kind. */
+export const RELATIONSHIP_VERIFICATION = {person: 'person', source: 'source'} as const;
+export const RELATIONSHIP_VERIFICATIONS = Object.values(RELATIONSHIP_VERIFICATION);
+export type RelationshipVerification = (typeof RELATIONSHIP_VERIFICATIONS)[number];
 
 /** [42] Code hosts a repository can be linked from. */
 export const SOURCE_PROVIDER = {github: 'github', azureDevOps: 'azure_devops'} as const;

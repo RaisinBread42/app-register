@@ -36,6 +36,8 @@ import {
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
+  type RelationshipTarget,
+  type RelationshipVerification,
   type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
@@ -371,6 +373,25 @@ export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDi
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
+/** [44] A verified relationship, and both directions for one app. */
+export type Relationship = {
+  id: string;
+  appId: string;
+  appName: string;
+  /** The app that depends is archived. */
+  isAppArchived: boolean;
+  targetKind: RelationshipTarget;
+  targetAppId: string | null;
+  targetName: string;
+  isTargetArchived: boolean;
+  description: string | null;
+  verification: RelationshipVerification;
+  verifiedBy: string;
+  createdAt: string;
+};
+export type RelationshipsOfApp = {dependsOn: Relationship[]; usedBy: Relationship[]};
+export type RelationshipInput = {targetKind: RelationshipTarget; targetAppId?: string; targetName?: string; description?: string; verification: RelationshipVerification};
+
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -667,6 +688,15 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeSourceCredential(id: string): Promise<SourceCredential> {
       return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, `${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`)).credential;
+    },
+    async listRelationships(appId: string): Promise<RelationshipsOfApp> {
+      return (await get<{relationships: RelationshipsOfApp}>(`${appPath(appId)}/${API_SUB_ROUTE.relationships}`)).relationships;
+    },
+    async addRelationship(idempotencyKey: string, appId: string, input: RelationshipInput): Promise<Relationship> {
+      return (await post<{relationship: Relationship}>(`${appPath(appId)}/${API_SUB_ROUTE.relationships}`, idempotencyKey, input)).relationship;
+    },
+    async removeRelationship(appId: string, relationshipId: string): Promise<void> {
+      await remove(`${appPath(appId)}/${API_SUB_ROUTE.relationships}/${segment(relationshipId)}`);
     },
     async getRepository(appId: string): Promise<Repository | null> {
       return (await get<{repository: Repository | null}>(`${appPath(appId)}/${API_SUB_ROUTE.repository}`)).repository;

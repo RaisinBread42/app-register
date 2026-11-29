@@ -206,6 +206,20 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
   - An archived application is never read, not even on demand.
 - **No webhooks** (D18): reads happen daily and on demand, so there is no public endpoint to secure.
 
+## Relationships ([44])
+
+- `GET /api/apps/:id/relationships` → `{relationships: {dependsOn, usedBy}}`: what the app depends on, and which apps depend on it. This works for active and archived apps.
+- `POST /api/apps/:id/relationships {targetKind, targetAppId | targetName, description, verification, sourceName}` → 201 `{relationship}`, with an `Idempotency-Key` like every create:
+  - `targetKind` is `app` (with `targetAppId`, another active app of the workspace and not itself) or `api`, `data_store` or `service` (with `targetName`, no control characters).
+  - **`verification` is required:** `person` records the signed-in person as who entered it; `source` needs `sourceName`.
+  - An API key (a script or an agent) cannot claim `person` (400): it records what a source says, with `source` and the source's name. Who sent it is in the audit event.
+  - The same target cannot be recorded twice while the first is in place (400; a name is compared without case).
+  - Nothing inferred or unverified is ever stored, so nothing unverified can show.
+- `DELETE /api/apps/:id/relationships/:relationshipId` removes it: the row stays with `removed_at`. Like every delete, it needs a signed-in user or a full-access key. The UI asks first.
+- Both adding and removing are audit events (`app.relationship_added`, `app.relationship_removed`).
+- Archiving an app keeps its relationships and their history. Both sides say so: `isTargetArchived` for the app depended on, `isAppArchived` for the app that depends. An archived app's relationships, in either direction, cannot be changed until it is unarchived.
+- In the UI, the application's Relationships tab shows two tables (Depends on, Used by) that a keyboard can reach. There is no diagram.
+
 ## Dependency import
 
 `POST /api/apps/:id/dependencies/import` takes the file itself as the body: an npm `package.json`, or a `package-lock.json` made by npm 7 or newer (`lockfileVersion` 2 or 3). At most 5 MB. Answers `{ "import": { "added", "updated", "unchanged", "removed" } }`.
