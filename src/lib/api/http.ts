@@ -4,6 +4,7 @@ import {
   BYTES_PER_MB,
   HTTP_STATUS,
   IDEMPOTENT_METHODS,
+  HTTP_METHOD,
   MEMBER_ROLE,
   SESSION_TOKEN_PREFIX,
   type ApiKeyScope,
@@ -37,7 +38,8 @@ export type ApiContext = {
   /** Who is acting, for the audit trail: the signed-in user ([37]) or the API key. */
   actor: Actor;
   /** [37] The signed-in user's session (token and role), or null when an API key is calling. */
-  session: {token: string; userId: string; role: MemberRole} | null;
+  /** `agentName`: [59] the session is an AI agent's, acting for this user with fewer rights. */
+  session: {token: string; userId: string; role: MemberRole; agentName: string | null} | null;
 };
 
 /** `resource`: what a POST or PATCH answered about, so a repeat with the same Idempotency-Key can read it again. */
@@ -91,6 +93,12 @@ export type HandleOptions = {
    * Member gets 403; so does a restricted key. Unrestricted keys (scripts, the daily job) pass.
    */
   isAdminOnly?: boolean;
+  /**
+   * [59] Never for an AI agent's session, whatever its user may do: the user's own password, and answering or ending
+   * agent connections (an agent could otherwise keep itself connected). Agents are also refused every Admin-only
+   * route and every DELETE.
+   */
+  isRefusedToAgents?: boolean;
 };
 
 /**
@@ -112,6 +120,9 @@ export async function handle(
     assertScope(auth.scopes, options.requiredScope);
     if (options.isAdminOnly && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
       throw new ForbiddenError('Only an Admin can do that');
+    }
+    if (auth.session?.agentName && (options.isAdminOnly || options.isRefusedToAgents || request.method === HTTP_METHOD.delete)) {
+      throw new ForbiddenError('An AI agent cannot do that: sign in and do it yourself');
     }
     const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
     const {actor, session} = auth;
@@ -219,8 +230,9 @@ async function authenticate(
     return {
       workspaceId: session.workspaceId,
       scopes: null,
-      actor: userActor(session.userName, session.userId),
-      session: {token, userId: session.userId, role: session.role},
+      // [59] An agent's changes are recorded as its user's, naming the agent: "Ada Admin via Claude".
+      actor: userActor(session.agentName ? `${session.userName} via ${session.agentName}` : session.userName, session.userId),
+      session: {token, userId: session.userId, role: session.role, agentName: session.agentName},
     };
   }
   const auth = await authenticateApiKey(db, token);

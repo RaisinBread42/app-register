@@ -25,6 +25,18 @@ Authorization: Bearer ars_…   (a signed-in user's session, [37])
 - List / revoke: `GET /api/api-keys`, `POST /api/api-keys/:id/revoke`. Revoke also works with `npm run api-key:revoke -- ar_AbC123` (prefix or id). Takes effect on the next request.
 - Missing, malformed, unknown, revoked or expired token → `401 { error }` with `WWW-Authenticate: Bearer`. A valid key without the needed scope, or a Member on an Admin-only route → `403 { error }`.
 
+## AI agent connections ([59])
+
+An AI agent connects as the user who approves it, with no password or key in the chat. The guide it follows downloads from **Applications › Connect an AI agent** (`GET /applications/agent-guide`, Markdown, with this environment's address; `src/lib/agent-guide.ts`).
+
+1. The agent calls `POST /api/agent-connections {agentName}` (no token needed) → 201 `{request: {userCode, approveUrl, pollToken, expiresAt, pollIntervalSeconds}}`. The code is two groups of four letters and digits; the request lasts 10 minutes.
+2. The user opens `approveUrl` (`/connect?code=…`), signs in if needed, checks the code and approves or denies: `GET /api/agent-connections/requests/:code`, `POST …/requests/:code/decision {decision: approve | deny}`. Approving is an audit event (`agent.approved`). Answering the same way again changes nothing; answering differently, or after it expired, is a 400.
+3. The agent polls `POST /api/agent-connections/token {pollToken}` (no token needed) every 5 seconds: `pending`, then `approved` with `{token, expiresAt}` **once**; after that `delivered`. A denied or expired request gets `denied` or `expired` and no token. An approved request that nobody collects within its 10 minutes expires too.
+4. The token (`ars_…`) is a session of the approving user for **60 minutes**, in their workspace only. Its changes are recorded as "*name* via *agent*" with the user's id. It is refused (403) on every Admin-only route, on every `DELETE`, on changing the password, and on listing, approving or disconnecting agents, even when an Admin approved it.
+5. `GET /api/agent-connections` lists the running agent sessions (a Member sees their own, an Admin everyone's); `DELETE /api/agent-connections/:id` ends one at once (its user or an Admin), an audit event (`agent.revoked`). In the UI: Settings › AI agents, which every user sees.
+
+Only SHA-256 hashes of the poll secret and the token are stored (`agent_connections`, `user_sessions.agent_name`). Approval needs only a signed-in user and the token is App Register's own session, so moving sign-in to another provider (AWS Cognito) does not change this flow. The links handed out use `APP_PUBLIC_URL`, or the address the request came in on when it is unset.
+
 ## Duplicate requests (Idempotency-Key)
 
 `POST` and `PATCH` must send an `Idempotency-Key` header: any unique string, 1–255 characters. Generate a new UUID per user action (per Save click), and reuse it when retrying that same action.

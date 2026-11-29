@@ -49,6 +49,10 @@ export function activitySummary(event: AuditEvent): string {
     // [33] "Score of Northwind Portal: 83 → 58. Hosting check: new: … (−25)"
     return `Score of ${event.appName ?? 'an application'}: ${event.fromValue ?? NO_SCORE} → ${event.toValue ?? NO_SCORE}${event.note ? `. ${event.note}` : ''}`;
   }
+  if (event.action === AUDIT_ACTION.agentApproved || event.action === AUDIT_ACTION.agentRevoked) {
+    // [59] "Ada Admin connected an AI agent: Claude"
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.toValue ?? event.fromValue ?? ''}`;
+  }
   if (USER_ACTIONS.includes(event.action)) {
     // [37] "Ada Admin changed a user's role in the workspace: member → admin"
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${[event.fromValue, event.toValue].filter(Boolean).join(' → ')}`;

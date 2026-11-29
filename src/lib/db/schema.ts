@@ -31,6 +31,8 @@ import {
   END_OF_SUPPORT_SOURCES,
   INCIDENT_IMPACTS,
   INCIDENT_SCOPES,
+  AGENT_CONNECTION_STATUS,
+  AGENT_CONNECTION_STATUSES,
   AUDIT_ACTIONS,
   AUDIT_SUBJECTS,
   MATCH_CONFIDENCES,
@@ -72,6 +74,7 @@ import {
   SCORING_VERSIONS,
   type AdvisorySeverity,
   type AdvisorySource,
+  type AgentConnectionStatus,
   type ApiKeyScope,
   type EndOfSupportSource,
   type IncidentImpact,
@@ -199,9 +202,39 @@ export const userSessions = pgTable(
     tokenHash: text('token_hash').notNull().unique('user_sessions_token_hash_unique'),
     expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
     revokedAt: timestamp('revoked_at', {withTimezone: true}),
+    /** [59] Set when an AI agent holds this session for the user: it acts as them, with fewer rights, for a short while. */
+    agentName: text('agent_name'),
     createdAt: createdAt(),
   },
   (t) => [index('user_sessions_user_idx').on(t.userId)],
+);
+
+/**
+ * [59] An AI agent's request to act for a user. The agent holds the poll secret (only its hash is kept) and shows the
+ * user the short code; a signed-in user approves or denies it, which ties it to their workspace; the agent then picks up
+ * a session once. Requests expire after AGENT_REQUEST_MINUTES whatever their status.
+ */
+export const agentConnections = pgTable(
+  'agent_connections',
+  {
+    id: id(),
+    userCode: text('user_code').notNull().unique('agent_connections_user_code_unique'),
+    pollTokenHash: text('poll_token_hash').notNull().unique('agent_connections_poll_token_hash_unique'),
+    agentName: text('agent_name').notNull(),
+    status: text('status').$type<AgentConnectionStatus>().notNull().default(AGENT_CONNECTION_STATUS.pending),
+    workspaceId: uuid('workspace_id').references(() => workspaces.id, {onDelete: 'cascade'}),
+    userId: uuid('user_id').references(() => users.id, {onDelete: 'cascade'}),
+    sessionId: uuid('session_id').references(() => userSessions.id, {onDelete: 'set null'}),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+    decidedAt: timestamp('decided_at', {withTimezone: true}),
+    deliveredAt: timestamp('delivered_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('agent_connections_status_allowed', oneOf(t.status, AGENT_CONNECTION_STATUSES)),
+    // A decided request names who decided it, in which workspace; a pending one names no one.
+    check('agent_connections_decided_by_someone', sql`(${t.status} = ${sql.raw(`'${AGENT_CONNECTION_STATUS.pending}'`)}) = (${t.userId} is null and ${t.workspaceId} is null and ${t.decidedAt} is null)`),
+  ],
 );
 
 export const people = pgTable(

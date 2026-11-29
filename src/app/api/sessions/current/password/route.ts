@@ -16,6 +16,7 @@ export function POST(request: Request): Promise<Response> {
       await changePassword(db, session.userId, session.token, jsonObject(body));
       return noContent();
     },
-    {isSafeToRepeat: true},
+    // [59] Never through an AI agent's session.
+    {isSafeToRepeat: true, isRefusedToAgents: true},
   );
 }

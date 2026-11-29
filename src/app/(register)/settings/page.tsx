@@ -3,6 +3,7 @@ import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIO
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
+import {AgentConnectionsSection} from './AgentConnectionsSection';
 import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
@@ -64,6 +65,9 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
         <NoticeSummariesSection isEnabled={isSummarised} saveKey={crypto.randomUUID()} />
       </VStack>
     );
+  }
+  if (section === SETTINGS_SECTION.agents) {
+    return <AgentConnectionsSection sessions={await client.listAgentSessions()} isAdmin={isAdmin} />;
   }
   if (section === SETTINGS_SECTION.apiKeys) {
     const apiKeys = await client.listApiKeys();

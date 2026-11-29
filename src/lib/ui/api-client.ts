@@ -56,6 +56,8 @@ import {
   type NoticeAlertStatus,
   type PersonStatus,
   type MemberRole,
+  type AgentDecision,
+  type AgentPickupStatus,
 } from '@/lib/constants';
 
 /**
@@ -315,6 +317,11 @@ export type ApiKey = {
 };
 
 export type ApiKeyInput = {name: string; expiresOn?: string | null};
+
+/** [59] An AI agent's request to connect, as the approval page shows it. */
+export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string};
+/** [59] An AI agent's running session, and whose account it acts for. */
+export type AgentSession = {id: string; agentName: string; userId: string; userName: string; startedAt: string; expiresAt: string};
 
 export type MonitoringSource = {
   id: string;
@@ -674,6 +681,22 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeApiKey(idempotencyKey: string, id: string): Promise<ApiKey> {
       return (await post<{apiKey: ApiKey}>(`${API_ROUTES.apiKeys}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).apiKey;
+    },
+    /** [59] An AI agent's request, by the code it showed its user. */
+    async getAgentRequest(code: string): Promise<AgentRequest> {
+      return (await get<{request: AgentRequest}>(`${API_ROUTES.agentConnections}/${API_SUB_ROUTE.requests}/${segment(code)}`)).request;
+    },
+    /** [59] Approve or deny it; the same answer again changes nothing, so no Idempotency-Key. */
+    async decideAgentRequest(code: string, decision: AgentDecision): Promise<AgentRequest> {
+      const path = `${API_ROUTES.agentConnections}/${API_SUB_ROUTE.requests}/${segment(code)}/${API_SUB_ROUTE.decision}`;
+      return (await request<{request: AgentRequest}>(HTTP_METHOD.post, path, {body: {decision}})).request;
+    },
+    /** [59] Running agent sessions: an Admin sees everyone's, a Member their own. */
+    async listAgentSessions(): Promise<AgentSession[]> {
+      return (await get<{sessions: AgentSession[]}>(API_ROUTES.agentConnections)).sessions;
+    },
+    async revokeAgentSession(id: string): Promise<void> {
+      return remove(`${API_ROUTES.agentConnections}/${segment(id)}`);
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;

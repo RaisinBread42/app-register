@@ -131,6 +131,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeLinked]: "linked",
   [AUDIT_ACTION.userAdded]: "gave a user access to",
   [AUDIT_ACTION.userRoleChanged]: "changed a user's role in",
+  [AUDIT_ACTION.agentApproved]: "connected an AI agent:",
+  [AUDIT_ACTION.agentRevoked]: "disconnected an AI agent:",
   [AUDIT_ACTION.userRemoved]: "removed a user from",
   [AUDIT_ACTION.personDataRemoved]: "removed a person's name and email from",
   [AUDIT_ACTION.workspaceExported]: "exported every record of",
