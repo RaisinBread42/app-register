@@ -52,6 +52,8 @@ const column = (share: number) => proportional(share, {minWidth: 72});
 export function GovernanceView({apps, activePersonIds, notices, sources, today, now}: Props) {
   // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
   const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
+  /** A file download, not a page: loaded as a whole page so the server answers it once. */
+  const reportUrl = `${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`;
   const health = portfolioHealth(apps);
   const risk = outstandingRisk(notices, today);
   const severities = openBySeverity(notices, today);
@@ -69,7 +71,12 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
             <Link href={ROUTES.governanceHistory}>History: what changed, and who did it</Link>
             <Selector label="Report period" isLabelHidden options={REPORT_PERIOD_OPTIONS} value={period} onChange={(value) => setPeriod(value as HistoryPeriod)} width={160} />
             {/* A plain page load, not a client navigation: the server builds the PDF once and the browser saves it. */}
-            <Button label="Export PDF" variant="secondary" onClick={() => window.location.assign(`${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`)} />
+            <Button
+              label="Export PDF"
+              variant="secondary"
+              // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a file download: a client navigation fetched it twice
+              onClick={() => window.location.assign(reportUrl)}
+            />
           </HStack>
         }
       />

@@ -2,7 +2,8 @@ import {and, eq, lt, sql} from 'drizzle-orm';
 import {
   IDEMPOTENCY_KEY_MAX_LENGTH,
   IDEMPOTENCY_KEY_TTL_HOURS,
-  RESOURCE_KIND,
+  isCounted,
+  type CountedResourceKind,
   type ResourceKind,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
@@ -17,11 +18,12 @@ import {IdempotencyConflictError, ValidationError} from './errors';
  * has no row of its own; `id` is then the app that was imported into).
  */
 export type WrittenResource =
-  | {kind: Exclude<ResourceKind, typeof RESOURCE_KIND.dependencyImport>; id: string}
-  | {kind: typeof RESOURCE_KIND.dependencyImport; id: string; counts: ImportSummary};
+  | {kind: Exclude<ResourceKind, CountedResourceKind>; id: string}
+  | {kind: CountedResourceKind; id: string; counts: ImportSummary};
 
 /** `resource` is set by every POST and PATCH that runs once per Idempotency-Key. */
-export type ApiResult = {status: number; body: unknown; resource?: WrittenResource};
+/** `contentType`: [39] a body that is not JSON (a CSV export), sent as the text it is. */
+export type ApiResult = {status: number; body: unknown; resource?: WrittenResource; contentType?: string};
 
 /**
  * Either the write ran now (`result`), or it ran before and this is what was
@@ -102,7 +104,7 @@ async function runAndRecord(
   if (!resource) {
     throw new Error('A write that runs once per Idempotency-Key must say which resource it answered about');
   }
-  const counts = resource.kind === RESOURCE_KIND.dependencyImport ? resource.counts : null;
+  const counts = isCounted(resource.kind) ? (resource as {counts: ImportSummary}).counts : null;
   await tx
     .update(idempotencyKeys)
     .set({
@@ -137,7 +139,7 @@ function recorded(stored: StoredKey, requestHash: string): WrittenResource {
   if (kind === null || id === null) {
     throw new Error('A committed Idempotency-Key has no resource');
   }
-  if (kind !== RESOURCE_KIND.dependencyImport) {
+  if (!isCounted(kind)) {
     return {kind, id};
   }
   return {

@@ -105,6 +105,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0019 = '0019_app_import.down.sql';
 const ROLLBACK_0018 = '0018_history_events.down.sql';
 const ROLLBACK_0017 = '0017_users_and_sessions.down.sql';
 const ROLLBACK_0016 = '0016_entered_notices.down.sql';
@@ -130,7 +131,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -672,6 +673,20 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('migration 0019 only widens the Idempotency-Key checks for CSV imports; its rollback keeps stored keys and refuses new import keys', async () => {
+    const insert = () =>
+      t.client.query(
+        `insert into idempotency_keys (workspace_id, key, request_hash, status_code, resource_kind, resource_id, count_added, count_updated, count_unchanged, count_removed) values ($1, $2, 'h', 200, 'app_import', $1, 1, 0, 0, 0)`,
+        [t.workspaceId, newId()],
+      );
+    await insert();
+    await rollBackThrough(t, ROLLBACK_0019);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from idempotency_keys where resource_kind = 'app_import'`)).rows[0].n).toBe(1);
+    await expect(insert()).rejects.toThrow(/idempotency_keys_(resource_kind_allowed|counts_only_for_import)/);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    await insert();
   });
 
   it('migration 0018 gives each notice a source reported its opened event and each one it stopped reporting its resolved event; entered notices and matches closed by archiving get none; its rollback keeps them and refuses new owner changes', async () => {

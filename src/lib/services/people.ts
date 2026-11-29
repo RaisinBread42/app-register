@@ -27,6 +27,9 @@ export type PersonView = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** An address of the form name@domain.tld, without spaces: the check every new person's email passes. */
+export const isValidEmail = (email: string) => EMAIL_PATTERN.test(email);
+
 export async function createPerson(
   db: AppDatabase,
   workspaceId: string,
@@ -112,7 +115,7 @@ export async function assertActivePeople(
 function validateNameAndEmail(input: {name?: unknown; email?: unknown}) {
   const name = requiredText(input.name, 'name');
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-  if (!EMAIL_PATTERN.test(email)) {
+  if (!isValidEmail(email)) {
     throw new ValidationError('A valid email is required');
   }
   return {name, email};

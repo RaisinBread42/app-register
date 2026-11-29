@@ -14,7 +14,13 @@ import {
   ACTION_NOTE_MAX_LENGTH,
   AUDIT_ACTION,
   AUDIT_ACTIONS,
+  APP_CSV_COLUMNS,
+  APP_CSV_REQUIRED,
   AUDIT_PAGE_MAX,
+  CSV_IMPORT_MAX_BYTES,
+  CSV_IMPORT_MAX_ROWS,
+  IMPORT_ROW_ACTIONS,
+  ON_DUPLICATES,
   DEFAULT_HISTORY_PERIOD,
   HISTORY_CHANGES,
   HISTORY_MAX_DAYS,
@@ -676,6 +682,21 @@ const schemas = {
     fromName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it was (fromValue is their id); null for nobody or someone no longer in People'},
     toName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it is now (toValue is their id)'},
   }),
+  ImportPlan: strict({
+    rows: {
+      type: 'array',
+      items: strict({
+        line: {type: 'integer', description: 'The line in the file (the header is line 1)'},
+        name: text,
+        action: {type: 'string', enum: [...IMPORT_ROW_ACTIONS]},
+        appId: {...nullable('string', {format: 'uuid'}), description: 'The registered application an update or skip matches'},
+        errors: {type: 'array', items: text, description: 'Why the row cannot be imported; empty unless action is error'},
+      }),
+    },
+    counts: strict(Object.fromEntries(IMPORT_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
+    newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
+    planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
+  }),
   HistoryEntry: strict({
     change: {type: 'string', enum: [...HISTORY_CHANGES]},
     event: ref('AuditEvent'),
@@ -774,6 +795,39 @@ export const openApiSpec = {
         parameters: [idempotencyKey],
         requestBody: body('AppInput'),
         responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errors},
+      },
+    },
+    '/api/apps/import/dry-run': {
+      post: {
+        summary: '[39] Dry run of a CSV import of applications: what each row would do, writing nothing',
+        description:
+          `The body is the CSV file (UTF-8, at most ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB and ${CSV_IMPORT_MAX_ROWS} rows). ` +
+          `Columns: ${APP_CSV_COLUMNS.join(', ')} (${APP_CSV_REQUIRED.join(', ')} required). A row with the same name and supplier as a registered ` +
+          'application is a duplicate: `onDuplicate=update` updates it, `skip` (the default) leaves it. Owners are matched to People by email; ' +
+          'someone not there yet is added with the name given. An update changes only the columns the file has. Needs a signed-in user or a ' +
+          'full-access key (the plan names People). Safe to repeat. 400 when the file is too big, not UTF-8, or has unknown, repeated or missing columns.',
+        parameters: [{name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}}],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({plan: ref('ImportPlan')}), 'The plan'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/apps/import': {
+      post: {
+        summary: '[39] Import applications from CSV: applies the dry run\'s plan in one transaction',
+        description:
+          'Send the same file and `onDuplicate` as the dry run, and its `planHash`. 400 and nothing changes when the file or the register ' +
+          'changed since the dry run, or any row has an error. A repeat with the same Idempotency-Key answers the same counts. ' +
+          '`added` are created applications, `updated` updated ones, `unchanged` the rows skipped; `removed` is always 0. Needs a signed-in user or a full-access key.',
+        parameters: [idempotencyKey, {name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}}, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errors},
+      },
+    },
+    '/api/apps/export': {
+      get: {
+        summary: '[39] The active applications as CSV: stable headers, owners by name and email, cells safe from spreadsheet formulas',
+        description: `Columns, in this order: ${APP_CSV_COLUMNS.join(', ')}. UTF-8 with a byte order mark. A cell starting with =, +, -, @, a tab, a carriage return or an apostrophe gets a leading apostrophe; an import removes it again. Holds owners' emails, so it needs a signed-in user or a full-access key.`,
+        responses: {200: {description: 'CSV', content: {'text/csv': {schema: {type: 'string'}}}}, 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/apps/{id}': {

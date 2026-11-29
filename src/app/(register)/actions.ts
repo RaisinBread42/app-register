@@ -3,11 +3,13 @@
 import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ContractDecision, type MemberRole, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
   type ApiKey,
+  type AppImportCounts,
+  type ImportPlan,
   type ApiKeyInput,
   type ContractInput,
   type EnteredNoticeInput,
@@ -92,6 +94,28 @@ export async function saveDependencyAction(
 }
 
 export type ImportDependenciesResult = ActionResult & {summary?: DependencyImport};
+
+export type AppImportPlanResult = ActionResult & {plan?: ImportPlan};
+export type AppImportResult = ActionResult & {counts?: AppImportCounts};
+
+/** [39] The dry run of a CSV import: what each row would do. `csv` is the file the user picked; the API checks it. */
+export async function dryRunAppImportAction(csv: string, onDuplicate: OnDuplicate): Promise<AppImportPlanResult> {
+  let plan: ImportPlan | undefined;
+  const result = await runAction(async () => {
+    plan = await apiClient().dryRunAppImport(csv, onDuplicate);
+  });
+  return {...result, plan};
+}
+
+/** [39] Commits the dry run's plan for the same file and choice. */
+export async function importAppsAction(idempotencyKey: string, csv: string, onDuplicate: OnDuplicate, planHash: string): Promise<AppImportResult> {
+  let counts: AppImportCounts | undefined;
+  const result = await runAction(async () => {
+    counts = await apiClient().importApps(idempotencyKey, csv, onDuplicate, planHash);
+  });
+  refreshApps();
+  return {...result, counts};
+}
 
 /** `fileText` is the package.json or package-lock.json the user picked; the API checks its size and shape. */
 export async function importDependenciesAction(

@@ -256,7 +256,8 @@ export function contractAfterAppEdit(
     return null;
   }
   const fields: ContractFields = {...(current ?? NO_CONTRACT), renewalDate: after.renewalDate};
-  if (isDeadlineChanged) {
+  // A deadline kept while the renewal date is cleared is now one set by hand.
+  if (isDeadlineChanged || !after.renewalDate) {
     const gap = after.renewalDate && after.noticeDeadline ? daysBetween(after.noticeDeadline, after.renewalDate) : null;
     const isPeriod = gap !== null && gap >= 0 && gap <= CONTRACT_NOTICE_PERIOD_MAX_DAYS;
     fields.noticePeriodDays = isPeriod ? gap : null;
