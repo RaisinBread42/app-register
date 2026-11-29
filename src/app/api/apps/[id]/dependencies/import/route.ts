@@ -15,8 +15,9 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body}) => {
-      const counts = await importDependencies(db, workspaceId, id, body);
+    async ({db, workspaceId, body, session}) => {
+      // [59] An AI agent's import never removes what the file leaves out: agents delete nothing.
+      const counts = await importDependencies(db, workspaceId, id, body, {isAddOnly: Boolean(session?.agentName)});
       return ok({import: counts}, {kind: RESOURCE_KIND.dependencyImport, id, counts});
     },
     {

@@ -1,4 +1,8 @@
 import {
+  AGENT_DECISIONS,
+  AGENT_NAME_MAX_LENGTH,
+  AGENT_PICKUP_STATUSES,
+  AGENT_SESSION_MINUTES,
   ADVISORY_ID_MAX_LENGTH,
   ADVISORY_SEVERITIES,
   API_KEY_NAME_MAX_LENGTH,
@@ -380,6 +384,14 @@ const schemas = {
     updatedAt: timestamp,
   }),
   PersonInput: input({name: text, email: text}, ['name', 'email']),
+  AgentRequest: strict({
+    userCode: text,
+    agentName: text,
+    status: {type: 'string', enum: [...AGENT_PICKUP_STATUSES]},
+    expiresAt: timestamp,
+    isAnsweredByYou: {type: 'boolean', description: 'False while it waits, and when someone else answered it'},
+  }),
+  AgentSession: strict({id, agentName: text, userId: id, userName: text, startedAt: timestamp, expiresAt: timestamp}),
   PersonPatch: input({
     name: text,
     email: text,
@@ -953,6 +965,77 @@ export const openApiSpec = {
         responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
       },
     },
+    '/api/agent-connections': {
+      post: {
+        summary: '[59] An AI agent asks to connect (no token needed). Show the user approveUrl and userCode; keep pollToken to yourself and poll /api/agent-connections/token',
+        security: [],
+        requestBody: {required: false, content: {'application/json': {schema: input({agentName: {...text, maxLength: AGENT_NAME_MAX_LENGTH, description: 'Shown to the user who approves; "AI agent" when left out'}}, [])}}},
+        responses: {
+          201: json(
+            strict({
+              request: strict({
+                userCode: {...text, description: 'Two groups of four letters and digits, for the user to compare'},
+                approveUrl: {...text, description: 'The page where the signed-in user approves this request'},
+                pollToken: {...text, description: 'Secret: only the agent keeps it'},
+                expiresAt: timestamp,
+                pollIntervalSeconds: {type: 'integer', minimum: 1},
+              }),
+            }),
+            'Requested',
+          ),
+          400: errors[400],
+          500: errors[500],
+        },
+      },
+      get: {
+        summary: '[59] AI agents connected now: an Admin sees everyone\'s, a Member their own. A signed-in person only (not an agent, not an API key)',
+        responses: {200: json(strict({sessions: {type: 'array', items: ref('AgentSession')}}), 'Agent sessions'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/agent-connections/token': {
+      post: {
+        summary: "[59] The agent picks up its session (no token needed): pending until the user answers; approved comes with the session token once; denied, expired and delivered come with none",
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({pollToken: text}, [])}}},
+        responses: {
+          200: json(
+            strict(
+              {
+                status: {type: 'string', enum: [...AGENT_PICKUP_STATUSES]},
+                token: {...text, description: `Only with approved, once: a session token for ${AGENT_SESSION_MINUTES} minutes, sent as Authorization: Bearer`},
+                expiresAt: timestamp,
+              },
+              ['token', 'expiresAt'],
+            ),
+            'Status',
+          ),
+          404: errors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/agent-connections/{id}': {
+      delete: {
+        summary: '[59] Disconnect an AI agent: its session ends at once (its user, or an Admin). A signed-in person only',
+        parameters: [pathId('id', 'Agent session id')],
+        responses: {204: {description: 'Disconnected'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/agent-connections/requests/{code}': {
+      get: {
+        summary: '[59] An AI agent\'s request, for the approval page. A signed-in person only',
+        parameters: [pathId('code', 'The code the agent shows, with or without its dash')],
+        responses: {200: json(strict({request: ref('AgentRequest')}), 'Request'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/agent-connections/requests/{code}/decision': {
+      post: {
+        summary: `[59] Approve or deny an AI agent's request. Approving lets it act as you, with fewer rights (no deletes, nothing Admin only), for ${AGENT_SESSION_MINUTES} minutes; an audit event. The same answer again changes nothing, so no Idempotency-Key is needed`,
+        parameters: [pathId('code', 'The code the agent shows')],
+        requestBody: {required: true, content: {'application/json': {schema: input({decision: {type: 'string', enum: [...AGENT_DECISIONS]}}, ['decision'])}}},
+        responses: {200: json(strict({request: ref('AgentRequest')}), 'Answered'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
     '/api/sessions': {
       post: {
         summary: '[37] Sign in with email and password (no token needed). A wrong email or password is a 401 that never says which; the account locks for a while after repeated failures',
@@ -968,14 +1051,14 @@ export const openApiSpec = {
       },
       delete: {
         summary: '[37] Sign out: the session token stops working at once',
-        responses: {204: {description: 'Signed out'}, 400: errors[400], 401: errors[401], 500: errors[500]},
+        responses: {204: {description: 'Signed out'}, 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/sessions/current/password': {
       post: {
         summary: "[37] Change the signed-in user's own password; their other sessions end",
         requestBody: {required: true, content: {'application/json': {schema: input({currentPassword: text, newPassword: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['currentPassword', 'newPassword'])}}},
-        responses: {204: {description: 'Changed'}, 400: errors[400], 401: errors[401], 500: errors[500]},
+        responses: {204: {description: 'Changed'}, 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/setup': {

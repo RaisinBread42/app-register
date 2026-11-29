@@ -76,7 +76,7 @@ describe('ADV41 personal data, retention and export', () => {
        where c.table_schema = 'public' and c.table_name in (select table_name from information_schema.columns where table_schema = 'public' and column_name = 'workspace_id')
        order by c.table_name, c.ordinal_position`,
     );
-    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships']);
+    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections']);
     const secret = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
     const missing: string[] = [];
     for (const {table_name, column_name} of catalogue.rows) {

@@ -122,6 +122,8 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   const showToast = useToast();
   const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
   const exportButton = <Button label="Export CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.applicationsExport)} />;
+  // [59] A Markdown guide for an AI agent: it connects after the user approves it in the browser, then interviews them.
+  const agentButton = <Button label="Connect an AI agent" variant="secondary" onClick={() => window.location.assign(ROUTES.agentGuide)} />;
   const imported = ({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`});
 
   return (
@@ -133,6 +135,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
           !hasDemoData && (apps.length > 0 || archivedApps.length > 0) ? (
             <HStack gap={2} wrap="wrap">
               {apps.length > 0 && exportButton}
+              {agentButton}
               {importButton}
               {addButton}
             </HStack>
@@ -156,6 +159,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
               <HStack gap={2} wrap="wrap">
                 {addButton}
                 {importButton}
+                {agentButton}
               </HStack>
             }
           />

@@ -10,9 +10,9 @@ export function GET(request: Request): Promise<Response> {
     if (status !== null && status !== PERSON_STATUS.active && status !== PERSON_STATUS.left) {
       throw new ValidationError(`status must be ${PERSON_STATUS.active} or ${PERSON_STATUS.left}`);
     }
-    // Leavers are listed only to remove their personal data, which is an Admin's job.
-    if (status === PERSON_STATUS.left && session && session.role !== MEMBER_ROLE.admin) {
-      throw new ForbiddenError('Only an Admin can list the people who have left');
+    // Leavers are listed only to remove their personal data, which is an Admin's job, and never an AI agent's ([59]).
+    if (status === PERSON_STATUS.left && session && (session.role !== MEMBER_ROLE.admin || session.agentName)) {
+      throw new ForbiddenError('Only an Admin, signed in themselves, can list the people who have left');
     }
     return ok({people: status === PERSON_STATUS.left ? await listPeopleWhoLeft(db, workspaceId) : await listActivePeople(db, workspaceId)});
   });

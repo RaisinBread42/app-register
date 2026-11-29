@@ -7,6 +7,10 @@ export const PRODUCT_TAGLINE =
 
 /** Primary navigation (spec §4, ADR 0003): Overview, Applications, Notices; Settings at the bottom. */
 export const ROUTES = {
+  /** [59] Where a user approves an AI agent's request (`?code=`). */
+  connectAgent: '/connect',
+  /** [59] The guide an AI agent follows to connect and help fill in the register, as a Markdown download. */
+  agentGuide: '/applications/agent-guide',
   home: '/',
   applications: '/applications',
   notices: '/notices',
@@ -36,6 +40,8 @@ export const SETTINGS_SECTION = {
   sources: 'sources',
   people: 'people',
   apiKeys: 'api-keys',
+  /** [59] The AI agents connected to someone's account; every user sees their own. */
+  agents: 'ai-agents',
   scoring: 'scoring',
   notifications: 'notifications',
   users: 'users',
@@ -44,7 +50,7 @@ export const SETTINGS_SECTION = {
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 /** [37] The Settings sections a Member sees; Admins see them all. */
-export const MEMBER_SETTINGS_SECTIONS: readonly SettingsSection[] = [SETTINGS_SECTION.sources, SETTINGS_SECTION.people];
+export const MEMBER_SETTINGS_SECTIONS: readonly SettingsSection[] = [SETTINGS_SECTION.sources, SETTINGS_SECTION.people, SETTINGS_SECTION.agents];
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function settingsRoute(section: SettingsSection): string {
@@ -67,6 +73,8 @@ export const UI_QUERY = {
   tab: 'tab',
   /** [37] Where sign-in returns to: a path on this site. */
   next: 'next',
+  /** [59] The code an AI agent shows its user, on the approval page. */
+  code: 'code',
   /** Search text the topbar hands to the applications list. */
   search: 'q',
   /** `?add=1` opens the add-application dialog on the applications list. */
@@ -184,6 +192,12 @@ export const API_ROUTES = {
   people: `${API_PATH_PREFIX}/people`,
   noticeAlerts: `${API_PATH_PREFIX}/notice-alerts`,
   apiKeys: `${API_PATH_PREFIX}/api-keys`,
+  /**
+   * [59] `POST` (no token) starts an AI agent's request; `…/token` (no token) is where the agent picks up its session
+   * once approved; `GET …/requests/:code`, `POST …/requests/:code/decision` let a signed-in user see and answer it;
+   * `GET` lists active agent sessions and `DELETE …/:id` revokes one.
+   */
+  agentConnections: `${API_PATH_PREFIX}/agent-connections`,
   monitoringSources: `${API_PATH_PREFIX}/settings/monitoring-sources`,
   scoringSettings: `${API_PATH_PREFIX}/settings/scoring`,
   /** [46] Whether long notices get a generated, extractive summary (off by default; Admin only to change). */
@@ -235,6 +249,9 @@ export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** Path segments under `/api/apps/:id` and `/api/notice-alerts/:id`. */
 export const API_SUB_ROUTE = {
+  /** [59] `/api/agent-connections/token`, `/requests/:code` and (with `decision`) `/requests/:code/decision`. */
+  token: 'token',
+  requests: 'requests',
   /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
   repository: 'repository',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
@@ -516,6 +533,11 @@ export const AUDIT_ACTION = {
   userAdded: 'user.added',
   userRoleChanged: 'user.role_changed',
   userRemoved: 'user.removed',
+  /** [59] A user approved an AI agent's request (to: the agent's name), or revoked its session. */
+  agentApproved: 'agent.approved',
+  agentRevoked: 'agent.revoked',
+  /** [59] Every change an AI agent saves, whatever it changed: who, when, and which call. */
+  agentChanged: 'agent.changed',
   /** [41] An Admin removed a person's name and email; their entries now read "Removed person". */
   personDataRemoved: 'person.data_removed',
   /** [41] An Admin (or a full-access key) downloaded every record of the workspace. */
@@ -825,10 +847,16 @@ export const API_HEADER = {
   /** [51] The governance PDF downloads as a file and is never cached. */
   contentDisposition: 'content-disposition',
   cacheControl: 'cache-control',
+  /** [59] Where a request really came in, behind the platform's proxy: for links handed to people. */
+  forwardedHost: 'x-forwarded-host',
+  forwardedProto: 'x-forwarded-proto',
 } as const;
 
 export const JSON_CONTENT_TYPE = 'application/json';
 export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
+/** [59] The AI agent guide downloads as a Markdown file. */
+export const MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
+export const AGENT_GUIDE_FILE_NAME = 'app-register-agent-guide.md';
 
 /**
  * [46] Generated notice summaries (D12: extractive only, no LLM). A notice whose source text is at least this long gets
@@ -873,6 +901,32 @@ export const SESSION_TOKEN_PREFIX = 'ars_';
 export const SESSION_COOKIE = 'app_register_session';
 /** [37] A session ends this many days after sign-in, or at sign-out. */
 export const SESSION_DAYS = 7;
+
+/**
+ * [59] Connecting an AI agent: the agent asks for a connection and shows its user a short code; the user approves it
+ * in the browser while signed in; the agent then picks up, once, a session that acts as that user for a short while.
+ */
+export const AGENT_SESSION_MINUTES = 60;
+/** How long a request waits for the user's approval and for the agent to pick up its session. */
+export const AGENT_REQUEST_MINUTES = 10;
+/** How often the guide tells an agent to ask whether its request was approved. */
+export const AGENT_POLL_SECONDS = 5;
+export const AGENT_NAME_MAX_LENGTH = 60;
+export const AGENT_DEFAULT_NAME = 'AI agent';
+/** The code's letters: no vowels (no words) and nothing easy to misread (0/O, 1/I). Two groups of four. */
+export const AGENT_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ23456789';
+export const AGENT_CODE_GROUP = 4;
+export const AGENT_CONNECTION_STATUS = {pending: 'pending', approved: 'approved', denied: 'denied', delivered: 'delivered'} as const;
+export const AGENT_CONNECTION_STATUSES = Object.values(AGENT_CONNECTION_STATUS);
+export type AgentConnectionStatus = (typeof AGENT_CONNECTION_STATUSES)[number];
+/** What an agent is told when it asks for its session: the stored status, or expired once its time is up. */
+export const AGENT_PICKUP_STATUS = {...AGENT_CONNECTION_STATUS, expired: 'expired'} as const;
+export const AGENT_PICKUP_STATUSES = Object.values(AGENT_PICKUP_STATUS);
+export type AgentPickupStatus = (typeof AGENT_PICKUP_STATUSES)[number];
+/** The approver's answer to an agent's request. */
+export const AGENT_DECISION = {approve: 'approve', deny: 'deny'} as const;
+export const AGENT_DECISIONS = Object.values(AGENT_DECISION);
+export type AgentDecision = (typeof AGENT_DECISIONS)[number];
 /** [37] Password rules (D8: email and password, hashed with scrypt). */
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 200;

@@ -19,7 +19,7 @@ import {UNKNOWN_USER_HASH, hashPassword, validatePassword, verifyPassword} from 
 export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
 export type SessionStart = {token: string; expiresAt: Date; user: SignedInUser; workspace: {id: string; name: string}};
 /** What the API knows about a request made with a session token. */
-export type SessionAuth = {workspaceId: string; userId: string; userName: string; role: MemberRole};
+export type SessionAuth = {workspaceId: string; userId: string; userName: string; role: MemberRole; agentName: string | null};
 
 const WRONG = 'Email or password is wrong, or the account is locked for a while after too many tries';
 const MINUTE_MS = 60_000;
@@ -71,7 +71,7 @@ export async function authenticateSession(db: AppDatabase, token: string, now = 
     return null;
   }
   const [row] = await db
-    .select({workspaceId: userSessions.workspaceId, userId: users.id, userName: users.name, role: memberships.role})
+    .select({workspaceId: userSessions.workspaceId, userId: users.id, userName: users.name, role: memberships.role, agentName: userSessions.agentName})
     .from(userSessions)
     .innerJoin(users, eq(users.id, userSessions.userId))
     .innerJoin(memberships, and(eq(memberships.userId, userSessions.userId), eq(memberships.workspaceId, userSessions.workspaceId)))

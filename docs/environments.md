@@ -20,7 +20,7 @@ Variable **names** only, never values.
 | `EMAIL_FROM` | From-address for notice alerts | Host env / secrets |
 | `EMAIL_PROVIDER` | `sink` (tests / early UAT) or provider id. With `sink`, reminders are recorded but nobody receives them; Settings › Notifications says so | Host env |
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
-| `APP_PUBLIC_URL` | Public base URL for links in outbound email; falls back to `APP_URL` when unset | Host env |
+| `APP_PUBLIC_URL` | Public base URL for links in outbound email and in the AI agent guide and approval links ([59]); email falls back to `APP_URL`, agent links to the address the request came in on, when unset | Host env |
 | `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
 | `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |

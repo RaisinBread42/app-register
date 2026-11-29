@@ -25,6 +25,19 @@ Authorization: Bearer ars_…   (a signed-in user's session, [37])
 - List / revoke: `GET /api/api-keys`, `POST /api/api-keys/:id/revoke`. Revoke also works with `npm run api-key:revoke -- ar_AbC123` (prefix or id). Takes effect on the next request.
 - Missing, malformed, unknown, revoked or expired token → `401 { error }` with `WWW-Authenticate: Bearer`. A valid key without the needed scope, or a Member on an Admin-only route → `403 { error }`.
 
+## AI agent connections ([59])
+
+An AI agent connects as the user who approves it, with no password or key in the chat. The guide it follows downloads from **Applications › Connect an AI agent** (`GET /applications/agent-guide`, Markdown, with this environment's address; `src/lib/agent-guide.ts`).
+
+1. The agent calls `POST /api/agent-connections {agentName}` (no token needed; the body may be left out, and the agent is then called "AI agent") → 201 `{request: {userCode, approveUrl, pollToken, expiresAt, pollIntervalSeconds}}`. The code is two groups of four letters and digits; the request lasts 10 minutes.
+2. The user opens `approveUrl` (`/connect?code=…`), signs in if needed, checks the code and approves or denies: `GET /api/agent-connections/requests/:code`, `POST …/requests/:code/decision {decision: approve | deny}`. Approving is an audit event (`agent.approved`). Answering the same way again changes nothing, even after the agent collected its session; answering differently, or after it expired, is a 400. The request says `isAnsweredByYou`: when someone else approved it, the page warns the user to stop their agent and start again.
+3. The agent polls `POST /api/agent-connections/token {pollToken}` (no token needed) every 5 seconds: `pending`, then `approved` with `{token, expiresAt}` **once**; after that `delivered`. A denied or expired request gets `denied` or `expired` and no token. An approved request that nobody collects within its 10 minutes expires too.
+4. The token (`ars_…`) is a session of the approving user for **60 minutes**, in their workspace only. It is refused (403) on every Admin-only route (and on listing the people who have left), on every `DELETE`, on archiving an application, on changing the password, and on listing, approving or disconnecting agents, even when an Admin approved it. Its dependency imports never remove anything.
+   Every change it saves is an audit event `agent.changed` ("*name* via *agent*", with the user's id, and the call's method and path), on top of the events that change has anyway, so nothing an agent saves goes unrecorded.
+5. `GET /api/agent-connections` lists the running agent sessions (a Member sees their own, an Admin everyone's); `DELETE /api/agent-connections/:id` ends one at once (its user or an Admin), an audit event (`agent.revoked`). In the UI: Settings › AI agents, which every user sees.
+
+Only SHA-256 hashes of the poll secret and the token are stored (`agent_connections`, `user_sessions.agent_name`). Approval needs only a signed-in user and the token is App Register's own session, so moving sign-in to another provider (AWS Cognito) does not change this flow. The links handed out use `APP_PUBLIC_URL`, or the address the request came in on when it is unset.
+
 ## Duplicate requests (Idempotency-Key)
 
 `POST` and `PATCH` must send an `Idempotency-Key` header: any unique string, 1–255 characters. Generate a new UUID per user action (per Save click), and reuse it when retrying that same action.
@@ -154,7 +167,7 @@ curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer
 
 - **Export (Admin only):** `GET /api/workspace/export` → `application/zip`.
   - One CSV file per table, holding every row of this workspace under its database column names, plus `workspace.csv`, `users.csv` (name, email, role) and a `README.txt`.
-  - Never included: password, API key and session token hashes, signed-in sessions, and stored Idempotency-Keys.
+  - Never included: password, API key and session token hashes, signed-in sessions, AI agent connection requests ([59]), and stored Idempotency-Keys. Approving and disconnecting an agent are audit events, so they are in `audit_events.csv`.
   - Cells are escaped against spreadsheet formulas as in the applications CSV.
   - Everything is read as one snapshot (a read-only, repeatable-read transaction), so the ids in one file always find their rows in the others. Each export is an audit event (`workspace.exported`).
   - In the UI: Settings › Data › Export all data.
@@ -239,6 +252,7 @@ A pipeline can post its lockfile on every build:
 curl -fsS -X POST "$APP_REGISTER_URL/api/apps/$APP_ID/dependencies/import" -H "Authorization: Bearer $APP_REGISTER_API_KEY" -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" --data-binary @package-lock.json
 ```
 
+- An AI agent's import ([59]) adds and updates only: it never removes a dependency the file leaves out.
 - A file is a package file only if it has `lockfileVersion` and `packages`, or at least one of `dependencies`, `devDependencies` and `optionalDependencies` (an empty object counts). Any other JSON answers `400` and changes nothing, so a stray file can never empty an app's dependencies.
 - Only direct dependencies are taken: `dependencies`, `optionalDependencies` (both runtime) and `devDependencies` (flagged `isDev`). A name in several lists is recorded once, as a runtime dependency if any list makes it one. Transitive packages are left out.
 - A lockfile gives the exact installed version (`packages["node_modules/<name>"].version`). A `package.json` gives its range with the operators stripped (`^16.4.6` → `16.4.6`); a tag such as `latest` is kept as written, and an empty range means any version (`*`).

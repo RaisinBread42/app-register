@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {
   apiClient,
@@ -221,6 +221,20 @@ export async function createApiKeyAction(
 
 export async function revokeApiKeyAction(idempotencyKey: string, id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().revokeApiKey(idempotencyKey, id));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [59] Approve or deny an AI agent's request; a repeat of the same answer changes nothing. */
+export async function decideAgentRequestAction(code: string, decision: AgentDecision): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().decideAgentRequest(code, decision));
+  revalidatePath(ROUTES.connectAgent);
+  return result;
+}
+
+/** [59] Disconnect an AI agent at once. */
+export async function revokeAgentSessionAction(id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeAgentSession(id));
   revalidatePath(ROUTES.settings);
   return result;
 }
