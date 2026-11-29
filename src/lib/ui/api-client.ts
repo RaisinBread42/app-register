@@ -16,6 +16,7 @@ import {
   SESSION_COOKIE,
   HTTP_METHOD,
   HTTP_STATUS,
+  PERSON_STATUS,
   JSON_CONTENT_TYPE,
   type AdvisorySeverity,
   type ApiKeyScope,
@@ -455,7 +456,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
   async function request<T>(
     method: string,
     path: string,
-    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean} = {},
+    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     const token = typeof apiKey === 'string' ? apiKey : await apiKey();
@@ -476,6 +477,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return undefined as T;
     }
     // [39] A CSV export answers text, not JSON.
+    // [41] The workspace export answers a ZIP file.
+    if (options.isFileAnswer && response.ok) {
+      return (await response.arrayBuffer()) as T;
+    }
     if (options.isTextAnswer && response.ok) {
       return (await response.text()) as T;
     }
@@ -632,6 +637,18 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;
+    },
+    /** [41] People who left and still have their name and email. */
+    async listPeopleWhoLeft(): Promise<Person[]> {
+      return (await get<{people: Person[]}>(`${API_ROUTES.people}?${new URLSearchParams({[API_QUERY.status]: PERSON_STATUS.left})}`)).people;
+    },
+    /** [41] Replaces a person's name and email; a repeat changes nothing, so no Idempotency-Key. */
+    async removePersonalData(id: string): Promise<Person> {
+      return (await request<{person: Person}>(HTTP_METHOD.post, `${API_ROUTES.people}/${segment(id)}/${API_SUB_ROUTE.removePersonalData}`)).person;
+    },
+    /** [41] Every record of the workspace, as the bytes of a ZIP file. */
+    async exportWorkspace(): Promise<ArrayBuffer> {
+      return request<ArrayBuffer>(HTTP_METHOD.get, API_ROUTES.workspaceExport, {isFileAnswer: true});
     },
     async getDigest(): Promise<DigestView> {
       return get<DigestView>(API_ROUTES.digestSettings);

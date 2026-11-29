@@ -1,0 +1,125 @@
+import {asc, eq, getTableColumns, getTableName} from 'drizzle-orm';
+import type {PgTable} from 'drizzle-orm/pg-core';
+import {AUDIT_ACTION, AUDIT_SUBJECT, PRODUCT_NAME} from '@/lib/constants';
+import {toCsv} from '@/lib/csv';
+import type {AppDatabase} from '@/lib/db/client';
+import {newId} from '@/lib/db/ids';
+import * as schema from '@/lib/db/schema';
+import {zipStored, type ZipEntry} from '@/lib/zip';
+import {actorColumns, type Actor} from './actor';
+
+/**
+ * [41] Everything the workspace holds, as a ZIP of CSV files (spec §9: user-visible export): one file per table, every
+ * row of this workspace, every column under its database name. Secrets never leave: password, key and session token
+ * hashes are left out, and so are sessions and stored Idempotency-Keys (operational, not the workspace's data).
+ * Users come from their memberships of this workspace. Cells are escaped against spreadsheet formulas, like every
+ * CSV export here.
+ */
+
+/** Tables that hold this workspace's records, in the order a reader meets them. */
+const WORKSPACE_TABLES: PgTable[] = [
+  schema.people,
+  schema.apps,
+  schema.appEnvironments,
+  schema.appContracts,
+  schema.contractDecisions,
+  schema.appDependencies,
+  schema.dependencyAdvisories,
+  schema.dependencyAdvisoryAliases,
+  schema.appHosting,
+  schema.hostingIncidents,
+  schema.notices,
+  schema.appNoticeMatches,
+  schema.noticeAlerts,
+  schema.alertRecipients,
+  schema.alertDeliveries,
+  schema.digestRecipients,
+  schema.digestDeliveries,
+  schema.scoreSnapshots,
+  schema.scoreSnapshotDeductions,
+  schema.ownershipChanges,
+  schema.reviewCycles,
+  schema.reviewItems,
+  schema.attachments,
+  schema.sourceChecks,
+  schema.auditEvents,
+  schema.apiKeys,
+  schema.apiKeyScopes,
+];
+
+/** Columns that are secrets: never exported. */
+const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash']);
+
+function cell(value: unknown): string {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+/** One table's rows of this workspace as CSV, secrets left out. */
+async function tableCsv(db: AppDatabase, table: PgTable, workspaceId: string): Promise<ZipEntry> {
+  const columns = Object.entries(getTableColumns(table)).filter(([, column]) => !SECRET_COLUMNS.has(column.name));
+  const scope = getTableColumns(table) as Record<string, Parameters<typeof eq>[0]>;
+  const rows = (await db.select().from(table).where(eq(scope.workspaceId, workspaceId)).orderBy(asc(columns[0][1]))) as Record<string, unknown>[];
+  return {
+    name: `${getTableName(table)}.csv`,
+    content: toCsv([columns.map(([, column]) => column.name), ...rows.map((row) => columns.map(([key]) => cell(row[key])))]),
+  };
+}
+
+/** The workspace's own settings row, and who has access with which role (names and emails, never password hashes). */
+async function workspaceAndUsers(db: AppDatabase, workspaceId: string): Promise<ZipEntry[]> {
+  const [workspace] = await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
+  const members = await db
+    .select({userId: schema.users.id, name: schema.users.name, email: schema.users.email, role: schema.memberships.role, addedAt: schema.memberships.createdAt})
+    .from(schema.memberships)
+    .innerJoin(schema.users, eq(schema.users.id, schema.memberships.userId))
+    .where(eq(schema.memberships.workspaceId, workspaceId))
+    .orderBy(asc(schema.users.name));
+  const workspaceColumns = Object.entries(getTableColumns(schema.workspaces));
+  return [
+    {name: 'workspace.csv', content: toCsv([workspaceColumns.map(([, column]) => column.name), workspaceColumns.map(([key]) => cell((workspace as Record<string, unknown>)[key]))])},
+    {name: 'users.csv', content: toCsv([['user_id', 'name', 'email', 'role', 'added_at'], ...members.map((member) => [member.userId, member.name, member.email, member.role, cell(member.addedAt)])])},
+  ];
+}
+
+const readme = (exportedAt: Date) =>
+  [
+    `${PRODUCT_NAME}: every record of this workspace, exported ${exportedAt.toISOString()}.`,
+    '',
+    'One CSV file per table, UTF-8, with the database column names on the first line. Ids link the files:',
+    'apps.owner_id is a people.id, app_notice_matches.app_id an apps.id, and so on.',
+    'A cell that starts with = + - @, a tab, a carriage return or an apostrophe has one more apostrophe in front,',
+    'so a spreadsheet shows it as text.',
+    '',
+    'Not included: password, API key and session token hashes, signed-in sessions, and stored Idempotency-Keys.',
+    'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
+  ].join('\r\n');
+
+/**
+ * The whole bundle as a ZIP archive, read as one snapshot (a read-only, repeatable-read transaction), so the ids in one
+ * file always find their rows in the others. An audit event records who exported it and when.
+ */
+export async function exportWorkspace(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date()): Promise<Buffer> {
+  const files = await db.transaction(
+    async (tx) => {
+      const read: ZipEntry[] = [{name: 'README.txt', content: readme(now)}, ...(await workspaceAndUsers(tx, workspaceId))];
+      for (const table of WORKSPACE_TABLES) {
+        read.push(await tableCsv(tx, table, workspaceId));
+      }
+      return read;
+    },
+    {isolationLevel: 'repeatable read', accessMode: 'read only'},
+  );
+  await db.insert(schema.auditEvents).values({
+    id: newId(),
+    workspaceId,
+    occurredAt: now,
+    ...actorColumns(actor),
+    action: AUDIT_ACTION.workspaceExported,
+    subjectKind: AUDIT_SUBJECT.workspace,
+    subjectId: workspaceId,
+  });
+  return zipStored(files);
+}

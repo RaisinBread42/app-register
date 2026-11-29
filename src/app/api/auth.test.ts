@@ -57,6 +57,9 @@ const ADMIN_ONLY: [string, string][] = [
   ['PATCH', '/api/settings/digest'],
   ['POST', '/api/digests/dry-run'],
   ['POST', '/api/digests/send'],
+  ['GET', '/api/workspace/export'],
+  ['POST', '/api/retention/apply'],
+  ['POST', '/api/people/{id}/remove-personal-data'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

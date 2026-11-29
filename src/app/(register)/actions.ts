@@ -385,3 +385,10 @@ export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
   });
   return {...result, dryRun};
 }
+
+/** [41] Replaces a person's name and email; they then read "Removed person" everywhere. */
+export async function removePersonalDataAction(id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removePersonalData(id));
+  revalidatePath(ROUTES.home, 'layout');
+  return result;
+}

@@ -108,6 +108,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * applies migrations newer than the last one recorded, so an older one rolled
  * back alone would never come back.
  */
+const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
 const ROLLBACK_0021 = '0021_weekly_digest.down.sql';
 const ROLLBACK_0020 = '0020_first_run.down.sql';
 const ROLLBACK_0019 = '0019_app_import.down.sql';
@@ -136,7 +137,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -678,6 +679,20 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('migration 0022 only widens the audit checks for removed personal data; its rollback keeps those events and refuses new ones', async () => {
+    const insert = () =>
+      t.client.query(
+        `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'Morgan Admin', 'person.data_removed', 'person', $3)`,
+        [newId(), t.workspaceId, newId()],
+      );
+    await insert();
+    await rollBackThrough(t, ROLLBACK_0022);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'person.data_removed'`)).rows[0].n).toBe(1);
+    await expect(insert()).rejects.toThrow(/audit_events_(action|subject_kind)_allowed/);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    await insert();
   });
 
   it('migration 0021 adds the digest tables and workspace settings (off by default); its rollback drops only those', async () => {

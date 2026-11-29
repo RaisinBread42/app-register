@@ -1,5 +1,5 @@
-import {and, asc, eq, inArray} from 'drizzle-orm';
-import {PERSON_STATUS, PERSON_STATUSES} from '@/lib/constants';
+import {and, asc, eq, inArray, notLike} from 'drizzle-orm';
+import {PERSON_STATUS, PERSON_STATUSES, REMOVED_EMAIL_DOMAIN} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {people, type PersonRow} from '@/lib/db/schema';
@@ -57,12 +57,25 @@ export async function updatePerson(
   patch: UpdatePersonInput,
 ): Promise<PersonView> {
   const current = await findPerson(db, workspaceId, id);
+  if (current.email.endsWith(`@${REMOVED_EMAIL_DOMAIN}`)) {
+    throw new ValidationError("This person's personal data was removed: they cannot be edited");
+  }
   const merged = {...current, ...patch};
   const values = {...validateNameAndEmail(merged), ...validateStatus(merged.status, merged.leftOn)};
   return withEmailCheck(async () => {
     const [row] = await db.update(people).set(values).where(eq(people.id, id)).returning();
     return toPersonView(row);
   });
+}
+
+/** [41] People who have left and still have their name and email, so an Admin can remove them. */
+export async function listPeopleWhoLeft(db: AppDatabase, workspaceId: string): Promise<PersonView[]> {
+  const rows = await db
+    .select()
+    .from(people)
+    .where(and(eq(people.workspaceId, workspaceId), eq(people.status, PERSON_STATUS.left), notLike(people.email, `%@${REMOVED_EMAIL_DOMAIN}`)))
+    .orderBy(asc(people.name));
+  return rows.map(toPersonView);
 }
 
 /** One person, active or left. 404 outside the workspace. */
@@ -101,6 +114,8 @@ export async function assertActivePeople(
   workspaceId: string,
   personIds: string[],
 ): Promise<void> {
+  // [41] A shared lock until the caller's transaction ends: a person cannot be marked as left or have their personal
+  // data removed while they are being made an owner, and the other way round.
   const rows = await db
     .select({id: people.id})
     .from(people)
@@ -110,7 +125,8 @@ export async function assertActivePeople(
         eq(people.status, PERSON_STATUS.active),
         inArray(people.id, personIds),
       ),
-    );
+    )
+    .for('share');
   if (rows.length !== new Set(personIds).size) {
     throw new ValidationError('Owner and backup owner must be active people in this workspace');
   }
@@ -119,7 +135,7 @@ export async function assertActivePeople(
 function validateNameAndEmail(input: {name?: unknown; email?: unknown}) {
   const name = requiredText(input.name, 'name');
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-  if (!isValidEmail(email)) {
+  if (!isValidEmail(email) || email.endsWith(`@${REMOVED_EMAIL_DOMAIN}`)) {
     throw new ValidationError('A valid email is required');
   }
   return {name, email};

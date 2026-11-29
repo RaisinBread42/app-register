@@ -6,6 +6,8 @@ import {
   API_KEY_STATUSES,
   API_QUERY,
   ONBOARDING_STEPS,
+  DELIVERY_RETENTION_YEARS,
+  ZIP_CONTENT_TYPE,
   BYTES_PER_MB,
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
@@ -78,6 +80,7 @@ import {
   INCIDENT_SCOPES,
   NOTICE_ALERT_STATUSES,
   NOTICE_WINDOW_MAX_DAYS,
+  PERSON_STATUS,
   PERSON_STATUSES,
   REPOSITORY_URL_MAX_LENGTH,
 } from '@/lib/constants';
@@ -1147,6 +1150,7 @@ export const openApiSpec = {
     '/api/people': {
       get: {
         summary: 'Active people, by name',
+        parameters: [{name: API_QUERY.status, in: 'query', schema: {type: 'string', enum: [PERSON_STATUS.active, PERSON_STATUS.left]}, description: '[41] left: people who left and still have their name and email'}],
         responses: {
           200: json(strict({people: {type: 'array', items: ref('Person')}}), 'People'),
           401: errors[401],
@@ -1303,6 +1307,31 @@ export const openApiSpec = {
           401: errors[401],
           403: errors[403],
         },
+      },
+    },
+    '/api/workspace/export': {
+      get: {
+        summary: '[41] Every record of the workspace as a ZIP of CSV files, one per table (Admin only). Password, key and session token hashes are never included',
+        responses: {200: {description: 'ZIP archive', content: {[ZIP_CONTENT_TYPE]: {schema: {type: 'string', format: 'binary'}}}}, 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/retention/apply': {
+      post: {
+        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and nothing else (Admin only). The daily job calls it; safe to repeat`,
+        responses: {
+          200: json(strict({retention: strict({before: timestamp, alertDeliveries: {type: 'integer'}, digestDeliveries: {type: 'integer'}})}), 'Applied'),
+          401: errors[401],
+          403: errors[403],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/people/{id}/remove-personal-data': {
+      post: {
+        summary:
+          '[41] Replaces the person\'s name and email (Admin only): they then read "Removed person" everywhere, and the audit trail stays as it was, with one more event. Refused while they own or back up an active application. A repeat changes nothing',
+        parameters: [pathId('id', 'Person id')],
+        responses: {200: json(strict({person: ref('Person')}), 'Removed'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/notice-alerts/{id}/acknowledge': {
