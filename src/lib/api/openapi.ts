@@ -687,6 +687,7 @@ const schemas = {
       newCritical: {type: 'integer', description: 'Critical notices first reported for an application in the period'},
       medianSecondsToHandle: {...nullable('number'), description: 'Median time from first reported to handled; null when nothing was handled'},
     }),
+    total: {type: 'integer', description: '[51] Every change the period and filters hold, on all pages'},
     entries: {type: 'array', items: ref('HistoryEntry')},
     nextCursor: {...nullable('string'), description: 'Pass as `before` for the next, older page; null on the last page'},
   }),

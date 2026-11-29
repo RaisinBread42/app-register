@@ -1,5 +1,7 @@
 'use client';
 
+import {useState} from 'react';
+import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Divider} from '@astryxdesign/core/Divider';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
@@ -7,15 +9,17 @@ import {Grid} from '@astryxdesign/core/Grid';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_HEALTH_FILTER, HANDLED_RECENTLY_DAYS, ROUTES} from '@/lib/constants';
+import {DEFAULT_HISTORY_PERIOD, HANDLED_RECENTLY_DAYS, HISTORY_PERIOD, HISTORY_PERIODS, ROUTES, UI_QUERY, type HistoryPeriod} from '@/lib/constants';
 import type {App, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
 import {staleSources} from '@/lib/ui/freshness';
 import {
   PORTFOLIO_FIGURES,
+  PORTFOLIO_FIGURE_LABEL,
   accountability,
   deadlines,
   executiveSummary,
@@ -26,8 +30,8 @@ import {
   type DatedItem,
   type Figure,
   type NamedLink,
-  type PortfolioFigure,
 } from '@/lib/ui/governance';
+import {HISTORY_PERIOD_LABEL} from '@/lib/ui/governance-history';
 import {checkStatusLine} from '@/lib/ui/overview';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
 import {CardLink, PanelCard} from '../_components/Cards';
@@ -36,14 +40,8 @@ import {PageHeader} from '../_components/PageHeader';
 
 type Props = {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string};
 
-/** Each portfolio figure's words: critical and out-of-date are counted among those needing attention. */
-const FIGURE_LABEL: Record<PortfolioFigure, string> = {
-  [APP_HEALTH_FILTER.attention]: 'Need attention',
-  [APP_HEALTH_FILTER.critical]: 'of them critical',
-  [APP_HEALTH_FILTER.stale]: 'of them on out-of-date data',
-  [APP_HEALTH_FILTER.notMonitored]: 'Insufficient data',
-  [APP_HEALTH_FILTER.healthy]: 'Healthy',
-};
+/** The board's PDF covers a recent period; a custom range is chosen on History. */
+const REPORT_PERIOD_OPTIONS = HISTORY_PERIODS.filter((value) => value !== HISTORY_PERIOD.custom).map((value) => ({value, label: HISTORY_PERIOD_LABEL[value]}));
 const column = (share: number) => proportional(share, {minWidth: 72});
 
 /**
@@ -52,6 +50,8 @@ const column = (share: number) => proportional(share, {minWidth: 72});
  * layer: no new monitoring, no data entry, no decorative charts (spec §7).
  */
 export function GovernanceView({apps, activePersonIds, notices, sources, today, now}: Props) {
+  // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
+  const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
   const health = portfolioHealth(apps);
   const risk = outstandingRisk(notices, today);
   const severities = openBySeverity(notices, today);
@@ -64,7 +64,14 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
       <PageHeader
         title="Governance"
         description={`As of ${formatDateTime(now)} · ${checkStatusLine(sources)}`}
-        actions={<Link href={ROUTES.governanceHistory}>History: what changed, and who did it</Link>}
+        actions={
+          <HStack gap={3} vAlign="center" wrap="wrap">
+            <Link href={ROUTES.governanceHistory}>History: what changed, and who did it</Link>
+            <Selector label="Report period" isLabelHidden options={REPORT_PERIOD_OPTIONS} value={period} onChange={(value) => setPeriod(value as HistoryPeriod)} width={160} />
+            {/* A plain page load, not a client navigation: the server builds the PDF once and the browser saves it. */}
+            <Button label="Export PDF" variant="secondary" onClick={() => window.location.assign(`${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`)} />
+          </HStack>
+        }
       />
       <Card padding={5}>
         <VStack gap={2}>
@@ -86,7 +93,7 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
       ) : (
         <>
           <PanelCard title="Portfolio health" subtitle={`${health.coverage.checked} of ${health.coverage.total} applications have a health score`}>
-            <FigureRow noun="applications" figures={PORTFOLIO_FIGURES.map((filter) => ({label: FIGURE_LABEL[filter], figure: health.figures[filter]}))} />
+            <FigureRow noun="applications" figures={PORTFOLIO_FIGURES.map((filter) => ({label: PORTFOLIO_FIGURE_LABEL[filter], figure: health.figures[filter]}))} />
           </PanelCard>
 
           <PanelCard title="Outstanding risk" subtitle="Notices on active applications, and where remediation stands" action={<CardLink label="All notices" href={ROUTES.notices} />}>

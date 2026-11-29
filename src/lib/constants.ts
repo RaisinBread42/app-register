@@ -13,6 +13,8 @@ export const ROUTES = {
   governance: '/governance',
   /** [50] What changed across the portfolio, and who did it. */
   governanceHistory: '/governance/history',
+  /** [51] The board as a PDF for the chosen period (`?period=`, or custom `from` and `to`). */
+  governanceReport: '/governance/report',
   settings: '/settings',
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
@@ -377,6 +379,12 @@ export const NOTICE_SOURCE = {
   manual: 'manual',
 } as const;
 export const NOTICE_SOURCES = Object.values(NOTICE_SOURCE);
+/** Who a notice comes from, as its `sourceName` reads ([50] activity lines tell a person's entry from a source). */
+export const NOTICE_SOURCE_NAME = {
+  osv: 'OSV',
+  endOfLifeDate: 'endoflife.date',
+  manual: 'Entered by a person',
+} as const;
 export type NoticeSource = (typeof NOTICE_SOURCES)[number];
 
 export const NOTICE_ORIGIN = {
@@ -499,6 +507,11 @@ export const HISTORY_MAX_DAYS = 366;
 /** No history is older than this; an earlier date is refused. */
 export const HISTORY_EARLIEST_DAY = '2000-01-01';
 export const HISTORY_PAGE_SIZE = 50;
+/** [51] The longest list in the board's PDF; the rest is counted ("and 12 more"), so the document stays small. */
+export const REPORT_LIST_MAX = 25;
+/** [51] The PDF's own limits: a report bigger or slower than this is a bug (tested). */
+export const REPORT_MAX_BYTES = 1_500_000;
+export const REPORT_MAX_MS = 5_000;
 
 /** [50] The kinds of change Governance history shows, each one or more audit actions or notice events. */
 export const HISTORY_CHANGE = {
@@ -665,9 +678,14 @@ export const API_HEADER = {
   contentLength: 'content-length',
   userAgent: 'user-agent',
   wwwAuthenticate: 'www-authenticate',
+  /** [51] The governance PDF downloads as a file and is never cached. */
+  contentDisposition: 'content-disposition',
+  cacheControl: 'cache-control',
 } as const;
 
 export const JSON_CONTENT_TYPE = 'application/json';
+export const PDF_CONTENT_TYPE = 'application/pdf';
+export const NO_STORE = 'no-store';
 
 /** HTTP status codes the API answers with and the UI reacts to. */
 export const HTTP_STATUS = {

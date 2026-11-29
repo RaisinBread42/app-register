@@ -64,5 +64,8 @@ describe('governance history (UI)', () => {
     expect(historyLine(opened)).toBe('OSV reported “Remote code execution in left-pad” for Portal (critical): Portal uses left-pad 1.0.0, which OSV lists as affected');
     const resolved = entry({action: AUDIT_ACTION.noticeResolved, actor: 'System', toValue: 'high', fromValue: null, note: 'Portal uses left-pad 1.0.1'}, HISTORY_CHANGE.resolved);
     expect(historyLine(resolved)).toBe('OSV stopped reporting “Remote code execution in left-pad” for Portal (high): Portal uses left-pad 1.0.1');
+    // [51] A notice built from what a person entered (a contract's deadline) is not said to come from a source.
+    const deadline = entry({action: AUDIT_ACTION.noticeOpened, actor: 'System', noticeSource: 'Entered by a person', noticeTitle: 'Ledgerline: cancellation deadline on 2026-12-23', toValue: 'medium', fromValue: null, note: 'The renewal date minus the 30-day notice period'}, HISTORY_CHANGE.opened);
+    expect(historyLine(deadline)).toBe('“Ledgerline: cancellation deadline on 2026-12-23” now applies to Portal (medium), from what a person entered: The renewal date minus the 30-day notice period');
   });
 });
