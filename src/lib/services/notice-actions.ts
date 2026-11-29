@@ -312,12 +312,20 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
         query.noticeId ? eq(auditEvents.noticeId, query.noticeId) : undefined,
         query.matchId ? eq(auditEvents.subjectId, query.matchId) : undefined,
         beforeSeq !== null ? lt(auditEvents.seq, beforeSeq) : undefined,
+        isOfRemainingRecords,
       ),
     )
     .orderBy(desc(auditEvents.seq))
     .limit(limit);
   return rows.map(toAuditEventView);
 }
+
+/**
+ * [38] Only events whose application and notice still exist. Removing demo data is the one time they are deleted
+ * (D14); the trail itself is append-only, so its demo events stay, and this keeps them out of every list.
+ */
+export const isOfRemainingRecords = sql`(${auditEvents.appId} is null or exists (select 1 from ${apps} as kept_app where kept_app.id = ${auditEvents.appId}))
+  and (${auditEvents.noticeId} is null or exists (select 1 from ${notices} as kept_notice where kept_notice.id = ${auditEvents.noticeId}))`;
 
 const fromPerson = alias(people, 'from_person');
 const toPerson = alias(people, 'to_person');

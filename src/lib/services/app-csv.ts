@@ -24,6 +24,7 @@ import {createApp, listActiveApps, updateApp, validateCreateAppInput, validateEn
 import type {ImportSummary} from './dependency-import';
 import {ValidationError} from './errors';
 import {createPerson, isValidEmail} from './people';
+import {assertNoDemoData, DEMO_DATA_NOT_EXPORTED} from './workspaces';
 
 /**
  * [39] Applications to and from CSV (spec §3 P1 bulk import, §9). An import is a dry run first: each row says
@@ -174,6 +175,7 @@ type Person = {id: string; name: string; isActive: boolean};
  */
 async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplicate: OnDuplicate): Promise<Plan> {
   const fileRows = readRows(text);
+  await assertNoDemoData(db, workspaceId);
   const everyone = await db.select({id: people.id, name: people.name, email: people.email, status: people.status}).from(people).where(eq(people.workspaceId, workspaceId));
   const byEmail = new Map<string, Person>(everyone.map((person) => [normalised(person.email), {...person, isActive: person.status === PERSON_STATUS.active}]));
   const registered = await listActiveApps(db, workspaceId);
@@ -318,8 +320,9 @@ export async function commitAppImport(
   return {counts: {added, updated, unchanged: current.rows.length - added - updated, removed: 0}, appIds};
 }
 
-/** Every active application as CSV, in the APP_CSV_COLUMNS order; every cell escaped against spreadsheet formulas. */
+/** Every active application as CSV, in the APP_CSV_COLUMNS order; every cell escaped against spreadsheet formulas. Refused while the workspace holds demo data ([38]). */
 export async function exportAppsCsv(db: AppDatabase, workspaceId: string): Promise<string> {
+  await assertNoDemoData(db, workspaceId, DEMO_DATA_NOT_EXPORTED);
   const apps = await listActiveApps(db, workspaceId);
   const everyone = await db.select({id: people.id, email: people.email}).from(people).where(eq(people.workspaceId, workspaceId));
   const emailOf = new Map(everyone.map((person) => [person.id, person.email]));

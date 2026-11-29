@@ -121,6 +121,16 @@ How it works: the key is claimed inside the same database transaction as the wri
 - Imported text is stored as plain text and never run. Nothing from the file is logged.
 - In the UI, the Applications page has "Import CSV" (check the file, then import) and "Export CSV".
 
+## First run and demo data ([38])
+
+- `GET /api/onboarding` → `{onboarding: {steps, isDismissed, demoLoadedAt}}`: the three checklist steps in order (`add_apps`, `connect_sources`, `configure_notices`), each with `isDone`. Keys that read the applications may call it, so an integration can tell that `demoLoadedAt` is set and the data is fictional.
+- `POST /api/onboarding/dismiss` hides the checklist for the workspace. Safe to repeat.
+- `POST /api/demo-data` (Admin only) loads the fictional demo data, but only into a workspace with no applications (archived ones included) and no people; otherwise it answers 400. A repeat changes nothing.
+  - While demo data is there, `POST /api/people`, `POST /api/apps`, CSV imports and `GET /api/apps/export` answer 400 with the reason, and deadline reminders are not sent. Edits to the demo records (an entered notice, a changed person) are part of the demo and are removed with it.
+- `DELETE /api/demo-data` (Admin only) removes every application (with everything recorded on it), person and notice in one transaction, and answers `{onboarding, removed: {apps, people, notices}}`. When the workspace holds no demo data it removes nothing. Settings, users and API keys stay.
+  - The audit trail is append-only: events about removed applications and notices stay stored, but `GET /api/audit-events` and the Governance history leave them out. Workspace events (settings changed, a dry run) stay.
+- Keys from Settings get 403 on the dismiss and demo-data routes.
+
 ## Dependency import
 
 `POST /api/apps/:id/dependencies/import` takes the file itself as the body: an npm `package.json`, or a `package-lock.json` made by npm 7 or newer (`lockfileVersion` 2 or 3). At most 5 MB. Answers `{ "import": { "added", "updated", "unchanged", "removed" } }`.

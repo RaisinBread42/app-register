@@ -48,6 +48,9 @@ import * as matchAssign from '@/app/api/notice-matches/[id]/assign/route';
 import * as matchUndo from '@/app/api/notice-matches/[id]/undo/route';
 import * as auditEventsRoute from '@/app/api/audit-events/route';
 import * as governanceHistoryRoute from '@/app/api/governance/history/route';
+import * as onboardingRoute from '@/app/api/onboarding/route';
+import * as onboardingDismissRoute from '@/app/api/onboarding/dismiss/route';
+import * as demoDataRoute from '@/app/api/demo-data/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -100,6 +103,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/notice-matches/{id}/undo': matchUndo,
   '/api/audit-events': auditEventsRoute,
   '/api/governance/history': governanceHistoryRoute,
+  '/api/onboarding': onboardingRoute,
+  '/api/onboarding/dismiss': onboardingDismissRoute,
+  '/api/demo-data': demoDataRoute,
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,

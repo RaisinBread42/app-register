@@ -9,18 +9,25 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {Text} from '@astryxdesign/core/Text';
+import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {DATE_KIND, OVERVIEW_DATES_DAYS, OVERVIEW_DEADLINE_DAYS, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
-import type {App, AuditEvent, MonitoringSource, Notice} from '@/lib/ui/api-client';
+import {DATE_KIND, MEMBER_ROLE, OVERVIEW_DATES_DAYS, OVERVIEW_DEADLINE_DAYS, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
+import type {App, AppImportCounts, AuditEvent, MonitoringSource, Notice, Onboarding} from '@/lib/ui/api-client';
 import {MATCH_STATUS_LABEL, NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery} from '@/lib/ui/notice-inbox';
 import {activityLine} from '@/lib/ui/activity';
 import {checkStatusLine, keyNumbers, portfolioNote, portfolioSummary, upcomingDates, urgentQueue} from '@/lib/ui/overview';
 import {formatDate} from '@/lib/ui/register-view';
+import {loadDemoDataAction} from './actions';
 import {CardLink, PanelCard} from './_components/Cards';
+import {useCurrentUser} from './_components/current-user';
+import {FormError} from './_components/FormError';
+import {useAction} from './_components/use-action';
+import {FirstRunChecklist} from './FirstRunChecklist';
 import {PageFrame} from './_components/PageFrame';
 import {PageHeader} from './_components/PageHeader';
 import {AddApplicationDialog} from './applications/AddApplicationDialog';
+import {ImportApplicationsDialog} from './applications/ImportApplicationsDialog';
 import type {PersonOption} from './applications/AppForm';
 
 type Props = {
@@ -32,10 +39,16 @@ type Props = {
   activity: AuditEvent[] | null;
   people: PersonOption[];
   addKey: string;
+  /** [38] The first-run checklist and demo data state; null when it could not be read (the checklist is then left out). */
+  onboarding: Onboarding | null;
+  importKey: string;
   today: string;
   /** The server's time, as ISO, so freshness reads the same on the server and in the browser. */
   now: string;
 };
+
+/** [38] What the product does, in one sentence (spec Journey E step 17). */
+const VALUE_SENTENCE = 'App Register keeps every application your company buys or builds in one place, and tells you which ones need attention before a renewal, an outdated dependency or a security advisory catches you out.';
 
 /** "1 critical · 2 in review · 1 snoozed", leaving out zeros; snoozed is counted, never hidden (spec Journey A). */
 function attentionDetail({critical, inReview, snoozed}: {critical: number; inReview: number; snoozed: number}): string {
@@ -48,8 +61,13 @@ function attentionDetail({critical, inReview, snoozed}: {critical: number; inRev
  * numbers, the urgent queue, upcoming dates, the portfolio, then recent activity.
  * No metric-card wall and no decorative charts (spec §7).
  */
-export function OverviewView({apps, notices, sources, activity, people, addKey, today, now}: Props) {
+export function OverviewView({apps, notices, sources, activity, people, addKey, onboarding, importKey, today, now}: Props) {
   const [isAdding, setIsAdding] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const loadDemo = useAction();
+  const showToast = useToast();
+  const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
+  const isChecklistShown = onboarding !== null && !onboarding.isDismissed && onboarding.demoLoadedAt === null && onboarding.steps.some((step) => !step.isDone);
   const numbers = keyNumbers(notices, apps, sources ?? [], today, new Date(now));
   const queue = urgentQueue(notices);
   const dates = upcomingDates(apps, today);
@@ -59,15 +77,24 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>
-      <PageHeader title="Overview" description={checkStatusLine(sources)} actions={addButton} />
+      <PageHeader title="Overview" description={checkStatusLine(sources)} actions={onboarding?.demoLoadedAt ? undefined : addButton} />
+
+      {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
 
       {apps.length === 0 ? (
         <Card>
           <EmptyState
             title="Add your first application"
-            description="App Register watches your applications' dependencies, hosting and deadlines, and tells you what needs attention. Start by adding one."
-            actions={addButton}
+            description={`${VALUE_SENTENCE} Nothing is being watched yet, so an empty Overview does not mean all is well.`}
+            actions={
+              <HStack gap={2} wrap="wrap" hAlign="center">
+                {addButton}
+                <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />
+                {isAdmin && <Button label="Load demo data" variant="secondary" isLoading={loadDemo.isPending} onClick={() => loadDemo.run(() => loadDemoDataAction())} />}
+              </HStack>
+            }
           />
+          <FormError error={loadDemo.error} />
         </Card>
       ) : (
         <>
@@ -185,6 +212,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
         </>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
+      <ImportApplicationsDialog isOpen={isImporting} onClose={() => setIsImporting(false)} idempotencyKey={importKey} onImported={({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`})} />
     </PageFrame>
   );
 }

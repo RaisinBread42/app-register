@@ -6,16 +6,18 @@ import {OverviewView} from './OverviewView';
 
 /**
  * Overview loads summaries only (no per-app detail): apps, open notices, sources and
- * recent activity. Sources and activity are secondary: if either fails, the rest still shows.
+ * recent activity, and [38] the first-run checklist. Sources, activity and the checklist are secondary: if one
+ * fails, the rest still shows.
  */
 export default async function OverviewPage() {
   const client = apiClient();
-  const [apps, people, notices, sources, activity] = await Promise.all([
+  const [apps, people, notices, sources, activity, onboarding] = await Promise.all([
     client.listApps(),
     client.listPeople(),
     client.listNotices(),
     client.listMonitoringSources().catch(() => null),
     client.listAuditEvents({limit: OVERVIEW_ACTIVITY_LIMIT}).catch(() => null),
+    client.getOnboarding().catch(() => null),
   ]);
   return (
     <OverviewView
@@ -25,6 +27,8 @@ export default async function OverviewPage() {
       activity={activity}
       people={ownerOptions(people)}
       addKey={crypto.randomUUID()}
+      onboarding={onboarding}
+      importKey={crypto.randomUUID()}
       today={todayIso()}
       now={new Date().toISOString()}
     />

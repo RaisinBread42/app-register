@@ -5,6 +5,7 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  ONBOARDING_STEPS,
   BYTES_PER_MB,
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
@@ -697,6 +698,18 @@ const schemas = {
     newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
     planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
   }),
+  Onboarding: strict({
+    steps: {
+      type: 'array',
+      items: strict({step: {type: 'string', enum: [...ONBOARDING_STEPS]}, isDone: {type: 'boolean'}}),
+      description: 'The first-run checklist in order: add applications, connect sources (an application with dependencies or hosting to check), configure notices (deadline alerts turned on)',
+    },
+    isDismissed: {type: 'boolean'},
+    demoLoadedAt: {
+      ...nullable('string', {format: 'date-time'}),
+      description: 'When demo data was loaded; while set, every application, person and notice is fictional demo data, new applications and people are refused, and nothing is exported or emailed',
+    },
+  }),
   HistoryEntry: strict({
     change: {type: 'string', enum: [...HISTORY_CHANGES]},
     event: ref('AuditEvent'),
@@ -826,7 +839,7 @@ export const openApiSpec = {
     '/api/apps/export': {
       get: {
         summary: '[39] The active applications as CSV: stable headers, owners by name and email, cells safe from spreadsheet formulas',
-        description: `Columns, in this order: ${APP_CSV_COLUMNS.join(', ')}. UTF-8 with a byte order mark. A cell starting with =, +, -, @, a tab, a carriage return or an apostrophe gets a leading apostrophe; an import removes it again. Holds owners' emails, so it needs a signed-in user or a full-access key.`,
+        description: `Columns, in this order: ${APP_CSV_COLUMNS.join(', ')}. UTF-8 with a byte order mark. 400 while the workspace holds demo data. A cell starting with =, +, -, @, a tab, a carriage return or an apostrophe gets a leading apostrophe; an import removes it again. Holds owners' emails, so it needs a signed-in user or a full-access key.`,
         responses: {200: {description: 'CSV', content: {'text/csv': {schema: {type: 'string'}}}}, 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
@@ -1333,6 +1346,33 @@ export const openApiSpec = {
           {name: 'before', in: 'query', schema: id, description: 'Page back: only events before this event (pass the last id of the previous page)'},
         ],
         responses: {200: json(strict({events: {type: 'array', items: ref('AuditEvent')}}), 'Events'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    '/api/onboarding': {
+      get: {
+        summary: '[38] The first-run checklist (which steps are done, whether it was dismissed) and whether the workspace holds demo data. A key that reads the applications may read it',
+        responses: {200: json(strict({onboarding: ref('Onboarding')}), 'Onboarding'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/onboarding/dismiss': {
+      post: {
+        summary: '[38] Hides the first-run checklist for the workspace. Safe to repeat',
+        responses: {200: json(strict({onboarding: ref('Onboarding')}), 'Dismissed'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/demo-data': {
+      post: {
+        summary: '[38] Loads the fictional demo data (Admin only). Only into a workspace with no applications and no people (400 otherwise); a repeat changes nothing',
+        responses: {200: json(strict({onboarding: ref('Onboarding')}), 'Loaded'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      delete: {
+        summary: '[38] Removes the demo data in one transaction: every application, person and notice, with what was added to them since (Admin only). Removes nothing when the workspace holds no demo data',
+        responses: {
+          200: json(strict({onboarding: ref('Onboarding'), removed: strict({apps: {type: 'integer'}, people: {type: 'integer'}, notices: {type: 'integer'}})}), 'Removed'),
+          401: errors[401],
+          403: errors[403],
+          500: errors[500],
+        },
       },
     },
     '/api/governance/history': {

@@ -43,6 +43,7 @@ import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
+import {assertNoDemoData} from './workspaces';
 import {optionalDate, optionalHttpsUrl, optionalText} from './validation';
 
 /** Largest value the `cost_cents integer` column holds. */
@@ -122,6 +123,7 @@ export async function createApp(
 
   await withNameCheck(() =>
     db.transaction(async (tx) => {
+      await assertNoDemoData(tx, workspaceId);
       await tx.insert(apps).values({id, workspaceId, ...values});
       await replaceEnvironments(tx, workspaceId, id, environments);
       if (contract) {

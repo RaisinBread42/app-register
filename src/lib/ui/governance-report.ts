@@ -37,6 +37,8 @@ export type ReportInput = {
   today: string;
   /** When the report was made (ISO); the data is read at that moment. */
   generatedAt: string;
+  /** [38] The workspace holds demo data: the title and cover say so. */
+  isDemo?: boolean;
 };
 
 /** A table; `more` counts the rows left out so the document stays within its size. */
@@ -49,6 +51,9 @@ export type ReportSection = {title: string; blocks: ReportBlock[]};
 export type GovernanceReport = {title: string; cover: {label: string; value: string}[]; sections: ReportSection[]};
 
 export const REPORT_TITLE = 'Governance report';
+/** [38] What a section says when no application is registered: nothing is watched, so nothing is called fine. */
+const NO_APPLICATIONS = 'No applications are registered, so nothing is watched yet.';
+export const DEMO_REPORT_TITLE = 'Governance report (demo data)';
 
 /** At most REPORT_LIST_MAX rows, and how many were left out (of `total` when the rows are only the first of more). */
 function table(columns: string[], rows: string[][], total = rows.length): ReportTable {
@@ -101,6 +106,7 @@ export function governanceReport(input: ReportInput): GovernanceReport {
     {label: 'Data as of', value: formatDateTime(input.generatedAt)},
     {label: 'Freshness', value: `${checkStatusLine(input.sources)}${stale > 0 ? ` · ${stale} monitoring ${stale === 1 ? 'source is' : 'sources are'} out of date` : ''}`},
     {label: 'Scoring', value: `Health scoring ${input.scoringVersion}`},
+    ...(input.isDemo ? [{label: 'Demo', value: 'Every application, person and notice in this report is fictional demo data.'}] : []),
   ];
 
   const sections: ReportSection[] = [
@@ -130,28 +136,33 @@ export function governanceReport(input: ReportInput): GovernanceReport {
     },
     {
       title: 'Ownership and accountability',
-      blocks: [
-        {heading: `No active backup owner (${owners.noActiveBackup.length})`, table: table(['Application', 'Gap'], linkRows(owners.noActiveBackup)), empty: 'Every application has an active backup owner.'},
-        {heading: `Owner no longer active (${owners.ownerLeft.length})`, table: table(['Application', 'Gap'], linkRows(owners.ownerLeft)), empty: "Every application's owner is still active."},
-        {heading: `Open notices with no owner (${owners.unassigned.length})`, table: table(['Notice', 'Application'], linkRows(owners.unassigned)), empty: 'Every open notice has an owner.'},
-        {heading: 'Open notices by owner', table: table(['Owner', 'Open notices', 'Applications'], owners.byOwner.map((row) => [row.owner, String(row.open), String(row.apps)])), empty: 'No application has an owner yet.'},
-      ],
+      // [38] With no applications there is nothing to account for: never an all-clear (spec Journey E step 19).
+      blocks: isEmpty
+        ? [{empty: NO_APPLICATIONS}]
+        : [
+            {heading: `No active backup owner (${owners.noActiveBackup.length})`, table: table(['Application', 'Gap'], linkRows(owners.noActiveBackup)), empty: 'Every application has an active backup owner.'},
+            {heading: `Owner no longer active (${owners.ownerLeft.length})`, table: table(['Application', 'Gap'], linkRows(owners.ownerLeft)), empty: "Every application's owner is still active."},
+            {heading: `Open notices with no owner (${owners.unassigned.length})`, table: table(['Notice', 'Application'], linkRows(owners.unassigned)), empty: 'Every open notice has an owner.'},
+            {heading: 'Open notices by owner', table: table(['Owner', 'Open notices', 'Applications'], owners.byOwner.map((row) => [row.owner, String(row.open), String(row.apps)])), empty: 'No application has an owner yet.'},
+          ],
     },
     {
       title: 'Overdue and upcoming',
-      blocks: [
-        {heading: `Passed, still open (${dates.overdue.length})`, table: table(['Date', 'Item', 'What'], datedRows(dates.overdue)), empty: 'Nothing has passed its date while still open.'},
-        {
-          heading: `Back in the queue: a snooze ended, or the source reported it again (${dates.reopened.length})`,
-          table: table(['Notice', 'Application'], linkRows(dates.reopened)),
-          empty: 'Nothing has come back unpicked.',
-        },
-        ...dates.upcoming.map((window) => ({
-          heading: `${window.fromDays === 0 ? `Next ${window.toDays} days` : `In ${window.fromDays}–${window.toDays} days`} (${window.items.length})`,
-          table: table(['Date', 'Item', 'What'], datedRows(window.items)),
-          empty: 'Nothing due.',
-        })),
-      ],
+      blocks: isEmpty
+        ? [{empty: NO_APPLICATIONS}]
+        : [
+            {heading: `Passed, still open (${dates.overdue.length})`, table: table(['Date', 'Item', 'What'], datedRows(dates.overdue)), empty: 'Nothing has passed its date while still open.'},
+            {
+              heading: `Back in the queue: a snooze ended, or the source reported it again (${dates.reopened.length})`,
+              table: table(['Notice', 'Application'], linkRows(dates.reopened)),
+              empty: 'Nothing has come back unpicked.',
+            },
+            ...dates.upcoming.map((window) => ({
+              heading: `${window.fromDays === 0 ? `Next ${window.toDays} days` : `In ${window.fromDays}–${window.toDays} days`} (${window.items.length})`,
+              table: table(['Date', 'Item', 'What'], datedRows(window.items)),
+              empty: 'Nothing due.',
+            })),
+          ],
     },
     {
       title: 'Notable changes in the period',
@@ -177,5 +188,5 @@ export function governanceReport(input: ReportInput): GovernanceReport {
       ],
     },
   ];
-  return {title: REPORT_TITLE, cover, sections};
+  return {title: input.isDemo ? DEMO_REPORT_TITLE : REPORT_TITLE, cover, sections};
 }

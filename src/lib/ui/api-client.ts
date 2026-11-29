@@ -33,6 +33,7 @@ import {
   type HistoryChange,
   type ImportRowAction,
   type OnDuplicate,
+  type OnboardingStep,
   type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
@@ -355,6 +356,9 @@ export type EnteredNoticeInput = {
 };
 export type StatusChangeInput = {status: string; note?: string | null; snoozedUntil?: string | null};
 
+/** [38] The first-run checklist and whether the workspace holds demo data. */
+export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDismissed: boolean; demoLoadedAt: string | null};
+
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -674,6 +678,19 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [39] The active applications as CSV text. */
     async exportApps(): Promise<string> {
       return request<string>(HTTP_METHOD.get, API_ROUTES.appsExport, {isTextAnswer: true});
+    },
+    async getOnboarding(): Promise<Onboarding> {
+      return (await get<{onboarding: Onboarding}>(API_ROUTES.onboarding)).onboarding;
+    },
+    /** [38] Safe to repeat, so these send no Idempotency-Key. */
+    async dismissChecklist(): Promise<Onboarding> {
+      return (await request<{onboarding: Onboarding}>(HTTP_METHOD.post, API_ROUTES.onboardingDismiss)).onboarding;
+    },
+    async loadDemoData(): Promise<Onboarding> {
+      return (await request<{onboarding: Onboarding}>(HTTP_METHOD.post, API_ROUTES.demoData)).onboarding;
+    },
+    async removeDemoData(): Promise<{onboarding: Onboarding; removed: {apps: number; people: number; notices: number}}> {
+      return request(HTTP_METHOD.delete, API_ROUTES.demoData);
     },
     async governanceHistory(query: HistoryApiQuery): Promise<HistoryPage> {
       const search = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));

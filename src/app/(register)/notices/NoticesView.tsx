@@ -245,7 +245,15 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
         isEnteredNotice({row}) ? `Entered by a person, ${formatDateTime(row.notice.firstSeenAt)}` : `${row.notice.sourceName}, checked ${formatDateTime(row.notice.lastSeenAt)}`,
     },
   ];
-  const emptyState = nothingOpen ? (
+  // [38] With no applications nothing is watched: an empty inbox must not read as all clear.
+  const emptyState = activeApps.length === 0 ? (
+    <EmptyState
+      title="No applications yet, so nothing is watched"
+      description="Notices come from your applications' dependencies, hosting and dates. Add applications first; this inbox fills as the sources check them."
+      actions={<Button label="Go to Applications" variant="secondary" href={ROUTES.applications} />}
+      isCompact
+    />
+  ) : nothingOpen ? (
     <EmptyState
       title={!hasAnySourceAnswered ? 'Nothing open yet, but nothing has been checked' : isStale ? 'Nothing open, but some data is out of date' : 'Nothing needs attention'}
       description={

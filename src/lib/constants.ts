@@ -17,6 +17,8 @@ export const ROUTES = {
   governanceReport: '/governance/report',
   /** [39] The applications as a CSV file to save. */
   applicationsExport: '/applications/export',
+  /** [38] Whether the workspace holds demo data, read by the Demo banner on each page change. */
+  demoState: '/demo-state',
   settings: '/settings',
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
@@ -184,7 +186,17 @@ export const API_ROUTES = {
   appsExport: `${API_PATH_PREFIX}/apps/export`,
   /** [50] What changed across the portfolio over a period, a page at a time. */
   governanceHistory: `${API_PATH_PREFIX}/governance/history`,
+  /** [38] The first-run checklist and whether the workspace holds demo data; `/dismiss` hides the checklist. */
+  onboarding: `${API_PATH_PREFIX}/onboarding`,
+  onboardingDismiss: `${API_PATH_PREFIX}/onboarding/dismiss`,
+  /** [38] `POST` loads the demo data into an empty workspace, `DELETE` removes it (Admin only). */
+  demoData: `${API_PATH_PREFIX}/demo-data`,
 } as const;
+
+/** [38] The first-run checklist (spec Journey E step 18), in order. */
+export const ONBOARDING_STEP = {addApps: 'add_apps', connectSources: 'connect_sources', configureNotices: 'configure_notices'} as const;
+export const ONBOARDING_STEPS = Object.values(ONBOARDING_STEP);
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** Path segments under `/api/apps/:id` and `/api/notice-alerts/:id`. */
 export const API_SUB_ROUTE = {
