@@ -128,6 +128,8 @@ export const workspaces = pgTable(
     digestSendingEnabled: boolean('digest_sending_enabled').notNull().default(false),
     /** [40] Whether a recipient with nothing new still gets the digest (off: no email for an empty week). */
     digestWhenEmpty: boolean('digest_when_empty').notNull().default(false),
+    /** [46] Long notices get a generated, extractive summary. Off by default. */
+    noticeSummariesEnabled: boolean('notice_summaries_enabled').notNull().default(false),
     /** [40] The IANA time zone whose Monday-to-Sunday weeks the digest covers. */
     digestTimeZone: text('digest_time_zone').notNull().default(DEFAULT_DIGEST_TIME_ZONE),
     createdAt: createdAt(),

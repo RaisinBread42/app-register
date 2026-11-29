@@ -114,6 +114,7 @@ const COLUMNS_0007 = ['criticality', 'repository_url'];
  * back alone would never come back.
  */
 const ROLLBACK_0025 = '0025_app_relationships.down.sql';
+const ROLLBACK_0026 = '0026_notice_summaries.down.sql';
 const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
@@ -145,7 +146,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -687,6 +688,17 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('migration 0026 only adds the notice summaries setting (off) and its audit action; its rollback drops just those and keeps the events', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'workspaces'`)).rows.map((row) => row.column_name);
+    expect((await t.client.query<{on: boolean}>(`select notice_summaries_enabled as on from workspaces where id = $1`, [t.workspaceId])).rows[0].on).toBe(false);
+    await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, from_value, to_value) values ($1, $2, now(), 'Morgan Admin', 'workspace.notice_summaries_changed', 'workspace', $2, 'off', 'on')`, [newId(), t.workspaceId]);
+    await rollBackThrough(t, ROLLBACK_0026);
+    expect(await columns()).not.toContain('notice_summaries_enabled');
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'workspace.notice_summaries_changed'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toContain('notice_summaries_enabled');
   });
 
   it('migration 0025 adds the relationships table, its audit actions and its idempotency resource; its rollback drops only that table and keeps the events', async () => {

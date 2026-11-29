@@ -186,6 +186,8 @@ export const API_ROUTES = {
   apiKeys: `${API_PATH_PREFIX}/api-keys`,
   monitoringSources: `${API_PATH_PREFIX}/settings/monitoring-sources`,
   scoringSettings: `${API_PATH_PREFIX}/settings/scoring`,
+  /** [46] Whether long notices get a generated, extractive summary (off by default; Admin only to change). */
+  noticeSummarySettings: `${API_PATH_PREFIX}/settings/notice-summaries`,
   notificationSettings: `${API_PATH_PREFIX}/settings/notifications`,
   notices: `${API_PATH_PREFIX}/notices`,
   noticeMatches: `${API_PATH_PREFIX}/notice-matches`,
@@ -498,6 +500,8 @@ export const AUDIT_ACTION = {
   appUnarchived: 'app.unarchived',
   /** [32] The workspace switched its health scoring (the note says who approved it). */
   scoringChanged: 'workspace.scoring_changed',
+  /** [46] An Admin turned generated notice summaries on or off (from and to: off or on). */
+  noticeSummariesChanged: 'workspace.notice_summaries_changed',
   /** [34] Someone recorded what happens at a contract's cancellation deadline. */
   contractDecided: 'contract.decided',
   /** [33] An app's score changed; the note names the cause and the deductions that came or went. */
@@ -825,6 +829,15 @@ export const API_HEADER = {
 
 export const JSON_CONTENT_TYPE = 'application/json';
 export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
+
+/**
+ * [46] Generated notice summaries (D12: extractive only, no LLM). A notice whose source text is at least this long gets
+ * one: its first sentences, quoted as they are, at most this many characters.
+ */
+export const GENERATED_SUMMARY_MIN_SOURCE_CHARS = 400;
+export const GENERATED_SUMMARY_MAX_CHARS = 240;
+/** What the audit trail records for the setting. */
+export const SETTING_STATE = {on: 'on', off: 'off'} as const;
 export const PDF_CONTENT_TYPE = 'application/pdf';
 export const NO_STORE = 'no-store';
 

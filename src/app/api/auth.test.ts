@@ -45,6 +45,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['GET', '/api/settings/notifications'],
   ['PATCH', '/api/settings/notifications'],
   ['PATCH', '/api/settings/scoring'],
+  ['PATCH', '/api/settings/notice-summaries'],
   ['POST', '/api/notice-alerts/send'],
   ['POST', '/api/notice-alerts/dry-run'],
   ['POST', '/api/notice-alerts/deliveries/{id}/retry'],

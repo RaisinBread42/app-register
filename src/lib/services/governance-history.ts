@@ -74,6 +74,7 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.alertRetried]: HISTORY_CHANGE.reminder,
   [AUDIT_ACTION.alertsDryRun]: HISTORY_CHANGE.reminder,
   [AUDIT_ACTION.scoringChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.noticeSummariesChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.notificationsChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.userAdded]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.userRoleChanged]: HISTORY_CHANGE.workspace,

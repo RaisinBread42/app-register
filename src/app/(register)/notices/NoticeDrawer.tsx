@@ -132,6 +132,18 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
         </VStack>
 
         <Section title="What happened">
+          {/* [46] Generated, extractive: the first sentences of the text below, quoted as they are, and marked so. */}
+          {notice.generatedSummary && (
+            <VStack gap={1}>
+              <HStack gap={2} wrap="wrap" vAlign="center">
+                <Badge label="Generated summary" variant="neutral" />
+                <Text type="supporting" color="secondary">
+                  Its first sentences, quoted from the text below
+                </Text>
+              </HStack>
+              <Text weight="bold">{`“${notice.generatedSummary}”`}</Text>
+            </VStack>
+          )}
           <Text>{notice.summary || notice.title}</Text>
           {notice.dueOn && <Text type="supporting" color="secondary">{`${isEntered ? 'Effective' : 'Date'}: ${formatDate(notice.dueOn)}`}</Text>}
         </Section>

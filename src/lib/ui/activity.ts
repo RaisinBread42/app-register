@@ -38,6 +38,10 @@ export function activitySummary(event: AuditEvent): string {
     // [35] "Ada changed the deadline reminders of the workspace: Recipients: owner and backup owner; sending on"
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace: ${event.note ?? ''}`;
   }
+  if (event.action === AUDIT_ACTION.noticeSummariesChanged) {
+    // [46] "Morgan Admin turned generated notice summaries on"
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.toValue ?? ''}`;
+  }
   if (event.action === AUDIT_ACTION.scoringChanged) {
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} the workspace from ${event.fromValue} to ${event.toValue}`;
   }

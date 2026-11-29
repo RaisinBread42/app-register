@@ -137,6 +137,7 @@ export function historyDetail(entry: HistoryEntry): string {
 /** Where a workspace change is managed. */
 const SETTINGS_OF_ACTION: Partial<Record<AuditAction, SettingsSection>> = {
   [AUDIT_ACTION.scoringChanged]: SETTINGS_SECTION.scoring,
+  [AUDIT_ACTION.noticeSummariesChanged]: SETTINGS_SECTION.scoring,
   [AUDIT_ACTION.notificationsChanged]: SETTINGS_SECTION.notifications,
   [AUDIT_ACTION.alertsDryRun]: SETTINGS_SECTION.notifications,
   [AUDIT_ACTION.userAdded]: SETTINGS_SECTION.users,

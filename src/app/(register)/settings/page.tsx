@@ -10,6 +10,7 @@ import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
 import {SourceTokensSection} from './SourceTokensSection';
 import {NotificationsSection} from './NotificationsSection';
+import {NoticeSummariesSection} from './NoticeSummariesSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
 import {UsersSection} from './UsersSection';
@@ -56,7 +57,13 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return <DataSection peopleWhoLeft={await client.listPeopleWhoLeft()} />;
   }
   if (section === SETTINGS_SECTION.scoring) {
-    return <ScoringSection settings={await client.getScoringSettings()} saveKey={crypto.randomUUID()} />;
+    const [scoring, isSummarised] = await Promise.all([client.getScoringSettings(), client.getNoticeSummaries()]);
+    return (
+      <VStack gap={4}>
+        <ScoringSection settings={scoring} saveKey={crypto.randomUUID()} />
+        <NoticeSummariesSection isEnabled={isSummarised} saveKey={crypto.randomUUID()} />
+      </VStack>
+    );
   }
   if (section === SETTINGS_SECTION.apiKeys) {
     const apiKeys = await client.listApiKeys();

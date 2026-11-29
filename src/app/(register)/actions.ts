@@ -308,6 +308,13 @@ export async function setScoringVersionAction(idempotencyKey: string, version: S
   return result;
 }
 
+/** [46] Turns generated notice summaries on or off (Settings › Health scoring). */
+export async function setNoticeSummariesAction(idempotencyKey: string, isEnabled: boolean): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setNoticeSummaries(idempotencyKey, isEnabled));
+  refreshApps();
+  return result;
+}
+
 /** [34] Saves a new version of an application's contract (the Licences tab). */
 export async function saveContractAction(idempotencyKey: string, id: string, input: ContractInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().saveContract(idempotencyKey, id, input));
