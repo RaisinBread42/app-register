@@ -78,7 +78,7 @@ test('ADV23-E3 AC3: a shared link with an owner who owns nothing now says which 
   expect(owner, 'the owner filter names the active owner instead of an unset placeholder').not.toMatch(/^(Select…|All owners)?$/);
 });
 
-test('ADV23-E4 AC3 (held?): the detail page "All applications" link returns to the filtered list', async ({page}) => {
+test('ADV23-E4 AC3 (held?): the detail page "All applications" link returns to the filtered list', async ({page, request}) => {
   await page.goto('/applications');
   await page.getByRole('combobox', {name: 'Criticality'}).click();
   await page.getByRole('option', {name: 'High', exact: true}).click();
@@ -87,12 +87,19 @@ test('ADV23-E4 AC3 (held?): the detail page "All applications" link returns to t
   await expect(page.getByRole('heading', {level: 1})).toBeVisible();
   await page.getByRole('link', {name: 'All applications'}).click();
   await expect(page).toHaveURL(/criticality=high/);
-  for (const text of await rows(page).allInnerTexts()) {
-    expect(text).toContain('High');
+  // [77] Criticality is no longer a column (the filter keeps it): each listed app's criticality is read from the API.
+  const {apps} = (await (await request.get('/api/apps', {headers: API})).json()) as {apps: {name: string; criticality: string | null}[]};
+  // Each row's first link is its name (a row can also link to its setup checklist). Read once the list has streamed in.
+  await expect(rows(page).first()).toBeVisible();
+  const listed = await rows(page).evaluateAll((trs) => trs.map((tr) => tr.querySelector('a')?.textContent?.trim() ?? ''));
+  expect(listed.length).toBeGreaterThan(0);
+  for (const name of listed) {
+    expect(apps.find((app) => app.name === name)?.criticality, name).toBe('high');
   }
 });
 
 test('ADV23-E5 AC3 (held?): two filters set with an app visit in between both survive Back, and the topbar search then Back restores the list', async ({page}) => {
+  // [77] The second filter is Criticality: the open-notices filter shows in the bar only while a link sets it.
   await page.goto('/applications');
   await page.getByRole('combobox', {name: 'Type'}).click();
   await page.getByRole('option', {name: 'In-house', exact: true}).click();
@@ -108,9 +115,9 @@ test('ADV23-E5 AC3 (held?): two filters set with an app visit in between both su
   await page.goBack();
   await page.waitForTimeout(3000);
   console.log('ADV23-E5 after Back:', page.url(), '| body:', JSON.stringify((await page.locator('body').innerText()).slice(0, 200)), '| html bytes:', (await page.content()).length, '| errors:', JSON.stringify(errors));
-  await page.getByRole('combobox', {name: 'Notices'}).click();
-  await page.getByRole('option', {name: 'Open notices'}).click();
-  await expect(page).toHaveURL(/kind=in_house.*open_notices=1|open_notices=1.*kind=in_house/);
+  await page.getByRole('combobox', {name: 'Criticality'}).click();
+  await page.getByRole('option', {name: 'Critical', exact: true}).click();
+  await expect(page).toHaveURL(/kind=in_house.*criticality=critical|criticality=critical.*kind=in_house/);
   // Count once the filtered list has arrived, not while the old one is still on screen (a race under load).
   await page.waitForLoadState('networkidle');
   const filtered = await rows(page).count();
@@ -118,7 +125,7 @@ test('ADV23-E5 AC3 (held?): two filters set with an app visit in between both su
   await expect(page).toHaveURL(/\/applications\/[0-9a-f-]{36}/);
   await page.goBack();
   await expect(page).toHaveURL(/kind=in_house/);
-  await expect(page).toHaveURL(/open_notices=1/);
+  await expect(page).toHaveURL(/criticality=critical/);
   await expect(rows(page)).toHaveCount(filtered);
 
   await page.getByRole('searchbox', {name: 'Search applications'}).fill('Ledger');
@@ -228,7 +235,7 @@ test('ADV23-E11 AC5 (held?): an empty inventory explains the next step, never lo
   // Every app is archived: the list says so and points to the Archived list ([24]), with one Add button.
   await expect(page.getByText('No active applications')).toBeVisible();
   await expect(page.getByText(/are archived\. Unarchive one from the Archived list/)).toBeVisible();
-  await expect(page.getByRole('button', {name: '+ Add application'})).toHaveCount(1);
+  await expect(page.getByRole('button', {name: 'Add application', exact: true})).toHaveCount(1);
   const body = await page.locator('body').innerText();
   console.log('ADV23-E11 empty page text:', body.replace(/\s+/g, ' ').slice(0, 400));
   expect(body).not.toMatch(/\bHealthy\b/);

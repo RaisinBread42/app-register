@@ -3,7 +3,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 
-type PageHeaderProps = {title: string; description?: string; actions?: React.ReactNode};
+type PageHeaderProps = {title: string; description?: React.ReactNode; actions?: React.ReactNode};
 
 /** The prototype's page heading: title and subtitle on the left, actions on the right. */
 export function PageHeader({title, description, actions}: PageHeaderProps) {

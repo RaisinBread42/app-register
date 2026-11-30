@@ -18,11 +18,15 @@ import {
   type AppListTab,
   type AppState,
   type DateKind,
+  type HealthStatus,
+  type NoticeCategory,
   type NoticeSeverity,
 } from '@/lib/constants';
-import type {App, Notice} from './api-client';
+import type {App, Health, MonitoringSource, Notice} from './api-client';
+import {CRITICAL_SCORE} from './copy';
 import {DEFAULT_INBOX_VIEW, inboxRows, SEVERITY_RANK} from './notice-inbox';
-import {isDeadlineAhead, isOverdue} from './overview';
+import {isDeadlineAhead, isOverdue, lastSuccessfulCheck} from './overview';
+import {formatDate, healthWord, timeAgo} from './register-view';
 
 /**
  * The applications catalog's rules (spec §4, §4.1): the filters the URL holds, each
@@ -71,15 +75,18 @@ export function isFiltered(view: AppListView): boolean {
   );
 }
 
-/** What a catalog row shows of an app's most severe open notice; small, so the page sends this and not every notice. */
-export type IssueSummary = {matchId: string; severity: NoticeSeverity; title: string};
+/**
+ * What a catalog row shows of an app's most severe open notice; small, so the page sends this and not every notice.
+ * [77] Its category and date give a deadline notice its "Due in 6 days" tag in place of the severity.
+ */
+export type IssueSummary = {matchId: string; severity: NoticeSeverity; title: string; category: NoticeCategory; dueOn: string | null};
 
 /** Each app's most severe open notice, as the inbox orders them. Snoozed and handled ones are not active. */
 export function topIssues(notices: Notice[]): Map<string, IssueSummary> {
   const issues = new Map<string, IssueSummary>();
   for (const {notice, match} of inboxRows(notices, DEFAULT_INBOX_VIEW)) {
     if (!issues.has(match.app.id)) {
-      issues.set(match.app.id, {matchId: match.id, severity: notice.severity, title: notice.title});
+      issues.set(match.app.id, {matchId: match.id, severity: notice.severity, title: notice.title, category: notice.category, dueOn: notice.dueOn});
     }
   }
   return issues;
@@ -229,6 +236,35 @@ function byDate(a: NextDate | null, b: NextDate | null): number {
   if (!a) return 1;
   if (!b) return -1;
   return a.date.localeCompare(b.date);
+}
+
+/**
+ * [77] How a row's score reads: healthy (plain, beside a small "Healthy" badge) only when it is 95 or more and current;
+ * critical in red; any other score, a stale one included, in amber; no score (na) as a grey badge with its word.
+ */
+export function scoreState(health: Health): HealthStatus {
+  if (health.score === null) return HEALTH_STATUS.na;
+  if (health.status === HEALTH_STATUS.critical) return HEALTH_STATUS.critical;
+  return health.status === HEALTH_STATUS.ok && !health.staleSince ? HEALTH_STATUS.ok : HEALTH_STATUS.attention;
+}
+
+/** [77] The word beside a row's score: "Critical" for a critical score (as the mockup's "48 Critical"), otherwise healthWord. */
+export function rowHealthWord(health: Health): string {
+  if (scoreState(health) !== HEALTH_STATUS.critical) return healthWord(health);
+  return health.staleSince ? `${CRITICAL_SCORE}, stale since ${formatDate(health.staleSince)}` : CRITICAL_SCORE;
+}
+
+/** [77] The header's count of the Needs attention view, in words: "1 needs attention", "4 need attention", or none. */
+export function attentionPhrase(count: number): string {
+  if (count === 0) return 'nothing needs attention';
+  return `${count} ${count === 1 ? 'needs' : 'need'} attention`;
+}
+
+/** [77] The header's freshness: "checked 4 min ago" (the latest any source answered), or why there is no such time. */
+export function checkedPhrase(sources: MonitoringSource[] | null, now: Date): string {
+  if (sources === null) return 'last check unknown';
+  const last = lastSuccessfulCheck(sources);
+  return last ? `checked ${timeAgo(last, now)}` : 'not checked yet';
 }
 
 /** Needs attention is a score below 95 or a stale one, healthy 95 or more and current; not monitored is no score. */

@@ -40,7 +40,7 @@ test('page not found', async ({page}) => {
 });
 
 test('the Add application dialog', async ({page}) => {
-  const dialog = await dialogFrom(page, '/applications', '+ Add application');
+  const dialog = await dialogFrom(page, '/applications', 'Add application');
   await expect(dialog).toHaveScreenshot('add-application.png', SAME_ENOUGH);
 });
 

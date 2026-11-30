@@ -36,7 +36,7 @@ async function archiveFromPage(page: Page, id: string) {
 }
 
 async function addByMouse(page: Page, name: string) {
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Application name'}).fill(name);
   await dialog.getByRole('combobox', {name: /^Criticality/}).click();
@@ -88,7 +88,7 @@ test('ADV-E2 AC4: "<name> is active again" is only said when the app is active (
 test('ADV-E3 AC5: the whole Add flow by keyboard alone (Tab to Add, Enter), through the criticality error', async ({page}) => {
   const name = `Adv Keyboard ${Date.now()}`;
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).focus();
+  await page.getByRole('button', {name: 'Add application', exact: true}).focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
   const addButton = dialog.getByRole('button', {name: 'Add application'});
@@ -198,7 +198,7 @@ test('ADV-E7 Archived list: a search that matches none says so, not "No archived
   const app = await newApp(request, `Adv Search Archived ${Date.now()}`);
   await post(request, `/api/apps/${app.id}/archive`);
   await page.goto('/applications?state=archived&q=zz-no-such-app-zz');
-  await expect(page.getByRole('tab', {name: /^Archived/, selected: true})).toBeVisible();
+  await expect(page.getByRole('radio', {name: /^Archived/, checked: true})).toBeVisible();
   const text = await page.locator('body').innerText();
   console.log('ADV-E7 empty state shown:', text.includes('No archived applications') ? '"No archived applications"' : 'other');
   expect.soft(text, 'claims there are no archived applications while some exist').not.toContain('No archived applications');

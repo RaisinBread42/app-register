@@ -4,7 +4,7 @@ test('adding an application asks for name, type, criticality and owner; backup o
   // Unique per run, so the suite can run again on the same database.
   const name = `Quill Notes ${Date.now()}`;
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Application name'}).fill(name);
   await dialog.getByRole('button', {name: /^Owner/}).click();
