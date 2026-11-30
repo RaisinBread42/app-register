@@ -39,7 +39,8 @@ async function appId(request: APIRequestContext, name: string): Promise<string> 
   return app.id;
 }
 
-const hero = (page: Page) => page.getByRole('heading', {level: 1}).locator('xpath=ancestor::*[.//*[normalize-space()="HEALTH SCORE"]][1]');
+/** [71] The score has its own card in the Overview tab (counts lead the hero); this reads that card. */
+const hero = (page: Page) => page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]');
 
 test.beforeEach(async ({request}) => resetMatches(request));
 test.afterAll(async ({request}) => resetMatches(request));
@@ -88,17 +89,18 @@ test('ADV-E3 AC6: at 360 px the Overview tab stacks its columns and nothing over
       while (node?.parentElement && getComputedStyle(node.parentElement).display !== 'grid') node = node.parentElement;
       return node;
     };
-    const needs = cell(byText('Open notices on this application, most severe first'));
+    // [71] "Needs attention" is in the hero now; the Overview tab's cards are the grid cells.
+    const needs = byText('Open notices on this application, most severe first')?.closest<HTMLElement>('[data-astryx-card], section, article') ?? byText('Open notices on this application, most severe first')?.parentElement?.parentElement?.parentElement;
     const status = cell(byText('Status by monitored dimension'));
-    const scoreLabel = byText('HEALTH SCORE');
-    const meta = cell(byText('Backup owner'))?.parentElement;
+    const scoreLabel = byText('Health score');
+    const about = cell(byText('Who owns it, what it does, and what it runs on'));
     const review = [...document.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Review notice');
     const box = (el: Element | null | undefined) => (el ? el.getBoundingClientRect() : null);
     return {
       needsWidth: Math.round(box(needs)?.width ?? -1),
       statusLeft: Math.round(box(status)?.left ?? -1),
       needsLeft: Math.round(box(needs)?.left ?? -1),
-      metaColumns: meta ? getComputedStyle(meta).gridTemplateColumns : null,
+      aboutLeft: Math.round(box(about)?.left ?? -1),
       reviewRight: Math.round(box(review)?.right ?? -1),
       needsRight: Math.round(box(needs)?.right ?? -1),
       scoreLabelRight: Math.round(box(scoreLabel)?.right ?? -1),
@@ -106,9 +108,8 @@ test('ADV-E3 AC6: at 360 px the Overview tab stacks its columns and nothing over
     };
   });
   console.log('ADV-E3 360px layout:', JSON.stringify(layout));
-  expect.soft(layout.statusLeft, '"Current status" card sits below "Needs attention", not beside it').toBe(layout.needsLeft);
-  expect.soft(layout.needsWidth, '"Needs attention" card uses the phone width').toBeGreaterThan(280);
-  expect.soft(layout.metaColumns?.split(' ').length, 'header facts reflow to fewer columns on a phone').toBeLessThan(3);
+  expect.soft(layout.statusLeft, '"Current status" card sits below "About this application", not beside it').toBe(layout.aboutLeft);
+  expect.soft(layout.needsWidth, '"Needs attention" uses the phone width').toBeGreaterThan(280);
   expect.soft(layout.reviewRight, '"Review notice" stays inside its card').toBeLessThanOrEqual(layout.needsRight);
   expect.soft(layout.scoreLabelRight, 'the health score is on screen, not clipped past the right edge').toBeLessThanOrEqual(layout.viewport);
   await expectNoAxeViolations(page);
@@ -234,7 +235,7 @@ test('ADV-E11 AC5: "See scoring details" toggles all deductions and says it is e
   const shown = await page.getByText(/^−\d+ pts$/).count();
   const subtitle = await page.getByText(/three biggest deductions|Every deduction/).textContent();
   console.log('ADV-E11 Fleet Tracker deductions:', shown, '| subtitle:', subtitle);
-  expect.soft(shown < 3 ? subtitle : 'n/a', 'with fewer than three deductions the subtitle should not promise three').not.toBe('The three biggest deductions');
+  expect.soft(shown < 3 ? subtitle : 'n/a', 'with fewer than three deductions the subtitle should not promise three').not.toBe('The three biggest deductions that lower it');
 });
 
 test('ADV-E12 AC6: long names and values do not overflow at 360 px', async ({page, request}) => {
