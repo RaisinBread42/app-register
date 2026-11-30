@@ -6,6 +6,7 @@ import {APP_KIND, AUDIT_ACTION, DELIVERY_STATUS, NOTICE_CATEGORY, NOTICE_SEVERIT
 import {parseCsv} from '@/lib/csv';
 import * as schema from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {todayIso} from '@/lib/notice-alerts';
 import {readStoredZip} from '@/lib/zip';
 import {createApiKey} from './api-keys';
 import {archiveApp, createApp, updateApp} from './apps';
@@ -79,7 +80,8 @@ describe('[41] export, personal data and retention', () => {
     const named = events.flatMap((event) => [event.fromName, event.toName]).filter(Boolean);
     expect(named).toContain(REMOVED_PERSON_NAME);
     expect(JSON.stringify(events)).not.toContain('Blake');
-    const history = await governanceHistory(t.db, t.workspaceId, {}, TODAY);
+    // The removal is recorded at the real time, so the history it should appear in runs to the real date, not TODAY.
+    const history = await governanceHistory(t.db, t.workspaceId, {}, todayIso());
     expect(JSON.stringify(history)).not.toMatch(/Blake|blake@example\.test/);
     expect(history.entries.some((entry) => entry.event.action === AUDIT_ACTION.personDataRemoved)).toBe(true);
     // A repeat changes nothing, and no other event is added.
