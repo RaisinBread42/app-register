@@ -1,7 +1,24 @@
 import {describe, expect, it} from 'vitest';
-import {APP_CRITICALITY, APP_GROUP, APP_HEALTH_FILTER, APP_LIST_SORT, APP_LIST_TAB, APP_STATE, DATE_KIND, HEALTH_STATUS, MATCH_STATUS, NOTICE_SEVERITY, type AppCriticality} from '@/lib/constants';
-import type {App, Notice} from './api-client';
-import {appGroup, appListTab, appListTabCounts, applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, isFiltered, nextDate, topIssues, viewForTab, type AppListView} from './catalog';
+import {APP_CRITICALITY, APP_GROUP, APP_HEALTH_FILTER, APP_LIST_SORT, APP_LIST_TAB, APP_STATE, DATE_KIND, HEALTH_STATUS, MATCH_STATUS, MONITORING_SOURCE_STATUS, NOTICE_CATEGORY, NOTICE_SEVERITY, type AppCriticality} from '@/lib/constants';
+import type {App, MonitoringSource, Notice} from './api-client';
+import {
+  appGroup,
+  appListTab,
+  appListTabCounts,
+  applyAppListView,
+  attentionPhrase,
+  catalogOwners,
+  checkedPhrase,
+  DEFAULT_APP_LIST_VIEW,
+  isFiltered,
+  nextDate,
+  rowHealthWord,
+  scoreState,
+  topIssues,
+  viewForTab,
+  type AppListView,
+} from './catalog';
+import {deadlineTag} from './notice-inbox';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
@@ -123,5 +140,35 @@ describe('applications catalog', () => {
     expect(appListTabCounts(apps, 4, issues)).toEqual({[APP_LIST_TAB.attention]: 1, [APP_LIST_TAB.all]: 3, [APP_LIST_TAB.notMonitored]: 1, [APP_LIST_TAB.archived]: 4});
     expect(isFiltered({...DEFAULT_APP_LIST_VIEW, needsAttention: true}), 'the Needs attention view narrows the list').toBe(true);
     expect(appListTab({...DEFAULT_APP_LIST_VIEW, health: APP_HEALTH_FILTER.healthy}), 'another health filter stays on All').toBe(APP_LIST_TAB.all);
+  });
+
+  it('[77] a row\'s score reads in its state: healthy only when 95 or more and current, red when critical (the word says "Critical"), amber otherwise, and no score has no colour of its own', () => {
+    const health = (extra: Partial<App['health']>) => ({score: 100, status: HEALTH_STATUS.ok, staleSince: null, hasFailedCheck: false, coverage: {checked: 1, total: 1}, ...extra}) as App['health'];
+    expect(scoreState(health({}))).toBe(HEALTH_STATUS.ok);
+    expect(scoreState(health({score: 86, status: HEALTH_STATUS.attention}))).toBe(HEALTH_STATUS.attention);
+    expect(scoreState(health({score: 48, status: HEALTH_STATUS.critical}))).toBe(HEALTH_STATUS.critical);
+    expect(scoreState(health({status: HEALTH_STATUS.stale, staleSince: '2026-10-01T00:00:00Z'})), 'a stale reading is never healthy').toBe(HEALTH_STATUS.attention);
+    expect(scoreState(health({score: null, status: HEALTH_STATUS.na}))).toBe(HEALTH_STATUS.na);
+    expect(rowHealthWord(health({score: 48, status: HEALTH_STATUS.critical}))).toBe('Critical');
+    expect(rowHealthWord(health({score: 58, status: HEALTH_STATUS.critical, staleSince: '2026-10-01T00:00:00Z'}))).toBe('Critical, stale since 1 Oct 2026');
+    expect(rowHealthWord(health({score: 86, status: HEALTH_STATUS.attention}))).toBe('Needs attention');
+  });
+
+  it('[77] the header says how many need attention in words, and when a source last answered (or why there is no such time)', () => {
+    expect(attentionPhrase(1)).toBe('1 needs attention');
+    expect(attentionPhrase(4)).toBe('4 need attention');
+    expect(attentionPhrase(0)).toBe('nothing needs attention');
+    const source = (lastRefreshedAt: string | null) => ({status: MONITORING_SOURCE_STATUS.unavailable, lastRefreshedAt}) as MonitoringSource;
+    const now = new Date('2026-11-28T12:00:00Z');
+    expect(checkedPhrase([source('2026-11-28T11:50:00Z'), source('2026-11-28T11:56:00Z')], now), 'the latest answer, even while a source fails now').toBe('checked 4 min ago');
+    expect(checkedPhrase([source(null)], now)).toBe('not checked yet');
+    expect(checkedPhrase(null, now), 'sources that could not be read are not a time').toBe('last check unknown');
+  });
+
+  it('[77] a deadline notice as a row\'s highest issue keeps its category and date, so the row shows "Due in N days"', () => {
+    const deadline = {...notice('Decide on renewal', NOTICE_SEVERITY.medium, 'Payroll'), category: NOTICE_CATEGORY.deadline, dueOn: '2026-12-04'} as Notice;
+    const issue = topIssues([deadline]).get('Payroll-id')!;
+    expect(issue).toMatchObject({category: NOTICE_CATEGORY.deadline, dueOn: '2026-12-04'});
+    expect(deadlineTag(issue, TODAY)?.label).toBe('Due in 6 days');
   });
 });

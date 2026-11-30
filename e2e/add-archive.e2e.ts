@@ -5,7 +5,7 @@ import {expectNoAxeViolations} from './helpers';
 test('adding by keyboard lands on the new app with its setup checklist and no score; archive offers Undo; Archived lists it with Unarchive', async ({page}) => {
   const name = `Tally Board ${Date.now()}`;
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await expectNoAxeViolations(page);
 
@@ -53,8 +53,8 @@ test('adding by keyboard lands on the new app with its setup checklist and no sc
   await page.getByRole('button', {name: 'Archive'}).click();
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
-  // [69] The view switch replaced the Status list; the URL still keeps the view.
-  await page.getByRole('tab', {name: /^Archived/}).click();
+  // [69] The view switch replaced the Status list ([77]: a segmented control); the URL still keeps the view.
+  await page.getByRole('radio', {name: /^Archived/}).click();
   await expect(page).toHaveURL(/state=archived/);
   const row = page.locator('tbody tr').filter({hasText: name});
   await row.getByRole('button', {name: 'Unarchive'}).click();

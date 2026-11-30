@@ -6,14 +6,18 @@ const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
 /** [69] Application rows: each links to its app; the list's group headers do not. */
 const rows = (page: import('@playwright/test').Page) => page.locator('tbody tr').filter({has: page.getByRole('link')});
 
-test('AC1/AC2: rows show type, owner, criticality, health with a word and the highest active issue; the most severe issue comes first', async ({page}) => {
+test('AC1/AC2: rows show the type (under the name), owner, health with a word and the highest active issue; criticality is a filter; the most severe issue comes first', async ({page}) => {
   await page.goto('/applications');
-  for (const header of ['Application', 'Type', 'Owner', 'Criticality', 'Health', 'Highest active issue', 'Next date']) {
+  // [77] The mockup's five columns: the type sits under the name ("In-house · Customer portal"), criticality in the filters.
+  for (const header of ['Application', 'Health', 'Highest issue', 'Owner', 'Next date']) {
     await expect(page.getByRole('columnheader', {name: header})).toBeVisible();
   }
+  await expect(page.getByRole('combobox', {name: 'Criticality'})).toBeVisible();
   // Seed: Northwind Portal has the only critical open notice and is critical itself.
   const top = rows(page).first();
   await expect(top).toContainText('Northwind Portal');
+  await expect(top).toContainText('In-house · Customer portal');
+  await expect(top).toContainText('Sam Rivera');
   await expect(top).toContainText('Critical');
   await expect(top.getByRole('link', {name: /request smuggling/})).toBeVisible();
   // No pending pills, and an app with nothing checked says so instead of looking healthy.
@@ -23,12 +27,12 @@ test('AC1/AC2: rows show type, owner, criticality, health with a word and the hi
 });
 
 test('AC3: criticality, owner, health and open-notice filters live in the URL and survive opening an app and coming back', async ({page}) => {
-  await page.goto('/applications');
+  // [77] The open-notices filter comes in by link (it shows in the filter bar only while set); criticality is picked here.
+  await page.goto('/applications?open_notices=1');
+  await expect(page.getByRole('combobox', {name: 'Notices'})).toHaveText('Notices: Open notices');
   await page.getByRole('combobox', {name: 'Criticality'}).click();
   await page.getByRole('option', {name: 'Critical', exact: true}).click();
   await expect(page).toHaveURL(/criticality=critical/);
-  await page.getByRole('combobox', {name: 'Notices'}).click();
-  await page.getByRole('option', {name: 'Open notices'}).click();
   await expect(page).toHaveURL(/open_notices=1/);
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).toContainText('Northwind Portal');

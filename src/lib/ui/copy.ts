@@ -299,3 +299,5 @@ export function formatCost(
   return billingCycle ? `${amount} · ${billingCycle}` : amount;
 }
 
+/** [77] Applications: the word beside a critical score in a list row ("48 Critical"). */
+export const CRITICAL_SCORE = "Critical";

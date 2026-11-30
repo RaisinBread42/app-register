@@ -73,10 +73,12 @@ test('ADV31-E1 AC2/AC5: an outage turns the seeded readings stale; the list and 
   expect((await page.locator('tbody tr').allInnerTexts()).join(' ')).not.toContain('Staff Directory');
 });
 
-test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red score pill once its reading is stale', async ({page}) => {
+test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red score once its reading is stale', async ({page}) => {
   await openApplications(page);
   const northwind = await listRow(page, 'Northwind Portal');
-  expect(northwind.badges, 'the score pill (not the criticality badge)').toContain('58=red');
+  // [77] A score reads in its state's colour (the mockup's "48 Critical"), no longer in a pill: still the error red.
+  const score = page.locator('tbody tr').filter({hasText: 'Northwind Portal'}).first().getByText('58', {exact: true});
+  expect(await score.evaluate((element) => getComputedStyle(element).color), 'the score stays red').toBe('rgb(180, 42, 62)');
   expect(northwind.text).toMatch(/stale since/i);
 });
 

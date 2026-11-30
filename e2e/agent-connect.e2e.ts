@@ -26,9 +26,10 @@ async function pickUp(pollToken: string) {
 
 const appsAs = async (token: string) => (await fetch(`${ORIGIN}/api/apps`, {headers: {authorization: `Bearer ${token}`}})).status;
 
-test('AC1: Download AI agent guide (with a tooltip that says what it is) downloads a Markdown guide with this address; approving the agent\'s code gives it a session until the user disconnects it', async ({page}) => {
+test('AC1: AI agent guide (with a tooltip that says what it is) downloads a Markdown guide with this address; approving the agent\'s code gives it a session until the user disconnects it', async ({page}) => {
   await page.goto('/applications');
-  const button = page.getByRole('button', {name: 'Download AI agent guide'});
+  // [77] A quiet link-style action named as in the mockup; it is still a button, since it downloads a file.
+  const button = page.getByRole('button', {name: 'AI agent guide', exact: true});
   // A hover that lands before the page has hydrated opens nothing; each try moves away and hovers again.
   await expect(async () => {
     await page.mouse.move(0, 0);

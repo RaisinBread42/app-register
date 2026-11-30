@@ -26,7 +26,7 @@ async function checkDialog(page: Page, opener: ReturnType<Page['getByRole']>, ti
 
 test('AC5: every dialog has the same layout (title, close control), passes axe, closes on Escape and returns focus to its opener', async ({page}) => {
   await page.goto('/applications');
-  await checkDialog(page, page.getByRole('button', {name: '+ Add application'}), 'Add application');
+  await checkDialog(page, page.getByRole('button', {name: 'Add application', exact: true}), 'Add application');
 
   await page.goto('/settings?section=people');
   await checkDialog(page, page.getByRole('button', {name: '+ Add person'}), 'Add person');
@@ -48,7 +48,7 @@ test('AC5: after a refused save, in a laptop window and on a phone, the title, t
   for (const viewport of [{width: 1280, height: 720}, {width: 360, height: 640}]) {
     await page.setViewportSize(viewport);
     await page.goto('/applications');
-    await page.getByRole('button', {name: '+ Add application'}).click();
+    await page.getByRole('button', {name: 'Add application', exact: true}).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', {name: 'Add application'}).click();
     await expect(dialog.getByText('Not saved')).toBeVisible();
@@ -76,7 +76,7 @@ test('AC5: the notice drawer has the same close control and button styles as the
 test('AC5: in a short window a long dialog keeps its title and buttons in view while its fields scroll', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 520});
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Category'}).scrollIntoViewIfNeeded();
   await expect(dialog.getByRole('heading', {level: 2, name: 'Add application'})).toBeInViewport();
