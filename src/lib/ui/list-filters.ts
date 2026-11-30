@@ -33,9 +33,9 @@ function oneOf<T extends string>(
     : undefined;
 }
 
-/** `/applications/:id?tab=` → the tab to open first; anything unknown opens the overview. */
+/** `/applications/:id?tab=` → the tab to open first; anything unknown (the old `overview` too) opens Dependencies. */
 export function appTab(value: string | string[] | undefined): AppTab {
-  return oneOf(APP_TABS, first(value)) ?? APP_TAB.overview;
+  return oneOf(APP_TABS, first(value)) ?? APP_TAB.dependencies;
 }
 
 /** One text query parameter, or an empty string. */

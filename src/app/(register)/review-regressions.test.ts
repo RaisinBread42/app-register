@@ -31,11 +31,12 @@ describe('adversarial: UI', () => {
     vi.unstubAllGlobals();
   });
 
-  it('a forged or old tab in the URL opens the overview tab instead of an empty page', () => {
+  it('a forged or old tab in the URL opens the Dependencies tab instead of an empty page ([77]: the old overview tab too)', () => {
     expect(appTab(['licence', 'overview'])).toBe(APP_TAB.licence);
-    expect(appTab('alerts')).toBe(APP_TAB.overview);
-    expect(appTab('../../people')).toBe(APP_TAB.overview);
-    expect(appTab(undefined)).toBe(APP_TAB.overview);
+    expect(appTab('alerts')).toBe(APP_TAB.dependencies);
+    expect(appTab('../../people')).toBe(APP_TAB.dependencies);
+    expect(appTab('overview')).toBe(APP_TAB.dependencies);
+    expect(appTab(undefined)).toBe(APP_TAB.dependencies);
   });
 
   it('a forged saveDependencyAction call gets an ActionResult, not an unhandled exception', async () => {

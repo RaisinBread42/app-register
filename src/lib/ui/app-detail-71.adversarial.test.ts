@@ -173,10 +173,11 @@ async function render(props: {app?: AppDetail; notices: Notice[] | null; tab?: A
       app: props.app ?? app(),
       notices: props.notices,
       activity: [],
-      initialTab: props.tab ?? APP_TAB.overview,
+      initialTab: props.tab ?? APP_TAB.dependencies,
       keys: {archive: 'a', unarchive: 'u', addDependency: 'd', importDependencies: 'i', addHosting: 'h', addRelationship: 'r', saveContract: 's', recordDecision: 'c', dependencies: {}, hosting: {}},
       catalog: {providers: [], runtimes: []},
       today: TODAY,
+      now: CHECKED,
       repository: null,
       credentials: [],
       scoreHistory: [],
@@ -184,16 +185,18 @@ async function render(props: {app?: AppDetail; notices: Notice[] | null; tab?: A
       otherApps: [],
     } as never),
   );
-  const layers = html.indexOf('data-astryx-layer-root');
-  return layers === -1 ? html : html.slice(0, layers);
+  // [77] A closed dialog is not shown: the copy-by-hand fallback beside each "Copy fix instructions" renders one in place.
+  const shown = html.replace(/<dialog[^>]*data-astryx-layer-root[^>]*>[\s\S]*?<\/dialog>/g, '');
+  const layers = shown.indexOf('data-astryx-layer-root');
+  return layers === -1 ? shown : shown.slice(0, layers);
 }
 
 const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 
 /** The page's pressable elements filled in the primary style, by their text. */
 const primaries = (html: string) => (html.match(/<(a|button)[^>]*data-variant="primary"[^>]*data-astryx-pressable[^>]*>[\s\S]*?<\/(a|button)>/g) ?? []).map((button) => textOf(button).trim());
-/** The text of the Overview tab's "Health score" card: from its heading to the next card's. */
-const scoreCard = (text: string) => text.slice(text.indexOf('Health score Every deduction'), text.indexOf('Current status'));
+/** [77] The text of the "Health score" card's summary: from its heading to "What lowers it". */
+const scoreCard = (text: string) => text.slice(text.indexOf('Health score'), text.indexOf('What lowers it'));
 /** A severity breakdown badge's colour, found by its words (e.g. "Low and info 1"). */
 const badgeVariant = (html: string, label: string) => html.match(new RegExp(`data-variant="([a-z]+)" title="${label}"`))?.[1];
 

@@ -30,7 +30,8 @@ test('ADV71-E1 AC3: Northwind Portal has one primary button on the page on its H
   for (const tab of ['hosting', 'licence', 'relationships']) {
     await page.goto(`/applications/${id}?tab=${tab}`);
     await expect(page.getByRole('heading', {level: 2, name: 'Needs attention'})).toBeVisible();
-    await expect(page.getByRole('tab', {selected: true})).not.toHaveText('Overview');
+    // [77] No Overview tab: the tab asked for is open, not the first one (Dependencies).
+    await expect(page.getByRole('tab', {selected: true})).not.toHaveText(/^Dependencies/);
     shown[tab] = await primaries(page);
   }
   const counts = Object.fromEntries(Object.entries(shown).map(([tab, labels]) => [tab, labels.length]));

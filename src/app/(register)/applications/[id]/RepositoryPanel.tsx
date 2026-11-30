@@ -64,7 +64,8 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
               <Selector label="Token" options={tokens.map((credential) => ({value: credential.id, label: `${credential.label} (…${credential.hint})`}))} value={credentialId} onChange={(value) => setCredentialId(value ?? '')} width={260} />
               <Button
                 label="Link and read"
-                variant="primary"
+                // [77] Secondary: on the Dependencies tab the page's one primary is the hero's first next step.
+                variant="secondary"
                 isDisabled={isReadOnly || !isComplete || !credentialId}
                 isLoading={link.isPending}
                 onClick={() => link.run(() => linkRepositoryAction(appId, {provider, owner, project, name, credentialId}))}

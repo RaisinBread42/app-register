@@ -215,7 +215,7 @@ test('ADV69-E8 keyboard: the arrow keys and Enter pick a view (kept in the URL),
   await page.context().close();
 });
 
-test('ADV69-E9 Back from an app, and the detail page\'s "All applications" link, return to the Needs attention view', async ({browser}) => {
+test('ADV69-E9 Back from an app, and the detail page\'s breadcrumb "Applications" link, return to the Needs attention view', async ({browser}) => {
   const {page, post, addApp} = await workspace(browser);
   const priced = await addApp('Portal Zeta');
   await addCheckedDependency(priced.id, 'left-pad', '1.3.0', '1.3.0');
@@ -232,7 +232,8 @@ test('ADV69-E9 Back from an app, and the detail page\'s "All applications" link,
   await expect(appRow(page, 'Rota Planner')).toHaveCount(0);
 
   await page.getByRole('link', {name: 'Portal Zeta', exact: true}).click();
-  await page.getByRole('link', {name: 'All applications'}).click();
+  // [77] The breadcrumb's "Applications" replaced the "All applications" link.
+  await page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'}).click();
   await expect(page).toHaveURL(/attention=1/);
   await expect(page.getByRole('tab', {name: /^Needs attention/, selected: true})).toBeVisible();
   await page.context().close();

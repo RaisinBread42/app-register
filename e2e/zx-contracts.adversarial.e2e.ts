@@ -39,6 +39,9 @@ test('ADV-34-E1 the contract dialog and Licences tab pass axe and do not scroll 
   await openLicences(page, id);
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize({width: viewport.width, height: viewport.height});
+    // [77] The tabs sit below About and the score now, so clicking one scrolls the page. Each width starts at the top: at
+    // 360 px, partly scrolled, the shell's fixed header covers the top bar's "About this data" button (a shell matter).
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expectNoHorizontalScroll(page);
     await expectNoAxeViolations(page);
     await page.screenshot({path: `${SHOTS}/adv34-licences-${viewport.width}.png`, fullPage: true});
