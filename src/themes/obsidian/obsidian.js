@@ -669,6 +669,16 @@ export const obsidianTheme = {
         "--font-weight-semibold": "700",
         "--color-text-secondary": "#A69FB6"
       }
+    },
+    "table": {
+      "base": {
+        "@light": {
+          "--color-background-muted": "#FFFFFF"
+        },
+        "@dark": {
+          "--color-background-muted": "#17131F"
+        }
+      }
     }
   },
   __onDark: {

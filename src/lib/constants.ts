@@ -88,7 +88,7 @@ export const UI_QUERY = {
   openNotices: 'open_notices',
   /** `?state=archived` shows the archived applications, each with Unarchive. */
   state: 'state',
-  /** [69] `?attention=on` keeps only the applications that need attention (the list's first view). */
+  /** [69] `?attention=1` keeps only the applications that need attention (the list's first view). */
   needsAttention: 'attention',
   sort: 'sort',
   /** Which Settings section is open. */
@@ -140,8 +140,11 @@ export const APP_STATE = {active: 'active', archived: 'archived'} as const;
 export const APP_STATES = Object.values(APP_STATE);
 export type AppState = (typeof APP_STATES)[number];
 
-/** [69] The applications list's groups, in their order: an open issue, an overdue deadline or a low or stale score; healthy; nothing checked. */
-export const APP_GROUP = {attention: 'attention', good: 'good', notMonitored: 'not_monitored'} as const;
+/**
+ * [69] The applications list's groups, in their order: needs attention (an open issue, an overdue deadline, a low or
+ * stale score, a failed check); nothing checked yet, which is never ranked below healthy ([23]); then healthy, the quiet ones.
+ */
+export const APP_GROUP = {attention: 'attention', notMonitored: 'not_monitored', good: 'good'} as const;
 export const APP_GROUPS = Object.values(APP_GROUP);
 export type AppGroup = (typeof APP_GROUPS)[number];
 

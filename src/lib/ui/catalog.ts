@@ -117,11 +117,11 @@ export function filterByName(apps: App[], query: string): App[] {
 
 /**
  * [69] Which group an app sits in: it needs attention with an open notice, a notice deadline passed with no decision,
- * or a score that is low or rests on out-of-date data; it looks good when checked and healthy; otherwise nothing has
- * checked it yet (unknown is never healthy).
+ * a score that is low or rests on out-of-date data, or a check that failed ([23]: monitored, but broken); it looks good
+ * when checked and healthy; otherwise nothing has checked it yet (unknown is never healthy).
  */
 export function appGroup(app: App, issues: Map<string, IssueSummary>): AppGroup {
-  if (issues.has(app.id) || isOverdue(app) || matchesHealth(app, APP_HEALTH_FILTER.attention)) {
+  if (issues.has(app.id) || isOverdue(app) || app.health.hasFailedCheck || matchesHealth(app, APP_HEALTH_FILTER.attention)) {
     return APP_GROUP.attention;
   }
   return app.health.score === null ? APP_GROUP.notMonitored : APP_GROUP.good;

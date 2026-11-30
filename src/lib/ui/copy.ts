@@ -177,7 +177,8 @@ export const CHECK_FAILED = "Check failed";
 
 export const HEALTH_FILTER_OPTIONS = [
   { value: FILTER_ALL, label: "All health" },
-  { value: APP_HEALTH_FILTER.attention, label: NEEDS_ATTENTION },
+  // [69] Not "Needs attention": the list's view of that name also counts open notices, passed deadlines and failed checks.
+  { value: APP_HEALTH_FILTER.attention, label: "Low or stale score" },
   { value: APP_HEALTH_FILTER.critical, label: "Critical" },
   { value: APP_HEALTH_FILTER.stale, label: "Data out of date" },
   { value: APP_HEALTH_FILTER.healthy, label: HEALTHY },

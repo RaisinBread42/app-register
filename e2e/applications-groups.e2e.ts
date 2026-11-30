@@ -33,7 +33,7 @@ const fillInCell = (locator: Locator) =>
   });
 const row = (page: Page, name: string) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link', {name, exact: true})});
 
-test('AC1: the view switch and the search come first; by default the list is grouped Need attention, Looking good, Not monitored, each header on the list\'s surface in its state\'s colour', async ({page}) => {
+test('AC1: the view switch and the search come first; by default the list is grouped Need attention, Not monitored, Looking good, each header on the list\'s surface in its state\'s colour', async ({page}) => {
   await page.goto('/applications');
   const tabs = page.getByRole('tablist', {name: 'Applications view'});
   const search = page.getByRole('textbox', {name: 'Filter applications by name'});
@@ -43,7 +43,7 @@ test('AC1: the view switch and the search come first; by default the list is gro
   expect(tabsBox!.y, 'the view switch is above the other filters').toBeLessThan(filtersBox!.y);
   expect(searchBox!.y, 'the search sits beside the view switch, above the other filters').toBeLessThan(filtersBox!.y);
 
-  const headers = [page.getByText(/^Need attention · \d+$/), page.getByText(/^Looking good · \d+$/), page.getByText(/^Not monitored · \d+$/)];
+  const headers = [page.getByText(/^Need attention · \d+$/), page.getByText(/^Not monitored · \d+$/), page.getByText(/^Looking good · \d+$/)];
   const tops: number[] = [];
   for (const header of headers) {
     await expect(header).toBeVisible();
@@ -51,14 +51,14 @@ test('AC1: the view switch and the search come first; by default the list is gro
     expect(await backgroundBehind(header), 'a group header never sits in the page\'s own colour').not.toBe(await pageBackground(page));
     expect(await backgroundBehind(header), 'a group header sits on the list\'s own surface').toBe(await backgroundBehind(page.getByRole('tablist', {name: 'Applications view'})));
   }
-  expect(tops, 'needs attention first, then looking good, then not monitored').toEqual([...tops].sort((a, b) => a - b));
+  expect(tops, 'needs attention first, then not monitored (never below healthy), then looking good').toEqual([...tops].sort((a, b) => a - b));
   expect(await headers[0].evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_WARNING);
-  expect(await headers[1].evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_SUCCESS);
+  expect(await headers[2].evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_SUCCESS);
 
-  // The first group holds the app with the most severe open notice; a healthy app with nothing open is in Looking good.
+  // The first group holds the app with the most severe open notice; a healthy app with nothing open is in Looking good, last.
   const [needsHelp, healthy] = [(await row(page, 'Northwind Portal').boundingBox())!.y, (await row(page, 'Staff Directory').boundingBox())!.y];
   expect(needsHelp).toBeLessThan(tops[1]);
-  expect(healthy).toBeGreaterThan(tops[1]);
+  expect(healthy).toBeGreaterThan(tops[2]);
   await expectNoAxeViolations(page);
 });
 

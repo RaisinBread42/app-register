@@ -1,6 +1,6 @@
 'use client';
 
-import {useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties} from 'react';
+import {useDeferredValue, useEffect, useMemo, useRef, useState} from 'react';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
@@ -17,7 +17,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_CRITICALITIES, APP_GROUP, APP_GROUPS, APP_LIST_SORTS, APP_LIST_TAB, APP_STATE, APP_TAB, CRITICALITY_FILTER_NOT_SET, DATE_KIND, FILTER_ALL, ROUTES, UI_QUERY_ON, type AppGroup, type AppListSort, type AppListTab, appTabRoute} from '@/lib/constants';
+import {APP_CRITICALITIES, APP_GROUP, APP_GROUPS, APP_LIST_SORTS, APP_LIST_TAB, APP_STATE, CRITICALITY_FILTER_NOT_SET, DATE_KIND, FILTER_ALL, ROUTES, UI_QUERY_ON, type AppGroup, type AppListSort, type AppListTab, appRoute} from '@/lib/constants';
 import type {App, AppImportCounts} from '@/lib/ui/api-client';
 import {appGroup, appListTab, appListTabCounts, applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, filterByName, isFiltered, isGrouped, nextDate, viewForTab, type AppListView, type IssueSummary} from '@/lib/ui/catalog';
 import {
@@ -114,8 +114,9 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const grouped = useTableGroupedRows<App>({
     data: shown,
-    groupBy: (app) => appGroup(app, issues),
-    groupOrder: [...APP_GROUPS],
+    // The group key is the heading a person sees: Astryx names each chevron after it ("Collapse group Need attention").
+    groupBy: (app) => GROUP_HEADING[appGroup(app, issues)].label,
+    groupOrder: APP_GROUPS.map((group) => GROUP_HEADING[group].label),
     collapsedGroups,
     onToggleGroup: (key) =>
       setCollapsedGroups((previous) => {
@@ -124,10 +125,12 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         else next.add(key);
         return next;
       }),
-    renderGroupHeader: (key, count) => <GroupHeader group={key as AppGroup} count={count} />,
+    renderGroupHeader: (label, count) => <GroupHeader group={APP_GROUPS.find((group) => GROUP_HEADING[group].label === label)!} count={count} />,
     getRowKey: (app) => app.id,
   });
-  const isGroupedView = isGrouped(deferredView);
+  // Without the notices, an app with an open one would look good: the list is not grouped and nothing is counted as calm.
+  const isGroupedView = isGrouped(deferredView) && issueRecord !== null;
+  const attentionCount = issueRecord === null ? null : counts[APP_LIST_TAB.attention];
   const owners = useMemo(() => {
     const listed = catalogOwners(apps);
     // A shared link can name an owner who owns nothing now: say so instead of showing an unnamed filter.
@@ -156,6 +159,11 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
     rememberListQuery(written.current);
     window.history.replaceState(null, '', `${ROUTES.applications}${written.current}`);
   };
+  /** [69] A new view starts with every group open, so a group collapsed in another view never hides its rows here. */
+  const switchTab = (tab: AppListTab) => {
+    setCollapsedGroups(new Set());
+    update(viewForTab(tab));
+  };
   // [69] The page's one primary action; Import and Export are secondary, the AI agent guide is quiet.
   const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
   // [39] Import from CSV (a dry run first) and export to CSV (a plain page load, so the file downloads).
@@ -178,7 +186,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         title="Applications"
         description={
           apps.length > 0
-            ? `${apps.length} active · ${counts[APP_LIST_TAB.attention]} need attention`
+            ? [`${apps.length} active`, attentionCount === null ? '' : `${attentionCount} ${attentionCount === 1 ? 'needs' : 'need'} attention`].filter(Boolean).join(' · ')
             : 'Every application your company buys or builds, the ones that need attention first.'
         }
         actions={
@@ -218,9 +226,15 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         <Card padding={0}>
           <VStack gap={0}>
             <HStack gap={3} paddingInline={4} paddingBlockStart={3} hAlign="between" vAlign="center" wrap="wrap">
-              <TabList value={appListTab(view)} onChange={(tab) => update(viewForTab(tab as AppListTab))} role="tablist" aria-label="Applications view">
+              <TabList value={appListTab(view)} onChange={(tab) => switchTab(tab as AppListTab)} role="tablist" aria-label="Applications view">
                 {LIST_TABS.map(({tab, label}) => (
-                  <Tab key={tab} value={tab} label={label} panelId={LIST_PANEL_ID} endContent={<Badge variant="neutral" label={String(counts[tab])} />} />
+                  <Tab
+                    key={tab}
+                    value={tab}
+                    label={label}
+                    panelId={LIST_PANEL_ID}
+                    endContent={tab === APP_LIST_TAB.attention && attentionCount === null ? undefined : <Badge variant="neutral" label={String(counts[tab])} />}
+                  />
                 ))}
               </TabList>
               <TextInput
@@ -263,9 +277,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
                 />
               </HStack>
             )}
-            {/* The grouped rows' headers paint the muted background, and Astryx has no theme part for them alone: inside
-                this list, muted is the list's own surface, so a group header never reads as a band of page colour. */}
-            <VStack id={LIST_PANEL_ID} gap={0} style={{'--color-background-muted': 'var(--color-background-surface)'} as CSSProperties}>
+            <VStack id={LIST_PANEL_ID} role="tabpanel" aria-label="Applications list" gap={0}>
             {view.state === APP_STATE.archived ? (
               <ArchivedTable apps={filterByName(archivedApps, view.query)} total={archivedApps.length} keys={unarchiveKeys} />
             ) : (
@@ -281,6 +293,13 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
                     <EmptyState
                       title="No active applications"
                       description={`All ${archivedApps.length} are archived. Unarchive one from the Archived list, or add a new one.`}
+                      isCompact
+                    />
+                  ) : appListTab(view) === APP_LIST_TAB.attention && !isFiltered({...view, needsAttention: false}) ? (
+                    <EmptyState
+                      title="Nothing needs attention"
+                      description="No open notices, passed deadlines, low or stale scores or failed checks right now."
+                      actions={<Button label="Show all applications" variant="secondary" onClick={() => switchTab(APP_LIST_TAB.all)} />}
                       isCompact
                     />
                   ) : (
@@ -384,11 +403,12 @@ function HealthCell({app, group}: {app: App; group: AppGroup}) {
 /** The most severe open notice, linked to it in the inbox; otherwise what is known about issues (never an all-clear after a failed check). */
 function IssueCell({app, issue}: {app: App; issue: IssueSummary | undefined}) {
   if (!issue) {
-    // [69] Nothing recorded that a source can check: the next step, not a dead end.
+    // [69] Nothing recorded that a source can check: the next step, not a dead end. The app's page has its setup
+    // checklist, which knows what is recorded already.
     if (app.health.score === null && !app.health.hasFailedCheck && app.health.coverage.total === 0) {
       return (
-        <Link href={appTabRoute(app.id, APP_TAB.hosting)} size="sm">
-          Add where it runs to start checks
+        <Link href={appRoute(app.id)} size="sm">
+          Set up monitoring to start checks
         </Link>
       );
     }

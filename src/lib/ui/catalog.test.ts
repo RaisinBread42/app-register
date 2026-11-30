@@ -94,7 +94,7 @@ describe('applications catalog', () => {
     expect(isFiltered({...DEFAULT_APP_LIST_VIEW, openNotices: true})).toBe(true);
   });
 
-  it('[69] AC1: the default order groups the list: Need attention (an open notice, a deadline passed with no decision, a low or stale score), then Looking good, then Not monitored; any other sort is one flat list', () => {
+  it('[69] AC1: the default order groups the list: Need attention (an open notice, a deadline passed with no decision, a low or stale score), then Not monitored, then Looking good; any other sort is one flat list', () => {
     const apps = [
       app('Healthy', score(98)),
       app('Unchecked', score(null)),
@@ -106,7 +106,7 @@ describe('applications catalog', () => {
     const notices = [notice('Advisory', NOTICE_SEVERITY.medium, 'Unchecked with a notice')];
     const issues = topIssues(notices);
     expect(apps.map((row) => appGroup(row, issues))).toEqual([APP_GROUP.good, APP_GROUP.notMonitored, APP_GROUP.attention, APP_GROUP.attention, APP_GROUP.attention, APP_GROUP.attention]);
-    expect(names(apps, {}, notices)).toEqual(['Unchecked with a notice', 'Low score', 'Overdue', 'Stale but clean', 'Healthy', 'Unchecked']);
+    expect(names(apps, {}, notices)).toEqual(['Unchecked with a notice', 'Low score', 'Overdue', 'Stale but clean', 'Unchecked', 'Healthy']);
     expect(names(apps, {sort: APP_LIST_SORT.name}, notices)).toEqual(['Healthy', 'Low score', 'Overdue', 'Stale but clean', 'Unchecked', 'Unchecked with a notice']);
   });
 
@@ -115,7 +115,7 @@ describe('applications catalog', () => {
     const issues = topIssues([]);
     expect(names(apps, viewForTab(APP_LIST_TAB.attention))).toEqual(['Low score']);
     expect(names(apps, viewForTab(APP_LIST_TAB.notMonitored))).toEqual(['Unchecked']);
-    expect(names(apps, viewForTab(APP_LIST_TAB.all))).toEqual(['Low score', 'Healthy', 'Unchecked']);
+    expect(names(apps, viewForTab(APP_LIST_TAB.all))).toEqual(['Low score', 'Unchecked', 'Healthy']);
     for (const tab of Object.values(APP_LIST_TAB)) {
       expect(appListTab({...DEFAULT_APP_LIST_VIEW, query: 'kept', ...viewForTab(tab)}), tab).toBe(tab);
     }
