@@ -1,4 +1,6 @@
 import {
+  COMING_UP_SOON_DAYS,
+  COMING_UP_TONE,
   DATE_KIND,
   MATCH_STATUS,
   MONITORING_SOURCE_STATUS,
@@ -6,11 +8,13 @@ import {
   OVERVIEW_DATES_DAYS,
   OVERVIEW_DEADLINE_DAYS,
   OVERVIEW_QUEUE_LIMIT,
+  type ComingUpTone,
   type DateKind,
 } from '@/lib/constants';
+import {daysBetween} from '@/lib/contract-dates';
 import {addDaysIso} from '@/lib/notice-alerts';
 import type {App, MonitoringSource, Notice} from './api-client';
-import {staleSources} from './freshness';
+import {hasEverAnswered, staleSources} from './freshness';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxRows, type InboxRow} from './notice-inbox';
 import {formatDateTime} from './register-view';
 
@@ -71,17 +75,52 @@ export function urgentQueue(notices: Notice[], limit = OVERVIEW_QUEUE_LIMIT): In
   return inboxRows(notices, DEFAULT_INBOX_VIEW).slice(0, limit);
 }
 
-export type DateRowData = {appId: string; title: string; date: string; kind: DateKind; isOverdue: boolean};
+export type DateRowData = {appId: string; title: string; date: string; kind: DateKind; isOverdue: boolean; isDecided: boolean};
+
+/**
+ * [68] How a coming date reads on the Overview: a notice deadline passed with no decision is the loudest; one within
+ * COMING_UP_SOON_DAYS is flagged; later ones, and deadlines already decided, are quiet text.
+ */
+export function comingUpTag(row: DateRowData, today: string): {label: string; tone: ComingUpTone} {
+  if (row.isOverdue) {
+    return {label: 'Passed with no decision', tone: COMING_UP_TONE.passed};
+  }
+  // A deadline still ahead in its own time zone can be a day behind today's UTC date ([34] isDeadlineAhead): its last day.
+  const days = Math.max(0, daysBetween(today, row.date));
+  const when = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+  if (row.isDecided) {
+    return {label: `${when} · decided`, tone: COMING_UP_TONE.later};
+  }
+  return {label: when, tone: days <= COMING_UP_SOON_DAYS ? COMING_UP_TONE.soon : COMING_UP_TONE.later};
+}
+
+/**
+ * [68] The hero's words when no notice is open. It is calm only when nothing else is owed: a notice deadline that
+ * passed with no decision is the loudest state (brand.md), and a register no source has answered may still hide notices.
+ */
+export function calmHeading(numbers: Pick<KeyNumbers, 'overdue' | 'staleSources'>, sources: MonitoringSource[] | null): {title: string; detail: string} {
+  if (numbers.overdue) {
+    const deadlines = numbers.overdue === 1 ? '1 notice deadline' : `${numbers.overdue} notice deadlines`;
+    return {title: `Nothing open, but ${deadlines} passed with no decision`, detail: 'Record a decision on the application’s page; until then it stays in Coming up.'};
+  }
+  if (sources !== null && !hasEverAnswered(sources)) {
+    return {title: 'Nothing open yet, but nothing has been checked', detail: 'No source has answered yet, so there may be notices still to find.'};
+  }
+  if (numbers.staleSources || sources === null) {
+    return {title: 'Nothing open, but some data is out of date', detail: ''};
+  }
+  return {title: 'Nothing needs attention', detail: ''};
+}
 
 /** Notice deadlines passed with no decision (first), then notice deadlines and renewals in the next 90 days, soonest first. */
 export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_DAYS): DateRowData[] {
   const until = addDaysIso(today, days);
   const rows: DateRowData[] = apps.flatMap((app) => [
     ...(app.noticeDeadline && (isOverdue(app) || (isDeadlineAhead(app, today) && app.noticeDeadline <= until))
-      ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app)}]
+      ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app), isDecided: Boolean(app.contract?.decision)}]
       : []),
     ...(app.renewalDate && app.renewalDate >= today && app.renewalDate <= until
-      ? [{appId: app.id, title: `${app.name} renewal`, date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false}]
+      ? [{appId: app.id, title: `${app.name} renewal`, date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false, isDecided: false}]
       : []),
   ]);
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
