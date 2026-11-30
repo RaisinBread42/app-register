@@ -31,7 +31,8 @@ Design: [docs/design/brand.md](docs/design/brand.md) (the rules for every UI cha
 3. Changing the UI: follow [docs/design/brand.md](docs/design/brand.md) and the screen's goal in [docs/design/screens.md](docs/design/screens.md): its answer comes first, colour means state, one primary action.
 4. Not done until `bash scripts/gate.sh` passes (lint, type check, tests). A hook enforces this.
 5. Open the PR with the PR template filled in. One PR per MVP issue; link and close the issue.
-6. Before trusting a green suite on a **Medium or High** risk PR (the PR template's risk tier), run the `adversarial-tester` skill in a fresh agent. A **Low** risk PR (copy, styling, docs, internal tooling) skips it; say so in the PR's Adversarial review section.
+6. Speed budget: local gate 3 min, CI 4 min, push to UAT 7 min (`build-speed` skill; record in [docs/quality/build-speed.md](docs/quality/build-speed.md)). Over budget: tell the product owner with the numbers and fix it before the next feature. Never buy speed by skipping or weakening a check. Open the PR as a draft as soon as the gate passes, so CI and any review run at the same time.
+7. Before trusting a green suite on a **Medium or High** risk PR (the PR template's risk tier), run the `adversarial-tester` skill in a fresh agent. A **Low** risk PR (copy, styling, docs, internal tooling) skips it; say so in the PR's Adversarial review section.
 
 ## Tests
 
