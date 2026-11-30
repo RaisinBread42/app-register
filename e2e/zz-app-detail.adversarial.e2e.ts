@@ -121,7 +121,8 @@ test('ADV-E4 Verification: open a notice from "Needs attention", then Back retur
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
   const detailUrl = page.url();
   await page.getByRole('link', {name: 'Review notice'}).first().click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  await expect(page.getByRole('region', {name: 'Selected notice'})).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
   expect(page.url()).toBe(detailUrl);
@@ -135,10 +136,11 @@ test('ADV-E5 acting on a notice, then Back: "Needs attention" shows the new stat
   const title = (await statusLine.locator('xpath=preceding-sibling::*[1]').textContent())!.trim();
   const row = statusLine.locator('xpath=ancestor::*[.//a[normalize-space()="Review notice"]][1]');
   await row.getByRole('link', {name: 'Review notice'}).click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
   await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
   const after = await page.getByText(title, {exact: true}).locator('xpath=following-sibling::*[1]').textContent();

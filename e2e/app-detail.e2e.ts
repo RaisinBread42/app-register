@@ -26,10 +26,11 @@ test('the detail page leads with health drivers: header facts, open notices, top
 test('Review notice opens the notice in the inbox; the Activity tab then shows what was done', async ({page}) => {
   await openPortal(page);
   await page.getByRole('link', {name: 'Review notice'}).first().click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
   await expect(drawer).toBeVisible();
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
 
   await openPortal(page);
   await page.getByRole('tab', {name: 'Activity'}).click();

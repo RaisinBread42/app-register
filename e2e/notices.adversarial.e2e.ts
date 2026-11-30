@@ -10,6 +10,15 @@ import {expectNoHorizontalScroll} from './helpers';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
 const rows = (page: Page) => page.locator('a[data-inbox-row]');
+/** [77] On a wide screen (the default 1280 px) the open notice sits in a panel beside the list; below 1024 px, in a drawer. */
+const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
+const NARROW = {width: 900, height: 800};
+/** Opens the notice whose row says `text` in the panel, once the panel shows it. */
+async function openRow(page: Page, text: string) {
+  await rows(page).filter({hasText: text}).click();
+  await expect(panel(page).getByRole('heading', {level: 2})).toContainText(text);
+  return panel(page);
+}
 
 type Match = {id: string; status: string; statusNote: string | null; assignee: {id: string; name: string} | null; title: string};
 
@@ -48,10 +57,11 @@ test.afterAll(async ({request}) => resetMatches(request));
 test('A: the r shortcut confirms with a toast and offers Undo, like the Mark reviewing button', async ({page}) => {
   await page.goto('/notices');
   await expect(rows(page).first()).toBeVisible();
-  await page.locator('body').click();
+  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
   await page.keyboard.press('j');
   await page.keyboard.press('r');
-  await expect(page.locator('tbody tr').first(), 'r did fire the server action').toContainText('Reviewing');
+  // [77] Rows no longer carry a status column: the panel beside the list shows the first row's status.
+  await expect(panel(page).getByText(/ · Reviewing · /), 'r did fire the server action').toBeVisible();
   await expect(page.getByRole('button', {name: 'Undo'}), 'confirmation + Undo after r').toBeVisible({timeout: 3000});
 });
 
@@ -60,7 +70,7 @@ test('B: r on a Handled row does not silently reopen it and wipe the evidence', 
   await post(request, `/api/notice-matches/${target.id}/status`, {status: 'handled', note: 'Upgraded lodash in PR #12'});
   await page.goto('/notices?status=handled');
   await expect(rows(page).first()).toBeVisible();
-  await page.locator('body').click();
+  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
   await page.keyboard.press('j');
   await page.keyboard.press('r');
   await page.waitForTimeout(1500);
@@ -69,6 +79,8 @@ test('B: r on a Handled row does not silently reopen it and wipe the evidence', 
 });
 
 test('C: ? pressed inside the open drawer does not stack a second modal on it (no nested modals)', async ({page}) => {
+  // [77] The drawer (a modal) is the narrow-screen presentation; the wide panel is not modal.
+  await page.setViewportSize(NARROW);
   await page.goto('/notices');
   await rows(page).first().click();
   const drawer = page.getByRole('dialog');
@@ -80,9 +92,10 @@ test('C: ? pressed inside the open drawer does not stack a second modal on it (n
 });
 
 test('D: closing the drawer with Escape returns focus to the row that opened it (WAI-ARIA dialog)', async ({page}) => {
+  await page.setViewportSize(NARROW);
   await page.goto('/notices');
   await expect(rows(page).first()).toBeVisible();
-  await page.locator('body').click();
+  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
   await page.keyboard.press('j');
   await page.keyboard.press('j');
   await expect(rows(page).nth(1)).toBeFocused();
@@ -95,15 +108,14 @@ test('D: closing the drawer with Escape returns focus to the row that opened it 
   expect(focused, 'focus after Escape').toContain((await rows(page).nth(1).textContent())!.slice(0, 20));
 });
 
-test('E: after closing a drawer with Escape, one Back leaves the inbox (no duplicate history entry)', async ({page}) => {
+test('E: after closing the open notice with Escape, one Back leaves the inbox (no duplicate history entry)', async ({page}) => {
   await page.goto('/applications');
   await page.getByRole('navigation').first().getByRole('link', {name: /^Notices/}).click();
   await expect(page).toHaveURL(/\/notices$/);
-  await rows(page).first().click();
+  await rows(page).nth(1).click();
   await expect(page).toHaveURL(/notice=/);
-  await expect(page.getByRole('dialog')).toBeVisible();
-  // Escape goes to whatever has focus: wait until the drawer has taken it, as it does for a person.
-  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('dialog,[role="dialog"]')))).toBe(true);
+  // Escape goes to whatever has focus: wait until the panel's title has taken it, as it does for a person.
+  await expect(panel(page).getByRole('heading', {level: 2})).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page).not.toHaveURL(/notice=/);
   await page.goBack();
@@ -129,21 +141,19 @@ test('G: "Nothing needs attention" is not claimed while a source has never been 
 
 test('H: a half-filled Snooze form for one notice does not carry over to the next notice', async ({page}) => {
   await page.goto('/notices');
-  await rows(page).first().click();
-  const drawer = page.getByRole('dialog');
+  const drawer = await openRow(page, (await rows(page).first().textContent())!);
   await drawer.getByRole('button', {name: 'Snooze'}).click();
   await drawer.getByRole('textbox', {name: 'Reason'}).fill('Reason typed for the FIRST notice');
   await page.goBack();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await rows(page).nth(1).click();
-  await expect(page.getByRole('dialog').getByRole('textbox', {name: 'Reason'}), 'snooze form open on the second notice').toHaveCount(0);
+  await expect(page).not.toHaveURL(/notice=/);
+  await openRow(page, (await rows(page).nth(1).textContent())!);
+  await expect(panel(page).getByRole('textbox', {name: 'Reason'}), 'snooze form open on the second notice').toHaveCount(0);
 });
 
 test('I: Undo on the "Marked as reviewing" toast undoes the review, not a later assignment', async ({page, request}) => {
   const target = await matchTitled(request, 'prototype pollution');
   await page.goto('/notices');
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  const drawer = page.getByRole('dialog');
+  const drawer = await openRow(page, 'prototype pollution');
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
   await expect(toasts(page).getByText(/^Marked as reviewing:/)).toBeVisible();
   await drawer.getByRole('button', {name: 'Assign owner'}).click();
@@ -159,42 +169,41 @@ test('I: Undo on the "Marked as reviewing" toast undoes the review, not a later 
 
 test('J1: after Back, a different action on the same notice is not refused (Idempotency-Key reuse)', async ({page}) => {
   await page.goto('/notices');
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  const drawer = page.getByRole('dialog');
+  const drawer = await openRow(page, 'prototype pollution');
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/notice=/);
   await page.goForward();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', {name: 'Mark handled'}).click();
-  await page.getByRole('dialog').getByRole('textbox', {name: 'Evidence'}).fill('Upgraded lodash');
-  await page.getByRole('dialog').getByRole('button', {name: 'Mark handled'}).click();
+  await expect(panel(page).getByRole('heading', {level: 2})).toContainText('prototype pollution');
+  await panel(page).getByRole('button', {name: 'Mark handled'}).click();
+  await panel(page).getByRole('textbox', {name: 'Evidence'}).fill('Upgraded lodash');
+  await panel(page).getByRole('button', {name: 'Mark handled'}).click();
   await expect(toasts(page).getByText(/^Marked handled:/)).toBeVisible({timeout: 5000});
 });
 
 test('J2: after Back, reopening the same notice from the list and acting again is not refused', async ({page}) => {
   await page.goto('/notices');
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  await page.getByRole('dialog').getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(page.getByRole('dialog').getByText(/^Reviewing/)).toBeVisible();
+  await openRow(page, 'prototype pollution');
+  await panel(page).getByRole('button', {name: 'Mark reviewing'}).click();
+  await expect(panel(page).getByText(/ · Reviewing · /)).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  await page.getByRole('dialog').getByRole('button', {name: 'Assign owner'}).click();
-  await page.getByRole('dialog').getByRole('button', {name: /^Owner/}).click();
+  await expect(page).not.toHaveURL(/notice=/);
+  await openRow(page, 'prototype pollution');
+  await panel(page).getByRole('button', {name: 'Assign owner'}).click();
+  await panel(page).getByRole('button', {name: /^Owner/}).click();
   await page.getByRole('option', {name: 'Avery Quinn'}).click();
-  await page.getByRole('dialog').getByRole('button', {name: 'Assign owner'}).click();
+  await panel(page).getByRole('button', {name: 'Assign owner'}).click();
   await expect(toasts(page).getByText('Owner assigned')).toBeVisible();
   await page.keyboard.press('Escape');
   await rows(page).filter({hasText: 'prototype pollution'}).focus();
   await page.keyboard.press('r');
   await page.waitForTimeout(1000);
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  await page.getByRole('dialog').getByRole('button', {name: 'Snooze'}).click();
-  await page.getByRole('dialog').getByLabel('Snooze until').fill('2099-01-01');
-  await page.getByRole('dialog').getByRole('textbox', {name: 'Reason'}).fill('x');
-  await page.getByRole('dialog').getByRole('button', {name: 'Snooze'}).click();
+  await openRow(page, 'prototype pollution');
+  await panel(page).getByRole('button', {name: 'Snooze'}).click();
+  await panel(page).getByLabel('Snooze until').fill('2099-01-01');
+  await panel(page).getByRole('textbox', {name: 'Reason'}).fill('x');
+  await panel(page).getByRole('button', {name: 'Snooze'}).click();
   await expect(toasts(page).getByText(/^Snoozed:/)).toBeVisible();
 });
 
@@ -240,6 +249,8 @@ test('N: Ctrl+click on a notice row opens it in a new tab like any link', async 
 });
 
 test('P: j pressed inside the open drawer keeps focus in the drawer, and r then does not act on a row behind it', async ({page, request}) => {
+  // [77] The drawer is modal (narrow screens); beside the wide panel the shortcuts work on the list by design.
+  await page.setViewportSize(NARROW);
   await page.goto('/notices');
   await rows(page).nth(1).click();
   const drawer = page.getByRole('dialog');
@@ -258,8 +269,7 @@ test('Q: a javascript: source URL from a feed is not rendered as a live link', a
   sql(`update notices set source_url = 'javascript:alert(document.domain)' ${where}`);
   try {
     await page.goto('/notices');
-    await rows(page).filter({hasText: 'request smuggling'}).click();
-    const link = page.getByRole('dialog').getByText(/View source/);
+    const link = (await openRow(page, 'request smuggling')).getByText(/View source/);
     const href = await link.evaluate((el) => el.closest('a')?.getAttribute('href') ?? null);
     expect(href ?? '', 'rendered href').not.toMatch(/^javascript:/i);
   } finally {
@@ -269,8 +279,7 @@ test('Q: a javascript: source URL from a feed is not rendered as a live link', a
 
 test('R: Undo that the server refuses tells the user instead of failing silently', async ({page}) => {
   await page.goto('/notices');
-  await rows(page).filter({hasText: 'prototype pollution'}).click();
-  const drawer = page.getByRole('dialog');
+  const drawer = await openRow(page, 'prototype pollution');
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
   await expect(toasts(page).getByText(/^Marked as reviewing:/)).toBeVisible();
   await drawer.getByRole('button', {name: 'Snooze'}).click();
@@ -279,10 +288,11 @@ test('R: Undo that the server refuses tells the user instead of failing silently
   await drawer.getByRole('button', {name: 'Snooze'}).click();
   await expect(toasts(page).getByText(/^Snoozed:/)).toBeVisible();
   await toastUndo(page, /^Snoozed:/).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
   await toastUndo(page, /^Marked as reviewing:/).click();
   await page.waitForTimeout(1500);
-  const status = await drawer.getByText(/^(New|Reviewing|Snoozed)/).first().textContent();
+  // The panel's meta line: "Security advisory · <status> · <owner>".
+  const status = await drawer.getByText(/^Security advisory · /).textContent();
   const message = await page.getByText(/nothing to undo|not undone|could not undo/i).count();
-  expect({status: status?.split(' ')[0], explained: message > 0}, 'second Undo: either works or says why').not.toEqual({status: 'Reviewing', explained: false});
+  expect({status: status?.split(' · ')[1].split(' ')[0], explained: message > 0}, 'second Undo: either works or says why').not.toEqual({status: 'Reviewing', explained: false});
 });

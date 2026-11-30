@@ -35,7 +35,9 @@ test('ADV46-17: the drawer never shows the bold "Generated summary" “There is 
   try {
     await page.goto('/notices');
     await page.getByRole('link', {name: title}).click();
-    const drawer = page.getByRole('dialog');
+    // [77] On a wide screen the notice opens in a panel beside the list.
+    const drawer = page.getByRole('region', {name: 'Selected notice'});
+    await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
     await expect(drawer.getByText('Generated summary')).toBeVisible();
     await expect(drawer.getByText(FRAGMENT, {exact: true})).toHaveCount(0);
   } finally {

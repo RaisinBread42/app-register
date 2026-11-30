@@ -40,15 +40,17 @@ async function withDb<T>(run: (sql: postgres.Sql) => Promise<T>): Promise<T> {
 }
 
 const rows = (page: Page) => page.locator('a[data-inbox-row]');
-const urgencyHeading = (page: Page, name: string) => page.getByRole('heading', {level: 2, name: new RegExp(`^${name} \\(\\d+\\)$`)});
+/** [77] Headings read "Act now · 2"; the view switch is a segmented control (radios); wide screens show the notice in a panel. */
+const urgencyHeading = (page: Page, name: string) => page.getByRole('heading', {level: 2, name: new RegExp(`^${name} · \\d+$`)});
+const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
 const settled = (page: Page) =>
   page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
 
-/** Visible, button-sized things in the drawer filled with the brand purple, traced to their control (the AC2 test's method). */
+/** Visible, button-sized things in the open notice filled with the brand purple, traced to their control (the AC2 test's method). */
 async function drawerPrimaries(page: Page): Promise<string[]> {
   await settled(page);
-  return page.getByRole('dialog').evaluate((panel, accent) => {
-    const filled = [...panel.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
+  return panel(page).evaluate((root, accent) => {
+    const filled = [...root.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);
 }
@@ -61,8 +63,8 @@ test('ADV70-E1 on the Handled tab a handled critical notice is not headed "Act n
   await setStatus(critical.matches[0].id, {status: 'handled', note: 'Budget approved in change 12'});
 
   await page.goto('/notices');
-  await expect(page.getByText('1 open · 0 to act on now', {exact: true}), 'precondition: the header').toBeVisible();
-  await page.getByRole('tab', {name: /^Handled/}).click();
+  await expect(page.getByText(/^1 open · 0 to act on now · /), 'precondition: the header').toBeVisible();
+  await page.getByRole('radio', {name: /^Handled/}).click();
   await expect(page).toHaveURL(/status=handled/);
   await expect(rows(page).filter({hasText: 'Licence fee doubles'}), 'precondition: the handled notice is listed').toHaveCount(1);
   const actNow = page.getByRole('heading', {level: 2, name: /^Act now/});
@@ -79,11 +81,11 @@ test('ADV70-E2 an empty Snoozed or Handled tab, with no filter set, does not tel
   await page.goto('/notices');
   await expect(rows(page)).toHaveCount(1);
   for (const tab of ['Snoozed', 'Handled']) {
-    await page.getByRole('tab', {name: new RegExp(`^${tab}`)}).click();
-    await expect(page.getByRole('tab', {name: new RegExp(`^${tab}`), selected: true})).toBeVisible();
+    await page.getByRole('radio', {name: new RegExp(`^${tab}`)}).click();
+    await expect(page.getByRole('radio', {name: new RegExp(`^${tab}`), checked: true})).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
     for (const combobox of ['Severity', 'Kind', 'Application']) {
-      await expect(page.getByRole('combobox', {name: combobox}), `precondition: ${combobox} is not set`).toContainText(/^All /);
+      await expect(page.getByRole('combobox', {name: combobox}), `precondition: ${combobox} is not set`).toContainText(/^(All|Any) /);
     }
     const said = await page.getByText(/No notices match your filters|Change or clear the filters/).allTextContents();
     expect(said, `the empty ${tab} tab names filters that are not set (hasNarrowingFilters: status is not a filter)`).toEqual([]);
@@ -101,7 +103,7 @@ test('ADV70-E3 the Governance Board\'s "handled in the last 30 days" link lands 
   await page.goto('/notices?status=handled');
   await expect(rows(page).filter({hasText: 'Support fee rose'}), 'precondition: it is handled').toHaveCount(1);
   await page.goto('/notices?status=handled_recently');
-  await expect(page.getByRole('tab', {name: /^Handled/, selected: true}), 'the deliberate choice: Handled is selected').toBeVisible();
+  await expect(page.getByRole('radio', {name: /^Handled/, checked: true}), 'the deliberate choice: Handled is selected').toBeVisible();
   const shown = await rows(page).filter({hasText: 'Support fee rose'}).count();
   const saysWindow = await page.getByText(/30 days/).count();
   expect({shown, saysWindow}, 'under a tab named "Handled", a handled notice is missing and nothing says the list is the last 30 days').not.toEqual({shown: 0, saysWindow: 0});
@@ -117,7 +119,7 @@ test('ADV70-E4 j and k walk across the group tables in order, and r marks a row 
   await page.goto('/notices');
   await expect(urgencyHeading(page, 'Act now')).toBeVisible();
   await expect(urgencyHeading(page, 'To look at')).toBeVisible();
-  await page.locator('body').click();
+  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
   await page.keyboard.press('j');
   await expect(rows(page).nth(0)).toBeFocused();
   await expect(rows(page).nth(0)).toHaveText('Licence fee doubles from January');
@@ -132,13 +134,13 @@ test('ADV70-E4 j and k walk across the group tables in order, and r marks a row 
   await page.context().close();
 });
 
-test('ADV70-E5 the drawer has exactly one primary in every status (new, reviewing, snoozed, handled) and in every form', async ({browser}) => {
+test('ADV70-E5 the open notice has exactly one primary in every status (new, reviewing, snoozed, handled) and in every form', async ({browser}) => {
   const {page, addApp, addNotice, setStatus} = await workspace(browser);
   const app = await addApp('Ledger Lite');
   await addApp('Portal Zeta');
   const entered = await addNotice(app.id, 'high', 'Licence fee doubles from January');
   const matchId = entered.matches[0].id;
-  const drawer = page.getByRole('dialog');
+  const drawer = panel(page);
   const seen: Record<string, string[]> = {};
 
   const visit = async (status: string) => {
@@ -214,18 +216,23 @@ test('ADV70-E7 at 360 px the drawer reads severity, title, application, What to 
   await expect(drawer).toBeVisible();
   await settled(page);
   const top = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!.y;
+  // [77] The application is the "Affects" line, and the evidence is label and value pairs, not headings.
   const order = [
     await top(drawer.getByText(/^(Critical|High|Medium|Low|Unknown)$/).first()),
     await top(drawer.getByRole('heading', {level: 2})),
-    await top(drawer.getByRole('heading', {name: 'Which application'})),
+    await top(drawer.getByText(/^Affects Ledger Lite/)),
     await top(drawer.getByRole('heading', {name: 'What to do'})),
     await top(drawer.getByRole('button', {name: 'Mark reviewing'})),
-    await top(drawer.getByRole('heading', {name: 'What happened'})),
-    await top(drawer.getByRole('heading', {name: 'Why we think so'})),
-    await top(drawer.getByRole('heading', {name: 'Source'})),
+    await top(drawer.getByText('What happened', {exact: true})),
+    await top(drawer.getByText('Why we think so', {exact: true})),
+    await top(drawer.getByText('Source', {exact: true})),
   ];
   expect(order, 'top to bottom').toEqual([...order].sort((a, b) => a - b));
-  expect(await drawerPrimaries(page)).toEqual(['Mark reviewing']);
+  const primaries = await drawer.evaluate((root, accent) => {
+    const filled = [...root.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
+    return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
+  }, ACCENT);
+  expect(primaries).toEqual(['Mark reviewing']);
   await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
   await page.context().close();
@@ -239,17 +246,17 @@ test('ADV70-E8 Back from a notice opened on the Snoozed tab returns to the Snooz
   await setStatus(snoozed.matches[0].id, {status: 'snoozed', note: 'Vendor reply due', snoozedUntil: '2099-01-01'});
 
   await page.goto('/notices');
-  await page.getByRole('tab', {name: /^Snoozed/}).click();
+  await page.getByRole('radio', {name: /^Snoozed/}).click();
   await expect(page).toHaveURL(/status=snoozed$/);
   await rows(page).filter({hasText: 'Licence fee doubles'}).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(panel(page).getByRole('heading', {level: 2, name: 'Licence fee doubles from January'})).toBeVisible();
   await expect(page).toHaveURL(/status=snoozed&notice=/);
   await page.goBack();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/status=snoozed$/);
-  await expect(page.getByRole('tab', {name: /^Snoozed/, selected: true})).toBeVisible();
+  await expect(page.getByRole('radio', {name: /^Snoozed/, checked: true})).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page).toHaveURL(/status=snoozed&notice=/);
+  await expect(panel(page).getByRole('heading', {level: 2, name: 'Licence fee doubles from January'})).toBeVisible();
   await page.context().close();
 });
 
@@ -266,12 +273,12 @@ test('ADV70-E9 the tab counts, the header and the nav agree with the rows each v
   await page.goto('/');
   await page.getByRole('link', {name: '1 snoozed'}).first().click();
   await expect(page).toHaveURL(/\/notices\?status=snoozed$/);
-  await expect(page.getByRole('tab', {name: /^Snoozed 1$/, selected: true})).toBeVisible();
+  await expect(page.getByRole('radio', {name: /^Snoozed 1$/, checked: true})).toBeVisible();
   await expect(rows(page)).toHaveCount(1);
-  await page.getByRole('tab', {name: /^Open/}).click();
-  await expect(page.getByRole('tab', {name: /^Open 2$/, selected: true})).toBeVisible();
+  await page.getByRole('radio', {name: /^Open/}).click();
+  await expect(page.getByRole('radio', {name: /^Open 2$/, checked: true})).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
-  await expect(page.getByText('2 open · 1 to act on now', {exact: true})).toBeVisible();
+  await expect(page.getByText(/^2 open · 1 to act on now · /)).toBeVisible();
   await expect(page.getByRole('navigation').first().getByRole('link', {name: /^Notices 2$/})).toBeVisible();
   await page.context().close();
 });

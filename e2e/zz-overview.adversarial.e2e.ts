@@ -25,7 +25,9 @@ test('ADV-E1 AC4: after snoozing the top critical notice, the Overview still cou
   const top = page.locator('a[data-inbox-row]').first();
   const title = (await top.textContent())!;
   await top.click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await drawer.getByRole('button', {name: 'Snooze'}).click();
   await drawer.getByLabel('Snooze until').fill('2099-01-01');
   await drawer.getByRole('textbox', {name: 'Reason'}).fill('adversarial');
@@ -44,9 +46,10 @@ test('ADV-E2 Journey A verification: acknowledge the top item, return, and the c
   const before = await attentionDetail(page);
   const queue = page.getByRole('heading', {name: 'Needs attention'}).locator('xpath=ancestor::*[3]');
   await queue.getByRole('link').filter({hasNotText: /All notices|snoozed/}).first().click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
   // Browser Back, the way a user "returns to Overview".
   const trail: string[] = [page.url()];
   for (let i = 0; i < 6 && new URL(page.url()).pathname !== '/'; i += 1) {

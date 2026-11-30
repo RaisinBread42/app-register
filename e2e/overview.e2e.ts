@@ -24,10 +24,11 @@ test('Journey A: the Overview leads with what needs attention; acting on the top
   const top = queue.getByRole('link').filter({hasNotText: /All notices|snoozed/}).first();
   const title = await top.textContent();
   await top.click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
   await expect(drawer.getByRole('heading', {level: 2, name: title!})).toBeVisible();
   await drawer.getByRole('button', {name: 'Mark reviewing'}).click();
-  await expect(drawer.getByText(/^Reviewing/)).toBeVisible();
+  await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
 
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);

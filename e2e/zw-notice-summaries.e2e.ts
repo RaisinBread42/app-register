@@ -27,7 +27,9 @@ test('AC1/AC3: off by default; once an Admin turns it on, a long notice shows a 
 
   await page.goto('/notices');
   await page.getByRole('link', {name: title}).click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the list.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await expect(drawer.getByText(/Annual contracts keep their price/).first()).toBeVisible();
   await expect(drawer.getByText('Generated summary')).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -41,6 +43,7 @@ test('AC1/AC3: off by default; once an Admin turns it on, a long notice shows a 
 
   await page.goto('/notices');
   await page.getByRole('link', {name: title}).click();
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await expect(drawer.getByText('Generated summary')).toBeVisible();
   await expect(drawer.getByText(`“${FIRST}`, {exact: false})).toBeVisible();
   await expectNoAxeViolations(page);
