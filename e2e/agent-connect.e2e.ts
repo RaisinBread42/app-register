@@ -29,8 +29,12 @@ const appsAs = async (token: string) => (await fetch(`${ORIGIN}/api/apps`, {head
 test('AC1: Download AI agent guide (with a tooltip that says what it is) downloads a Markdown guide with this address; approving the agent\'s code gives it a session until the user disconnects it', async ({page}) => {
   await page.goto('/applications');
   const button = page.getByRole('button', {name: 'Download AI agent guide'});
-  await button.hover();
-  await expect(page.getByRole('tooltip')).toContainText('Markdown (.md) file to give your AI agent');
+  // A hover that lands before the page has hydrated opens nothing; each try moves away and hovers again.
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    await button.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Markdown (.md) file to give your AI agent', {timeout: 2000});
+  }).toPass({timeout: 15_000});
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   expect(download.suggestedFilename()).toBe('app-register-agent-guide.md');
   const path = `${E2E.artifactsDir}/app-register-agent-guide.md`;
