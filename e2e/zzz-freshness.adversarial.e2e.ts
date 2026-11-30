@@ -73,29 +73,36 @@ test('ADV31-E1 AC2/AC5: an outage turns the seeded readings stale; the list and 
   expect((await page.locator('tbody tr').allInnerTexts()).join(' ')).not.toContain('Staff Directory');
 });
 
-test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red score pill once its reading is stale', async ({page}) => {
+test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red score once its reading is stale', async ({page}) => {
   await openApplications(page);
   const northwind = await listRow(page, 'Northwind Portal');
-  expect(northwind.badges, 'the score pill (not the criticality badge)').toContain('58=red');
+  // [77] A score reads in its state's colour (the mockup's "48 Critical"), no longer in a pill: still the error red.
+  const score = page.locator('tbody tr').filter({hasText: 'Northwind Portal'}).first().getByText('58', {exact: true});
+  expect(await score.evaluate((element) => getComputedStyle(element).color), 'the score stays red').toBe('rgb(180, 42, 62)');
   expect(northwind.text).toMatch(/stale since/i);
 });
 
 test('ADV31-E3 AC2: the detail page of a stale app never calls it "Healthy" and shows no green tick', async ({page, request}) => {
   await openDetail(page, request, 'Staff Directory');
+  // [71][77] The score has its own card beside About; its full breakdown is under "How the score works".
+  const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+  await card.getByRole('button', {name: 'How the score works'}).click();
   await expect(page.getByText('Current health score')).toBeVisible();
   await shot(page, 'staff-directory-detail');
-  // [71] The score has its own card (counts lead the hero); its word says the reading is stale.
-  const hero = await page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]').innerText();
+  // Its word says the reading is stale.
+  const hero = await card.innerText();
   const breakdown = squash(await page.getByText('Current health score').locator('xpath=ancestor::*[contains(., "Starting score")][1]').innerText());
   expect(hero).toContain('Stale since');
   expect(breakdown, 'the breakdown must not call stale data healthy').not.toMatch(/Current health score Healthy/);
   await expect(page.getByText('✓', {exact: true})).toHaveCount(0);
 });
 
-test('ADV31-E4 the "Last checked" line does not say hosting was never checked when its last good reading is the one shown', async ({page, request}) => {
+test('ADV31-E4 the "checked" line does not say hosting was never checked when its last good reading is the one shown', async ({page, request}) => {
   await openDetail(page, request, 'Staff Directory');
-  const line = squash(await page.locator('body').innerText()).match(/Last checked (.{0,70})/)?.[1];
-  expect(line, 'the hosting reading is kept and labelled stale, so it was checked').not.toContain('Hosting not checked yet');
+  // [77] How fresh it is sits in the identity line and the hero's foot ("… · checked 2 days ago"), where "Last checked" was.
+  const lines = await page.getByText(/· checked/).allInnerTexts();
+  expect(lines.length, 'the page says when it was checked').toBeGreaterThan(0);
+  expect(lines.join(' '), 'the hosting reading is kept and labelled stale, so it was checked').not.toMatch(/Hosting not checked yet/i);
 });
 
 test('ADV31-E5 Hosting tab after a failed "Check now": Last checked moves, and the row says which reading it shows and why', async ({page, request}) => {
@@ -128,6 +135,7 @@ test('ADV31-E6 AC3/AC4: Settings › Monitoring sources and the Overview after t
   await page.goto('/');
   await expect(page.getByRole('heading', {name: 'Overview'})).toBeVisible();
   await shot(page, 'overview');
-  await expect(page.getByText(/Last successful check/).first()).toBeVisible();
+  // [77] The header says when a source last answered, and how many of the sources in use are out of date.
+  await expect(page.getByText(/^Checked .+ · \d+ of \d+ sources? out of date$/).first()).toBeVisible();
   expect((await page.getByText(/out of date/).allInnerTexts()).length, 'stale sources are flagged').toBeGreaterThan(0);
 });

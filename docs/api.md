@@ -27,7 +27,7 @@ Authorization: Bearer ars_…   (a signed-in user's session, [37])
 
 ## AI agent connections ([59])
 
-An AI agent connects as the user who approves it, with no password or key in the chat. The guide it follows downloads from **Applications › Download AI agent guide** (`GET /applications/agent-guide`, Markdown, with this environment's address; `src/lib/agent-guide.ts`). The guide has the agent:
+An AI agent connects as the user who approves it, with no password or key in the chat. The guide it follows downloads from **Applications › AI agent guide** (`GET /applications/agent-guide`, Markdown, with this environment's address; `src/lib/agent-guide.ts`). The guide has the agent:
    - in its first reply, without being asked, test whether it can reach App Register from where it runs (`GET /api/openapi.json`, plus sending POST requests); an agent that cannot (for example a web chat whose code runs without internet) says so, says why, points to a desktop or terminal agent, and stops;
    - treat one project as one application: where it runs is its hosting, its code host its repository URL, its packages its dependencies, and the services, APIs and data stores it calls its relationships, never applications of their own, unless the user asks to track a supplier by itself;
    - find what it can itself (README, git remote, package file, deployment files, the names of settings, never a secret's value), ask only for the rest (owners, criticality, licence and pricing), check its plan, save it all after one yes, then read back what it saved and check that no other application was added.

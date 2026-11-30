@@ -4,7 +4,7 @@ test('daily check-in starter: Overview → an application → back returns to th
   await page.goto('/');
   await expect(page.getByRole('heading', {level: 1, name: 'Overview'})).toBeVisible();
 
-  await page.getByRole('link', {name: 'Applications', exact: true}).first().click();
+  await page.getByRole('link', {name: /^Applications( \d+)?$/}).first().click();
   await expect(page.getByRole('heading', {level: 1, name: 'Applications'})).toBeVisible();
   const rowsBefore = await page.getByRole('row').count();
 

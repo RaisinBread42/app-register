@@ -125,6 +125,21 @@ export function formatDateTime(iso: string): string {
   return `${DATE_TIME_FORMAT.format(new Date(iso))} UTC`;
 }
 
+/**
+ * [77] How long ago, as the mockups say it: "just now", "4 min ago", "2 h ago", "yesterday", "3 days ago", then the date.
+ * Pass the page's `now` from the server, so the server and the browser draw the same words.
+ */
+export function timeAgo(iso: string, now: Date): string {
+  const minutes = Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "yesterday";
+  return days < 7 ? `${days} days ago` : formatDate(iso);
+}
+
 export type StatusTone = "red" | "yellow";
 
 /** The badge next to an end-of-support date: past, or within 90 days of `today` (UTC YYYY-MM-DD); null when further away. */

@@ -5,21 +5,58 @@ import {useRouter, useSearchParams} from 'next/navigation';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
-import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {Card} from '@astryxdesign/core/Card';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
 import {Selector} from '@astryxdesign/core/Selector';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Table, proportional, useTableGroupedRows} from '@astryxdesign/core/Table';
-import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_CRITICALITIES, APP_GROUP, APP_GROUPS, APP_LIST_SORTS, APP_LIST_TAB, APP_STATE, CRITICALITY_FILTER_NOT_SET, DATE_KIND, FILTER_ALL, ROUTES, UI_QUERY_ON, type AppGroup, type AppListSort, type AppListTab, appRoute} from '@/lib/constants';
+import {
+  APP_CRITICALITIES,
+  APP_GROUP,
+  APP_GROUPS,
+  APP_LIST_SORTS,
+  APP_LIST_TAB,
+  APP_STATE,
+  COMING_UP_TONE,
+  CRITICALITY_FILTER_NOT_SET,
+  DATE_KIND,
+  FILTER_ALL,
+  HEALTH_STATUS,
+  ROUTES,
+  UI_QUERY_ON,
+  type AppGroup,
+  type AppListSort,
+  type AppListTab,
+  type ComingUpTone,
+  type HealthStatus,
+  appRoute,
+} from '@/lib/constants';
 import type {App, AppImportCounts} from '@/lib/ui/api-client';
-import {appGroup, appListTab, appListTabCounts, applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, filterByName, isFiltered, isGrouped, nextDate, viewForTab, type AppListView, type IssueSummary} from '@/lib/ui/catalog';
+import {
+  appGroup,
+  appListTab,
+  appListTabCounts,
+  applyAppListView,
+  attentionPhrase,
+  catalogOwners,
+  DEFAULT_APP_LIST_VIEW,
+  filterByName,
+  isFiltered,
+  isGrouped,
+  nextDate,
+  rowHealthWord,
+  scoreState,
+  viewForTab,
+  type AppListView,
+  type IssueSummary,
+} from '@/lib/ui/catalog';
 import {
   APP_LIST_SORT_LABEL,
   CRITICALITY_LABEL,
@@ -27,17 +64,15 @@ import {
   HEALTH_FILTER_OPTIONS,
   KIND_LABEL,
   KIND_OPTIONS,
-  NOT_SET,
   NOTICE_SEVERITY_LABEL,
   NOTICE_SEVERITY_VARIANT,
 } from '@/lib/ui/copy';
 import {appListQuery, appListViewFrom} from '@/lib/ui/list-filters';
 import {rememberListQuery} from '@/lib/ui/list-memory';
-import {DEFAULT_INBOX_VIEW, inboxQuery} from '@/lib/ui/notice-inbox';
+import {DEFAULT_INBOX_VIEW, deadlineTag, inboxQuery} from '@/lib/ui/notice-inbox';
 import {coverageShort, formatDate, healthWord} from '@/lib/ui/register-view';
 import {unarchiveAppAction} from '../actions';
 import {AppCell} from '../_components/AppIdentity';
-import {ScorePill} from '../_components/Health';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 import {AddApplicationDialog} from './AddApplicationDialog';
@@ -47,9 +82,10 @@ import type {PersonOption} from './AppForm';
 /** Narrow enough floors that every column fits a 1280 px screen beside the side nav. */
 const column = (share: number) => proportional(share, {minWidth: 80});
 
-const TYPE_FILTERS = [{value: FILTER_ALL, label: 'All types'}, ...KIND_OPTIONS];
+/** [77] The filter bar's options; "any" reads as "Type: any" on the closed selector. */
+const TYPE_FILTERS = [{value: FILTER_ALL, label: 'Any type'}, ...KIND_OPTIONS];
 const CRITICALITY_FILTERS = [
-  {value: FILTER_ALL, label: 'All criticality'},
+  {value: FILTER_ALL, label: 'Any criticality'},
   ...APP_CRITICALITIES.map((value) => ({value, label: CRITICALITY_LABEL[value]})),
   {value: CRITICALITY_FILTER_NOT_SET, label: CRITICALITY_NOT_SET},
 ];
@@ -65,18 +101,33 @@ const LIST_TABS: {tab: AppListTab; label: string}[] = [
   {tab: APP_LIST_TAB.notMonitored, label: 'Not monitored'},
   {tab: APP_LIST_TAB.archived, label: 'Archived'},
 ];
-/** [69] Each group's heading, in its state's colour on the list's own surface (never a band in the page colour). */
-const GROUP_HEADING: Record<AppGroup, {label: string; color: string}> = {
-  [APP_GROUP.attention]: {label: 'Need attention', color: 'var(--color-text-warning)'},
-  [APP_GROUP.good]: {label: 'Looking good', color: 'var(--color-text-success)'},
-  [APP_GROUP.notMonitored]: {label: 'Not monitored', color: 'var(--color-text-secondary)'},
+/** [69] Each group's heading, in its state's colour on the list's own surface (never a band in the page colour); [77] with its dot. */
+const GROUP_HEADING: Record<AppGroup, {label: string; color: string; dot: 'warning' | 'success' | 'neutral'}> = {
+  [APP_GROUP.attention]: {label: 'Need attention', color: 'var(--color-text-warning)', dot: 'warning'},
+  [APP_GROUP.good]: {label: 'Looking good', color: 'var(--color-text-success)', dot: 'success'},
+  [APP_GROUP.notMonitored]: {label: 'Not monitored', color: 'var(--color-text-secondary)', dot: 'neutral'},
 };
+/** [77] A score and its word in their state's text colour; a healthy score stays plain beside its small badge. */
+const SCORE_COLOR: Partial<Record<HealthStatus, string>> = {
+  [HEALTH_STATUS.critical]: 'var(--color-text-error)',
+  [HEALTH_STATUS.attention]: 'var(--color-text-warning)',
+};
+/** [77] A deadline notice's tag: passed is the loudest, soon amber, later quiet. */
+const DEADLINE_TAG_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
+  [COMING_UP_TONE.passed]: 'error',
+  [COMING_UP_TONE.soon]: 'warning',
+  [COMING_UP_TONE.later]: 'neutral',
+};
+const AGENT_GUIDE_TOOLTIP =
+  'Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.';
 
-/** The list the view switch controls (its tabs' aria-controls). */
+/** The list the view switch controls (each segment's aria-controls). */
 const LIST_PANEL_ID = 'applications-list';
 
-/** "Finance · Fabrikam": the category and vendor under the name. */
-const appMeta = (app: App) => [app.category, app.vendor].filter(Boolean).join(' · ') || NOT_SET;
+/** [77] "In-house · Bookings · Contoso": the type, category and vendor under the name. */
+const appMeta = (app: App) => [KIND_LABEL[app.kind], app.category, app.vendor].filter(Boolean).join(' · ');
+/** "Needs attention first" → "needs attention first", for "Sort: …" and the list's foot. */
+const lowerFirst = (text: string) => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 
 type Props = {
   apps: App[];
@@ -94,13 +145,15 @@ type Props = {
   initialView: AppListView;
   isAddOpen: boolean;
   today: string;
+  /** [77] The header's freshness ("checked 4 min ago"), worded on the server so the server and the browser agree. */
+  checked: string;
 };
 
 /**
  * The applications catalog (spec §4): one dense row per app with its highest active
  * issue, the apps that need attention first, and search, filters and sort in the URL.
  */
-export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, hasDemoData = false, initialView, isAddOpen, today}: Props) {
+export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, hasDemoData = false, initialView, isAddOpen, today, checked}: Props) {
   const searchParams = useSearchParams();
   const [view, setView] = useState<AppListView>(initialView);
   const [isAdding, setIsAdding] = useState(isAddOpen);
@@ -131,11 +184,12 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   // Without the notices, an app with an open one would look good: the list is not grouped and nothing is counted as calm.
   const isGroupedView = isGrouped(deferredView) && issueRecord !== null;
   const attentionCount = issueRecord === null ? null : counts[APP_LIST_TAB.attention];
+  const tab = appListTab(view);
   const owners = useMemo(() => {
     const listed = catalogOwners(apps);
     // A shared link can name an owner who owns nothing now: say so instead of showing an unnamed filter.
     const isUnlisted = view.owner !== FILTER_ALL && !listed.some((owner) => owner.value === view.owner);
-    return [{value: FILTER_ALL, label: 'All owners'}, ...listed, ...(isUnlisted ? [{value: view.owner, label: 'Owner with no applications'}] : [])];
+    return [{value: FILTER_ALL, label: 'Anyone'}, ...listed, ...(isUnlisted ? [{value: view.owner, label: 'Owner with no applications'}] : [])];
   }, [apps, view.owner]);
 
   // The URL is the source of truth: when it changes from outside (topbar search, the side nav,
@@ -160,42 +214,52 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
     window.history.replaceState(null, '', `${ROUTES.applications}${written.current}`);
   };
   /** [69] A new view starts with every group open, so a group collapsed in another view never hides its rows here. */
-  const switchTab = (tab: AppListTab) => {
+  const switchTab = (next: AppListTab) => {
     setCollapsedGroups(new Set());
-    update(viewForTab(tab));
+    update(viewForTab(next));
   };
-  // [69] The page's one primary action; Import and Export are secondary, the AI agent guide is quiet.
-  const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
+  // [69] The page's one primary action; Import is secondary, the AI agent guide and Export quiet links.
+  const addButton = <Button label="Add application" variant="primary" onClick={() => setIsAdding(true)} />;
   // [39] Import from CSV (a dry run first) and export to CSV (a plain page load, so the file downloads).
   const [isImporting, setIsImporting] = useState(false);
   const showToast = useToast();
   const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
-  const exportButton = <Button label="Export CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.applicationsExport)} />;
+  const exportLink = (
+    <Link weight="semibold" onClick={() => window.location.assign(ROUTES.applicationsExport)}>
+      Export CSV
+    </Link>
+  );
   // [59] A Markdown guide for an AI agent: it checks that it can reach App Register, connects after the user approves it
   // in the browser, and adds their applications with them.
-  const agentButton = (
-    <Tooltip content="Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.">
-      <Button label="Download AI agent guide" variant="ghost" onClick={() => window.location.assign(ROUTES.agentGuide)} />
-    </Tooltip>
+  const agentLink = (
+    <Link weight="semibold" tooltip={AGENT_GUIDE_TOOLTIP} onClick={() => window.location.assign(ROUTES.agentGuide)}>
+      AI agent guide
+    </Link>
   );
   const imported = ({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`});
+  /** [77] Health and Notices come in by URL (Governance links to them): shown only while set, so a filtered list says so. */
+  const isHealthShown = view.health !== FILTER_ALL && tab !== APP_LIST_TAB.notMonitored;
 
   return (
     <PageFrame crumbs={[{label: 'Applications'}]}>
       <PageHeader
         title="Applications"
         description={
-          apps.length > 0
-            ? [`${apps.length} active`, attentionCount === null ? '' : `${attentionCount} ${attentionCount === 1 ? 'needs' : 'need'} attention`].filter(Boolean).join(' · ')
-            : 'Every application your company buys or builds, the ones that need attention first.'
+          apps.length > 0 ? (
+            <HeaderMeta active={apps.length} attention={attentionCount} checked={checked} />
+          ) : (
+            'Every application your company buys or builds, the ones that need attention first.'
+          )
         }
         actions={
           !hasDemoData && (apps.length > 0 || archivedApps.length > 0) ? (
-            <HStack gap={2} wrap="wrap" vAlign="center">
-              {agentButton}
-              {apps.length > 0 && exportButton}
-              {importButton}
-              {addButton}
+            <HStack gap={4} wrap="wrap" vAlign="center">
+              {agentLink}
+              {apps.length > 0 && exportLink}
+              <HStack gap={2} wrap="wrap" vAlign="center">
+                {importButton}
+                {addButton}
+              </HStack>
             </HStack>
           ) : undefined
         }
@@ -214,139 +278,125 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
             title="No applications yet"
             description="Nothing is being watched until you add an application, so an empty list does not mean all is well. Add the first one, or import a CSV file of them, to see their health, notices and dates."
             actions={
-              <HStack gap={2} wrap="wrap">
+              <HStack gap={2} wrap="wrap" vAlign="center">
                 {addButton}
                 {importButton}
-                {agentButton}
+                {agentLink}
               </HStack>
             }
           />
         </Card>
       ) : (
-        <Card padding={0}>
+        <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
           <VStack gap={0}>
-            <HStack gap={3} paddingInline={4} paddingBlockStart={3} hAlign="between" vAlign="center" wrap="wrap">
-              <TabList value={appListTab(view)} onChange={(tab) => switchTab(tab as AppListTab)} role="tablist" aria-label="Applications view">
-                {LIST_TABS.map(({tab, label}) => (
-                  <Tab
-                    key={tab}
-                    value={tab}
-                    label={label}
-                    panelId={LIST_PANEL_ID}
-                    endContent={tab === APP_LIST_TAB.attention && attentionCount === null ? undefined : <Badge variant="neutral" label={String(counts[tab])} />}
-                  />
-                ))}
-              </TabList>
+            <HStack gap={3} paddingInline={4} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">
+              {/* On a phone the switch keeps its whole labels and counts and scrolls sideways, instead of cutting them short. */}
+              <HStack isScrollable maxWidth="100%">
+                <SegmentedControl label="Applications view" value={tab} onChange={(value) => switchTab(value as AppListTab)} style={{maxWidth: 'none', flexShrink: 0}}>
+                  {LIST_TABS.map((item) => (
+                    <SegmentedControlItem
+                      key={item.tab}
+                      value={item.tab}
+                      label={item.tab === APP_LIST_TAB.attention && attentionCount === null ? item.label : `${item.label} ${counts[item.tab]}`}
+                      aria-controls={LIST_PANEL_ID}
+                    />
+                  ))}
+                </SegmentedControl>
+              </HStack>
               <TextInput
                 label="Filter applications by name"
                 isLabelHidden
-                placeholder="Filter by name…"
+                placeholder="Filter by name"
+                startIcon="search"
                 value={view.query}
                 onChange={(value) => update({query: value ?? ''})}
                 width={260}
               />
             </HStack>
             {view.state === APP_STATE.active && (
-              <HStack gap={2} paddingInline={4} paddingBlock={3} vAlign="center" wrap="wrap">
-                <Selector label="Type" isLabelHidden options={TYPE_FILTERS} value={view.kind} onChange={(value) => update({kind: value ?? FILTER_ALL})} width={128} />
+              <HStack
+                gap={2}
+                paddingInline={4}
+                paddingBlock={3}
+                hAlign="between"
+                vAlign="center"
+                wrap="wrap"
+                style={{background: 'var(--color-background-muted)', borderBlock: 'var(--border-width) solid var(--color-border)'}}>
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <FilterSelector label="Type" options={TYPE_FILTERS} value={view.kind} onChange={(value) => update({kind: value})} />
+                  <FilterSelector label="Owner" anyWord="anyone" options={owners} value={view.owner} onChange={(value) => update({owner: value})} hasSearch />
+                  <FilterSelector label="Criticality" options={CRITICALITY_FILTERS} value={view.criticality} onChange={(value) => update({criticality: value})} />
+                  {isHealthShown && <FilterSelector label="Health" options={HEALTH_FILTER_OPTIONS} value={view.health} onChange={(value) => update({health: value})} />}
+                  {view.openNotices && (
+                    <FilterSelector label="Notices" options={NOTICE_FILTERS} value={UI_QUERY_ON} onChange={(value) => update({openNotices: value === UI_QUERY_ON})} />
+                  )}
+                </HStack>
                 <Selector
-                  label="Criticality"
+                  label="Sort"
                   isLabelHidden
-                  options={CRITICALITY_FILTERS}
-                  value={view.criticality}
-                  onChange={(value) => update({criticality: value ?? FILTER_ALL})}
-                  width={128}
-                />
-                <Selector label="Owner" isLabelHidden options={owners} value={view.owner} onChange={(value) => update({owner: value ?? FILTER_ALL})} width={128} hasSearch />
-                <Selector label="Health" isLabelHidden options={HEALTH_FILTER_OPTIONS} value={view.health} onChange={(value) => update({health: value ?? FILTER_ALL})} width={128} />
-                <Selector
-                  label="Notices"
-                  isLabelHidden
-                  options={NOTICE_FILTERS}
-                  value={view.openNotices ? UI_QUERY_ON : FILTER_ALL}
-                  onChange={(value) => update({openNotices: value === UI_QUERY_ON})}
-                  width={128}
-                />
-                <Selector
-                  label="Sort by"
-                  isLabelHidden
+                  variant="ghost"
+                  size="sm"
                   options={SORT_OPTIONS}
                   value={view.sort}
                   onChange={(value) => update({sort: (value as AppListSort | null) ?? DEFAULT_APP_LIST_VIEW.sort})}
-                  width={180}
+                  renderValue={(option) => `Sort: ${lowerFirst(option.label ?? APP_LIST_SORT_LABEL[view.sort])}`}
                 />
               </HStack>
             )}
-            <VStack id={LIST_PANEL_ID} role="tabpanel" aria-label="Applications list" gap={0}>
-            {view.state === APP_STATE.archived ? (
-              <ArchivedTable apps={filterByName(archivedApps, view.query)} total={archivedApps.length} keys={unarchiveKeys} />
-            ) : (
-              <>
-              <Table
-                aria-label="Applications"
-                data={isGroupedView ? grouped.data : shown}
-                idKey={isGroupedView ? grouped.idKey : 'id'}
-                plugins={isGroupedView ? {grouped: grouped.plugin} : undefined}
-                hasHover
-                emptyState={
-                  apps.length === 0 ? (
-                    <EmptyState
-                      title="No active applications"
-                      description={`All ${archivedApps.length} are archived. Unarchive one from the Archived list, or add a new one.`}
-                      isCompact
-                    />
-                  ) : appListTab(view) === APP_LIST_TAB.attention && !isFiltered({...view, needsAttention: false}) ? (
-                    <EmptyState
-                      title="Nothing needs attention"
-                      description="No open notices, passed deadlines, low or stale scores or failed checks right now."
-                      actions={<Button label="Show all applications" variant="secondary" onClick={() => switchTab(APP_LIST_TAB.all)} />}
-                      isCompact
-                    />
-                  ) : (
-                    <EmptyState
-                      title="No applications match these filters"
-                      description="Change the search or clear the filters to see every application."
-                      actions={<Button label="Clear filters" variant="secondary" onClick={() => update({...DEFAULT_APP_LIST_VIEW, sort: view.sort})} />}
-                      isCompact
-                    />
-                  )
-                }
-                columns={[
-                  {key: 'name', header: 'Application', width: proportional(2, {minWidth: 170}), renderCell: (app: App) => <AppCell app={app} meta={appMeta(app)} />},
-                  {
-                    key: 'kind',
-                    header: 'Type',
-                    width: proportional(1.1, {minWidth: 110}),
-                    renderCell: (app: App) => (
-                      <Text size="sm" color="secondary">
-                        {KIND_LABEL[app.kind]}
-                      </Text>
-                    ),
-                  },
-                  {key: 'health', header: 'Health', width: column(1.3), renderCell: (app: App) => <HealthCell app={app} group={appGroup(app, issues)} />},
-                  {
-                    key: 'issue',
-                    header: 'Highest active issue',
-                    width: proportional(2.2, {minWidth: 170}),
-                    renderCell: (app: App) => <IssueCell app={app} issue={issues.get(app.id)} />,
-                  },
-                  {key: 'owner', header: 'Owner', width: column(1.1), renderCell: (app: App) => app.owner.name},
-                  {
-                    key: 'criticality',
-                    header: 'Criticality',
-                    width: column(0.9),
-                    renderCell: (app: App) => (app.criticality ? CRITICALITY_LABEL[app.criticality] : CRITICALITY_NOT_SET),
-                  },
-                  {key: 'next', header: 'Next date', width: column(1), renderCell: (app: App) => <NextDateCell app={app} today={today} />},
-                ]}
-              />
-              <HStack paddingInline={4} paddingBlock={4} role="status">
-                <Text type="supporting" color="secondary">
-                  {`Showing ${shown.length} of ${apps.length} applications${isFiltered(deferredView) ? ' (filtered)' : ''}`}
-                </Text>
-              </HStack>
-              </>
-            )}
+            <VStack id={LIST_PANEL_ID} role="region" aria-label="Applications list" gap={0}>
+              {view.state === APP_STATE.archived ? (
+                <ArchivedTable apps={filterByName(archivedApps, view.query)} total={archivedApps.length} keys={unarchiveKeys} />
+              ) : (
+                <>
+                  <Table
+                    aria-label="Applications"
+                    data={isGroupedView ? grouped.data : shown}
+                    idKey={isGroupedView ? grouped.idKey : 'id'}
+                    plugins={isGroupedView ? {grouped: grouped.plugin} : undefined}
+                    hasHover
+                    emptyState={
+                      apps.length === 0 ? (
+                        <EmptyState
+                          title="No active applications"
+                          description={`All ${archivedApps.length} are archived. Unarchive one from the Archived list, or add a new one.`}
+                          isCompact
+                        />
+                      ) : tab === APP_LIST_TAB.attention && !isFiltered({...view, needsAttention: false}) ? (
+                        <EmptyState
+                          title="Nothing needs attention"
+                          description="No open notices, passed deadlines, low or stale scores or failed checks right now."
+                          actions={<Button label="Show all applications" variant="secondary" onClick={() => switchTab(APP_LIST_TAB.all)} />}
+                          isCompact
+                        />
+                      ) : (
+                        <EmptyState
+                          title="No applications match these filters"
+                          description="Change the search or clear the filters to see every application."
+                          actions={<Button label="Clear filters" variant="secondary" onClick={() => update({...DEFAULT_APP_LIST_VIEW, sort: view.sort})} />}
+                          isCompact
+                        />
+                      )
+                    }
+                    columns={[
+                      {key: 'name', header: 'Application', width: proportional(2, {minWidth: 170}), renderCell: (app: App) => <AppCell app={app} meta={appMeta(app)} />},
+                      {key: 'health', header: 'Health', width: proportional(1.4, {minWidth: 130}), renderCell: (app: App) => <HealthCell app={app} />},
+                      {
+                        key: 'issue',
+                        header: 'Highest issue',
+                        width: proportional(2.2, {minWidth: 170}),
+                        renderCell: (app: App) => <IssueCell app={app} issue={issues.get(app.id)} today={today} />,
+                      },
+                      {key: 'owner', header: 'Owner', width: column(1), renderCell: (app: App) => app.owner.name},
+                      {key: 'next', header: 'Next date', width: proportional(1.8, {minWidth: 110}), renderCell: (app: App) => <NextDateCell app={app} today={today} />},
+                    ]}
+                  />
+                  <HStack paddingInline={4} paddingBlock={4} role="status">
+                    <Text type="supporting" color="secondary">
+                      {`Showing ${shown.length} of ${apps.length} · ${lowerFirst(APP_LIST_SORT_LABEL[deferredView.sort])}`}
+                    </Text>
+                  </HStack>
+                </>
+              )}
             </VStack>
           </VStack>
         </Card>
@@ -357,25 +407,91 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   );
 }
 
-function GroupHeader({group, count}: {group: AppGroup; count: number}) {
-  const {label, color} = GROUP_HEADING[group];
+/** [77] "24 active · 4 need attention · checked 4 min ago", the count that needs attention in the warning colour. */
+function HeaderMeta({active, attention, checked}: {active: number; attention: number | null; checked: string}) {
   return (
-    <Text size="sm" weight="semibold" style={{color}}>
-      {`${label} · ${count}`}
-    </Text>
+    <>
+      {`${active} active · `}
+      {attention !== null && (
+        <>
+          {attention > 0 ? (
+            <Text weight="semibold" style={{color: 'var(--color-text-warning)'}}>
+              {attentionPhrase(attention)}
+            </Text>
+          ) : (
+            attentionPhrase(attention)
+          )}
+          {' · '}
+        </>
+      )}
+      {checked}
+    </>
+  );
+}
+
+/** [77] A compact filter: "Type: any" closed, the full option names open. */
+function FilterSelector({
+  label,
+  anyWord = 'any',
+  options,
+  value,
+  onChange,
+  hasSearch = false,
+}: {
+  label: string;
+  anyWord?: string;
+  options: {value: string; label: string}[];
+  value: string;
+  onChange: (value: string) => void;
+  hasSearch?: boolean;
+}) {
+  return (
+    <Selector
+      label={label}
+      isLabelHidden
+      variant="ghost"
+      size="sm"
+      options={options}
+      value={value}
+      onChange={(next) => onChange(next ?? FILTER_ALL)}
+      renderValue={(option) => `${label}: ${option.value === FILTER_ALL ? anyWord : option.label}`}
+      hasSearch={hasSearch}
+    />
+  );
+}
+
+function GroupHeader({group, count}: {group: AppGroup; count: number}) {
+  const {label, color, dot} = GROUP_HEADING[group];
+  return (
+    <HStack gap={2} vAlign="center">
+      <StatusDot variant={dot} label={label} aria-hidden />
+      <Text size="sm" weight="semibold" style={{color}}>
+        {`${label} · ${count}`}
+      </Text>
+    </HStack>
   );
 }
 
 /**
- * The score with a word ("Healthy", "Needs attention"), or "Not monitored" when nothing has been checked; its coverage
- * below. [69] A healthy row stays quiet: the score as plain text beside a small "Healthy" badge.
+ * [77] The score and its word in their state's colour ("48 Critical" in red, "86 Needs attention" in amber); a healthy
+ * score stays plain beside a small "Healthy" badge; no score is a grey badge with its word ("Not monitored"), and a
+ * failed check says so. Its coverage below ([32]: every score says how much of it was checked).
  */
-function HealthCell({app, group}: {app: App; group: AppGroup}) {
+function HealthCell({app}: {app: App}) {
+  const state = scoreState(app.health);
   const coverage = coverageShort(app.health);
   return (
     <VStack gap={0.5}>
       <HStack gap={2} vAlign="center" wrap="wrap">
-        {group === APP_GROUP.good ? (
+        {state === HEALTH_STATUS.na ? (
+          app.health.hasFailedCheck ? (
+            <Text size="sm" weight="semibold" style={{color: SCORE_COLOR[HEALTH_STATUS.attention]}}>
+              {healthWord(app.health)}
+            </Text>
+          ) : (
+            <Badge label={healthWord(app.health)} variant="neutral" />
+          )
+        ) : state === HEALTH_STATUS.ok ? (
           <>
             <Text size="sm" hasTabularNumbers>
               {String(app.health.score)}
@@ -384,9 +500,11 @@ function HealthCell({app, group}: {app: App; group: AppGroup}) {
           </>
         ) : (
           <>
-            <ScorePill health={app.health} />
-            <Text size="sm" color="secondary">
-              {healthWord(app.health)}
+            <Text size="sm" weight="semibold" hasTabularNumbers style={{color: SCORE_COLOR[state]}}>
+              {String(app.health.score)}
+            </Text>
+            <Text size="sm" style={{color: SCORE_COLOR[state]}}>
+              {rowHealthWord(app.health)}
             </Text>
           </>
         )}
@@ -400,8 +518,11 @@ function HealthCell({app, group}: {app: App; group: AppGroup}) {
   );
 }
 
-/** The most severe open notice, linked to it in the inbox; otherwise what is known about issues (never an all-clear after a failed check). */
-function IssueCell({app, issue}: {app: App; issue: IssueSummary | undefined}) {
+/**
+ * The most severe open notice: its severity, or a deadline's "Due in 6 days", then its title linked to it in the inbox;
+ * otherwise what is known about issues (never an all-clear after a failed check).
+ */
+function IssueCell({app, issue, today}: {app: App; issue: IssueSummary | undefined; today: string}) {
   if (!issue) {
     // [69] Nothing recorded that a source can check: the next step, not a dead end. The app's page has its setup
     // checklist, which knows what is recorded already.
@@ -418,18 +539,24 @@ function IssueCell({app, issue}: {app: App; issue: IssueSummary | undefined}) {
       </Text>
     );
   }
+  const tag = deadlineTag(issue, today);
   return (
     <HStack gap={2} vAlign="center">
       <HStack style={{flex: 'none'}}>
-        <Badge label={NOTICE_SEVERITY_LABEL[issue.severity]} variant={NOTICE_SEVERITY_VARIANT[issue.severity]} />
+        {tag ? (
+          <Badge label={tag.label} variant={DEADLINE_TAG_VARIANT[tag.tone]} />
+        ) : (
+          <Badge label={NOTICE_SEVERITY_LABEL[issue.severity]} variant={NOTICE_SEVERITY_VARIANT[issue.severity]} />
+        )}
       </HStack>
-      <Link href={`${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: issue.matchId})}`} size="sm" maxLines={2}>
+      <Link href={`${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: issue.matchId})}`} color="primary" size="sm" maxLines={2}>
         {issue.title}
       </Link>
     </HStack>
   );
 }
 
+/** "14 Dec 2026 notice deadline", the date bold; a passed deadline says so; or "None ahead". */
 function NextDateCell({app, today}: {app: App; today: string}) {
   const next = nextDate(app, today);
   if (!next) {
@@ -440,16 +567,18 @@ function NextDateCell({app, today}: {app: App; today: string}) {
     );
   }
   return (
-    <VStack gap={0.5}>
-      <Text size="sm">{formatDate(next.date)}</Text>
+    <HStack gap={1} vAlign="center" wrap="wrap">
+      <Text size="sm" weight="semibold">
+        {formatDate(next.date)}
+      </Text>
       {next.isOverdue ? (
         <Badge label="Notice deadline passed" variant="red" />
       ) : (
-        <Text type="supporting" color="secondary">
-          {next.kind === DATE_KIND.notice ? 'Notice deadline' : 'Renewal'}
+        <Text size="sm" color="secondary">
+          {next.kind === DATE_KIND.notice ? 'notice deadline' : 'renewal'}
         </Text>
       )}
-    </VStack>
+    </HStack>
   );
 }
 
@@ -489,7 +618,7 @@ function ArchivedTable({apps, total, keys}: {apps: App[]; total: number; keys: R
             width: proportional(2, {minWidth: 150}),
             renderCell: (app: App) => (
               <VStack gap={1}>
-                <AppCell app={app} />
+                <AppCell app={app} meta={appMeta(app)} />
                 <Text type="supporting" color="secondary">{`Archived ${app.archivedAt ? formatDate(app.archivedAt) : ''}`}</Text>
               </VStack>
             ),

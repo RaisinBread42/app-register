@@ -47,6 +47,8 @@ test('switching to v2 needs who approved it, rescores the applications and shows
   await expect(page.getByText(/\d+ of \d+ checked/).first()).toBeVisible();
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await expect(page.getByText(/Coverage: \d+ of \d+ monitorable/)).toBeVisible();
+  // [77] Each deduction's detail is in the full breakdown, under "How the score works".
+  await page.getByRole('button', {name: 'How the score works'}).click();
   await expect(page.getByText(/· Base \d+/).first()).toBeAttached();
 
   await page.goto('/settings?section=scoring');

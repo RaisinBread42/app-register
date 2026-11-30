@@ -4,7 +4,7 @@ test('adding an application asks for name, type, criticality and owner; backup o
   // Unique per run, so the suite can run again on the same database.
   const name = `Quill Notes ${Date.now()}`;
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Application name'}).fill(name);
   await dialog.getByRole('button', {name: /^Owner/}).click();
@@ -34,5 +34,6 @@ test('editing an application records its environments and repository, shown on i
   await expect(page.getByRole('checkbox', {name: 'Production'})).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('Production', {exact: true}).first()).toBeVisible();
-  await expect(page.getByRole('link', {name: 'https://git.example.test/facilities/room-booker'})).toHaveAttribute('rel', /noopener/);
+  // [77] The link reads as the repository's short name; it still opens the recorded address, safely.
+  await expect(page.locator('a[href="https://git.example.test/facilities/room-booker"]')).toHaveAttribute('rel', /noopener/);
 });

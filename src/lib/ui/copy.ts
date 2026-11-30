@@ -84,9 +84,10 @@ export const NOTICE_SEVERITY_LABEL: Record<NoticeSeverity, string> = {
 };
 
 /** Badge colour per severity; the label always carries the meaning too (spec §6). */
-export const NOTICE_SEVERITY_VARIANT: Record<NoticeSeverity, "red" | "orange" | "yellow" | "gray" | "blue"> = {
-  [NOTICE_SEVERITY.critical]: "red",
-  [NOTICE_SEVERITY.high]: "orange",
+/** [77] As the approved mockups: Critical is the one solid red pill; High is the tinted red. */
+export const NOTICE_SEVERITY_VARIANT: Record<NoticeSeverity, "error" | "red" | "yellow" | "gray" | "blue"> = {
+  [NOTICE_SEVERITY.critical]: "error",
+  [NOTICE_SEVERITY.high]: "red",
   [NOTICE_SEVERITY.medium]: "yellow",
   [NOTICE_SEVERITY.low]: "blue",
   [NOTICE_SEVERITY.unknown]: "gray",
@@ -106,6 +107,16 @@ export const NOTICE_CATEGORY_LABEL: Record<NoticeCategory, string> = {
   [NOTICE_CATEGORY.licensing]: "Licensing",
   [NOTICE_CATEGORY.pricing]: "Pricing",
   [NOTICE_CATEGORY.deadline]: "Deadline",
+};
+
+/** [77] What kind of thing needs someone, as counted words ("2 security advisories · 1 renewal decision"): one and many. */
+export const NOTICE_KIND_PHRASE: Record<NoticeCategory, [string, string]> = {
+  [NOTICE_CATEGORY.security]: ["security advisory", "security advisories"],
+  [NOTICE_CATEGORY.lifecycle]: ["end of support", "ends of support"],
+  [NOTICE_CATEGORY.outage]: ["provider incident", "provider incidents"],
+  [NOTICE_CATEGORY.licensing]: ["licensing notice", "licensing notices"],
+  [NOTICE_CATEGORY.pricing]: ["pricing change", "pricing changes"],
+  [NOTICE_CATEGORY.deadline]: ["renewal decision", "renewal decisions"],
 };
 
 export const MATCH_CONFIDENCE_LABEL: Record<MatchConfidence, string> = {
@@ -289,3 +300,5 @@ export function formatCost(
   return billingCycle ? `${amount} · ${billingCycle}` : amount;
 }
 
+/** [77] Applications: the word beside a critical score in a list row ("48 Critical"). */
+export const CRITICAL_SCORE = "Critical";

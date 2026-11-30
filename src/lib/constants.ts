@@ -109,9 +109,8 @@ export const UI_QUERY = {
 } as const;
 export const UI_QUERY_ON = '1';
 
-/** Tabs on the application detail page. */
+/** Tabs on the application detail page. [77] No Overview tab: Dependencies opens first, and `?tab=overview` falls back to it. */
 export const APP_TAB = {
-  overview: 'overview',
   dependencies: 'dependencies',
   hosting: 'hosting',
   licence: 'licence',
@@ -709,16 +708,19 @@ export const HANDLED_RECENTLY_DAYS = 30;
 /** Governance Board ([49]): the windows for upcoming dates, each listing the days after the one before. */
 export const GOVERNANCE_UPCOMING_DAYS = [30, 60, 90] as const;
 
-/** Overview (spec §4.1): how far ahead the key number and the date list look, and list lengths. A passed deadline stays until it is decided ([34]). */
-export const OVERVIEW_DEADLINE_DAYS = 30;
-export const OVERVIEW_DATES_DAYS = 90;
+/** Overview (spec §4.1): how far ahead Coming up looks ([77]: the next 30 days), and list lengths. A passed deadline stays until it is decided ([34]). */
+export const OVERVIEW_DATES_DAYS = 30;
 export const OVERVIEW_QUEUE_LIMIT = 5;
 /** [68] A coming date within this many days is flagged as soon; later ones read as quiet text. */
 export const COMING_UP_SOON_DAYS = 14;
 /** [68] How loudly a coming date reads on the Overview: passed with no decision, soon, or later. */
 export const COMING_UP_TONE = {passed: 'passed', soon: 'soon', later: 'later'} as const;
 export type ComingUpTone = (typeof COMING_UP_TONE)[keyof typeof COMING_UP_TONE];
-export const OVERVIEW_ACTIVITY_LIMIT = 5;
+export const OVERVIEW_ACTIVITY_LIMIT = 3;
+// [77] Overview, as the approved mockup
+/** "N handled this week" at the foot of the Overview's hero counts notices handled in the last this many days. */
+export const OVERVIEW_HANDLED_DAYS = 7;
+// [77] end
 
 /**
  * [34] Contracts and deadlines (Journey D). The cancellation deadline is the renewal date
@@ -1297,3 +1299,15 @@ export const MONITORING_FOLLOW_UP_BUDGET_MS = 15_000;
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
 export const ADVISORY_MAX_ALIASES = 20;
+
+// [77] Application detail
+/** What a package's Status cell says on the Dependencies tab, worst first. */
+export const PACKAGE_STATE = {
+  /** Known advisories: their severity pills. */
+  advisories: 'advisories',
+  /** The status pill and why: not checked, check failed, stale or a version range. */
+  check: 'check',
+  updateAvailable: 'update_available',
+  upToDate: 'up_to_date',
+} as const;
+export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];

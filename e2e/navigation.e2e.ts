@@ -6,7 +6,7 @@ const topbarSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search 
 test('primary navigation is Overview, Applications, Notices and Settings, reachable by keyboard with the current page marked', async ({page}) => {
   await page.goto('/');
   const nav = page.getByRole('navigation').first();
-  for (const name of [/^Overview$/, /^Applications$/, /^Notices( \d+)?$/, /^Settings$/]) {
+  for (const name of [/^Overview( \d+)?$/, /^Applications( \d+)?$/, /^Notices( \d+)?$/, /^Settings$/]) {
     await expect(nav.getByRole('link', {name})).toBeVisible();
   }
   await expect(nav.getByRole('link', {name: 'Sources', exact: true})).toHaveCount(0);
@@ -60,15 +60,16 @@ test('the URL and the list always agree: topbar search and the side nav reset th
   await expect(page.getByRole('link', {name: 'Northwind Portal'}).first()).toBeVisible();
 
   await page.goto('/applications?q=ledger');
-  await page.getByRole('navigation').first().getByRole('link', {name: 'Applications', exact: true}).click();
+  await page.getByRole('navigation').first().getByRole('link', {name: /^Applications( \d+)?$/}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await expect(listSearch(page)).toHaveValue('');
 });
 
-test('"All applications" on a detail page returns to the list as it was left', async ({page}) => {
+test('the breadcrumb\'s "Applications" on a detail page returns to the list as it was left', async ({page}) => {
   await page.goto('/applications?q=ledger');
   await page.getByRole('link', {name: 'Ledgerline'}).first().click();
-  await page.getByRole('link', {name: 'All applications'}).click();
+  // [77] The breadcrumb replaced the "All applications" link.
+  await page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'}).click();
   await expect(listSearch(page)).toHaveValue('ledger');
 });
 

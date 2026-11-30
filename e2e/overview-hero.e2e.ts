@@ -4,24 +4,26 @@ import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations} from './helpers';
 
 /**
- * [68] The Overview answers "What needs attention today?" (docs/design/screens.md): the count and the queue lead, only
- * the first item's next step is primary, and with nothing open the page says so with no red anywhere. Fictional data only.
+ * [68] The Overview answers "What needs you today?" (docs/design/screens.md, [77] wording): the count and the queue
+ * lead, only the first item's next step is primary, and with nothing to do the page says so with no red anywhere.
+ * Fictional data only.
  */
 
 /** The theme's brand purple and error colours, as the browser reports them (docs/design/tokens.md). */
 const ACCENT = 'rgb(97, 44, 204)';
 const ERROR_COLOURS = ['rgb(180, 42, 62)', 'rgb(196, 49, 74)', 'rgb(252, 232, 236)'];
 
-test('AC1: with open notices, the count and the queue come first, most severe first, and only the first item\'s next step is primary', async ({page}) => {
+test('AC1: with something to do today, the count and the queue come first, most severe first, and only the first item\'s next step is primary', async ({page}) => {
   await page.goto('/');
-  const count = page.getByText(/^\d+ needs? attention$/);
+  const count = page.getByRole('heading', {level: 2, name: /^\d+ needs? you today$/});
   await expect(count).toBeVisible();
-  await expect(page.getByRole('heading', {level: 2, name: 'Needs attention'})).toBeVisible();
-  const actions = page.getByRole('link', {name: 'Review notice'});
+  const actions = page.getByRole('list', {name: 'Needs you today'}).getByRole('link', {name: /^(Review notice|Record decision)$/});
   const [countBox, firstItemBox] = [await count.boundingBox(), await actions.first().boundingBox()];
-  expect(countBox!.y, 'the count leads the hero: above the first item of the queue').toBeLessThan(firstItemBox!.y);
+  // [77] The count and the queue sit side by side (the mockup): the count leads, on the left, in reading order first.
+  expect(countBox!.x, 'the count leads the hero: left of the queue').toBeLessThan(firstItemBox!.x);
+  expect(await count.evaluate((element) => Boolean(element.compareDocumentPosition(document.querySelector('[aria-label="Needs you today"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   // The hero is the first content: the setup checklist and every other section sit below it.
-  for (const section of ['Get started', 'Coming up', 'Your applications', 'Recent activity']) {
+  for (const section of ['Get started', 'Coming up', 'Portfolio', 'Recently']) {
     const heading = page.getByRole('heading', {level: 2, name: section});
     if (!(await heading.count())) continue;
     expect((await heading.boundingBox())!.y, `${section} is below the hero`).toBeGreaterThan(countBox!.y);
@@ -34,7 +36,7 @@ test('AC1: with open notices, the count and the queue come first, most severe fi
   await expectNoAxeViolations(page);
 });
 
-test('AC2: with applications and nothing open, the Overview says nothing needs attention, and nothing on it is red', async ({browser}) => {
+test('AC2: with applications and nothing to do today, the Overview says nothing needs you today, and nothing on it is red', async ({browser}) => {
   const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
   const headers = {authorization: `Bearer ${token}`};
   const owner = await (await page.request.post('/api/people', {headers: {...headers, 'idempotency-key': randomUUID()}, data: {name: 'Calm Owner', email: `calm.${randomUUID().slice(0, 8)}@example.test`}})).json();
@@ -42,8 +44,8 @@ test('AC2: with applications and nothing open, the Overview says nothing needs a
   expect(app.ok()).toBe(true);
 
   await page.goto('/');
-  await expect(page.getByRole('heading', {level: 2, name: /^Nothing (needs attention|open, but some data is out of date|open yet, but nothing has been checked)$/})).toBeVisible();
-  await expect(page.getByText(/^\d+ needs? attention$/)).toHaveCount(0);
+  await expect(page.getByRole('heading', {level: 2, name: /^Nothing (needs you today|needs you today, but some data is out of date|open yet, but nothing has been checked)$/})).toBeVisible();
+  await expect(page.getByRole('heading', {name: /^\d+ needs? you today$/})).toHaveCount(0);
   const red = await page.evaluate((colours) => {
     const main = document.querySelector('main') ?? document.body;
     return [...main.querySelectorAll('*')]

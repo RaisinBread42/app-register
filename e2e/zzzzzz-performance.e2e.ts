@@ -8,7 +8,7 @@ import {E2E} from './e2e-config';
  * - Server response: the navigation's request to first byte.
  * - Largest paint: the browser's Largest Contentful Paint once the page has settled. That is the last entry it
  *   reports, read after the network is idle, so the side navigation, which paints first, is never mistaken for the page.
- * - Opening a notice: from the click on a notice in the inbox to its drawer showing (an interaction, not a load).
+ * - Opening a notice: from the click on a notice in the inbox to it showing ([77] in the panel beside the list; an interaction, not a load).
  * Each page is loaded twice and the second load is measured, so a cold database connection does not count.
  * The results are written to e2e-artifacts/performance.json and recorded in docs/quality/performance.md.
  */
@@ -44,11 +44,13 @@ test('AC1: Overview, Applications and Notices answer and paint within their budg
   }
 
   await page.goto('/notices');
-  const row = page.locator('a[data-inbox-row]').first();
+  // [77] On a wide screen the first notice already shows beside the list, so open the last one into the panel.
+  const row = page.locator('a[data-inbox-row]').last();
   await expect(row).toBeVisible();
+  const title = (await row.textContent())!;
   const started = Date.now();
   await row.click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Selected notice'}).getByRole('heading', {level: 2, name: title})).toBeVisible();
   const openNoticeMs = Date.now() - started;
 
   mkdirSync(E2E.artifactsDir, {recursive: true});

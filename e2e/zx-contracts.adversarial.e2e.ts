@@ -39,6 +39,9 @@ test('ADV-34-E1 the contract dialog and Licences tab pass axe and do not scroll 
   await openLicences(page, id);
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize({width: viewport.width, height: viewport.height});
+    // [77] The tabs sit below About and the score now, so clicking one scrolls the page. Each width starts at the top: at
+    // 360 px, partly scrolled, the shell's fixed header covers the top bar's "About this data" button (a shell matter).
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expectNoHorizontalScroll(page);
     await expectNoAxeViolations(page);
     await page.screenshot({path: `${SHOTS}/adv34-licences-${viewport.width}.png`, fullPage: true});
@@ -104,7 +107,8 @@ test('ADV-34-E5 a passed deadline with no decision is on the Overview and in Not
   const id = await appIdOf(request, 'Room Booker');
   await post(request, `/api/apps/${id}/contract`, {renewalDate: day(5), noticePeriodDays: 30});
   await page.goto('/');
-  await expect(page.getByText(/passed with no decision/).first()).toBeVisible();
+  // [77] Coming up lists it, with the other passed ones first, as passed with no decision.
+  await expect(page.getByRole('list', {name: 'Coming up'}).getByRole('listitem').filter({hasText: 'Room Booker · notice deadline'})).toContainText('Passed with no decision');
   await page.screenshot({path: `${SHOTS}/adv34-overview.png`, fullPage: true});
   await page.goto('/notices');
   await expect(page.getByText(/Room Booker: the cancellation deadline passed on/).first()).toBeVisible();

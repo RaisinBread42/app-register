@@ -26,7 +26,7 @@ async function checkDialog(page: Page, opener: ReturnType<Page['getByRole']>, ti
 
 test('AC5: every dialog has the same layout (title, close control), passes axe, closes on Escape and returns focus to its opener', async ({page}) => {
   await page.goto('/applications');
-  await checkDialog(page, page.getByRole('button', {name: '+ Add application'}), 'Add application');
+  await checkDialog(page, page.getByRole('button', {name: 'Add application', exact: true}), 'Add application');
 
   await page.goto('/settings?section=people');
   await checkDialog(page, page.getByRole('button', {name: '+ Add person'}), 'Add person');
@@ -40,15 +40,28 @@ test('AC5: every dialog has the same layout (title, close control), passes axe, 
   await page.goto(`/applications/${portal}?tab=hosting`);
   await checkDialog(page, page.getByRole('button', {name: 'Add hosting'}), 'Add hosting');
 
+  // [77] The Keyboard shortcuts dialog opens with ? (the header shows the keys as key caps); focus returns to the row.
   await page.goto('/notices');
-  await checkDialog(page, page.getByRole('button', {name: 'Keyboard shortcuts'}), 'Keyboard shortcuts');
+  const row = page.locator('a[data-inbox-row]').first();
+  await expect(row).toBeVisible();
+  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+  await page.keyboard.press('j');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('?');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', {level: 2, name: 'Keyboard shortcuts'})).toBeVisible();
+  await expect(dialog.locator('.astryx-dialog-header').getByRole('button')).toHaveCount(1);
+  await expectNoAxeViolations(page);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toBeFocused();
 });
 
 test('AC5: after a refused save, in a laptop window and on a phone, the title, the error and both buttons stay in view; the title lines up with the fields', async ({page}) => {
   for (const viewport of [{width: 1280, height: 720}, {width: 360, height: 640}]) {
     await page.setViewportSize(viewport);
     await page.goto('/applications');
-    await page.getByRole('button', {name: '+ Add application'}).click();
+    await page.getByRole('button', {name: 'Add application', exact: true}).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', {name: 'Add application'}).click();
     await expect(dialog.getByText('Not saved')).toBeVisible();
@@ -66,17 +79,24 @@ test('AC5: after a refused save, in a laptop window and on a phone, the title, t
 });
 
 test('AC5: the notice drawer has the same close control and button styles as the dialogs', async ({page}) => {
+  // [77] Below about 1024 px a notice opens in the drawer; on a wide screen, in a panel with the same close control.
+  await page.setViewportSize({width: 900, height: 800});
   await page.goto('/notices');
   await page.locator('a[data-inbox-row]').first().click();
   const drawer = page.getByRole('dialog');
   await drawer.getByRole('button', {name: 'Close', exact: true}).click();
   await expect(drawer).toHaveCount(0);
+
+  await page.setViewportSize({width: 1280, height: 800});
+  const panel = page.getByRole('region', {name: 'Selected notice'});
+  await panel.getByRole('button', {name: 'Close', exact: true}).click();
+  await expect(panel).toHaveCount(0);
 });
 
 test('AC5: in a short window a long dialog keeps its title and buttons in view while its fields scroll', async ({page}) => {
   await page.setViewportSize({width: 1280, height: 520});
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Category'}).scrollIntoViewIfNeeded();
   await expect(dialog.getByRole('heading', {level: 2, name: 'Add application'})).toBeInViewport();
@@ -85,6 +105,8 @@ test('AC5: in a short window a long dialog keeps its title and buttons in view w
 });
 
 test('AC4: with reduced motion the notice drawer appears without animating', async ({page}) => {
+  // [77] The drawer is the narrow-screen presentation (below about 1024 px); the wide panel does not slide in.
+  await page.setViewportSize({width: 900, height: 800});
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.goto('/notices');
   await page.locator('a[data-inbox-row]').first().click();

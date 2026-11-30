@@ -15,14 +15,14 @@ test('a fresh workspace explains the product, offers add or import, shows the ch
 
   await page.goto('/');
   await expect(page.getByText(/keeps every application your company buys or builds in one place/)).toBeVisible();
-  await expect(page.getByRole('button', {name: '+ Add application'}).first()).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Add application'}).first()).toBeVisible();
   await expect(page.getByRole('button', {name: 'Import CSV'})).toBeVisible();
   await expect(page.getByText('0 of 3 done')).toBeVisible();
   for (const step of ['Add your applications', 'Connect sources', 'Configure notices']) {
     await expect(page.getByRole('link', {name: new RegExp(step)})).toBeVisible();
   }
   // An empty inventory is never shown as healthy.
-  await expect(page.getByText('Nothing needs attention')).toHaveCount(0);
+  await expect(page.getByText(/^Nothing needs you today/)).toHaveCount(0);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'first-run-overview');
 

@@ -35,21 +35,17 @@ export function AppIcon({name, size = 'sm'}: {name: string; size?: keyof typeof 
   );
 }
 
-/** Icon, linked name and category, as the first cell of an applications table. */
+/** [77] The linked name and its meta ("In-house · Bookings"), as the first cell of an applications table. */
 export function AppCell({app, meta}: {app: App; meta?: string}) {
   return (
-    <HStack gap={2} vAlign="center">
-      <AppIcon name={app.name} />
-      <VStack gap={0} style={{minWidth: 0}}>
-        {/* Long names wrap to two lines, then truncate; the full name shows on hover and stays the link's name. */}
-        <Link href={appRoute(app.id)} color="primary" weight="bold" size="sm" maxLines={2}>
-          {app.name}
-        </Link>
-        <Text type="supporting" color="secondary">
-          {meta ?? app.category ?? NOT_SET}
-        </Text>
-      </VStack>
-    </HStack>
+    <VStack gap={0} style={{minWidth: 0}}>
+      {/* Long names wrap to two lines, then truncate; the full name shows on hover and stays the link's name. */}
+      <Link href={appRoute(app.id)} color="primary" weight="bold" size="sm" maxLines={2}>
+        {app.name}
+      </Link>
+      <Text type="supporting" color="secondary">
+        {meta ?? app.category ?? NOT_SET}
+      </Text>
+    </VStack>
   );
 }
-

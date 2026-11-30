@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {HEALTH_DIMENSION, HEALTH_STATUS} from '@/lib/constants';
 import type {AppDetail, Health} from './api-client';
-import {allDeductions, checkTimes, checkTimesLine, coverageLine, coverageShort, healthWord, scoreBasis, scoreChange} from './register-view';
+import {allDeductions, checkTimes, checkTimesLine, coverageLine, coverageShort, healthWord, scoreBasis, scoreChange, timeAgo} from './register-view';
 
 describe('application detail helpers', () => {
   it('lists every deduction biggest first, so the page can show the top three and the rest on request', () => {
@@ -52,5 +52,15 @@ describe('application detail helpers', () => {
     expect(healthWord(health(null, 0, 0))).toBe('Not monitored');
     expect(healthWord(health(null, 0, 2, true))).toBe('Check failed');
     expect([scoreChange(97, 95), scoreChange(90, 93), scoreChange(100, 100), scoreChange(100, null)]).toEqual(['−2', '+3', 'No change', '—']);
+  });
+
+  it('[77] times read as the mockups say them: just now, minutes, hours, yesterday, days, then the date', () => {
+    const now = new Date('2026-11-30T12:00:00Z');
+    expect(timeAgo('2026-11-30T11:59:40Z', now)).toBe('just now');
+    expect(timeAgo('2026-11-30T11:56:00Z', now)).toBe('4 min ago');
+    expect(timeAgo('2026-11-30T10:00:00Z', now)).toBe('2 h ago');
+    expect(timeAgo('2026-11-29T10:00:00Z', now)).toBe('yesterday');
+    expect(timeAgo('2026-11-26T10:00:00Z', now)).toBe('4 days ago');
+    expect(timeAgo('2026-11-01T10:00:00Z', now)).toBe('1 Nov 2026');
   });
 });

@@ -22,13 +22,17 @@ const isUnder = (pathname: string, route: string) =>
  * Primary destinations follow spec §4 and ADR 0003: Overview, Applications, Notices; Settings below.
  * [38] While the workspace holds demo data, every page opens with the Demo banner (checked again on each page change).
  */
-export function RegisterShell({children, openNotices, user, hasDemoData}: {children: React.ReactNode; openNotices: number | null; user: SignedInUser; hasDemoData: boolean | null}) {
+/** [77] The counts beside the nav items; null when unknown, and then no count shows. */
+export type NavCounts = {today: number | null; apps: number | null; notices: number | null};
+
+/** A count beside a nav item, as text in a badge (a count, never colour alone); what needs you today is red. */
+const navCount = (count: number | null, isUrgent = false) => (count ? <Badge label={String(count)} variant={isUrgent ? 'error' : 'neutral'} /> : undefined);
+
+export function RegisterShell({children, counts, user, hasDemoData}: {children: React.ReactNode; counts: NavCounts; user: SignedInUser; hasDemoData: boolean | null}) {
   const pathname = usePathname();
   const item = (label: string, route: string, icon: SvgIcon, endContent?: React.ReactNode) => (
     <SideNavItem label={label} href={route} icon={icon} isSelected={isUnder(pathname, route)} endContent={endContent} />
   );
-  /** The open count is text in a badge (a count, never colour alone). */
-  const noticeCount = openNotices ? <Badge label={String(openNotices)} variant="neutral" /> : undefined;
   return (
     <AppShell
       height="auto"
@@ -39,9 +43,9 @@ export function RegisterShell({children, openNotices, user, hasDemoData}: {child
           topContent={<SidebarRule />}
           footer={<WorkspaceCard subtitle={`${user.name} · ${user.role === MEMBER_ROLE.admin ? 'Admin' : 'Member'}`} />}>
           <SideNavSection title="Workspace" isHeaderHidden>
-            {item('Overview', ROUTES.home, OverviewIcon)}
-            {item('Applications', ROUTES.applications, AppsIcon)}
-            {item('Notices', ROUTES.notices, NoticesIcon, noticeCount)}
+            {item('Overview', ROUTES.home, OverviewIcon, navCount(counts.today, true))}
+            {item('Applications', ROUTES.applications, AppsIcon, navCount(counts.apps))}
+            {item('Notices', ROUTES.notices, NoticesIcon, navCount(counts.notices))}
             {item('Governance', ROUTES.governance, GovernanceIcon)}
           </SideNavSection>
           <SidebarRule />

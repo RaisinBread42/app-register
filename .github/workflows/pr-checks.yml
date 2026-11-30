@@ -1,4 +1,5 @@
-# Same checks as the local hook, on every PR.
+# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 3 shards, e2e in 3 shards)
+# so the whole run takes about 5 minutes instead of 12.
 name: PR checks
 
 on:
@@ -9,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  gate:
+  checks:
     runs-on: ubuntu-latest
     services:
       # Unit tests use PGlite; this real Postgres only proves the migrations apply.
@@ -53,8 +54,11 @@ jobs:
       - name: Tenant isolation (every route, two workspaces)
         run: npx vitest run src/app/api/auth.test.ts
 
-      - name: Lint, type check, tests
-        run: bash scripts/gate.sh
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
 
       - name: Apply migrations to Postgres 18 (twice, to prove re-running is a no-op)
         env:
@@ -99,8 +103,31 @@ jobs:
             { echo "## Database migrations changed"; echo; echo "$changed" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests (shard ${{ matrix.shard }} of 3)
+        run: npx vitest run --shard=${{ matrix.shard }}/3
+
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:18
@@ -127,10 +154,18 @@ jobs:
 
       - run: npx playwright install --with-deps chromium
 
-      - name: Journeys, accessibility (axe) and screenshots on seeded demo data
+      # Next.js reuses its compile cache between runs, so the build in each shard is quicker.
+      - uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+
+      # Each shard has its own database and seed; files keep their order within a shard (playwright.config.ts).
+      - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 3)
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
-        run: npm run e2e
+        run: npm run e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Summarise e2e in the job summary
         if: always()
@@ -140,7 +175,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-artifacts
+          name: e2e-artifacts-${{ matrix.shard }}
           path: e2e-artifacts/
           retention-days: 14
 

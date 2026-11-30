@@ -28,15 +28,21 @@ async function readApp(request: APIRequestContext, id: string): Promise<{archive
 
 const toasts = (page: Page) => page.getByRole('region', {name: 'Notifications'});
 
+/** [77] Archive sits in the page's "More actions" menu. */
+async function chooseArchive(page: Page) {
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Archive'}).click();
+}
+
 async function archiveFromPage(page: Page, id: string) {
   await page.goto(`/applications/${id}`);
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
 }
 
 async function addByMouse(page: Page, name: string) {
-  await page.getByRole('button', {name: '+ Add application'}).click();
+  await page.getByRole('button', {name: 'Add application', exact: true}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Application name'}).fill(name);
   await dialog.getByRole('combobox', {name: /^Criticality/}).click();
@@ -88,7 +94,7 @@ test('ADV-E2 AC4: "<name> is active again" is only said when the app is active (
 test('ADV-E3 AC5: the whole Add flow by keyboard alone (Tab to Add, Enter), through the criticality error', async ({page}) => {
   const name = `Adv Keyboard ${Date.now()}`;
   await page.goto('/applications');
-  await page.getByRole('button', {name: '+ Add application'}).focus();
+  await page.getByRole('button', {name: 'Add application', exact: true}).focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog');
   const addButton = dialog.getByRole('button', {name: 'Add application'});
@@ -198,7 +204,7 @@ test('ADV-E7 Archived list: a search that matches none says so, not "No archived
   const app = await newApp(request, `Adv Search Archived ${Date.now()}`);
   await post(request, `/api/apps/${app.id}/archive`);
   await page.goto('/applications?state=archived&q=zz-no-such-app-zz');
-  await expect(page.getByRole('tab', {name: /^Archived/, selected: true})).toBeVisible();
+  await expect(page.getByRole('radio', {name: /^Archived/, checked: true})).toBeVisible();
   const text = await page.locator('body').innerText();
   console.log('ADV-E7 empty state shown:', text.includes('No archived applications') ? '"No archived applications"' : 'other');
   expect.soft(text, 'claims there are no archived applications while some exist').not.toContain('No archived applications');
@@ -242,14 +248,14 @@ test('ADV-E10 archive → Undo → browser Back to the app page → Archive agai
   const app = await newApp(request, name);
   await page.goto('/applications');
   await page.goto(`/applications/${app.id}`);
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await toasts(page).getByRole('button', {name: 'Undo'}).first().click();
   await expect(page.getByText(`${name} is active again`).first()).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name})).toBeVisible();
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   const after = await readApp(request, app.id);

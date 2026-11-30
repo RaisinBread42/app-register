@@ -35,6 +35,8 @@ const notice = (title: string, severity: string, appName: string, status: string
   severity,
   category,
   dueOn: null,
+  sourceName: 'OSV',
+  externalId: null,
   lastSeenAt: '2026-11-28T09:00:00Z',
   matches: [
     {
@@ -43,6 +45,7 @@ const notice = (title: string, severity: string, appName: string, status: string
       status,
       resolvedAt: null,
       matchReason: `${appName} uses something ${title} names.`,
+      firstSeenAt: '2026-11-28T09:00:00Z',
       snoozedUntil: status === MATCH_STATUS.snoozed ? '2026-12-05' : null,
       statusChangedAt: null,
     },
@@ -65,20 +68,20 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, '
 const primaries = (html: string) => html.match(/data-variant="primary"[^>]*data-astryx-pressable/g) ?? [];
 
 describe('[68] adversarial: the Overview hero', () => {
-  it('ADV68-R1 AC2: a deadline passed with no decision (its notice snoozed) is not the calm state: the hero names it instead of "Nothing needs attention"', async () => {
+  it('ADV68-R1 AC2: a deadline passed with no decision (its notice snoozed) is not the calm state: the hero names it instead of "Nothing needs you today"', async () => {
     // The [34] Deadline notice for Payroll Cloud was snoozed for a week; the contract still has no decision.
     // Decided in [68]: overdue is the loudest state (brand.md), so the page is not calm and its red badge stays.
     const apps = [app('Payroll Cloud', {noticeDeadline: '2026-11-20', contract: {cancellationDeadline: '2026-11-20', isDeadlinePassed: true, isOverdue: true, decision: null}})];
     const notices = [notice('Payroll Cloud: the cancellation deadline passed on 2026-11-20 with no decision', NOTICE_SEVERITY.high, 'Payroll Cloud', MATCH_STATUS.snoozed, 'deadline')];
     const text = textOf(await renderMain({apps, notices, sources: [source('2026-11-28T08:00:00.000Z')]}));
-    expect(text).toContain('Nothing open, but 1 notice deadline passed with no decision');
-    expect(text).not.toContain('Nothing needs attention');
+    expect(text).toContain('1 notice deadline passed with no decision');
+    expect(text).not.toContain('Nothing needs you today');
   });
 
   it('ADV68-R1b AC2: with nothing open, nothing overdue and a source that answered today, the calm state shows and nothing on the page is red', async () => {
     const apps = [app('Payroll Cloud', {renewalDate: '2026-12-20'})];
     const html = await renderMain({apps, notices: [], sources: [source('2026-11-28T08:00:00.000Z')]});
-    expect(textOf(html)).toContain('Nothing needs attention');
+    expect(textOf(html)).toContain('Nothing needs you today');
     expect(html.match(/data-variant="(error|red)"[^>]*>/g) ?? [], 'AC2: nothing on the calm page is red').toEqual([]);
   });
 
@@ -87,8 +90,8 @@ describe('[68] adversarial: the Overview hero', () => {
     const notices = [notice('Request smuggling', NOTICE_SEVERITY.critical, 'Portal'), notice('Prototype pollution', NOTICE_SEVERITY.high, 'Portal')];
     // Last answered three days ago: older than the 36-hour freshness window, so one source is out of date.
     const text = textOf(await renderMain({apps, notices, sources: [source('2026-11-25T08:00:00.000Z')]}));
-    const afterTitle = text.slice(text.indexOf('Overview Last successful check'));
-    const count = afterTitle.indexOf('2 need attention');
+    const afterTitle = text.slice(text.indexOf('Overview Checked'));
+    const count = afterTitle.indexOf('2 need you today');
     const banner = afterTitle.indexOf('1 source is out of date');
     expect(count, 'precondition: the count shows').toBeGreaterThan(-1);
     expect(banner, 'precondition: the stale-source banner shows').toBeGreaterThan(-1);
@@ -105,18 +108,19 @@ describe('[68] adversarial: the Overview hero', () => {
     expect(calm).toMatch(/href="\/notices"/);
   });
 
-  it('ADV68-R4 each queue row\'s "Review notice" is described by its own notice\'s title, so a screen reader can tell the five apart (WCAG 2.4.4)', async () => {
+  it('ADV68-R4 each queue row\'s "Review notice" is described by its own row\'s title line, so a screen reader can tell the five apart (WCAG 2.4.4)', async () => {
     const titles = ['Request smuggling', 'Prototype pollution', 'Certificate expires'];
     const html = await renderMain({apps: [app('Portal')], notices: titles.map((title) => notice(title, NOTICE_SEVERITY.high, 'Portal'))});
     const reviews = [...html.matchAll(/<a [^>]*>(?:(?!<\/a>).)*Review notice(?:(?!<\/a>).)*<\/a>/g)].map(([tag]) => /aria-describedby="([^"]+)"/.exec(tag)?.[1]);
     expect(reviews, 'precondition: one "Review notice" per row').toHaveLength(3);
-    const described = reviews.map((id) => (id ? new RegExp(`id="${id}"[^>]*>((?:(?!</a>).)*)</a>`).exec(html)?.[1].replace(/<[^>]+>/g, '') : undefined));
-    expect(described).toEqual(titles);
+    // [77] The title line is "Title · Application", the application a link inside it.
+    const described = reviews.map((id) => (id ? textOf(new RegExp(`id="${id}"[^>]*>(.*?</a>)`).exec(html)?.[1] ?? '').trim() : undefined));
+    expect(described).toEqual(titles.map((title) => `${title} · Portal`));
   });
 
-  it('ADV68-R5 (reasoned) with only snoozed notices, the calm Overview still links to them, as it did before [68]', async () => {
+  it('ADV68-R5 (reasoned) with only snoozed notices, the calm Overview still counts them and links to them, as it did before [68]', async () => {
     const html = await renderMain({apps: [app('Portal')], notices: [notice('Request smuggling', NOTICE_SEVERITY.critical, 'Portal', MATCH_STATUS.snoozed)]});
-    expect(textOf(html), 'precondition: the snoozed count is in the calm text').toContain('1 snoozed until their dates');
+    expect(textOf(html), 'precondition: the snoozed count is on the calm hero').toContain('1 snoozed');
     expect(html, 'a link to the snoozed notices (status=snoozed)').toMatch(/href="\/notices\?[^"]*status=snoozed/);
   });
 });

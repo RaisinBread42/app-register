@@ -8,26 +8,25 @@ import {DateInput} from '@astryxdesign/core/DateInput';
 import {Drawer} from '@astryxdesign/core/Drawer';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Icon} from '@astryxdesign/core/Icon';
+import {IconButton} from '@astryxdesign/core/IconButton';
 import {Link} from '@astryxdesign/core/Link';
+import {MetadataList, MetadataListItem} from '@astryxdesign/core/MetadataList';
 import {MultiSelector} from '@astryxdesign/core/MultiSelector';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_ORIGIN, appRoute, type MatchStatus} from '@/lib/constants';
-import {
-  MATCH_CONFIDENCE_LABEL,
-  MATCH_STATUS_LABEL,
-  NOTICE_CATEGORY_LABEL,
-  NOTICE_SEVERITY_LABEL,
-  MANUAL_COVERAGE,
-  NOTICE_SEVERITY_VARIANT,
-  NOT_SET,
-} from '@/lib/ui/copy';
+import {APP_TAB, AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_CATEGORY, OPEN_MATCH_STATUSES, appRoute, appTabRoute, type MatchStatus} from '@/lib/constants';
+import type {Dependency, Notice} from '@/lib/ui/api-client';
+import {MATCH_CONFIDENCE_LABEL} from '@/lib/ui/copy';
+import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
 import {nextStep, tomorrow, type InboxRow} from '@/lib/ui/notice-inbox';
-import {formatDate, formatDateTime} from '@/lib/ui/register-view';
+import {affectsDetail, alsoOnThisPackage, noticePill, otherNoticeLine, panelMeta, sourceLine} from '@/lib/ui/notice-panel';
+import {formatDate} from '@/lib/ui/register-view';
 import {assignMatchAction, changeMatchStatusAction, linkNoticeAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
+import {CopyFixButton} from '../_components/CopyFixButton';
 import {FormError} from '../_components/FormError';
 import {isoDate} from '../_components/iso-date';
 import {useAction} from '../_components/use-action';
@@ -35,32 +34,45 @@ import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
 
 type Mode = 'snooze' | 'handle' | 'assign' | 'link' | null;
 
-const ORIGIN_LABEL = {[NOTICE_ORIGIN.external]: 'Outside source', [NOTICE_ORIGIN.person]: 'Entered by a person'} as const;
 export const DONE_MESSAGE: Record<MatchStatus, string> = {
   [MATCH_STATUS.new]: 'Reopened',
   [MATCH_STATUS.reviewing]: 'Marked as reviewing',
   [MATCH_STATUS.snoozed]: 'Snoozed',
   [MATCH_STATUS.handled]: 'Marked handled',
 };
+/** What the note on a notice's status is, in its own words. */
+const NOTE_LABEL: Partial<Record<MatchStatus, string>> = {[MATCH_STATUS.handled]: 'Evidence', [MATCH_STATUS.snoozed]: 'Why it is snoozed'};
+/** [77] The panel's title, which the page focuses when a person chooses a notice. */
+export const NOTICE_PANEL_TITLE_ID = 'notice-panel-title';
+const PADDING = 6;
+
+/** [77] An application the page knows, with its repository for Copy fix instructions (#119). */
+/** An active app, with each package's latest known version for Copy fix instructions (#119). */
+export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
 
 type Props = {
   row: InboxRow | null;
+  /** [77] On a wide screen the notice sits in a panel beside the list; on a narrow one it opens in a modal drawer. */
+  isPanel: boolean;
+  /** Every notice, for the other open advisories on the same package. */
+  notices: Notice[];
   people: PersonOption[];
   keys: MatchKeys;
   today: string;
+  now: Date;
   onClose: () => void;
   /** [36] Active applications an entered notice can also be linked to, and the key for linking. */
-  activeApps: {id: string; name: string}[];
+  activeApps: ActiveApp[];
   linkKey: string;
 };
 
 /**
- * The notice drawer ([70], docs/design/screens.md): severity, title and the application, then what to do with its
- * actions under it, then the evidence (what happened, why we think so, the source). Each action confirms with a toast
- * that offers Undo. The page mounts one per notice (keyed by match), so nothing typed for one notice carries over to
- * the next.
+ * The open notice (the [77] mockup, docs/design/screens.md): its pill, kind, status and owner, the title and what it
+ * affects; then "What to do" with its actions under it (one primary); then the evidence as label and value pairs. Each
+ * action confirms with a toast that offers Undo. The page mounts one per notice (keyed by match), so nothing typed for
+ * one notice carries over to the next.
  */
-export function NoticeDrawer({row, people, keys, today, onClose, activeApps, linkKey}: Props) {
+export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, onClose, activeApps, linkKey}: Props) {
   const [mode, setMode] = useState<Mode>(null);
   const [note, setNote] = useState('');
   const [until, setUntil] = useState('');
@@ -70,12 +82,13 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
   const confirm = useConfirmWithUndo(keys);
   const titleRef = useRef<HTMLHeadingElement>(null);
   // A drawer that opens with the page (a deep link, Back) takes focus too, so Escape and Tab work in it (WAI-ARIA dialog).
+  // The panel is not modal: the page moves focus to it only when a person chooses a notice.
   useEffect(() => {
     const title = titleRef.current;
-    if (title && !title.closest('dialog,[role="dialog"]')?.contains(document.activeElement)) {
+    if (!isPanel && title && !title.closest('dialog,[role="dialog"]')?.contains(document.activeElement)) {
       title.focus();
     }
-  }, []);
+  }, [isPanel]);
 
   if (!row) {
     return null;
@@ -83,6 +96,11 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
   const {notice, match} = row;
   // [36] A licensing or pricing notice a person entered: no source checks it again.
   const isEntered = (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(notice.category);
+  const isOpen = OPEN_MATCH_STATUSES.includes(match.status);
+  const pill = noticePill(row, today);
+  const affects = affectsDetail(row);
+  const alsoHere = alsoOnThisPackage(row, notices);
+  const app = activeApps.find(({id}) => id === match.app.id);
   const reset = () => {
     setMode(null);
     setNote('');
@@ -90,7 +108,11 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
     setLinkIds([]);
     action.clearError();
   };
-  const linkable = activeApps.filter((app) => !notice.matches.some((other) => other.app.id === app.id));
+  const close = () => {
+    reset();
+    onClose();
+  };
+  const linkable = activeApps.filter((other) => !notice.matches.some((linked) => linked.app.id === other.id));
   const link = () =>
     action.run(
       () => linkNoticeAction(linkKey, notice.id, linkIds),
@@ -113,176 +135,183 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
       },
     );
 
-  return (
-    <Drawer isOpen onOpenChange={(isOpen) => !isOpen && (reset(), onClose())} label={notice.title} width={520} padding={6} purpose="form">
-      <VStack gap={5}>
-        <VStack gap={2}>
-          <HStack gap={2} wrap="wrap" vAlign="center" hAlign="between">
-            <HStack gap={2} wrap="wrap" vAlign="center">
-              <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />
-              <Text type="supporting" color="secondary">
-                {`${NOTICE_CATEGORY_LABEL[notice.category]} · ${MATCH_STATUS_LABEL[match.status]}`}
-              </Text>
-            </HStack>
-            {/* The same close control every dialog has ([30]); Escape closes it too. */}
-            <Button label="Close" variant="ghost" size="sm" onClick={() => (reset(), onClose())} />
+  const body = (
+    <VStack gap={0}>
+      <VStack gap={3} padding={PADDING}>
+        <HStack gap={2} vAlign="center" hAlign="between">
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <Badge label={pill.label} variant={pill.variant} />
+            <Text type="supporting" color="secondary">
+              {panelMeta(row)}
+            </Text>
           </HStack>
-          <Heading level={2} ref={titleRef} tabIndex={-1}>
-            {notice.title}
-          </Heading>
-        </VStack>
-
-        <Section title="Which application">
-          <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
-          <Text type="supporting" color="secondary">
-            {[match.component, match.version, match.region].filter(Boolean).join(' · ')}
-          </Text>
-        </Section>
-
-        {/* [70] What to do and its actions come before the evidence: the next step is the most obvious thing here. */}
-        <Card padding={4}>
-          <VStack gap={3}>
-            <Section title="What to do">
-              <Text>{nextStep(notice, match, today)}</Text>
-            </Section>
-            <FormError error={action.error} />
-
-            {mode === 'snooze' && (
-              <VStack gap={3}>
-                <DateInput label="Snooze until" value={isoDate(until)} onChange={(value) => setUntil(value ?? '')} min={isoDate(tomorrow(today))} isRequired />
-                <TextArea label="Reason" value={note} onChange={(value) => setNote(value ?? '')} isRequired />
-                <HStack gap={2}>
-                  <Button label="Snooze" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.snoozed, {note, snoozedUntil: until})} />
-                  <Button label="Cancel" variant="ghost" onClick={reset} />
-                </HStack>
-              </VStack>
-            )}
-            {mode === 'handle' && (
-              <VStack gap={3}>
-                <TextArea label="Evidence" description="What was done, and where to see it (a change, ticket or decision)." value={note} onChange={(value) => setNote(value ?? '')} isRequired />
-                <HStack gap={2}>
-                  <Button label="Mark handled" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.handled, {note})} />
-                  <Button label="Cancel" variant="ghost" onClick={reset} />
-                </HStack>
-              </VStack>
-            )}
-            {mode === 'assign' && (
-              <VStack gap={3}>
-                <Selector label="Owner" options={people} value={assignee} onChange={setAssignee} hasSearch hasClear placeholder="No owner" />
-                <HStack gap={2}>
-                  <Button label="Assign owner" variant="primary" isLoading={action.isPending} onClick={assign} />
-                  <Button label="Cancel" variant="ghost" onClick={reset} />
-                </HStack>
-              </VStack>
-            )}
-            {mode === 'link' && (
-              <VStack gap={3}>
-                <MultiSelector
-                  label="Also affects"
-                  options={linkable.map(({id, name}) => ({value: id, label: name}))}
-                  value={linkIds}
-                  onChange={setLinkIds}
-                  triggerDisplay="labels"
-                  placeholder="Choose applications"
-                  hasSearch
-                  width="100%"
-                />
-                <HStack gap={2}>
-                  <Button label="Link applications" variant="primary" isDisabled={linkIds.length === 0} isLoading={action.isPending} onClick={link} />
-                  <Button label="Cancel" variant="ghost" onClick={reset} />
-                </HStack>
-              </VStack>
-            )}
-            {mode === null && (
-              <HStack gap={2} wrap="wrap">
-                {match.status === MATCH_STATUS.new && (
-                  <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
-                )}
-                {(match.status === MATCH_STATUS.new || match.status === MATCH_STATUS.reviewing) && (
-                  <>
-                    <Button label="Mark handled" variant={match.status === MATCH_STATUS.reviewing ? 'primary' : 'secondary'} onClick={() => setMode('handle')} />
-                    <Button label="Snooze" variant="ghost" onClick={() => setMode('snooze')} />
-                  </>
-                )}
-                {(match.status === MATCH_STATUS.snoozed || match.status === MATCH_STATUS.handled) && (
-                  <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />
-                )}
-                <Button
-                  label="Assign owner"
-                  variant="ghost"
-                  onClick={() => {
-                    setAssignee(match.assignee?.id ?? null);
-                    setMode('assign');
-                  }}
-                />
-                {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
-              </HStack>
-            )}
-          </VStack>
-        </Card>
-
-        <Section title="What happened">
-          {/* [46] Generated, extractive: the first sentences of the text below, quoted as they are, and marked so. */}
-          {notice.generatedSummary && (
-            <VStack gap={1}>
-              <HStack gap={2} wrap="wrap" vAlign="center">
-                <Badge label="Generated summary" variant="neutral" />
-                <Text type="supporting" color="secondary">
-                  Its first sentences, quoted from the text below
-                </Text>
-              </HStack>
-              <Text weight="bold">{`“${notice.generatedSummary}”`}</Text>
-            </VStack>
-          )}
-          <Text>{notice.summary || notice.title}</Text>
-          {notice.dueOn && <Text type="supporting" color="secondary">{`${isEntered ? 'Effective' : 'Date'}: ${formatDate(notice.dueOn)}`}</Text>}
-        </Section>
-
-        <Section title="Why we think so">
-          <Text>{match.matchReason}</Text>
-          <Text type="supporting" color="secondary">{MATCH_CONFIDENCE_LABEL[match.confidence]}</Text>
-        </Section>
-
-        <Section title="Source">
-          {notice.sourceUrl ? (
-            <Link href={notice.sourceUrl} target="_blank">
-              {isEntered ? 'Open the link given' : `View source: ${notice.sourceName}`}
-            </Link>
-          ) : (
-            <Text>{notice.sourceName}</Text>
-          )}
-          <Text type="supporting" color="secondary">
-            {(isEntered
-              ? [ORIGIN_LABEL[notice.origin], `Entered ${formatDateTime(notice.firstSeenAt)}`, MANUAL_COVERAGE]
-              : [
-                  ORIGIN_LABEL[notice.origin],
-                  notice.externalId,
-                  notice.publishedAt ? `Published ${formatDateTime(notice.publishedAt)}` : null,
-                  `First detected ${formatDateTime(notice.firstSeenAt)}`,
-                  `Last checked ${formatDateTime(notice.lastSeenAt)}`,
-                ]
-            )
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
-        </Section>
-
-        <Section title="Status">
-          <Text>
-            {`${MATCH_STATUS_LABEL[match.status]}${match.snoozedUntil ? ` until ${formatDate(match.snoozedUntil)}` : ''} · Owner: ${match.assignee?.name ?? NOT_SET}`}
-          </Text>
-          {match.statusNote && <Text type="supporting" color="secondary">{match.statusNote}</Text>}
-        </Section>
+          {/* The same close control every dialog has ([30]); Escape closes it too. */}
+          <IconButton label="Close" icon={<Icon icon="close" />} variant="ghost" size="sm" onClick={close} />
+        </HStack>
+        <Heading level={2} ref={titleRef} id={isPanel ? NOTICE_PANEL_TITLE_ID : undefined} tabIndex={-1}>
+          {notice.title}
+        </Heading>
+        <Text color="secondary">
+          Affects <Link href={appRoute(match.app.id)} type="inherit">{match.app.name}</Link>
+          {affects ? `, ${affects}.` : '.'}
+        </Text>
       </VStack>
-    </Drawer>
-  );
-}
 
-function Section({title, children}: {title: string; children: React.ReactNode}) {
-  return (
-    <VStack gap={1}>
-      <Heading level={3}>{title}</Heading>
-      {children}
+      {/* [70] What to do and its actions come before the evidence: the next step is the most obvious thing here. */}
+      <VStack gap={3} padding={PADDING} style={{backgroundColor: 'var(--color-accent-muted)'}}>
+        <VStack gap={1}>
+          <Heading level={3}>What to do</Heading>
+          <Text>{nextStep(notice, match, today)}</Text>
+        </VStack>
+        <FormError error={action.error} />
+
+        {mode === 'snooze' && (
+          <VStack gap={3}>
+            <DateInput label="Snooze until" value={isoDate(until)} onChange={(value) => setUntil(value ?? '')} min={isoDate(tomorrow(today))} isRequired />
+            <TextArea label="Reason" value={note} onChange={(value) => setNote(value ?? '')} isRequired />
+            <HStack gap={2}>
+              <Button label="Snooze" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.snoozed, {note, snoozedUntil: until})} />
+              <Button label="Cancel" variant="ghost" onClick={reset} />
+            </HStack>
+          </VStack>
+        )}
+        {mode === 'handle' && (
+          <VStack gap={3}>
+            <TextArea label="Evidence" description="What was done, and where to see it (a change, ticket or decision)." value={note} onChange={(value) => setNote(value ?? '')} isRequired />
+            <HStack gap={2}>
+              <Button label="Mark handled" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.handled, {note})} />
+              <Button label="Cancel" variant="ghost" onClick={reset} />
+            </HStack>
+          </VStack>
+        )}
+        {mode === 'assign' && (
+          <VStack gap={3}>
+            <Selector label="Owner" options={people} value={assignee} onChange={setAssignee} hasSearch hasClear placeholder="No owner" />
+            <HStack gap={2}>
+              <Button label="Assign owner" variant="primary" isLoading={action.isPending} onClick={assign} />
+              <Button label="Cancel" variant="ghost" onClick={reset} />
+            </HStack>
+          </VStack>
+        )}
+        {mode === 'link' && (
+          <VStack gap={3}>
+            <MultiSelector
+              label="Also affects"
+              options={linkable.map(({id, name}) => ({value: id, label: name}))}
+              value={linkIds}
+              onChange={setLinkIds}
+              triggerDisplay="labels"
+              placeholder="Choose applications"
+              hasSearch
+              width="100%"
+            />
+            <HStack gap={2}>
+              <Button label="Link applications" variant="primary" isDisabled={linkIds.length === 0} isLoading={action.isPending} onClick={link} />
+              <Button label="Cancel" variant="ghost" onClick={reset} />
+            </HStack>
+          </VStack>
+        )}
+        {mode === null && (
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            {/* The one primary leads: Mark reviewing, then Mark handled once reviewing (as [70] decided), or Reopen. */}
+            {match.status === MATCH_STATUS.new && (
+              <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
+            )}
+            {match.status === MATCH_STATUS.reviewing && <Button label="Mark handled" variant="primary" onClick={() => setMode('handle')} />}
+            {!isOpen && <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />}
+            {/* #119: a code change fixes an advisory or an end of support, so an agent can start on it. */}
+            {isOpen && isCodeFixable(notice) && (
+              <CopyFixButton
+                label="Copy fix instructions"
+                markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages})}
+              />
+            )}
+            {notice.category === NOTICE_CATEGORY.deadline && (
+              <Button label="Record decision" variant="secondary" href={appTabRoute(match.app.id, APP_TAB.licence)} />
+            )}
+            {match.status === MATCH_STATUS.new && <Button label="Mark handled" variant="secondary" onClick={() => setMode('handle')} />}
+            {isOpen && <Button label="Snooze" variant="ghost" onClick={() => setMode('snooze')} />}
+            <Button
+              label="Assign owner"
+              variant="ghost"
+              onClick={() => {
+                setAssignee(match.assignee?.id ?? null);
+                setMode('assign');
+              }}
+            />
+            {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
+          </HStack>
+        )}
+      </VStack>
+
+      <VStack padding={PADDING}>
+        <MetadataList label={{position: isPanel ? 'start' : 'top', width: '34%'}}>
+          <MetadataListItem label="What happened">
+            <VStack gap={1}>
+              {/* [46] Generated, extractive: the first sentences of the text below, quoted as they are, and marked so. */}
+              {notice.generatedSummary && (
+                <VStack gap={1}>
+                  <HStack gap={2} wrap="wrap" vAlign="center">
+                    <Badge label="Generated summary" variant="neutral" />
+                    <Text type="supporting" color="secondary">
+                      Its first sentences, quoted from the text below
+                    </Text>
+                  </HStack>
+                  <Text weight="bold">{`“${notice.generatedSummary}”`}</Text>
+                </VStack>
+              )}
+              <Text>{notice.summary || notice.title}</Text>
+              {notice.dueOn && <Text type="supporting" color="secondary">{`${isEntered ? 'Effective' : 'Date'}: ${formatDate(notice.dueOn)}`}</Text>}
+            </VStack>
+          </MetadataListItem>
+          <MetadataListItem label="Why we think so">
+            <VStack gap={1}>
+              <Text>{match.matchReason}</Text>
+              <Text type="supporting" color="secondary">
+                {MATCH_CONFIDENCE_LABEL[match.confidence]}
+              </Text>
+            </VStack>
+          </MetadataListItem>
+          <MetadataListItem label="Source">
+            <VStack gap={1}>
+              {notice.sourceUrl ? (
+                <Link href={notice.sourceUrl} target="_blank">
+                  {isEntered ? 'Open the link given' : `View source: ${notice.sourceName}`}
+                </Link>
+              ) : (
+                <Text>{notice.sourceName}</Text>
+              )}
+              <Text type="supporting" color="secondary">
+                {sourceLine(notice, isEntered, now)}
+              </Text>
+            </VStack>
+          </MetadataListItem>
+          {match.statusNote && (
+            <MetadataListItem label={NOTE_LABEL[match.status] ?? 'Note'}>
+              <Text>{match.statusNote}</Text>
+            </MetadataListItem>
+          )}
+          {alsoHere.length > 0 && (
+            <MetadataListItem label="Also on this package">
+              <VStack gap={1}>
+                {alsoHere.map((other) => (
+                  <Text key={other.match.id}>{otherNoticeLine(other)}</Text>
+                ))}
+              </VStack>
+            </MetadataListItem>
+          )}
+        </MetadataList>
+      </VStack>
     </VStack>
+  );
+
+  return isPanel ? (
+    <Card padding={0} elevation="med">
+      {body}
+    </Card>
+  ) : (
+    <Drawer isOpen onOpenChange={(isOpen) => !isOpen && close()} label={notice.title} width={520} padding={0} purpose="form">
+      {body}
+    </Drawer>
   );
 }

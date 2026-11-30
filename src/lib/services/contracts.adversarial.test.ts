@@ -5,7 +5,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {todayIso} from '@/lib/notice-alerts';
 import type {App} from '@/lib/ui/api-client';
 import {nextDate} from '@/lib/ui/catalog';
-import {keyNumbers, upcomingDates} from '@/lib/ui/overview';
+import {comingUpTag, keyNumbers, upcomingDates} from '@/lib/ui/overview';
 import {createApp, getApp, listActiveApps, updateApp} from './apps';
 import {contractSummaries, recordDecision, saveContract} from './contracts';
 import {listAlertsForApp} from './notice-alerts';
@@ -65,12 +65,12 @@ describe('ADV-34 contracts and deadlines', () => {
     const apps = asJson<App[]>(await listActiveApps(t.db, t.workspaceId, {}, today));
     expect(apps[0].contract).toMatchObject({cancellationDeadline: '2026-11-27', isOverdue: false});
     const rows = upcomingDates(apps, today).filter((row) => row.kind === 'notice');
-    const numbers = keyNumbers([], apps, [], today);
+    // [77] Coming up lists it once, on its last day ("today"), not as passed.
     expect({
-      overviewRows: rows.map((row) => row.date),
-      deadlinesSoonPlusOverdue: numbers.deadlinesSoon + numbers.overdue,
+      overviewRows: rows.map((row) => `${row.date} ${comingUpTag(row, today).label}`),
+      overdue: keyNumbers([], apps, [], today).overdue,
       nextDate: nextDate(apps[0], today)?.date,
-    }).toEqual({overviewRows: ['2026-11-27'], deadlinesSoonPlusOverdue: 1, nextDate: '2026-11-27'});
+    }).toEqual({overviewRows: ['2026-11-27 today'], overdue: 0, nextDate: '2026-11-27'});
   });
 
   it('ADV-34-5 in Pacific/Auckland a deadline that has passed is counted once on the Overview, not both "due soon" and "passed"', async () => {
@@ -81,8 +81,9 @@ describe('ADV-34 contracts and deadlines', () => {
     const today = todayIso();
     const apps = asJson<App[]>(await listActiveApps(t.db, t.workspaceId, {}, today));
     expect(apps[0].contract?.isOverdue).toBe(true);
-    const numbers = keyNumbers([], apps, [], today);
-    expect({deadlinesSoon: numbers.deadlinesSoon, overdue: numbers.overdue}).toEqual({deadlinesSoon: 0, overdue: 1});
+    // [77] Coming up lists it once, as passed with no decision, and it is counted once as overdue.
+    const rows = upcomingDates(apps, today).filter((row) => row.kind === 'notice');
+    expect({rows: rows.map((row) => comingUpTag(row, today).label), overdue: keyNumbers([], apps, [], today).overdue}).toEqual({rows: ['Passed with no decision'], overdue: 1});
   });
 
   it('ADV-34-6 a time zone in another case or an alias is stored as one the contract form can show (canonical name), or refused', async () => {
@@ -113,6 +114,8 @@ describe('ADV-34 contracts and deadlines', () => {
     await recordDecision(t.db, t.workspaceId, appId, {decision: CONTRACT_DECISION.renew, note: 'Budget approved'}, ACTOR, NOW);
     const apps = asJson<App[]>(await listActiveApps(t.db, t.workspaceId, {}, TODAY));
     expect(apps[0].contract?.decision).not.toBeNull();
-    expect(keyNumbers([], apps, [], TODAY).deadlinesSoon).toBe(0);
+    // [77] Coming up shows it as quiet decided text, never as one to decide.
+    const [row] = upcomingDates(apps, TODAY).filter((date) => date.kind === 'notice');
+    expect(comingUpTag(row, TODAY).label).toMatch(/· decided$/);
   });
 });
