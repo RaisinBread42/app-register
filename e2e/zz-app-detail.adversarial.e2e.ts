@@ -235,7 +235,7 @@ test('ADV-E11 AC5: "See scoring details" toggles all deductions and says it is e
   const shown = await page.getByText(/^−\d+ pts$/).count();
   const subtitle = await page.getByText(/three biggest deductions|Every deduction/).textContent();
   console.log('ADV-E11 Fleet Tracker deductions:', shown, '| subtitle:', subtitle);
-  expect.soft(shown < 3 ? subtitle : 'n/a', 'with fewer than three deductions the subtitle should not promise three').not.toBe('The three biggest deductions');
+  expect.soft(shown < 3 ? subtitle : 'n/a', 'with fewer than three deductions the subtitle should not promise three').not.toBe('The three biggest deductions that lower it');
 });
 
 test('ADV-E12 AC6: long names and values do not overflow at 360 px', async ({page, request}) => {

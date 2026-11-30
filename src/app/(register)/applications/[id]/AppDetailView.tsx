@@ -41,6 +41,7 @@ import {BackArrowIcon, PencilIcon} from '@/lib/ui/icons';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
 import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows, nextStep, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
+import {isOverdue} from '@/lib/ui/overview';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import {allDeductions, checkTimesLine, coverageLine, coverageShort, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
@@ -241,6 +242,8 @@ function AppHero({app, notices, today, isPrimaryHere}: {app: AppDetail; notices:
   const headline = openNoticesHeadline(rows);
   const counts = severityCounts(rows);
   const isCritical = counts[NOTICE_SEVERITY.critical] > 0;
+  // [71] A notice deadline passed with no decision is the loudest state (brand.md), even with its notice handled.
+  const isLoud = isCritical || isOverdue(app);
   const identity = [KIND_LABEL[app.kind], app.category, `owner ${app.owner.name}`, `checked: ${checkTimesLine(app)}`].filter(Boolean).join(' · ');
   return (
     <VStack gap={4}>
@@ -258,7 +261,7 @@ function AppHero({app, notices, today, isPrimaryHere}: {app: AppDetail; notices:
       </HStack>
       <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
         <HStack gap={0} wrap="wrap">
-          <VStack gap={2} padding={6} style={{flex: '1 1 16rem', backgroundColor: isCritical ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
+          <VStack gap={2} padding={6} style={{flex: '1 1 16rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
             {notices === null ? (
               <Text weight="bold">Notices could not be loaded</Text>
             ) : (
@@ -270,6 +273,11 @@ function AppHero({app, notices, today, isPrimaryHere}: {app: AppDetail; notices:
                   {headline.words}
                 </Text>
               </HStack>
+            )}
+            {isOverdue(app) && (
+              <Text weight="bold" style={{color: 'var(--color-text-error)'}}>
+                Notice deadline passed with no decision: record one on the Licences tab.
+              </Text>
             )}
             <Text>{heroVerdict(app, notices, rows, today)}</Text>
             {notices !== null && (
