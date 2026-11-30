@@ -189,7 +189,8 @@ test('ADV23-E9 (held?): the highest-issue link opens that notice in the inbox dr
   const title = (await link.innerText()).trim();
   await link.click();
   await expect(page).toHaveURL(/\/notices\?notice=/);
-  await expect(page.getByRole('dialog')).toContainText(title);
+  // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
+  await expect(page.getByRole('region', {name: 'Selected notice'})).toContainText(title);
 });
 
 test('ADV23-E10 (data shipped): the catalog page does not send every notice summary, match reason and assignee to the browser', async ({page}) => {

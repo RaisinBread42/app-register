@@ -39,7 +39,9 @@ test('a pricing notice added by hand is in Notices as entered by a person, lower
   await expect(dialog).toBeHidden();
 
   await page.getByRole('link', {name: title}).click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the list.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await expect(drawer.getByText(/Entered by a person · Entered /)).toBeVisible();
   await expect(drawer.getByText(/counts towards .* pricing health/)).toBeVisible();
   await expectNoAxeViolations(page);
@@ -49,6 +51,7 @@ test('a pricing notice added by hand is in Notices as entered by a person, lower
 
   await page.goto('/notices');
   await page.getByRole('link', {name: title}).click();
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await drawer.getByRole('button', {name: 'Mark handled'}).click();
   await drawer.getByRole('textbox', {name: 'Evidence'}).fill('Budget for 2027 raised; approved by finance');
   await drawer.getByRole('button', {name: 'Mark handled'}).click();

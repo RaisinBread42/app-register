@@ -31,12 +31,16 @@ test('ADV-E1 the inbox row of an entered notice does not claim it was "Last chec
   await enter(request, [app.id], title);
 
   await page.goto('/notices');
-  const row = page.getByRole('row').filter({has: page.getByRole('link', {name: title})});
+  const row = page.getByRole('listitem').filter({has: page.getByRole('link', {name: title})});
   await expect(row).toBeVisible();
   await page.screenshot({path: `${SHOTS}/adv36-inbox-row.png`, fullPage: true});
-  // Found: a "Last checked" column showed the time it was entered. It now says who it came from.
-  await expect(page.getByRole('columnheader', {name: 'Last checked'})).toHaveCount(0);
-  await expect(row.getByRole('cell').last()).toHaveText(/^Entered by a person/);
+  // Found: a "Last checked" column showed the time it was entered. [77] A row says the application and when it was
+  // found; the open notice says who it came from.
+  await expect(row).not.toContainText(/checked/i);
+  await page.getByRole('link', {name: title}).click();
+  const source = page.getByRole('region', {name: 'Selected notice'}).getByText(/^Entered by a person · Entered /);
+  await expect(source).toBeVisible();
+  await expect(source).not.toContainText(/checked/i);
   await post(request, `/api/apps/${app.id}/archive`);
 });
 
@@ -83,7 +87,9 @@ test('ADV-E3 the drawer links an entered notice to one more application, which t
 
   await page.goto('/notices');
   await page.getByRole('link', {name: title}).click();
-  const drawer = page.getByRole('dialog');
+  // [77] On a wide screen the notice opens in a panel beside the list.
+  const drawer = page.getByRole('region', {name: 'Selected notice'});
+  await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
   await drawer.getByRole('button', {name: 'Link to more applications'}).click();
   await drawer.getByRole('button', {name: /^Also affects/}).click();
   await page.getByRole('option', {name: two.name}).click();
