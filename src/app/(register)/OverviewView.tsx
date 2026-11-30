@@ -27,8 +27,6 @@ import {
   OVERVIEW_DATES_DAYS,
   OVERVIEW_QUEUE_LIMIT,
   ROUTES,
-  SETTINGS_SECTION,
-  settingsRoute,
   type ComingUpTone,
 } from '@/lib/constants';
 import type {App, AppImportCounts, AuditEvent, MonitoringSource, Notice, Onboarding} from '@/lib/ui/api-client';
@@ -47,7 +45,6 @@ import {
   shortDate,
   upcomingDates,
   type DateRowData,
-  type FreshnessLine,
   type KeyNumbers,
 } from '@/lib/ui/overview';
 import {formatDate, timeAgo} from '@/lib/ui/register-view';
@@ -55,6 +52,7 @@ import {loadDemoDataAction} from './actions';
 import {CardLink, PanelCard} from './_components/Cards';
 import {useCurrentUser} from './_components/current-user';
 import {FormError} from './_components/FormError';
+import {FreshnessMeta, SOURCES_LINK} from './_components/FreshnessMeta';
 import {useAction} from './_components/use-action';
 import {FirstRunChecklist} from './FirstRunChecklist';
 import {PageFrame} from './_components/PageFrame';
@@ -92,7 +90,6 @@ const TONE_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
 
 const noticeLink = (row: InboxRow) => `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: row.match.id})}`;
 const SNOOZED_LINK = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
-const SOURCES_LINK = settingsRoute(SETTINGS_SECTION.sources);
 /** The mockup's display number: half again the theme's display-1 size, for the one number that answers the page. */
 const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -174,18 +171,6 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
       <ImportApplicationsDialog isOpen={isImporting} onClose={() => setIsImporting(false)} idempotencyKey={importKey} onImported={({added, updated, unchanged}: AppImportCounts) => showToast({body: `Imported: ${added} added, ${updated} updated, ${unchanged} skipped.`})} />
     </PageFrame>
-  );
-}
-
-/** "Checked 4 min ago · all 3 sources up to date"; a state that is not up to date links to Settings › Sources. */
-function FreshnessMeta({line}: {line: FreshnessLine}) {
-  const state = line.state && (line.isOutOfDate ? <Link href={SOURCES_LINK}>{line.state}</Link> : line.state);
-  return (
-    <>
-      {line.checked}
-      {line.checked && state && ' · '}
-      {state}
-    </>
   );
 }
 

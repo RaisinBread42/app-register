@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
-import {APP_HEALTH_FILTER, HEALTH_STATUS, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_SEVERITY} from '@/lib/constants';
+import {APP_HEALTH_FILTER, DECISION_REASON, HEALTH_STATUS, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_SEVERITY} from '@/lib/constants';
 import type {App, Notice} from './api-client';
-import {accountability, deadlines, executiveSummary, openBySeverity, outstandingRisk, portfolioHealth} from './governance';
+import {accountability, deadlines, decisionCounts, decisionsByOwner, executiveSummary, isDecisionLoud, openBySeverity, outstandingRisk, portfolioHealth} from './governance';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
@@ -154,5 +154,58 @@ describe('governance board', () => {
       'Nothing is being watched, so nothing can be called healthy.',
       'Add the first application on Applications to start.',
     ]);
+  });
+});
+
+describe('[78] what needs a decision, by owner', () => {
+  const apps = [
+    app('Solo', {backupOwner: null}),
+    app('Orphan', {owner: {id: 'gone', name: 'Casey Gone'}, backupOwner: null}),
+    app('Lapsed', {noticeDeadline: '2026-11-20'}),
+    app('Fine'),
+  ];
+  const notices = [
+    notice('CVE A', NOTICE_CATEGORY.security, NOTICE_SEVERITY.high, 'Solo'),
+    notice('Node 18 end of support', NOTICE_CATEGORY.lifecycle, NOTICE_SEVERITY.high, 'Fine', {assignee: {id: 'ben', name: 'Ben Backup'}}, {dueOn: '2026-11-25'}),
+    notice('Back from snooze', NOTICE_CATEGORY.security, NOTICE_SEVERITY.high, 'Fine', {assignee: {id: 'ben', name: 'Ben Backup'}, statusChangedAt: '2026-11-01T09:00:00Z'}),
+    notice('Handled', NOTICE_CATEGORY.security, NOTICE_SEVERITY.low, 'Fine', {status: MATCH_STATUS.handled, statusChangedAt: '2026-11-20T09:00:00Z'}),
+  ];
+
+  it('AC1: items are grouped by owner, "No owner" first (an owner no longer active, a notice nobody is assigned), then the owner with the most; one row per app or notice, loudest reason first, with its next step', () => {
+    const groups = decisionsByOwner(apps, ACTIVE, notices, TODAY);
+    expect(groups.map((group) => [group.owner?.name ?? null, group.items.map((item) => `${item.label}: ${item.steps.map((step) => step.reason).join(', ')}`)])).toEqual([
+      [null, ['Orphan: owner_left, no_backup', 'CVE A: unassigned']],
+      ['Ada Owner', ['Lapsed: deadline_passed', 'Solo: no_backup']],
+      ['Ben Backup', ['Node 18 end of support: date_passed', 'Back from snooze: reopened']],
+    ]);
+    expect(groups[1].items[0]).toMatchObject({href: '/applications/Lapsed-id', steps: [{date: '2026-11-20', href: '/applications/Lapsed-id?tab=licence'}]});
+    expect(groups[0].items[1]).toMatchObject({appName: 'Solo', href: '/notices?notice=CVE+A-m'});
+  });
+
+  it("AC3: each reason counts exactly what the board's own lists count, so no number changes", () => {
+    const counts = decisionCounts(decisionsByOwner(apps, ACTIVE, notices, TODAY));
+    const owners = accountability(apps, ACTIVE, notices, TODAY);
+    const dates = deadlines(apps, notices, TODAY);
+    expect(counts[DECISION_REASON.ownerLeft]).toBe(owners.ownerLeft.length);
+    expect(counts[DECISION_REASON.noBackup]).toBe(owners.noActiveBackup.length);
+    expect(counts[DECISION_REASON.unassigned]).toBe(owners.unassigned.length);
+    expect(counts[DECISION_REASON.deadlinePassed] + counts[DECISION_REASON.datePassed]).toBe(dates.overdue.length);
+    expect(counts[DECISION_REASON.reopened]).toBe(dates.reopened.length);
+  });
+
+  it('a calm register (owners and backups active, every notice assigned, nothing passed) needs no decision and is not loud', () => {
+    const calm = decisionsByOwner([app('Fine')], ACTIVE, [notice('CVE B', NOTICE_CATEGORY.security, NOTICE_SEVERITY.high, 'Fine', {assignee: {id: 'ada', name: 'Ada'}})], TODAY);
+    expect(calm).toEqual([]);
+    expect(isDecisionLoud(calm)).toBe(false);
+  });
+
+  it('a backup gap alone is not loud; anything with no owner or past its date is', () => {
+    expect(isDecisionLoud(decisionsByOwner([app('Solo', {backupOwner: null})], ACTIVE, [], TODAY))).toBe(false);
+    expect(isDecisionLoud(decisionsByOwner([app('Lapsed', {noticeDeadline: '2026-11-20'})], ACTIVE, [], TODAY))).toBe(true);
+    expect(isDecisionLoud(decisionsByOwner(apps, ACTIVE, notices, TODAY))).toBe(true);
+  });
+
+  it('an empty register has nothing to decide', () => {
+    expect(decisionsByOwner([], ACTIVE, [], TODAY)).toEqual([]);
   });
 });
