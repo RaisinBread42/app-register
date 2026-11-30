@@ -13,6 +13,7 @@ describe('list state in the URL', () => {
       health: APP_HEALTH_FILTER.notMonitored,
       openNotices: true,
       state: APP_STATE.archived,
+      needsAttention: true,
       sort: APP_LIST_SORT.deadline,
     };
     const params = Object.fromEntries(new URLSearchParams(appListQuery(view).slice(1)));

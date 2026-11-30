@@ -36,7 +36,7 @@ export function AppIcon({name, size = 'sm'}: {name: string; size?: keyof typeof 
 }
 
 /** Icon, linked name and category, as the first cell of an applications table. */
-export function AppCell({app}: {app: App}) {
+export function AppCell({app, meta}: {app: App; meta?: string}) {
   return (
     <HStack gap={2} vAlign="center">
       <AppIcon name={app.name} />
@@ -46,7 +46,7 @@ export function AppCell({app}: {app: App}) {
           {app.name}
         </Link>
         <Text type="supporting" color="secondary">
-          {app.category ?? NOT_SET}
+          {meta ?? app.category ?? NOT_SET}
         </Text>
       </VStack>
     </HStack>

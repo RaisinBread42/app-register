@@ -198,7 +198,7 @@ test('ADV-E7 Archived list: a search that matches none says so, not "No archived
   const app = await newApp(request, `Adv Search Archived ${Date.now()}`);
   await post(request, `/api/apps/${app.id}/archive`);
   await page.goto('/applications?state=archived&q=zz-no-such-app-zz');
-  await expect(page.getByRole('combobox', {name: 'Status'})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Archived/, selected: true})).toBeVisible();
   const text = await page.locator('body').innerText();
   console.log('ADV-E7 empty state shown:', text.includes('No archived applications') ? '"No archived applications"' : 'other');
   expect.soft(text, 'claims there are no archived applications while some exist').not.toContain('No archived applications');

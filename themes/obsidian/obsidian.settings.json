@@ -1008,6 +1008,20 @@
       "on": "progress-bar-fill",
       "when": "variant:accent",
       "mode": "dark"
+    },
+    {
+      "thing": "--color-background-muted",
+      "value": "#FFFFFF",
+      "source": "token",
+      "on": "table",
+      "mode": "light"
+    },
+    {
+      "thing": "--color-background-muted",
+      "value": "#17131F",
+      "source": "token",
+      "on": "table",
+      "mode": "dark"
     }
   ],
   "lifted": [

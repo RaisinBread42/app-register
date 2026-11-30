@@ -7,7 +7,8 @@ import {expect, test, type APIRequestContext, type Page} from '@playwright/test'
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-const rows = (page: Page) => page.locator('tbody tr');
+/** [69] Application rows: each links to its app; the list's group headers do not. */
+const rows = (page: Page) => page.locator('tbody tr').filter({has: page.getByRole('link')});
 const write = () => ({...API, 'idempotency-key': randomUUID()});
 
 async function activeOwner(request: APIRequestContext): Promise<string> {

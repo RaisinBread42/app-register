@@ -53,8 +53,8 @@ test('adding by keyboard lands on the new app with its setup checklist and no sc
   await page.getByRole('button', {name: 'Archive'}).click();
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
-  await page.getByRole('combobox', {name: 'Status'}).click();
-  await page.getByRole('option', {name: /^Archived/}).click();
+  // [69] The view switch replaced the Status list; the URL still keeps the view.
+  await page.getByRole('tab', {name: /^Archived/}).click();
   await expect(page).toHaveURL(/state=archived/);
   const row = page.locator('tbody tr').filter({hasText: name});
   await row.getByRole('button', {name: 'Unarchive'}).click();
