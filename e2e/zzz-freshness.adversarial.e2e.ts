@@ -50,7 +50,7 @@ async function openApplications(page: Page, query = ''): Promise<void> {
 async function openDetail(page: Page, request: APIRequestContext, name: string, tab = ''): Promise<void> {
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto(`/applications/${await idOf(request, name)}${tab ? `?tab=${tab}` : ''}`);
-  await expect(page.getByText('HEALTH SCORE', {exact: true})).toBeVisible();
+  await expect(page.getByRole('heading', {level: 1})).toBeVisible();
 }
 
 test('ADV31-E1 AC2/AC5: an outage turns the seeded readings stale; the list and the Healthy filter never show them as healthy', async ({page, request}) => {
@@ -84,7 +84,8 @@ test('ADV31-E3 AC2: the detail page of a stale app never calls it "Healthy" and 
   await openDetail(page, request, 'Staff Directory');
   await expect(page.getByText('Current health score')).toBeVisible();
   await shot(page, 'staff-directory-detail');
-  const hero = await page.getByText('HEALTH SCORE', {exact: true}).locator('xpath=..').innerText();
+  // [71] The score has its own card (counts lead the hero); its word says the reading is stale.
+  const hero = await page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]').innerText();
   const breakdown = squash(await page.getByText('Current health score').locator('xpath=ancestor::*[contains(., "Starting score")][1]').innerText());
   expect(hero).toContain('Stale since');
   expect(breakdown, 'the breakdown must not call stale data healthy').not.toMatch(/Current health score Healthy/);

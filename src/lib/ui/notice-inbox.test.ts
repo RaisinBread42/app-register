@@ -13,6 +13,8 @@ import {
   inboxViewFrom,
   nextStep,
   openCount,
+  openNoticesHeadline,
+  severityCounts,
   tomorrow,
   urgencyOf,
 } from './notice-inbox';
@@ -124,5 +126,13 @@ describe('notice inbox', () => {
     expect(urgencyOf({notice: {severity: NOTICE_SEVERITY.critical, category: NOTICE_CATEGORY.security}, match: {status: MATCH_STATUS.handled}}), 'handled is never urgent').toBe(NOTICE_URGENCY.notOpen);
     expect(actNowCount(notices)).toBe(2);
     expect(inboxGroups([], INBOX_GROUP.urgency), 'no empty headings').toEqual([]);
+  });
+
+  it('[71] AC1: an application\'s page leads with its open notices as a count, the critical ones first, with a count per severity', () => {
+    const rows = (severities: NoticeSeverity[]) => severities.map((severity, index) => ({notice: notice(`N${index}`, severity, [match('Alpha')]), match: match('Alpha')}));
+    expect(openNoticesHeadline(rows([NOTICE_SEVERITY.critical, NOTICE_SEVERITY.medium]))).toEqual({count: 1, words: 'critical of 2 open notices'});
+    expect(openNoticesHeadline(rows([NOTICE_SEVERITY.high]))).toEqual({count: 1, words: 'open notice, none critical'});
+    expect(openNoticesHeadline([])).toEqual({count: 0, words: 'open notices'});
+    expect(severityCounts(rows([NOTICE_SEVERITY.critical, NOTICE_SEVERITY.low, NOTICE_SEVERITY.low]))).toMatchObject({critical: 1, high: 0, medium: 0, low: 2, unknown: 0});
   });
 });

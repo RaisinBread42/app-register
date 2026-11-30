@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {useRouter, useSearchParams} from 'next/navigation';
 import {useImperativeAlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Badge} from '@astryxdesign/core/Badge';
@@ -18,7 +18,7 @@ import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type SetupItemKey} from '@/lib/constants';
+import {APP_ACTIVITY_LIMIT, APP_TAB, APP_TABS, HEALTH_MAX_SCORE, NOTICE_SEVERITY, ROUTES, SCORING_VERSION, SETUP_ITEM, UI_QUERY, appTabRoute, editAppRoute, type AppTab, type NoticeSeverity, type SetupItemKey} from '@/lib/constants';
 import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {
   CRITICALITY_LABEL,
@@ -40,7 +40,7 @@ import {
 import {BackArrowIcon, PencilIcon} from '@/lib/ui/icons';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
-import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows} from '@/lib/ui/notice-inbox';
+import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows, nextStep, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import {allDeductions, checkTimesLine, coverageLine, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
@@ -181,7 +181,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
           />
         )}
         <FormError error={archive.error ?? unarchive.error} />
-        <Hero app={app} hosting={hosting} />
+        <AppHero app={app} notices={notices} today={today} />
       </VStack>
 
       <VStack gap={4}>
@@ -191,7 +191,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
           ))}
         </TabList>
         <VStack gap={4} role="tabpanel" id={TAB_PANEL_ID} aria-label={TAB_LABEL[tab]}>
-          {tab === APP_TAB.overview && <OverviewTab app={app} hosting={hosting} notices={notices} onOpenTab={setTab} />}
+          {tab === APP_TAB.overview && <OverviewTab app={app} hosting={hosting} onOpenTab={setTab} />}
           {tab === APP_TAB.dependencies && <RepositoryPanel appId={app.id} repository={repository} credentials={credentials} isReadOnly={isArchived} />}
           {tab === APP_TAB.dependencies && (
             <DependenciesTab
@@ -223,76 +223,146 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
   );
 }
 
-function Hero({app, hosting}: {app: AppDetail; hosting: string}) {
-  const meta = [
-    {label: 'Owner', value: app.owner.name},
-    {label: 'Backup owner', value: app.backupOwner?.name ?? NO_BACKUP_OWNER},
-    {label: 'Criticality', value: app.criticality ? CRITICALITY_LABEL[app.criticality] : CRITICALITY_NOT_SET},
-    {label: 'Environments', value: app.environments.length ? app.environments.map((environment) => ENVIRONMENT_LABEL[environment]).join(', ') : NOT_SET},
-    {label: 'Last checked', value: checkTimesLine(app)},
-    {label: 'Hosting', value: hosting},
-  ];
+/** [71] The severities the breakdown counts, in order; low and unknown are counted together. */
+const BREAKDOWN: {label: string; severities: NoticeSeverity[]}[] = [
+  {label: NOTICE_SEVERITY_LABEL[NOTICE_SEVERITY.critical], severities: [NOTICE_SEVERITY.critical]},
+  {label: NOTICE_SEVERITY_LABEL[NOTICE_SEVERITY.high], severities: [NOTICE_SEVERITY.high]},
+  {label: NOTICE_SEVERITY_LABEL[NOTICE_SEVERITY.medium], severities: [NOTICE_SEVERITY.medium]},
+  {label: 'Low and info', severities: [NOTICE_SEVERITY.low, NOTICE_SEVERITY.unknown]},
+];
+
+/**
+ * [71] "Is this application healthy, and why?": its name and identity, then the hero. The open notices lead as a count
+ * with a severity breakdown (counts lead, scores support); beside them, what needs attention, the first next step being
+ * the page's one primary action. The score has its own card in the Overview tab.
+ */
+function AppHero({app, notices, today}: {app: AppDetail; notices: Notice[] | null; today: string}) {
+  const rows = inboxRows(notices ?? [], DEFAULT_INBOX_VIEW).filter((row) => row.match.app.id === app.id);
+  const headline = openNoticesHeadline(rows);
+  const counts = severityCounts(rows);
+  const isCritical = counts[NOTICE_SEVERITY.critical] > 0;
+  const identity = [KIND_LABEL[app.kind], app.category, `owner ${app.owner.name}`, `checked: ${checkTimesLine(app)}`].filter(Boolean).join(' · ');
   return (
-    <Card padding={6}>
-      <VStack gap={6}>
-        <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
-          <HStack gap={4} vAlign="center" style={{minWidth: 0}}>
-            <AppIcon name={app.name} size="lg" />
-            <VStack gap={0.5}>
-              <Heading level={1}>
-                {app.name}
-              </Heading>
-              <Text color="secondary">{app.description ?? NOT_SET}</Text>
-              <HStack gap={2} paddingBlockStart={2}>
-                <Badge label={KIND_LABEL[app.kind]} variant="purple" />
-                {app.vendor && <Badge label={app.vendor} variant="neutral" />}
-              </HStack>
-            </VStack>
-          </HStack>
-          <HeroScore health={app.health} />
-        </HStack>
-        <VStack gap={5}>
-          <Divider />
-          <Grid columns={{minWidth: 180, max: 3}} gap={4}>
-            {meta.map((item) => (
-              <VStack key={item.label} gap={1}>
-                <Text type="supporting" color="secondary">
-                  {item.label}
+    <VStack gap={4}>
+      <HStack gap={4} vAlign="center" style={{minWidth: 0}}>
+        <AppIcon name={app.name} size="lg" />
+        <VStack gap={0.5}>
+          <Heading level={1}>{app.name}</Heading>
+          <Text color="secondary">{identity}</Text>
+          {app.description && (
+            <Text size="sm" color="secondary">
+              {app.description}
+            </Text>
+          )}
+        </VStack>
+      </HStack>
+      <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
+        <HStack gap={0} wrap="wrap">
+          <VStack gap={2} padding={6} style={{flex: '1 1 16rem', backgroundColor: isCritical ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
+            {notices === null ? (
+              <Text weight="bold">Notices could not be loaded</Text>
+            ) : (
+              <HStack gap={2} vAlign="end" wrap="wrap">
+                <Text type="display-2" hasTabularNumbers style={isCritical ? {color: 'var(--color-text-error)'} : undefined}>
+                  {headline.count}
+                </Text>{' '}
+                <Text type="large" weight="bold">
+                  {headline.words}
                 </Text>
-                <Text weight="bold" size="sm">
-                  {item.value}
+              </HStack>
+            )}
+            <Text>{rows[0] ? nextStep(rows[0].notice, rows[0].match, today) : 'Nothing open. Snoozed and handled notices are in the Notices inbox.'}</Text>
+            <HStack gap={2} wrap="wrap" paddingBlock={1}>
+              {BREAKDOWN.map(({label, severities}) => {
+                const count = severities.reduce((sum, severity) => sum + counts[severity], 0);
+                return <Badge key={label} label={`${label} ${count}`} variant={count > 0 ? NOTICE_SEVERITY_VARIANT[severities[0]] : 'neutral'} />;
+              })}
+            </HStack>
+            <Text type="supporting" color="secondary">
+              {coverageLine(app.health) ?? 'Nothing recorded can be checked yet.'}
+            </Text>
+          </VStack>
+          <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
+            <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlockStart={5} paddingBlockEnd={2}>
+              <VStack gap={0.5}>
+                <Heading level={2}>Needs attention</Heading>
+                <Text type="supporting" color="secondary">
+                  Open notices on this application, most severe first
                 </Text>
               </VStack>
-            ))}
-          </Grid>
-        </VStack>
-      </VStack>
-    </Card>
+            </HStack>
+            {notices === null ? (
+              <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
+            ) : rows.length === 0 ? (
+              <EmptyState
+                title="No open notices"
+                description={app.archivedAt ? 'Its notices closed when it was archived. Unarchive it to watch it again.' : 'Snoozed and handled notices are in the Notices inbox.'}
+                isCompact
+              />
+            ) : (
+              rows.map((row, index) => <AttentionRow key={row.match.id} row={row} isPrimary={index === 0} />)
+            )}
+          </VStack>
+        </HStack>
+      </Card>
+    </VStack>
   );
 }
 
-/** The prototype's hero score: a label, the big coloured number "/ 100", and a Healthy / Needs attention badge. */
-function HeroScore({health}: {health: Health}) {
+/** One open notice on this application: what, why, and its next step; each "Review notice" is described by its title. */
+function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
+  const {notice, match} = row;
+  const titleId = useId();
+  return (
+    <VStack gap={0}>
+      <Divider />
+      <HStack gap={3} vAlign="start" wrap="wrap" paddingInline={5} paddingBlock={4}>
+        <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />
+        <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
+          <VStack gap={0.5}>
+            <Text id={titleId} weight="bold" size="sm">
+              {notice.title}
+            </Text>
+            <Text type="supporting" color="secondary">
+              {`${NOTICE_CATEGORY_LABEL[notice.category]} · ${MATCH_STATUS_LABEL[match.status]}`}
+            </Text>
+          </VStack>
+          {match.matchReason && (
+            <Text size="sm" maxLines={2}>
+              {match.matchReason}
+            </Text>
+          )}
+        </VStack>
+        <Button
+          label="Review notice"
+          aria-describedby={titleId}
+          size="sm"
+          variant={isPrimary ? 'primary' : 'secondary'}
+          href={`${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: match.id})}`}
+        />
+      </HStack>
+    </VStack>
+  );
+}
+
+/** [71] The score in its own card: the number "/ 100" in its state's colour and its word; what it is based on is the card's foot note. */
+function ScoreSummary({health}: {health: Health}) {
   const variant = HEALTH_STATUS_VARIANT[health.status];
   return (
-    <VStack gap={1} hAlign="start">
-      <Text type="supporting" color="secondary">
-        HEALTH SCORE
-      </Text>
-      <HStack gap={1} vAlign="end" style={{color: STATUS_TEXT_COLOR[variant]}}>
-        <Text type="display-3" color="inherit">
-          {health.score ?? NOT_SET}
-        </Text>
-        {health.score !== null && (
-          <Text size="lg" weight="medium" color="secondary">
-            {`/ ${HEALTH_MAX_SCORE}`}
+    <VStack gap={1} hAlign="start" paddingBlockEnd={2}>
+      <HStack gap={2} vAlign="end" wrap="wrap">
+        <HStack gap={1} vAlign="end" style={{color: STATUS_TEXT_COLOR[variant]}}>
+          <Text type="display-3" color="inherit">
+            {health.score ?? NOT_SET}
           </Text>
-        )}
+          {health.score !== null && (
+            <Text size="lg" weight="medium" color="secondary">
+              {`/ ${HEALTH_MAX_SCORE}`}
+            </Text>
+          )}
+        </HStack>
+        <Badge label={health.score === null ? (health.hasFailedCheck ? CHECK_FAILED : NO_SCORE_TITLE) : healthWord(health)} variant={variant} />
       </HStack>
-      <Badge label={health.score === null ? (health.hasFailedCheck ? CHECK_FAILED : NO_SCORE_TITLE) : healthWord(health)} variant={variant} />
-      <Text type="supporting" color="secondary">
-        {[scoreBasis(health), coverageLine(health)].filter(Boolean).join(' ')}
-      </Text>
     </VStack>
   );
 }
@@ -379,57 +449,49 @@ function BreakdownRow({title, detail, children}: {title: string; detail?: string
   );
 }
 
-function OverviewTab({app, hosting, notices, onOpenTab}: {app: AppDetail; hosting: string; notices: Notice[] | null; onOpenTab: (tab: AppTab) => void}) {
+function OverviewTab({app, hosting, onOpenTab}: {app: AppDetail; hosting: string; onOpenTab: (tab: AppTab) => void}) {
   const [showAllDeductions, setShowAllDeductions] = useState(false);
   const deductions = allDeductions(app.health);
-  const rows = inboxRows(notices ?? [], DEFAULT_INBOX_VIEW).filter((row) => row.match.app.id === app.id);
   const setup = setupChecklist(app);
   return (
     <Grid columns={{minWidth: 320, max: 2}} gap={4} align="start">
       <VStack gap={4}>
         {app.archivedAt === null && isSetupIncomplete(setup) && <SetupChecklist app={app} items={setup} onOpenTab={onOpenTab} />}
-        <PanelCard title="Needs attention" subtitle="Open notices on this application, most severe first">
-          {notices === null ? (
-            <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              title="No open notices"
-              description={
-                app.archivedAt
-                  ? 'Its notices closed when it was archived. Unarchive it to watch it again.'
-                  : 'Snoozed and handled notices are in the Notices inbox.'
-              }
-              isCompact
-            />
-          ) : (
-            <VStack gap={0}>
-              {rows.map(({notice, match}, index) => (
-                <VStack key={match.id} gap={0}>
-                  {index > 0 && <Divider />}
-                  <HStack gap={3} vAlign="center" hAlign="between" paddingBlock={3} wrap="wrap">
-                    <HStack gap={3} vAlign="center" style={{flex: 1, minWidth: 0}}>
-                      <HStack style={{flex: 'none'}}>
-                        <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />
-                      </HStack>
-                      <VStack gap={0.5}>
-                        <Text weight="bold" size="sm">
-                          {notice.title}
-                        </Text>
-                        <Text type="supporting" color="secondary">
-                          {`${NOTICE_CATEGORY_LABEL[notice.category]} · ${MATCH_STATUS_LABEL[match.status]}`}
-                        </Text>
-                      </VStack>
-                    </HStack>
-                    <Button label="Review notice" size="sm" href={`${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: match.id})}`} />
-                  </HStack>
-                </VStack>
-              ))}
-            </VStack>
-          )}
+        <PanelCard title="About this application" subtitle="Who owns it, what it does, and what it runs on">
+          <KeyValueRows
+            rows={[
+              {label: 'Owner', value: app.owner.name},
+              {label: 'Backup owner', value: app.backupOwner?.name ?? NO_BACKUP_OWNER},
+              {label: 'Criticality', value: app.criticality ? CRITICALITY_LABEL[app.criticality] : CRITICALITY_NOT_SET},
+              {label: 'Environments', value: app.environments.length ? app.environments.map((environment) => ENVIRONMENT_LABEL[environment]).join(', ') : NOT_SET},
+              {label: 'Type', value: KIND_LABEL[app.kind]},
+              {label: 'Category', value: orDash(app.category)},
+              {label: 'Supplier', value: orDash(app.vendor)},
+              {label: 'Hosting', value: hosting},
+              {label: 'Where it runs', value: orDash(app.runtimeLocation)},
+              {
+                label: 'Repository',
+                value: app.repositoryUrl ? (
+                  <Link href={app.repositoryUrl} target="_blank" rel="noopener noreferrer">
+                    {app.repositoryUrl}
+                  </Link>
+                ) : (
+                  NOT_SET
+                ),
+              },
+              {label: 'What breaks if it stops', value: orDash(app.whatBreaksIfStopped)},
+              {label: 'Data and keys it touches', value: orDash(app.dataAndKeys)},
+              {label: 'Renewal', value: dateOrDash(app.renewalDate)},
+              {label: 'Notice deadline', value: dateOrDash(app.noticeDeadline)},
+              {label: 'Last checked', value: checkTimesLine(app)},
+            ]}
+          />
         </PanelCard>
+      </VStack>
+      <VStack gap={4}>
         <PanelCard
-          title="Health breakdown"
-          subtitle={showAllDeductions || deductions.length <= TOP_DEDUCTIONS ? 'Every deduction behind the score' : 'The three biggest deductions'}
+          title="Health score"
+          subtitle={showAllDeductions || deductions.length <= TOP_DEDUCTIONS ? 'Every deduction that lowers it' : 'The three biggest deductions that lower it'}
           action={
             deductions.length > TOP_DEDUCTIONS ? (
               <Button
@@ -441,10 +503,11 @@ function OverviewTab({app, hosting, notices, onOpenTab}: {app: AppDetail; hostin
               />
             ) : undefined
           }>
+          <VStack gap={0} paddingInline={5}>
+            <ScoreSummary health={app.health} />
+          </VStack>
           <HealthBreakdown health={app.health} limit={showAllDeductions ? undefined : TOP_DEDUCTIONS} />
         </PanelCard>
-      </VStack>
-      <VStack gap={4}>
         <PanelCard title="Current status" subtitle="Status by monitored dimension">
           <KeyValueRows
             isLabelStrong
@@ -456,37 +519,11 @@ function OverviewTab({app, hosting, notices, onOpenTab}: {app: AppDetail; hostin
             ]}
           />
         </PanelCard>
-        <PanelCard title="Key details" subtitle="Application record">
-          <KeyValueRows
-            rows={[
-              {label: 'Supplier', value: orDash(app.vendor)},
-              {label: 'Type', value: KIND_LABEL[app.kind]},
-              {label: 'Category', value: orDash(app.category)},
-              {
-                label: 'Repository',
-                value: app.repositoryUrl ? (
-                  <Link href={app.repositoryUrl} target="_blank" rel="noopener noreferrer">
-                    {app.repositoryUrl}
-                  </Link>
-                ) : (
-                  NOT_SET
-                ),
-              },
-              {label: 'Hosting', value: hosting},
-              {label: 'Renewal', value: dateOrDash(app.renewalDate)},
-              {label: 'Notice deadline', value: dateOrDash(app.noticeDeadline)},
-              {label: 'Where it runs', value: orDash(app.runtimeLocation)},
-              {label: 'Data and keys it touches', value: orDash(app.dataAndKeys)},
-              {label: 'What breaks if it stops', value: orDash(app.whatBreaksIfStopped)},
-            ]}
-          />
-        </PanelCard>
       </VStack>
     </Grid>
   );
 }
 
-/** Everything done to this application and its notices, newest first (append-only history). */
 function ActivityTab({events}: {events: AuditEvent[] | null}) {
   return (
     <PanelCard title="Activity" subtitle="Who did what, and when; this history is never rewritten">

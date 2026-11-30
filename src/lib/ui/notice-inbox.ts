@@ -198,6 +198,26 @@ export function actNowCount(notices: Notice[]): number {
 }
 
 /**
+ * [71] The headline of an application's page: its open notices as a count, never its score ("counts lead, scores
+ * support"). The critical ones lead when there are any.
+ */
+export function openNoticesHeadline(rows: InboxRow[]): {count: number; words: string} {
+  const notices = (count: number) => (count === 1 ? 'notice' : 'notices');
+  const critical = rows.filter((row) => row.notice.severity === NOTICE_SEVERITY.critical).length;
+  if (critical > 0) {
+    return {count: critical, words: `critical of ${rows.length} open ${notices(rows.length)}`};
+  }
+  return {count: rows.length, words: rows.length === 0 ? 'open notices' : `open ${notices(rows.length)}, none critical`};
+}
+
+/** [71] How many open notices of each severity an application has, for its breakdown. */
+export function severityCounts(rows: InboxRow[]): Record<NoticeSeverity, number> {
+  const counts = Object.fromEntries(NOTICE_SEVERITIES.map((severity) => [severity, 0])) as Record<NoticeSeverity, number>;
+  for (const row of rows) counts[row.notice.severity] += 1;
+  return counts;
+}
+
+/**
  * What to do, in plain words, for one notice on one app (spec §6: what to do comes
  * before the source). A date already past (`today`, UTC YYYY-MM-DD) is said to have passed.
  */
