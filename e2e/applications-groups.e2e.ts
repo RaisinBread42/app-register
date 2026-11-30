@@ -1,0 +1,111 @@
+import {expect, test, type Locator, type Page} from '@playwright/test';
+import {expectNoAxeViolations} from './helpers';
+
+/**
+ * [69] Applications answers "What do we manage, and which ones need help?" (docs/design/screens.md): the view switch
+ * and the search come first, the list is grouped with the apps that need help first, one primary action, and healthy
+ * rows stay quiet. Runs on the seeded demo workspace. Fictional data only.
+ */
+
+/** The theme's colours as the browser reports them (docs/design/tokens.md). */
+const ACCENT = 'rgb(97, 44, 204)';
+const TEXT_WARNING = 'rgb(143, 84, 7)';
+const TEXT_SUCCESS = 'rgb(19, 112, 63)';
+
+/** The first background that is not transparent, from the element up: what the eye sees behind it. */
+const backgroundBehind = (locator: Locator) =>
+  locator.evaluate((element) => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const colour = getComputedStyle(node).backgroundColor;
+      if (colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent') return colour;
+    }
+    return getComputedStyle(document.body).backgroundColor;
+  });
+const pageBackground = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+/** A coloured fill behind the element inside its table cell (a pill), or null when it sits on the row as plain text. */
+const fillInCell = (locator: Locator) =>
+  locator.evaluate((element) => {
+    for (let node: Element | null = element; node && node.tagName !== 'TD'; node = node.parentElement) {
+      const colour = getComputedStyle(node).backgroundColor;
+      if (colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent') return colour;
+    }
+    return null;
+  });
+const row = (page: Page, name: string) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link', {name, exact: true})});
+
+test('AC1: the view switch and the search come first; by default the list is grouped Need attention, Looking good, Not monitored, each header on the list\'s surface in its state\'s colour', async ({page}) => {
+  await page.goto('/applications');
+  const tabs = page.getByRole('tablist', {name: 'Applications view'});
+  const search = page.getByRole('textbox', {name: 'Filter applications by name'});
+  const filters = page.getByRole('combobox', {name: 'Type'});
+  await expect(tabs.getByRole('tab', {name: /^All/, selected: true})).toBeVisible();
+  const [tabsBox, searchBox, filtersBox] = [await tabs.boundingBox(), await search.boundingBox(), await filters.boundingBox()];
+  expect(tabsBox!.y, 'the view switch is above the other filters').toBeLessThan(filtersBox!.y);
+  expect(searchBox!.y, 'the search sits beside the view switch, above the other filters').toBeLessThan(filtersBox!.y);
+
+  const headers = [page.getByText(/^Need attention · \d+$/), page.getByText(/^Looking good · \d+$/), page.getByText(/^Not monitored · \d+$/)];
+  const tops: number[] = [];
+  for (const header of headers) {
+    await expect(header).toBeVisible();
+    tops.push((await header.boundingBox())!.y);
+    expect(await backgroundBehind(header), 'a group header never sits in the page\'s own colour').not.toBe(await pageBackground(page));
+    expect(await backgroundBehind(header), 'a group header sits on the list\'s own surface').toBe(await backgroundBehind(page.getByRole('tablist', {name: 'Applications view'})));
+  }
+  expect(tops, 'needs attention first, then looking good, then not monitored').toEqual([...tops].sort((a, b) => a - b));
+  expect(await headers[0].evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_WARNING);
+  expect(await headers[1].evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_SUCCESS);
+
+  // The first group holds the app with the most severe open notice; a healthy app with nothing open is in Looking good.
+  const [needsHelp, healthy] = [(await row(page, 'Northwind Portal').boundingBox())!.y, (await row(page, 'Staff Directory').boundingBox())!.y];
+  expect(needsHelp).toBeLessThan(tops[1]);
+  expect(healthy).toBeGreaterThan(tops[1]);
+  await expectNoAxeViolations(page);
+});
+
+test('AC2: the page has exactly one primary button, Add application', async ({page}) => {
+  await page.goto('/applications');
+  await expect(page.getByRole('table', {name: 'Applications'})).toBeVisible();
+  // Anything visible and button-sized filled with the brand purple, traced to its control. The selected tab's thin
+  // underline is accent by design (brand.md); the closed dialogs' buttons are not on screen.
+  const primaries = await page.evaluate((accent) => {
+    const main = document.querySelector('main') ?? document.body;
+    const filled = [...main.querySelectorAll('*')].filter((element) => {
+      const box = element.getBoundingClientRect();
+      return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;
+    });
+    return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
+  }, ACCENT);
+  expect(primaries).toEqual(['+ Add application']);
+});
+
+test('AC3: healthy rows are quieter than rows that need attention, and every state has a word', async ({page}) => {
+  await page.goto('/applications');
+  const healthy = row(page, 'Staff Directory');
+  const needsHelp = row(page, 'Northwind Portal');
+  await expect(healthy.getByText('Healthy', {exact: true})).toBeVisible();
+  await expect(needsHelp.getByText('Needs attention', {exact: true})).toBeVisible();
+  // A score that needs attention sits in a coloured pill; a healthy score is plain text beside its small badge.
+  expect(await fillInCell(needsHelp.getByText(/^\d+$/).first()), 'the score that needs attention is coloured').not.toBeNull();
+  expect(await fillInCell(healthy.getByText(/^\d+$/).first()), 'the healthy score is plain text').toBeNull();
+  // Every row's health says what it is in words.
+  const words = await page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link')}).allInnerTexts();
+  for (const text of words) {
+    expect(text, text.slice(0, 60)).toMatch(/Healthy|Needs attention|Critical|Not monitored|No score yet|Check failed|stale/i);
+  }
+});
+
+test('AC4: the view switch keeps its view in the URL: Needs attention shows only that group, survives a reload, and All restores the list', async ({page}) => {
+  await page.goto('/applications');
+  await page.getByRole('tab', {name: /^Needs attention/}).click();
+  await expect(page).toHaveURL(/[?&]attention=1/);
+  await expect(page.getByText(/^Looking good · \d+$/)).toHaveCount(0);
+  await expect(row(page, 'Staff Directory')).toHaveCount(0);
+  await expect(row(page, 'Northwind Portal')).toHaveCount(1);
+  await page.reload();
+  await expect(page.getByRole('tab', {name: /^Needs attention/, selected: true})).toBeVisible();
+  await expect(row(page, 'Staff Directory')).toHaveCount(0);
+  await expectNoAxeViolations(page);
+  await page.getByRole('tab', {name: /^All/}).click();
+  await expect(page).toHaveURL(/\/applications$/);
+  await expect(row(page, 'Staff Directory')).toHaveCount(1);
+});

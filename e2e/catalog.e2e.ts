@@ -3,7 +3,8 @@ import {expect, test} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-const rows = (page: import('@playwright/test').Page) => page.locator('tbody tr');
+/** [69] Application rows: each links to its app; the list's group headers do not. */
+const rows = (page: import('@playwright/test').Page) => page.locator('tbody tr').filter({has: page.getByRole('link')});
 
 test('AC1/AC2: rows show type, owner, criticality, health with a word and the highest active issue; the most severe issue comes first', async ({page}) => {
   await page.goto('/applications');

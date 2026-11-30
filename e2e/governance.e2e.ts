@@ -39,7 +39,8 @@ test('a severity figure and an owner drill down to the filtered lists', async ({
   const name = await owner.innerText();
   await owner.click();
   await expect(page).toHaveURL(/\/applications\?owner=/);
-  await expect(page.getByRole('row').nth(1)).toContainText(name);
+  // [69] The first application row (the list's group headers hold no links).
+  await expect(page.getByRole('row').filter({has: page.getByRole('link')}).first()).toContainText(name);
 });
 
 test('a portfolio figure drills down to the filtered applications list', async ({page}) => {

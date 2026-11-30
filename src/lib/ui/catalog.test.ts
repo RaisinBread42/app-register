@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
-import {APP_CRITICALITY, APP_HEALTH_FILTER, APP_LIST_SORT, DATE_KIND, MATCH_STATUS, NOTICE_SEVERITY, type AppCriticality} from '@/lib/constants';
+import {APP_CRITICALITY, APP_GROUP, APP_HEALTH_FILTER, APP_LIST_SORT, APP_LIST_TAB, APP_STATE, DATE_KIND, HEALTH_STATUS, MATCH_STATUS, NOTICE_SEVERITY, type AppCriticality} from '@/lib/constants';
 import type {App, Notice} from './api-client';
-import {applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, isFiltered, nextDate, topIssues, type AppListView} from './catalog';
+import {appGroup, appListTab, appListTabCounts, applyAppListView, catalogOwners, DEFAULT_APP_LIST_VIEW, isFiltered, nextDate, topIssues, viewForTab, type AppListView} from './catalog';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
@@ -92,5 +92,36 @@ describe('applications catalog', () => {
   it('a blank search does not count as a filter; the sort alone never does', () => {
     expect(isFiltered({...DEFAULT_APP_LIST_VIEW, query: '   ', sort: APP_LIST_SORT.name})).toBe(false);
     expect(isFiltered({...DEFAULT_APP_LIST_VIEW, openNotices: true})).toBe(true);
+  });
+
+  it('[69] AC1: the default order groups the list: Need attention (an open notice, a deadline passed with no decision, a low or stale score), then Looking good, then Not monitored; any other sort is one flat list', () => {
+    const apps = [
+      app('Healthy', score(98)),
+      app('Unchecked', score(null)),
+      app('Unchecked with a notice', score(null)),
+      app('Low score', score(60)),
+      app('Stale but clean', {health: {score: 100, status: HEALTH_STATUS.stale} as App['health']}),
+      app('Overdue', {...score(99), noticeDeadline: '2026-11-01'}),
+    ];
+    const notices = [notice('Advisory', NOTICE_SEVERITY.medium, 'Unchecked with a notice')];
+    const issues = topIssues(notices);
+    expect(apps.map((row) => appGroup(row, issues))).toEqual([APP_GROUP.good, APP_GROUP.notMonitored, APP_GROUP.attention, APP_GROUP.attention, APP_GROUP.attention, APP_GROUP.attention]);
+    expect(names(apps, {}, notices)).toEqual(['Unchecked with a notice', 'Low score', 'Overdue', 'Stale but clean', 'Healthy', 'Unchecked']);
+    expect(names(apps, {sort: APP_LIST_SORT.name}, notices)).toEqual(['Healthy', 'Low score', 'Overdue', 'Stale but clean', 'Unchecked', 'Unchecked with a notice']);
+  });
+
+  it('[69] the view switch: Needs attention keeps only that group, Not monitored is the health filter, Archived the state; each tab counts every active app before the search', () => {
+    const apps = [app('Healthy', score(98)), app('Unchecked', score(null)), app('Low score', score(60))];
+    const issues = topIssues([]);
+    expect(names(apps, viewForTab(APP_LIST_TAB.attention))).toEqual(['Low score']);
+    expect(names(apps, viewForTab(APP_LIST_TAB.notMonitored))).toEqual(['Unchecked']);
+    expect(names(apps, viewForTab(APP_LIST_TAB.all))).toEqual(['Low score', 'Healthy', 'Unchecked']);
+    for (const tab of Object.values(APP_LIST_TAB)) {
+      expect(appListTab({...DEFAULT_APP_LIST_VIEW, query: 'kept', ...viewForTab(tab)}), tab).toBe(tab);
+    }
+    expect(viewForTab(APP_LIST_TAB.archived).state).toBe(APP_STATE.archived);
+    expect(appListTabCounts(apps, 4, issues)).toEqual({[APP_LIST_TAB.attention]: 1, [APP_LIST_TAB.all]: 3, [APP_LIST_TAB.notMonitored]: 1, [APP_LIST_TAB.archived]: 4});
+    expect(isFiltered({...DEFAULT_APP_LIST_VIEW, needsAttention: true}), 'the Needs attention view narrows the list').toBe(true);
+    expect(appListTab({...DEFAULT_APP_LIST_VIEW, health: APP_HEALTH_FILTER.healthy}), 'another health filter stays on All').toBe(APP_LIST_TAB.all);
   });
 });

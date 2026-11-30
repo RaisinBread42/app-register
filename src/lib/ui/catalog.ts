@@ -1,7 +1,10 @@
 import {
   APP_CRITICALITY,
+  APP_GROUP,
+  APP_GROUPS,
   APP_HEALTH_FILTER,
   APP_LIST_SORT,
+  APP_LIST_TAB,
   APP_STATE,
   CRITICALITY_FILTER_NOT_SET,
   DATE_KIND,
@@ -10,7 +13,9 @@ import {
   HEALTH_STATUS,
   NOTICE_SEVERITIES,
   type AppCriticality,
+  type AppGroup,
   type AppListSort,
+  type AppListTab,
   type AppState,
   type DateKind,
   type NoticeSeverity,
@@ -36,6 +41,8 @@ export type AppListView = {
   openNotices: boolean;
   /** Active applications (the catalog) or the archived ones. */
   state: AppState;
+  /** [69] Only the applications in the "Need attention" group. */
+  needsAttention: boolean;
   sort: AppListSort;
 };
 
@@ -47,6 +54,7 @@ export const DEFAULT_APP_LIST_VIEW: AppListView = {
   health: FILTER_ALL,
   openNotices: false,
   state: APP_STATE.active,
+  needsAttention: false,
   sort: APP_LIST_SORT.attention,
 };
 
@@ -58,7 +66,8 @@ export function isFiltered(view: AppListView): boolean {
     view.criticality !== FILTER_ALL ||
     view.owner !== FILTER_ALL ||
     view.health !== FILTER_ALL ||
-    view.openNotices
+    view.openNotices ||
+    view.needsAttention
   );
 }
 
@@ -106,7 +115,55 @@ export function filterByName(apps: App[], query: string): App[] {
   return needle ? apps.filter((app) => app.name.toLowerCase().includes(needle)) : apps;
 }
 
-/** The list as the view asks: search, filters, then the chosen order. */
+/**
+ * [69] Which group an app sits in: it needs attention with an open notice, a notice deadline passed with no decision,
+ * or a score that is low or rests on out-of-date data; it looks good when checked and healthy; otherwise nothing has
+ * checked it yet (unknown is never healthy).
+ */
+export function appGroup(app: App, issues: Map<string, IssueSummary>): AppGroup {
+  if (issues.has(app.id) || isOverdue(app) || matchesHealth(app, APP_HEALTH_FILTER.attention)) {
+    return APP_GROUP.attention;
+  }
+  return app.health.score === null ? APP_GROUP.notMonitored : APP_GROUP.good;
+}
+
+/** [69] The default order groups the list (Need attention, Looking good, Not monitored); any other sort is one flat list. */
+export function isGrouped(view: AppListView): boolean {
+  return view.state === APP_STATE.active && view.sort === APP_LIST_SORT.attention;
+}
+
+/** [69] The view switch's tab for a view: Archived, Needs attention, Not monitored (the health filter), or All. */
+export function appListTab(view: AppListView): AppListTab {
+  if (view.state === APP_STATE.archived) return APP_LIST_TAB.archived;
+  if (view.needsAttention) return APP_LIST_TAB.attention;
+  return view.health === APP_HEALTH_FILTER.notMonitored ? APP_LIST_TAB.notMonitored : APP_LIST_TAB.all;
+}
+
+/** [69] The view a tab asks for, keeping the search, the other filters and the sort. */
+export function viewForTab(tab: AppListTab): Partial<AppListView> {
+  switch (tab) {
+    case APP_LIST_TAB.archived:
+      return {state: APP_STATE.archived, needsAttention: false};
+    case APP_LIST_TAB.attention:
+      return {state: APP_STATE.active, needsAttention: true, health: FILTER_ALL};
+    case APP_LIST_TAB.notMonitored:
+      return {state: APP_STATE.active, needsAttention: false, health: APP_HEALTH_FILTER.notMonitored};
+    default:
+      return {state: APP_STATE.active, needsAttention: false, health: FILTER_ALL};
+  }
+}
+
+/** [69] The count beside each tab, over every active (or archived) application, before the search and filters. */
+export function appListTabCounts(apps: App[], archivedCount: number, issues: Map<string, IssueSummary>): Record<AppListTab, number> {
+  return {
+    [APP_LIST_TAB.attention]: apps.filter((app) => appGroup(app, issues) === APP_GROUP.attention).length,
+    [APP_LIST_TAB.all]: apps.length,
+    [APP_LIST_TAB.notMonitored]: apps.filter((app) => matchesHealth(app, APP_HEALTH_FILTER.notMonitored)).length,
+    [APP_LIST_TAB.archived]: archivedCount,
+  };
+}
+
+/** The list as the view asks: search, filters, then the chosen order (grouped first when the view is grouped). */
 export function applyAppListView(apps: App[], view: AppListView, issues: Map<string, IssueSummary>, today: string): App[] {
   const shown = filterByName(apps, view.query).filter(
     (app) =>
@@ -114,9 +171,15 @@ export function applyAppListView(apps: App[], view: AppListView, issues: Map<str
       (view.criticality === FILTER_ALL || (app.criticality ?? CRITICALITY_FILTER_NOT_SET) === view.criticality) &&
       (view.owner === FILTER_ALL || app.owner.id === view.owner) &&
       matchesHealth(app, view.health) &&
-      (!view.openNotices || issues.has(app.id)),
+      (!view.openNotices || issues.has(app.id)) &&
+      (!view.needsAttention || appGroup(app, issues) === APP_GROUP.attention),
   );
-  return shown.sort(comparator(view.sort, issues, today));
+  const order = comparator(view.sort, issues, today);
+  if (!isGrouped(view)) {
+    return shown.sort(order);
+  }
+  const groupRank = (app: App) => APP_GROUPS.indexOf(appGroup(app, issues));
+  return shown.sort((a, b) => groupRank(a) - groupRank(b) || order(a, b));
 }
 
 function comparator(sort: AppListSort, issues: Map<string, IssueSummary>, today: string): (a: App, b: App) => number {
