@@ -245,6 +245,9 @@ function DecisionHero({groups}: {groups: DecisionGroup[]}) {
           </Heading>
           <Text color="secondary">{`Grouped by owner${groups[0].owner === null ? `, ${NO_OWNER.toLowerCase()} first` : ''}`}</Text>
           <VStack gap={0.5} paddingBlockStart={2}>
+            <Text type="supporting" color="secondary">
+              By reason (one item can have more than one):
+            </Text>
             {kinds.map((line) => (
               <Text key={line} type="supporting" color="secondary">
                 {line}
@@ -269,14 +272,15 @@ function DecisionHero({groups}: {groups: DecisionGroup[]}) {
   );
 }
 
-/** An owner's heading with its dot and count; "No owner" is the loudest, in the error colour. */
+/** An owner's heading with its dot and count, in its loudest item's colour; "No owner" is always the error colour. */
 function GroupHeader({group}: {group: DecisionGroup}) {
   const label = group.owner?.name ?? NO_OWNER;
-  const isNoOwner = group.owner === null;
+  // "No owner" is always the error colour; any other owner takes its loudest item's (colour means state).
+  const variant = group.owner === null ? 'error' : REASON[group.items[0].steps[0].reason].variant;
   return (
     <HStack gap={2} vAlign="center" paddingInline={5} paddingBlockStart={4}>
-      <StatusDot variant={isNoOwner ? 'error' : 'warning'} label={label} aria-hidden />
-      <Text size="sm" weight="semibold" style={{color: isNoOwner ? 'var(--color-text-error)' : 'var(--color-text-warning)'}}>
+      <StatusDot variant={variant === 'info' ? 'accent' : variant} label={label} aria-hidden />
+      <Text size="sm" weight="semibold" style={{color: `var(--color-text-${variant})`}}>
         {`${label} · ${group.items.length}`}
       </Text>
     </HStack>

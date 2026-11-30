@@ -6,6 +6,7 @@ import {GovernanceView} from './GovernanceView';
 /** A list that could not be read is null; a redirect to sign in (an ended session) still goes through. */
 function orNull(error: unknown): null {
   unstable_rethrow(error);
+  console.error('Governance: a list could not be read', {name: (error as Error | undefined)?.name, status: (error as {status?: number} | undefined)?.status});
   return null;
 }
 

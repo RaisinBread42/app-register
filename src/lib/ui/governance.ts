@@ -192,11 +192,14 @@ export type DecisionItem = {key: string; label: string; href: string; appName: s
 export type DecisionGroup = {owner: PersonRef | null; items: DecisionItem[]};
 
 const reasonRank = (step: DecisionStep) => DECISION_REASONS.indexOf(step.reason);
+/** A group's loudest reason (its items are sorted loudest first). */
+const loudestRank = (group: DecisionGroup) => reasonRank(group.items[0].steps[0]);
 
 /**
  * [78] What needs a decision, by owner: the board's ownership gaps, passed dates and notices back in the queue, one item
  * per application or notice with every reason it has. An application answers to its owner while that owner is active;
- * a notice to its assignee. "No owner" comes first, then the owner with the most; within a group, the loudest first.
+ * a notice to its assignee while that person is active. "No owner" comes first, then the owner with the loudest item
+ * (so the page's one primary is its loudest step), then the most; within a group, the loudest first.
  * Each reason is counted on the same rule as the board's lists (accountability, deadlines), so no number changes.
  */
 export function decisionsByOwner(apps: App[], activePersonIds: string[], notices: Notice[], today: string): DecisionGroup[] {
@@ -223,7 +226,9 @@ export function decisionsByOwner(apps: App[], activePersonIds: string[], notices
   }
   for (const {notice, match} of open) {
     const href = noticesHref({notice: match.id});
-    const subject = {key: match.id, label: notice.title, href, appName: match.app.name, owner: match.assignee};
+    // An assignee no longer active answers for nothing: the notice is under "No owner", like an app whose owner left.
+    const owner = match.assignee && active.has(match.assignee.id) ? match.assignee : null;
+    const subject = {key: match.id, label: notice.title, href, appName: match.app.name, owner};
     if (match.assignee === null) {
       add(subject, {reason: DECISION_REASON.unassigned, detail: 'Open notice with no owner', date: null, href});
     }
@@ -244,7 +249,13 @@ export function decisionsByOwner(apps: App[], activePersonIds: string[], notices
   for (const group of groups.values()) {
     group.items.sort((a, b) => reasonRank(a.steps[0]) - reasonRank(b.steps[0]) || a.label.localeCompare(b.label));
   }
-  return [...groups.values()].sort((a, b) => Number(b.owner === null) - Number(a.owner === null) || b.items.length - a.items.length || a.owner!.name.localeCompare(b.owner!.name));
+  return [...groups.values()].sort(
+    (a, b) =>
+      Number(b.owner === null) - Number(a.owner === null) ||
+      loudestRank(a) - loudestRank(b) ||
+      b.items.length - a.items.length ||
+      a.owner!.name.localeCompare(b.owner!.name),
+  );
 }
 
 /** [78] How many items have each reason: the board's list counts (an item with two reasons counts under both). */
