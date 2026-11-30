@@ -1,6 +1,8 @@
 'use client';
 
-import {useState} from 'react';
+import {useId, useState} from 'react';
+import {Badge} from '@astryxdesign/core/Badge';
+import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Divider} from '@astryxdesign/core/Divider';
@@ -9,11 +11,24 @@ import {Grid} from '@astryxdesign/core/Grid';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {List, ListItem} from '@astryxdesign/core/List';
 import {Selector} from '@astryxdesign/core/Selector';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {DEFAULT_HISTORY_PERIOD, HANDLED_RECENTLY_DAYS, HISTORY_PERIOD, HISTORY_PERIODS, ROUTES, UI_QUERY, type HistoryPeriod} from '@/lib/constants';
+import {
+  DECISION_REASON,
+  DEFAULT_HISTORY_PERIOD,
+  HANDLED_RECENTLY_DAYS,
+  HISTORY_CHANGE,
+  HISTORY_PERIOD,
+  HISTORY_PERIODS,
+  ROUTES,
+  UI_QUERY,
+  type DecisionReason,
+  type HistoryPeriod,
+} from '@/lib/constants';
 import type {App, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
 import {staleSources} from '@/lib/ui/freshness';
@@ -22,67 +37,112 @@ import {
   PORTFOLIO_FIGURE_LABEL,
   accountability,
   deadlines,
+  decisionCounts,
+  decisionsByOwner,
   executiveSummary,
+  isDecisionLoud,
   openBySeverity,
   outstandingRisk,
   portfolioHealth,
   type CategoryRisk,
   type DatedItem,
+  type DecisionGroup,
+  type DecisionItem,
   type Figure,
   type NamedLink,
 } from '@/lib/ui/governance';
-import {HISTORY_PERIOD_LABEL} from '@/lib/ui/governance-history';
-import {checkStatusLine} from '@/lib/ui/overview';
-import {formatDate, formatDateTime} from '@/lib/ui/register-view';
+import {DEFAULT_HISTORY_VIEW, HISTORY_PERIOD_LABEL, historyPageHref} from '@/lib/ui/governance-history';
+import {freshnessLine} from '@/lib/ui/overview';
+import {formatDate} from '@/lib/ui/register-view';
 import {CardLink, PanelCard} from '../_components/Cards';
+import {FreshnessMeta} from '../_components/FreshnessMeta';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 
-/** `hasDemoData`: [45] demo data is not exported (D14), so the portfolio CSV is not offered. */
-type Props = {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string; hasDemoData?: boolean};
+/**
+ * `apps`, `activePersonIds` and `notices` are null when they could not be read: the board then says so and counts nothing.
+ * `hasDemoData`: [45] demo data is not exported (D14), so the portfolio CSV is not offered.
+ */
+type Props = {
+  apps: App[] | null;
+  activePersonIds: string[] | null;
+  notices: Notice[] | null;
+  sources: MonitoringSource[] | null;
+  today: string;
+  now: string;
+  hasDemoData?: boolean;
+};
 
 /** The board's PDF covers a recent period; a custom range is chosen on History. */
 const REPORT_PERIOD_OPTIONS = HISTORY_PERIODS.filter((value) => value !== HISTORY_PERIOD.custom).map((value) => ({value, label: HISTORY_PERIOD_LABEL[value]}));
 const column = (share: number) => proportional(share, {minWidth: 72});
+/** [78] Score changes across the portfolio: History filtered to them. */
+const SCORE_HISTORY_LINK = historyPageHref({...DEFAULT_HISTORY_VIEW, change: HISTORY_CHANGE.score});
+/** The Overview's display number, for the one count that answers the page. */
+const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
+const NO_OWNER = 'No owner';
+
+/** [78] Each reason's word (never colour alone), how loud it reads, and the next step it asks for. */
+const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning' | 'info'; step: string}> = {
+  [DECISION_REASON.ownerLeft]: {label: 'Owner left', variant: 'error', step: 'Choose an owner'},
+  [DECISION_REASON.unassigned]: {label: 'Unassigned', variant: 'error', step: 'Assign an owner'},
+  [DECISION_REASON.deadlinePassed]: {label: 'Passed', variant: 'error', step: 'Record decision'},
+  [DECISION_REASON.datePassed]: {label: 'Passed', variant: 'error', step: 'Review notice'},
+  [DECISION_REASON.noBackup]: {label: 'No backup', variant: 'warning', step: 'Choose a backup owner'},
+  [DECISION_REASON.reopened]: {label: 'Back again', variant: 'info', step: 'Review notice'},
+};
 
 /**
- * The Governance Board ([49]): an executive summary first, then the figures behind it,
- * each linking to the existing list that shows exactly those items. A light oversight
- * layer: no new monitoring, no data entry, no decorative charts (spec §7).
+ * [78] The Governance Board answers one question: are we on top of ownership and reviews (docs/design/screens.md)?
+ * First, the hero: how many items need a decision, grouped by owner, "No owner" first, each with its reason and one
+ * next step (only the first is primary). Second, the board's summary and figures, each drilling down to the list
+ * that shows it ([49]). Last and quiet, the reports and exports. A light oversight layer: no new monitoring, no
+ * data entry, no decorative charts (spec §7).
  */
 export function GovernanceView({apps, activePersonIds, notices, sources, today, now, hasDemoData = false}: Props) {
-  // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
-  const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
-  /** A file download, not a page: loaded as a whole page so the server answers it once. */
-  const reportUrl = `${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`;
+  return (
+    <PageFrame crumbs={[{label: 'Governance'}]}>
+      <PageHeader title="Governance" description={<FreshnessMeta line={freshnessLine(sources, new Date(now))} />} />
+      {apps === null || activePersonIds === null || notices === null ? (
+        <Banner
+          status="error"
+          title="The board could not be loaded"
+          description="The applications, people or notices could not be read just now, so nothing is counted. Reload the page to try again."
+          collapsible={false}
+        />
+      ) : (
+        <Board apps={apps} activePersonIds={activePersonIds} notices={notices} sources={sources} today={today} now={now} />
+      )}
+      <Reports hasDemoData={hasDemoData} />
+    </PageFrame>
+  );
+}
+
+function Board({apps, activePersonIds, notices, sources, today, now}: {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string}) {
   const health = portfolioHealth(apps);
   const risk = outstandingRisk(notices, today);
   const severities = openBySeverity(notices, today);
   const owners = accountability(apps, activePersonIds, notices, today);
   const dates = deadlines(apps, notices, today);
   const summary = executiveSummary(health, risk, owners, dates, {staleSources: sources ? staleSources(sources, new Date(now)).length : 0});
+  const decisions = decisionsByOwner(apps, activePersonIds, notices, today);
 
   return (
-    <PageFrame crumbs={[{label: 'Governance'}]}>
-      <PageHeader
-        title="Governance"
-        description={`As of ${formatDateTime(now)} · ${checkStatusLine(sources)}`}
-        actions={
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            <Link href={ROUTES.governanceHistory}>History: what changed, and who did it</Link>
-            <Selector label="Report period" isLabelHidden options={REPORT_PERIOD_OPTIONS} value={period} onChange={(value) => setPeriod(value as HistoryPeriod)} width={160} />
-            {/* A plain page load, not a client navigation: the server builds the PDF once and the browser saves it. */}
-            <Button
-              label="Export PDF"
-              variant="secondary"
-              // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a file download: a client navigation fetched it twice
-              onClick={() => window.location.assign(reportUrl)}
-            />
-            {/* [45] Every active application's score, coverage, scoring version and open notices, for a spreadsheet. */}
-            {!hasDemoData && <Button label="Portfolio CSV" variant="secondary" onClick={() => window.location.assign(ROUTES.governancePortfolio)} />}
-          </HStack>
-        }
-      />
+    <>
+      {apps.length === 0 ? (
+        <Card elevation="med">
+          <EmptyState
+            title="Nothing to report yet"
+            description="Governance figures come from the applications you register. Add the first one on Applications."
+            actions={<Link href={ROUTES.applications}>Go to Applications</Link>}
+          />
+        </Card>
+      ) : decisions.length === 0 ? (
+        <CalmHero />
+      ) : (
+        <DecisionHero groups={decisions} />
+      )}
+
       <Card padding={5}>
         <VStack gap={2}>
           <Heading level={2}>Executive summary</Heading>
@@ -92,17 +152,12 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
         </VStack>
       </Card>
 
-      {apps.length === 0 ? (
-        <Card>
-          <EmptyState
-            title="Nothing to report yet"
-            description="Governance figures come from the applications you register. Add the first one on Applications."
-            actions={<Link href={ROUTES.applications}>Go to Applications</Link>}
-          />
-        </Card>
-      ) : (
+      {apps.length > 0 && (
         <>
-          <PanelCard title="Portfolio health" subtitle={`${health.coverage.checked} of ${health.coverage.total} applications have a health score`}>
+          <PanelCard
+            title="Portfolio health"
+            subtitle={`${health.coverage.checked} of ${health.coverage.total} applications have a health score`}
+            action={<CardLink label="Score history" href={SCORE_HISTORY_LINK} />}>
             <FigureRow noun="applications" figures={PORTFOLIO_FIGURES.map((filter) => ({label: PORTFOLIO_FIGURE_LABEL[filter], figure: health.figures[filter]}))} />
           </PanelCard>
 
@@ -135,23 +190,16 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
           </PanelCard>
 
           <Grid columns={{minWidth: 320, max: 2}} gap={4} align="start">
-            <PanelCard title="Ownership and accountability" subtitle="Gaps in who answers for an application or a notice">
-              <VStack gap={4}>
-                <LinkList title="No active backup owner" items={owners.noActiveBackup} empty="Every application has an active backup owner." />
-                <LinkList title="Owner no longer active" items={owners.ownerLeft} empty="Every application's owner is still active." />
-                <LinkList title="Open notices with no owner" items={owners.unassigned} empty="Every open notice has an owner." />
-                <LinkList
-                  title="Open notices by owner"
-                  items={owners.byOwner.map((row) => ({label: row.owner, detail: `${row.open} open · ${row.apps} ${row.apps === 1 ? 'app' : 'apps'}`, href: row.href}))}
-                  empty="No application has an owner yet."
-                />
-              </VStack>
+            <PanelCard title="Owners" subtitle="Each owner's applications and open notices">
+              <LinkList
+                title="Open notices by owner"
+                items={owners.byOwner.map((row) => ({label: row.owner, detail: `${row.open} open · ${row.apps} ${row.apps === 1 ? 'app' : 'apps'}`, href: row.href}))}
+                empty="No application has an owner yet."
+              />
             </PanelCard>
 
-            <PanelCard title="Overdue and upcoming" subtitle="Notice deadlines, renewals and the dates on open notices">
+            <PanelCard title="Coming up" subtitle="Notice deadlines, renewals and the dates on open notices">
               <VStack gap={4}>
-                <DateList title="Passed, still open (no decision, or the notice still open)" items={dates.overdue} empty="Nothing has passed its date while still open." />
-                <LinkList title="Back in the queue (a snooze ended, or the source reported it again)" items={dates.reopened} empty="Nothing has come back unpicked." />
                 {dates.upcoming.map((window) => (
                   <DateList
                     key={window.toDays}
@@ -165,7 +213,151 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
           </Grid>
         </>
       )}
-    </PageFrame>
+    </>
+  );
+}
+
+/**
+ * The hero with decisions to make: the count in the display style (red when anything has no owner or has passed its
+ * date), how many of each kind in words; beside it the items by owner, "No owner" first, each row with its one step.
+ */
+function DecisionHero({groups}: {groups: DecisionGroup[]}) {
+  const isLoud = isDecisionLoud(groups);
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const counts = decisionCounts(groups);
+  const passed = counts[DECISION_REASON.deadlinePassed] + counts[DECISION_REASON.datePassed];
+  const kinds = [
+    `${counts[DECISION_REASON.ownerLeft]} with an owner no longer active`,
+    `${counts[DECISION_REASON.unassigned]} open ${counts[DECISION_REASON.unassigned] === 1 ? 'notice' : 'notices'} with no owner`,
+    `${passed} passed and still open`,
+    `${counts[DECISION_REASON.noBackup]} without an active backup owner`,
+    `${counts[DECISION_REASON.reopened]} back in the queue`,
+  ];
+  return (
+    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
+      <HStack gap={0} wrap="wrap">
+        <VStack gap={2} padding={6} style={{flex: '1 1 16rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
+          <Heading level={2} style={{fontSize: 'var(--font-size-xl)'}}>
+            <Text type="display-1" display="block" hasTabularNumbers style={{fontSize: DISPLAY_SIZE, color: isLoud ? 'var(--color-text-error)' : undefined}}>
+              {total}
+            </Text>{' '}
+            {total === 1 ? 'needs a decision' : 'need a decision'}
+          </Heading>
+          <Text color="secondary">{`Grouped by owner${groups[0].owner === null ? `, ${NO_OWNER.toLowerCase()} first` : ''}`}</Text>
+          <VStack gap={0.5} paddingBlockStart={2}>
+            {kinds.map((line) => (
+              <Text key={line} type="supporting" color="secondary">
+                {line}
+              </Text>
+            ))}
+          </VStack>
+        </VStack>
+        <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
+          {groups.map((group, index) => (
+            <VStack key={group.owner?.id ?? NO_OWNER} gap={0}>
+              {index > 0 && <Divider />}
+              <List header={<GroupHeader group={group} />} hasDividers density="spacious">
+                {group.items.map((item, row) => (
+                  <DecisionRow key={item.key} item={item} isPrimary={index === 0 && row === 0} />
+                ))}
+              </List>
+            </VStack>
+          ))}
+        </VStack>
+      </HStack>
+    </Card>
+  );
+}
+
+/** An owner's heading with its dot and count; "No owner" is the loudest, in the error colour. */
+function GroupHeader({group}: {group: DecisionGroup}) {
+  const label = group.owner?.name ?? NO_OWNER;
+  const isNoOwner = group.owner === null;
+  return (
+    <HStack gap={2} vAlign="center" paddingInline={5} paddingBlockStart={4}>
+      <StatusDot variant={isNoOwner ? 'error' : 'warning'} label={label} aria-hidden />
+      <Text size="sm" weight="semibold" style={{color: isNoOwner ? 'var(--color-text-error)' : 'var(--color-text-warning)'}}>
+        {`${label} · ${group.items.length}`}
+      </Text>
+    </HStack>
+  );
+}
+
+/**
+ * One item that needs a decision: its loudest reason as a badge, what it is (linked as on the board before) and which
+ * application, why in words, and one step. The step is described by the row's title, so a screen reader can tell
+ * the buttons apart (WCAG 2.4.4).
+ */
+function DecisionRow({item, isPrimary}: {item: DecisionItem; isPrimary: boolean}) {
+  const titleId = useId();
+  const [first] = item.steps;
+  const why = item.steps.map((step) => (step.date ? `${step.detail} · ${formatDate(step.date)}` : step.detail)).join(' · ');
+  return (
+    <ListItem
+      align="start"
+      startContent={<Badge label={REASON[first.reason].label} variant={REASON[first.reason].variant} />}
+      label={
+        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
+          <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
+            <Text id={titleId} weight="semibold">
+              <Link href={item.href}>{item.label}</Link>
+              {item.appName && ` · ${item.appName}`}
+            </Text>
+            <Text color="secondary">{why}</Text>
+          </VStack>
+          <Button label={REASON[first.reason].step} aria-describedby={titleId} variant={isPrimary ? 'primary' : 'secondary'} href={first.href} />
+        </HStack>
+      }
+    />
+  );
+}
+
+/** Nothing needs a decision: it says so in words, with no red and no primary button. */
+function CalmHero() {
+  return (
+    <Card elevation="med" padding={6}>
+      <VStack gap={2}>
+        <Heading level={2}>Nothing needs a decision</Heading>
+        <Text color="secondary">Every application has an active owner and an active backup owner, every open notice has an owner, and nothing has passed its date while still open.</Text>
+      </VStack>
+    </Card>
+  );
+}
+
+/** Last and quiet: History, the board as a PDF for a period, and the portfolio as a CSV (not while demo data is loaded). */
+function Reports({hasDemoData}: {hasDemoData: boolean}) {
+  // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
+  const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
+  /** A file download, not a page: loaded as a whole page so the server answers it once. */
+  const reportUrl = `${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`;
+  return (
+    <VStack gap={2}>
+      <Heading level={2} color="secondary">
+        Reports and exports
+      </Heading>
+      <HStack gap={3} vAlign="center" wrap="wrap">
+        <Link href={ROUTES.governanceHistory} size="sm">
+          History: what changed, and who did it
+        </Link>
+        <Selector label="Report period" isLabelHidden options={REPORT_PERIOD_OPTIONS} value={period} onChange={(value) => setPeriod(value as HistoryPeriod)} width={160} size="sm" />
+        {/* A plain page load, not a client navigation: the server builds the PDF once and the browser saves it. */}
+        <Button
+          label="Export PDF"
+          variant="ghost"
+          size="sm"
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a file download: a client navigation fetched it twice
+          onClick={() => window.location.assign(reportUrl)}
+        />
+        {/* [45] Every active application's score, coverage, scoring version and open notices, for a spreadsheet. */}
+        {hasDemoData ? (
+          <Text size="sm" color="secondary">
+            Portfolio CSV is left out while demo data is loaded.
+          </Text>
+        ) : (
+          <Button label="Portfolio CSV" variant="ghost" size="sm" onClick={() => window.location.assign(ROUTES.governancePortfolio)} />
+        )}
+      </HStack>
+    </VStack>
   );
 }
 

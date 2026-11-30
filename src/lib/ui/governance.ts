@@ -1,5 +1,8 @@
 import {
   APP_HEALTH_FILTER,
+  APP_TAB,
+  DECISION_REASON,
+  DECISION_REASONS,
   GOVERNANCE_UPCOMING_DAYS,
   MATCH_STATUS,
   NOTICE_CATEGORIES,
@@ -8,11 +11,13 @@ import {
   NOTICE_SEVERITY,
   ROUTES,
   appRoute,
+  appTabRoute,
+  type DecisionReason,
   type NoticeCategory,
   type NoticeSeverity,
 } from '@/lib/constants';
 import {addDaysIso} from '@/lib/notice-alerts';
-import type {App, Notice, NoticeMatch} from './api-client';
+import type {App, Notice, NoticeMatch, PersonRef} from './api-client';
 import {DEFAULT_APP_LIST_VIEW, matchesHealth} from './catalog';
 import {appListQuery} from './list-filters';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, inboxRows, type InboxView} from './notice-inbox';
@@ -175,6 +180,83 @@ export function deadlines(apps: App[], notices: Notice[], today: string): Deadli
     reopened: open.filter((row) => row.match.status === MATCH_STATUS.new && row.match.statusChangedAt !== null).map((row) => matchLink(row.notice, row.match)),
     upcoming,
   };
+}
+
+/** [78] One reason an item needs a decision: what it is, the date it is about (if any), and where its next step is taken. */
+export type DecisionStep = {reason: DecisionReason; detail: string; date: string | null; href: string};
+
+/** [78] An application or an open notice that needs a decision, linked as on the board before; its reasons loudest first. */
+export type DecisionItem = {key: string; label: string; href: string; appName: string | null; steps: DecisionStep[]};
+
+/** [78] The items one owner answers for; `owner` is null for "No owner" (an owner no longer active, or a notice nobody is assigned to). */
+export type DecisionGroup = {owner: PersonRef | null; items: DecisionItem[]};
+
+const reasonRank = (step: DecisionStep) => DECISION_REASONS.indexOf(step.reason);
+
+/**
+ * [78] What needs a decision, by owner: the board's ownership gaps, passed dates and notices back in the queue, one item
+ * per application or notice with every reason it has. An application answers to its owner while that owner is active;
+ * a notice to its assignee. "No owner" comes first, then the owner with the most; within a group, the loudest first.
+ * Each reason is counted on the same rule as the board's lists (accountability, deadlines), so no number changes.
+ */
+export function decisionsByOwner(apps: App[], activePersonIds: string[], notices: Notice[], today: string): DecisionGroup[] {
+  const active = new Set(activePersonIds);
+  const open = inboxRows(notices, DEFAULT_INBOX_VIEW, today);
+  const items = new Map<string, DecisionItem & {owner: PersonRef | null}>();
+  const add = (subject: Omit<DecisionItem, 'steps'> & {owner: PersonRef | null}, step: DecisionStep) => {
+    const item = items.get(subject.key) ?? {...subject, steps: []};
+    item.steps.push(step);
+    items.set(subject.key, item);
+  };
+  for (const app of apps) {
+    const subject = {key: app.id, label: app.name, href: appRoute(app.id), appName: null, owner: active.has(app.owner.id) ? app.owner : null};
+    if (!active.has(app.owner.id)) {
+      add(subject, {reason: DECISION_REASON.ownerLeft, detail: `${app.owner.name} is no longer active`, date: null, href: appRoute(app.id)});
+    }
+    if (isOverdue(app)) {
+      add(subject, {reason: DECISION_REASON.deadlinePassed, detail: 'Cancellation deadline passed with no decision', date: app.noticeDeadline, href: appTabRoute(app.id, APP_TAB.licence)});
+    }
+    if (app.backupOwner === null || !active.has(app.backupOwner.id)) {
+      const detail = app.backupOwner === null ? 'No backup owner' : `Backup owner ${app.backupOwner.name} is no longer active`;
+      add(subject, {reason: DECISION_REASON.noBackup, detail, date: null, href: appRoute(app.id)});
+    }
+  }
+  for (const {notice, match} of open) {
+    const href = noticesHref({notice: match.id});
+    const subject = {key: match.id, label: notice.title, href, appName: match.app.name, owner: match.assignee};
+    if (match.assignee === null) {
+      add(subject, {reason: DECISION_REASON.unassigned, detail: 'Open notice with no owner', date: null, href});
+    }
+    if (notice.dueOn && notice.category !== NOTICE_CATEGORY.deadline && notice.dueOn < today) {
+      add(subject, {reason: DECISION_REASON.datePassed, detail: 'Its date has passed and it is still open', date: notice.dueOn, href});
+    }
+    if (match.status === MATCH_STATUS.new && match.statusChangedAt !== null) {
+      add(subject, {reason: DECISION_REASON.reopened, detail: 'Back in the queue: a snooze ended, or the source reported it again', date: null, href});
+    }
+  }
+  const groups = new Map<string, DecisionGroup>();
+  for (const {owner, ...item} of items.values()) {
+    const key = owner?.id ?? '';
+    const group = groups.get(key) ?? {owner, items: []};
+    group.items.push({...item, steps: item.steps.sort((a, b) => reasonRank(a) - reasonRank(b))});
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    group.items.sort((a, b) => reasonRank(a.steps[0]) - reasonRank(b.steps[0]) || a.label.localeCompare(b.label));
+  }
+  return [...groups.values()].sort((a, b) => Number(b.owner === null) - Number(a.owner === null) || b.items.length - a.items.length || a.owner!.name.localeCompare(b.owner!.name));
+}
+
+/** [78] How many items have each reason: the board's list counts (an item with two reasons counts under both). */
+export function decisionCounts(groups: DecisionGroup[]): Record<DecisionReason, number> {
+  const steps = groups.flatMap((group) => group.items.flatMap((item) => item.steps));
+  return Object.fromEntries(DECISION_REASONS.map((reason) => [reason, steps.filter((step) => step.reason === reason).length])) as Record<DecisionReason, number>;
+}
+
+/** [78] The hero is loud (red) when anything has no owner or has passed its date; a backup gap or a notice back in the queue alone is not. */
+export function isDecisionLoud(groups: DecisionGroup[]): boolean {
+  const passed: DecisionReason[] = [DECISION_REASON.deadlinePassed, DECISION_REASON.datePassed];
+  return groups.some((group) => group.owner === null || group.items.some((item) => item.steps.some((step) => passed.includes(step.reason))));
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;

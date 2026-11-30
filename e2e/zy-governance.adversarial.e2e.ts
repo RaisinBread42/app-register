@@ -29,13 +29,18 @@ async function axe(page: Page): Promise<string[]> {
   return results.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')} ${node.html.slice(0, 100)}`));
 }
 
-test('ADV-49-E6 AC4: the seeded leaver (Casey) owns Inkpad CRM and Payroll Bridge, so both are listed under "Owner no longer active"', async ({page}) => {
+test('ADV-49-E6 AC4: the seeded leaver (Casey) owns Inkpad CRM and Payroll Bridge, so both are listed as "Owner left" in the hero\'s "No owner" group', async ({page}) => {
   await page.goto('/governance');
-  const section = page.getByRole('heading', {name: /^Owner no longer active/}).locator('xpath=..');
+  // [78] The ownership lists moved into the hero, grouped by owner; an owner no longer active puts the app under "No owner".
+  const section = page.getByRole('list', {name: /^No owner · \d+$/});
   const summary = await page.getByRole('heading', {name: 'Executive summary'}).locator('xpath=..').innerText();
   expect(summary).not.toContain('Every application has an active owner');
-  await expect(section.getByRole('link', {name: 'Inkpad CRM'})).toBeVisible();
-  await expect(section.getByRole('link', {name: 'Payroll Bridge'})).toBeVisible();
+  for (const name of ['Inkpad CRM', 'Payroll Bridge']) {
+    const row = section.getByRole('listitem').filter({has: page.getByRole('link', {name, exact: true})});
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Owner left');
+    await expect(row).toContainText('Casey Morgan is no longer active');
+  }
 });
 
 test('ADV-49-E1 AC7: every portfolio health figure opens an Applications list with exactly that many rows', async ({page}) => {
@@ -113,10 +118,11 @@ test('ADV-49-W1 AC4/AC7: with 11 apps lacking a backup owner, the board shows al
   const lacking = apps.filter((app) => app.backupOwner === null).length;
 
   await page.goto('/governance');
-  const section = page.getByRole('heading', {name: /^No active backup owner/}).locator('xpath=..');
-  await expect(section.getByRole('link', {name: /^ADV49 Solo \d\d$/})).toHaveCount(11);
-  expect(await section.getByRole('heading').innerText()).toBe(`No active backup owner (${await section.getByRole('link').count()})`);
-  expect(await section.getByRole('link').count(), 'every app with no backup owner is listed').toBeGreaterThanOrEqual(lacking);
+  // [78] The "No active backup owner (N)" list moved into the hero: each app is a row with its reason, and the hero counts them.
+  const section = page.getByRole('list', {name: /^.+ · \d+$/}).getByRole('listitem').filter({hasText: /No backup owner|Backup owner .+ is no longer active/});
+  await expect(section.filter({has: page.getByRole('link', {name: /^ADV49 Solo \d\d$/})})).toHaveCount(11);
+  await expect(page.getByText(`${await section.count()} without an active backup owner`, {exact: true})).toBeVisible();
+  expect(await section.count(), 'every app with no backup owner is listed').toBeGreaterThanOrEqual(lacking);
 });
 
 test('ADV-49-W1b AC5: once 11 renewals fall 31–60 days out, the seeded Brightdesk notice deadline and Ledgerline renewal in the same window are still on the board', async ({page, request}) => {
