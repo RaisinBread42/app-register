@@ -186,75 +186,75 @@
     --color-syntax-attribute: light-dark(#584400, #eec448);
     --color-syntax-property: light-dark(#005348, #90d7c8);
     --color-syntax-punctuation: light-dark(#525252, #b9b9b9);
-    --color-syntax-background: light-dark(#ffffff, #111111);
+    --color-syntax-background: light-dark(#ffffff, #05030a);
     --color-syntax-added: color-mix(in srgb, var(--color-success-muted) 25%, transparent);
     --color-syntax-removed: color-mix(in srgb, var(--color-error-muted) 25%, transparent);
     --color-syntax-diff-header: transparent;
     --color-syntax-added-marker: var(--color-syntax-punctuation);
     --color-syntax-removed-marker: var(--color-syntax-punctuation);
-    --color-background-surface: light-dark(#FFFFFF, #262626);
-    --color-background-body: light-dark(#F8F9FC, #1b1b1b);
-    --color-background-card: light-dark(#FFFFFF, #1b1b1b);
-    --color-background-popover: light-dark(#ffffff, #1b1b1b);
-    --color-background-muted: light-dark(#f8f9fc, #1b1b1b);
-    --color-accent: light-dark(#612CCC, #aa9bfc);
-    --color-accent-muted: light-dark(#F0E9FC, #48338a);
+    --color-background-surface: light-dark(#FFFFFF, #17131F);
+    --color-background-body: light-dark(#F7F6FA, #0E0B14);
+    --color-background-card: light-dark(#FFFFFF, #17131F);
+    --color-background-popover: light-dark(#ffffff, #1F1A29);
+    --color-background-muted: light-dark(#F2F0F6, #120E19);
+    --color-accent: light-dark(#612CCC, #7A4BE3);
+    --color-accent-muted: light-dark(#F0E9FC, #2B2046);
     --color-neutral: light-dark(#0000000F, #ffffff1A);
     --color-overlay: light-dark(#180F2880, #000000CC);
     --color-overlay-hover: light-dark(#0000000D, #ffffff0D);
     --color-overlay-pressed: light-dark(#0000001A, #ffffff1A);
-    --color-text-primary: light-dark(#1E1830, #ffffff);
-    --color-text-secondary: light-dark(#6E697E, #9e9e9e);
+    --color-text-primary: light-dark(#1E1830, #F3F0F8);
+    --color-text-secondary: light-dark(#6A6479, #A097AF);
     --color-text-disabled: light-dark(#919191, #525252);
-    --color-text-accent: light-dark(#612CCC, #c5bef9);
+    --color-text-accent: light-dark(#612CCC, #B9A2FF);
     --color-on-dark: #ffffff;
     --color-on-light: #111111;
-    --color-on-accent: light-dark(#ffffff, #000000);
+    --color-on-accent: light-dark(#ffffff, #FFFFFF);
     --color-on-success: light-dark(#ffffff, #111111);
-    --color-on-error: light-dark(#ffffff, #111111);
+    --color-on-error: light-dark(#ffffff, #FFFFFF);
     --color-on-warning: #111111;
-    --color-info: light-dark(#285CB7, #6d9cfe);
-    --color-info-muted: light-dark(#E8F0FF, #88bcff3D);
+    --color-info: light-dark(#2556AD, #93B8FF);
+    --color-info-muted: light-dark(#E7EEFB, #182641);
     --color-on-info: light-dark(#ffffff, #111111);
-    --color-text-info: light-dark(#285CB7, var(--color-text-blue));
-    --color-text-success: light-dark(#167C4B, var(--color-text-green));
-    --color-text-warning: light-dark(#9D5E08, var(--color-text-yellow));
-    --color-text-error: light-dark(#C43045, var(--color-text-red));
+    --color-text-info: light-dark(#2556AD, #93B8FF);
+    --color-text-success: light-dark(#13703F, #82D9AB);
+    --color-text-warning: light-dark(#8F5407, #F3C463);
+    --color-text-error: light-dark(#B42A3E, #FF919D);
     --color-on-info-muted: light-dark(#003978, #a1caff);
     --color-on-success-muted: light-dark(#00490b, #90ca90);
     --color-on-warning-muted: light-dark(#4b3900, #eec448);
     --color-on-error-muted: light-dark(#76000c, #ffaea7);
-    --color-icon-accent: light-dark(#612ccc, #c5bef9);
+    --color-icon-accent: light-dark(#612ccc, #B9A2FF);
     --color-icon-primary: light-dark(#000000, #ffffff);
     --color-icon-secondary: light-dark(#6a6a6a, #9e9e9e);
     --color-icon-disabled: light-dark(#919191, #525252);
-    --color-success: light-dark(#167C4B, #64af4c);
+    --color-success: light-dark(#13703F, #82D9AB);
     --color-warning: #ffce2f;
-    --color-error: light-dark(#C43045, #ff705d);
-    --color-success-muted: light-dark(#E4F5EB, #90ca903D);
-    --color-error-muted: light-dark(#FCE7EB, #ff98903D);
-    --color-warning-muted: light-dark(#FFF0D7, #e2b6233D);
-    --color-border: light-dark(#E7E4EE, #ffffff1A);
+    --color-error: #C4314A;
+    --color-success-muted: light-dark(#E3F4EA, #123020);
+    --color-error-muted: light-dark(#FCE8EC, #3B1921);
+    --color-warning-muted: light-dark(#FFF2DB, #3A2B11);
+    --color-border: light-dark(#E7E4EE, #2B2536);
     --color-border-emphasized: light-dark(#d4d4d4, #525252);
-    --color-skeleton: light-dark(#d4d4d4, #525252);
+    --color-skeleton: light-dark(#d4d4d4, #413c4a);
     --color-shadow: light-dark(#0000001A, #0000004D);
     --color-tint-hover: light-dark(#000000, #ffffff);
-    --color-background-red: light-dark(#FCE7EB, #5b2b28);
+    --color-background-red: light-dark(#FCE8EC, #3B1921);
     --color-border-red: light-dark(#ffaea7, #fa6762);
-    --color-icon-red: light-dark(#C43045, #ff9890);
-    --color-text-red: light-dark(#C43045, #ffaea7);
+    --color-icon-red: light-dark(#B42A3E, #FF919D);
+    --color-text-red: light-dark(#B42A3E, #FF919D);
     --color-background-orange: light-dark(#FFF0E7, #503424);
     --color-border-orange: light-dark(#ffc7a1, #df843f);
     --color-icon-orange: light-dark(#B0512E, #ff9e55);
     --color-text-orange: light-dark(#B0512E, #ffb37e);
-    --color-background-yellow: light-dark(#FFF0D7, #453a1c);
+    --color-background-yellow: light-dark(#FFF2DB, #3A2B11);
     --color-border-yellow: light-dark(#e3c36c, #c29900);
-    --color-icon-yellow: light-dark(#9D5E08, #e2b623);
-    --color-text-yellow: light-dark(#9D5E08, #eec448);
-    --color-background-green: light-dark(#E4F5EB, #2b422b);
+    --color-icon-yellow: light-dark(#8F5407, #F3C463);
+    --color-text-yellow: light-dark(#8F5407, #F3C463);
+    --color-background-green: light-dark(#E3F4EA, #123020);
     --color-border-green: light-dark(#aad4a9, #6ab26b);
-    --color-icon-green: light-dark(#167C4B, #90ca90);
-    --color-text-green: light-dark(#167C4B, #90ca90);
+    --color-icon-green: light-dark(#13703F, #82D9AB);
+    --color-text-green: light-dark(#13703F, #82D9AB);
     --color-background-teal: light-dark(#a9e2d6, #28413c);
     --color-border-teal: light-dark(#90d7c8, #4fb1a0);
     --color-icon-teal: light-dark(#00463d, #81c9bb);
@@ -263,10 +263,10 @@
     --color-border-cyan: light-dark(#85d5e9, #49adc4);
     --color-icon-cyan: light-dark(#004351, #71c7dd);
     --color-text-cyan: light-dark(#004351, #85d5e9);
-    --color-background-blue: light-dark(#E8F0FF, #253c5a);
+    --color-background-blue: light-dark(#E7EEFB, #182641);
     --color-border-blue: light-dark(#a1caff, #5aa0f8);
-    --color-icon-blue: light-dark(#285CB7, #88bcff);
-    --color-text-blue: light-dark(#285CB7, #a1caff);
+    --color-icon-blue: light-dark(#2556AD, #93B8FF);
+    --color-text-blue: light-dark(#2556AD, #93B8FF);
     --color-background-purple: light-dark(#F2EDF9, #4a2f51);
     --color-border-purple: light-dark(#f3bfff, #d885eb);
     --color-icon-purple: light-dark(#6737A8, #e496f6);
@@ -275,7 +275,7 @@
     --color-border-pink: light-dark(#ffc0d7, #fc78b1);
     --color-icon-pink: light-dark(#C22C6F, #fd92bd);
     --color-text-pink: light-dark(#C22C6F, #ffa9ca);
-    --color-background-gray: light-dark(#F1EFF4, #303030);
+    --color-background-gray: light-dark(#F2F0F6, #241E2F);
     --color-border-gray: light-dark(#d4d4d4, #262626);
     --color-icon-gray: light-dark(#6F6978, #9e9e9e);
     --color-text-gray: light-dark(#6F6978, #d4d4d4);
@@ -295,6 +295,7 @@
     --shadow-inset-warning: inset 0px 0px 0px 2px #f8d36a4D;
     --shadow-inset-error: inset 0px 0px 0px 2px #de47454D;
     --size-element-md: 2.3125rem;
+    --color-background-error-inverted: light-dark(#AA071E, #A3283C);
     --color-icon-info: var(--color-text-info);
     --color-icon-success: var(--color-text-success);
     --color-icon-warning: var(--color-text-warning);
@@ -426,19 +427,19 @@
   }
 
   .astryx-item[data-selected="selected"] {
-    --color-text-secondary: light-dark(#5e5e5e, #c6c6c6);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-tree-list-item[data-selected="selected"] {
-    --color-text-secondary: light-dark(#5e5e5e, #c6c6c6);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-file-input[data-mode="dropzone"] {
-    --color-text-secondary: light-dark(#5e5e5e, #c6c6c6);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-citation[data-variant="number"] {
-    --color-text-secondary: light-dark(#5e5e5e, #c6c6c6);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-button[data-variant="destructive"] {
@@ -535,7 +536,7 @@
   }
 
   .astryx-segmented-control-item {
-    --color-text-secondary: light-dark(#5e5e5e, #c6c6c6);
+    --color-text-secondary: light-dark(#5e5e5e, #ababab);
   }
 
   .astryx-segmented-control-item[data-size="sm"] {
@@ -570,6 +571,38 @@
     background-color: light-dark(var(--color-text-secondary), #b9b9b9);
   }
 
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:scope[data-theme="dark"] *):where(:not(:scope [data-astryx-media] *)) {
+    background-color: #B9A2FF;
+  }
+
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *) *):where(:not(:scope [data-astryx-media] *)):where(html[data-astryx-scheme="dark"] *) {
+    background-color: #B9A2FF;
+  }
+
+  @media (prefers-color-scheme: dark) {
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *) *):where(:not(:scope [data-astryx-media] *)):where(html:not([data-astryx-scheme]) *) {
+    background-color: #B9A2FF;
+  }
+  }
+
+  @media (prefers-color-scheme: dark) {
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"]) *):where(:not(:scope [data-astryx-media] *)) {
+    background-color: #B9A2FF;
+  }
+  }
+
+  @media not all and (prefers-color-scheme: dark) {
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:scope [data-astryx-media="dark"] *:not(:scope [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *)):where(:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] *:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *))) {
+    background-color: #B9A2FF;
+  }
+  }
+
+  @media (prefers-color-scheme: dark) {
+  :is(.astryx-progress-bar-fill[data-variant="accent"]):where(:scope [data-astryx-media="dark"] *:not(:scope [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *), :scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *:not(:scope [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *)):where(:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] *:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:scope[data-theme="dark"] [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html[data-astryx-scheme="dark"] *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *) [data-astryx-media-dark-page="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:scope:not([data-theme="light"], [data-theme="dark"]):not(:is([data-theme="light"], [data-theme="dark"]) *):where(html:not([data-astryx-scheme]) *) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *), :is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"]) [data-astryx-media-dark-page="light"] *:not(:is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"]) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] *), :is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"]) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] *:not(:is([data-theme="light"], [data-theme="dark"]) :scope:not([data-theme="light"], [data-theme="dark"]) [data-astryx-media-dark-page="light"] [data-astryx-media="dark"] [data-astryx-media="light"] [data-astryx-media="dark"] *))) {
+    background-color: #B9A2FF;
+  }
+  }
+
   .astryx-card {
     box-shadow: var(--_card-ring,0 0 transparent), var(--_card-elevation,0 0 transparent), 0 4px 18px rgba(35,23,66,.035);
     border-color: #E7E4EE;
@@ -577,7 +610,7 @@
   }
 
   .astryx-card[data-variant="blue"] {
-    --color-text-secondary: light-dark(#5e5e5e, #b9b9b9);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-card[data-variant="cyan"] {
@@ -585,11 +618,11 @@
   }
 
   .astryx-card[data-variant="green"] {
-    --color-text-secondary: light-dark(#5e5e5e, #b9b9b9);
+    --color-text-secondary: light-dark(#5e5e5e, #9e9e9e);
   }
 
   .astryx-card[data-variant="orange"] {
-    --color-text-secondary: light-dark(#5e5e5e, #b9b9b9);
+    --color-text-secondary: light-dark(#6A6479, #b9b9b9);
   }
 
   .astryx-card[data-variant="pink"] {
@@ -601,7 +634,7 @@
   }
 
   .astryx-card[data-variant="red"] {
-    --color-text-secondary: light-dark(#5e5e5e, #b9b9b9);
+    --color-text-secondary: light-dark(#5e5e5e, #A097AF);
   }
 
   .astryx-card[data-variant="teal"] {
@@ -609,7 +642,7 @@
   }
 
   .astryx-card[data-variant="yellow"] {
-    --color-text-secondary: light-dark(#5e5e5e, #b9b9b9);
+    --color-text-secondary: light-dark(#6A6479, #ababab);
   }
 
   .astryx-section {

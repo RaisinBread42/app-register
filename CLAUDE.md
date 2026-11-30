@@ -16,6 +16,8 @@ Stack: Next.js App Router, React 19, Meta Astryx (pinned), TypeScript, Postgres 
 
 See [docs/architecture.md](docs/architecture.md). Product intent: [docs/product/spec-v1.md](docs/product/spec-v1.md) (source of truth) and [docs/product/governance-board.md](docs/product/governance-board.md); decisions in [docs/product/gap-analysis.md](docs/product/gap-analysis.md); history in [docs/product/brief.md](docs/product/brief.md), [docs/product/mvp.md](docs/product/mvp.md).
 
+Design: [docs/design/brand.md](docs/design/brand.md) (the rules for every UI change), [docs/design/screens.md](docs/design/screens.md) (each screen's question and what comes first), [docs/design/tokens.md](docs/design/tokens.md) (the theme's values).
+
 ## Naming
 
 - Files: kebab-case for non-components; React components PascalCase.
@@ -26,9 +28,10 @@ See [docs/architecture.md](docs/architecture.md). Product intent: [docs/product/
 
 1. New feature or change: use the `implement-feature` skill (plan, tests, services, UI last).
 2. Touching personal data, auth or permissions: run the `security-compliance-check` skill.
-3. Not done until `bash scripts/gate.sh` passes (lint, type check, tests). A hook enforces this.
-4. Open the PR with the PR template filled in. One PR per MVP issue; link and close the issue.
-5. Before trusting a green suite on a non-trivial PR, run the `adversarial-tester` skill in a fresh agent.
+3. Changing the UI: follow [docs/design/brand.md](docs/design/brand.md) and the screen's goal in [docs/design/screens.md](docs/design/screens.md): its answer comes first, colour means state, one primary action.
+4. Not done until `bash scripts/gate.sh` passes (lint, type check, tests). A hook enforces this.
+5. Open the PR with the PR template filled in. One PR per MVP issue; link and close the issue.
+6. Before trusting a green suite on a non-trivial PR, run the `adversarial-tester` skill in a fresh agent.
 
 ## Tests
 
