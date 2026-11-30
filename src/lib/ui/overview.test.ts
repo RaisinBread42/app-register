@@ -59,7 +59,7 @@ describe('overview', () => {
   });
 
   it('[68] a coming date reads loudest when its notice deadline passed with no decision, is flagged within 14 days, and is quiet after that', () => {
-    const row = (date: string, isOverdue = false) => ({appId: 'a', title: 'Payroll Cloud notice deadline', date, kind: DATE_KIND.notice, isOverdue});
+    const row = (date: string, isOverdue = false) => ({appId: 'a', title: 'Payroll Cloud notice deadline', date, kind: DATE_KIND.notice, isOverdue, isDecided: false});
     expect(comingUpTag(row('2026-11-20', true), TODAY)).toEqual({label: 'Passed with no decision', tone: COMING_UP_TONE.passed});
     expect(comingUpTag(row(TODAY), TODAY)).toEqual({label: 'Today', tone: COMING_UP_TONE.soon});
     expect(comingUpTag(row('2026-11-29'), TODAY)).toEqual({label: 'Tomorrow', tone: COMING_UP_TONE.soon});

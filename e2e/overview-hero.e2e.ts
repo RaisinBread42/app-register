@@ -42,7 +42,7 @@ test('AC2: with applications and nothing open, the Overview says nothing needs a
   expect(app.ok()).toBe(true);
 
   await page.goto('/');
-  await expect(page.getByRole('heading', {level: 2, name: /^Nothing (needs attention|open, but some data is out of date)$/})).toBeVisible();
+  await expect(page.getByRole('heading', {level: 2, name: /^Nothing (needs attention|open, but some data is out of date|open yet, but nothing has been checked)$/})).toBeVisible();
   await expect(page.getByText(/^\d+ needs? attention$/)).toHaveCount(0);
   const red = await page.evaluate((colours) => {
     const main = document.querySelector('main') ?? document.body;

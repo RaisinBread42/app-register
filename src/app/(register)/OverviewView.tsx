@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
@@ -18,7 +18,7 @@ import type {App, AppImportCounts, AuditEvent, MonitoringSource, Notice, Onboard
 import {MATCH_STATUS_LABEL, NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, type InboxRow} from '@/lib/ui/notice-inbox';
 import {activityLine} from '@/lib/ui/activity';
-import {checkStatusLine, comingUpTag, keyNumbers, portfolioNote, portfolioSummary, upcomingDates, urgentQueue, type DateRowData} from '@/lib/ui/overview';
+import {calmHeading, checkStatusLine, comingUpTag, keyNumbers, portfolioNote, portfolioSummary, upcomingDates, urgentQueue, type DateRowData} from '@/lib/ui/overview';
 import {formatDate} from '@/lib/ui/register-view';
 import {loadDemoDataAction} from './actions';
 import {CardLink, PanelCard} from './_components/Cards';
@@ -79,6 +79,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
   const snoozedLink = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
   const nextDate = dates.find((row) => !row.isOverdue);
+  const calm = calmHeading(numbers, sources);
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>
@@ -104,22 +105,13 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
         </>
       ) : (
         <>
-          {numbers.staleSources > 0 && (
-            <Banner
-              status="warning"
-              title={`${numbers.staleSources} ${numbers.staleSources === 1 ? 'source is' : 'sources are'} out of date`}
-              description="They did not answer, or were not checked recently, so some findings may be missing."
-              endContent={<CardLink label="Open sources" href={settingsRoute(SETTINGS_SECTION.sources)} />}
-              collapsible={false}
-            />
-          )}
-
           {queue.length === 0 ? (
             <Card elevation="med" padding={6}>
               <VStack gap={2}>
-                <Heading level={2}>{numbers.staleSources ? 'Nothing open, but some data is out of date' : 'Nothing needs attention'}</Heading>
+                <Heading level={2}>{calm.title}</Heading>
                 <Text color="secondary">
                   {[
+                    calm.detail,
                     nextDate ? `Next due: ${nextDate.title} on ${formatDate(nextDate.date)}.` : '',
                     numbers.snoozed ? `${numbers.snoozed} snoozed until their dates.` : '',
                     'Snoozed and handled notices are in the Notices inbox.',
@@ -127,6 +119,10 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
                     .filter(Boolean)
                     .join(' ')}
                 </Text>
+                <HStack gap={4} wrap="wrap">
+                  {numbers.snoozed > 0 && <CardLink label={`${numbers.snoozed} snoozed`} href={snoozedLink} />}
+                  <CardLink label="All notices" href={ROUTES.notices} />
+                </HStack>
               </VStack>
             </Card>
           ) : (
@@ -195,6 +191,16 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
             </VStack>
           </Card>
 
+          {numbers.staleSources > 0 && (
+            <Banner
+              status="warning"
+              title={`${numbers.staleSources} ${numbers.staleSources === 1 ? 'source is' : 'sources are'} out of date`}
+              description="They did not answer, or were not checked recently, so some findings may be missing."
+              endContent={<CardLink label="Open sources" href={settingsRoute(SETTINGS_SECTION.sources)} />}
+              collapsible={false}
+            />
+          )}
+
           <PanelCard title="Recent activity">
             {activity === null ? (
               <EmptyState title="Activity could not be loaded" description="Reload the page to try again; everything above is current." isCompact />
@@ -218,9 +224,13 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   );
 }
 
-/** One open notice: its severity, what and where, why we think so, and its next step (the first one is the screen's primary). */
+/**
+ * One open notice: its severity, what and where, why we think so, and its next step (the first one is the screen's primary).
+ * Each "Review notice" is described by its row's title, so a screen reader can tell them apart (WCAG 2.4.4).
+ */
 function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
   const {notice, match} = row;
+  const titleId = useId();
   return (
     <VStack gap={0}>
       <Divider />
@@ -228,7 +238,7 @@ function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
         <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />
         <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
           <VStack gap={0.5}>
-            <Link href={noticeLink(row)} weight="bold">
+            <Link id={titleId} href={noticeLink(row)} weight="bold">
               {notice.title}
             </Link>
             <Text type="supporting" color="secondary">
@@ -241,7 +251,7 @@ function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
             </Text>
           )}
         </VStack>
-        <Button label="Review notice" size="sm" variant={isPrimary ? 'primary' : 'secondary'} href={noticeLink(row)} />
+        <Button label="Review notice" aria-describedby={titleId} size="sm" variant={isPrimary ? 'primary' : 'secondary'} href={noticeLink(row)} />
       </HStack>
     </VStack>
   );
