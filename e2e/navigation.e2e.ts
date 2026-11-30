@@ -60,7 +60,7 @@ test('the URL and the list always agree: topbar search and the side nav reset th
   await expect(page.getByRole('link', {name: 'Northwind Portal'}).first()).toBeVisible();
 
   await page.goto('/applications?q=ledger');
-  await page.getByRole('navigation').first().getByRole('link', {name: 'Applications', exact: true}).click();
+  await page.getByRole('navigation').first().getByRole('link', {name: /^Applications( \d+)?$/}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await expect(listSearch(page)).toHaveValue('');
 });

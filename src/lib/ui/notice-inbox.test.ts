@@ -3,6 +3,10 @@ import {MATCH_CONFIDENCE, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_S
 import type {Notice, NoticeMatch} from './api-client';
 import {
   actNowCount,
+  deadlineTag,
+  kindSummary,
+  needsYouToday,
+  todayQueue,
   DEFAULT_INBOX_VIEW,
   INBOX_GROUP,
   INBOX_STATUS,
@@ -134,5 +138,36 @@ describe('notice inbox', () => {
     expect(openNoticesHeadline(rows([NOTICE_SEVERITY.high]))).toEqual({count: 1, words: 'open notice, none critical'});
     expect(openNoticesHeadline([])).toEqual({count: 0, words: 'open notices'});
     expect(severityCounts(rows([NOTICE_SEVERITY.critical, NOTICE_SEVERITY.low, NOTICE_SEVERITY.low]))).toMatchObject({critical: 1, high: 0, medium: 0, low: 2, unknown: 0});
+  });
+
+  it('[77] what needs you today: open critical and high notices, and deadlines passed or within 14 days; a deadline says when', () => {
+    const today = '2026-11-28';
+    const deadline = (title: string, dueOn: string, status: MatchStatus = MATCH_STATUS.new) => ({
+      ...notice(title, NOTICE_SEVERITY.medium, [{...match('Delta'), id: `${title}-m`, status}], dueOn),
+      category: NOTICE_CATEGORY.deadline,
+    });
+    const notices = [
+      notice('Critical advisory', NOTICE_SEVERITY.critical, [match('Alpha')]),
+      notice('Medium advisory', NOTICE_SEVERITY.medium, [match('Beta')]),
+      notice('Snoozed critical', NOTICE_SEVERITY.critical, [{...match('Gamma'), id: 'g-m', status: MATCH_STATUS.snoozed}]),
+      deadline('In 14 days', '2026-12-12'),
+      deadline('In 15 days', '2026-12-13'),
+    ];
+    expect(todayQueue(notices, today).map((row) => row.notice.title)).toEqual(['Critical advisory', 'In 14 days']);
+    expect(deadlineTag({category: NOTICE_CATEGORY.deadline, dueOn: '2026-11-20'}, today)).toEqual({label: 'Passed', tone: 'passed'});
+    expect(deadlineTag({category: NOTICE_CATEGORY.deadline, dueOn: '2026-12-04'}, today)).toEqual({label: 'Due in 6 days', tone: 'soon'});
+    expect(deadlineTag({category: NOTICE_CATEGORY.deadline, dueOn: '2026-12-13'}, today)?.tone).toBe('later');
+    expect(deadlineTag({category: NOTICE_CATEGORY.security, dueOn: '2026-12-04'}, today), 'only deadlines get a due tag').toBeNull();
+    expect(needsYouToday({notice: deadline('Passed', '2026-11-20'), match: {...match('Delta'), status: MATCH_STATUS.reviewing}}, today)).toBe(true);
+  });
+
+  it('[77] what kind: counted words, most first ("2 security advisories · 1 renewal decision")', () => {
+    const rows = [
+      notice('A', NOTICE_SEVERITY.high, [match('Alpha')]),
+      notice('B', NOTICE_SEVERITY.high, [match('Beta')]),
+      {...notice('C', NOTICE_SEVERITY.medium, [match('Delta')]), category: NOTICE_CATEGORY.deadline},
+    ].map((item) => ({notice: item, match: item.matches[0]}));
+    expect(kindSummary(rows)).toBe('2 security advisories · 1 renewal decision');
+    expect(kindSummary([])).toBe('');
   });
 });

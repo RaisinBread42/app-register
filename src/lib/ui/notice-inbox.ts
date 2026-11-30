@@ -8,15 +8,19 @@ import {
   NOTICE_SEVERITY,
   NOTICE_URGENCIES,
   NOTICE_URGENCY,
+  COMING_UP_SOON_DAYS,
+  COMING_UP_TONE,
   OPEN_MATCH_STATUSES,
   UI_QUERY,
   type NoticeCategory,
   type NoticeSeverity,
   type NoticeUrgency,
+  type ComingUpTone,
 } from '@/lib/constants';
+import {daysBetween} from '@/lib/contract-dates';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import type {Notice, NoticeMatch} from './api-client';
-import {NOTICE_CATEGORY_LABEL, NOTICE_URGENCY_LABEL} from './copy';
+import {NOTICE_CATEGORY_LABEL, NOTICE_KIND_PHRASE, NOTICE_URGENCY_LABEL} from './copy';
 import type {SearchParams} from './list-filters';
 import {formatDate} from './register-view';
 
@@ -195,6 +199,44 @@ export function openCount(notices: Notice[]): number {
 /** [70] Of the open rows, the ones to act on now (critical and high), for the page's header. */
 export function actNowCount(notices: Notice[]): number {
   return inboxRows(notices, DEFAULT_INBOX_VIEW).filter((row) => urgencyOf(row) === NOTICE_URGENCY.actNow).length;
+}
+
+/**
+ * [77] A deadline notice's tag: "Passed" when its date is behind (the loudest), "Due today", "Due tomorrow" or "Due in N
+ * days", flagged as soon within COMING_UP_SOON_DAYS. Null for any other notice, or one with no date.
+ */
+export function deadlineTag(notice: Pick<Notice, 'category' | 'dueOn'>, today: string): {label: string; tone: ComingUpTone} | null {
+  if (notice.category !== NOTICE_CATEGORY.deadline || !notice.dueOn) return null;
+  const days = daysBetween(today, notice.dueOn.slice(0, 10));
+  if (days < 0) return {label: 'Passed', tone: COMING_UP_TONE.passed};
+  const label = days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} days`;
+  return {label, tone: days <= COMING_UP_SOON_DAYS ? COMING_UP_TONE.soon : COMING_UP_TONE.later};
+}
+
+/**
+ * [77] An open notice that needs someone today: critical or high, or a deadline that has passed or falls within
+ * COMING_UP_SOON_DAYS. The Overview's count and queue, and the side nav's Overview count, are these.
+ */
+export function needsYouToday(row: InboxRow, today: string): boolean {
+  if (!OPEN_MATCH_STATUSES.includes(row.match.status)) return false;
+  if (urgencyOf(row) === NOTICE_URGENCY.actNow) return true;
+  const tag = deadlineTag(row.notice, today);
+  return tag !== null && tag.tone !== COMING_UP_TONE.later;
+}
+
+/** [77] What needs someone today, in the inbox's order (most severe first). */
+export function todayQueue(notices: Notice[], today = todayIso()): InboxRow[] {
+  return inboxRows(notices, DEFAULT_INBOX_VIEW, today).filter((row) => needsYouToday(row, today));
+}
+
+/** [77] "2 security advisories · 1 renewal decision": what kinds of thing these rows are, most first. */
+export function kindSummary(rows: InboxRow[]): string {
+  const counts = new Map<NoticeCategory, number>();
+  for (const {notice} of rows) counts.set(notice.category, (counts.get(notice.category) ?? 0) + 1);
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || NOTICE_CATEGORIES.indexOf(a[0]) - NOTICE_CATEGORIES.indexOf(b[0]))
+    .map(([category, count]) => `${count} ${NOTICE_KIND_PHRASE[category][count === 1 ? 0 : 1]}`)
+    .join(' · ');
 }
 
 /**

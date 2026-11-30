@@ -108,6 +108,16 @@ export const NOTICE_CATEGORY_LABEL: Record<NoticeCategory, string> = {
   [NOTICE_CATEGORY.deadline]: "Deadline",
 };
 
+/** [77] What kind of thing needs someone, as counted words ("2 security advisories · 1 renewal decision"): one and many. */
+export const NOTICE_KIND_PHRASE: Record<NoticeCategory, [string, string]> = {
+  [NOTICE_CATEGORY.security]: ["security advisory", "security advisories"],
+  [NOTICE_CATEGORY.lifecycle]: ["end of support", "ends of support"],
+  [NOTICE_CATEGORY.outage]: ["provider incident", "provider incidents"],
+  [NOTICE_CATEGORY.licensing]: ["licensing notice", "licensing notices"],
+  [NOTICE_CATEGORY.pricing]: ["pricing change", "pricing changes"],
+  [NOTICE_CATEGORY.deadline]: ["renewal decision", "renewal decisions"],
+};
+
 export const MATCH_CONFIDENCE_LABEL: Record<MatchConfidence, string> = {
   [MATCH_CONFIDENCE.high]: "High confidence",
   [MATCH_CONFIDENCE.medium]: "Medium confidence",
