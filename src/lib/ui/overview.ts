@@ -1,4 +1,6 @@
 import {
+  COMING_UP_SOON_DAYS,
+  COMING_UP_TONE,
   DATE_KIND,
   MATCH_STATUS,
   MONITORING_SOURCE_STATUS,
@@ -6,8 +8,10 @@ import {
   OVERVIEW_DATES_DAYS,
   OVERVIEW_DEADLINE_DAYS,
   OVERVIEW_QUEUE_LIMIT,
+  type ComingUpTone,
   type DateKind,
 } from '@/lib/constants';
+import {daysBetween} from '@/lib/contract-dates';
 import {addDaysIso} from '@/lib/notice-alerts';
 import type {App, MonitoringSource, Notice} from './api-client';
 import {staleSources} from './freshness';
@@ -72,6 +76,19 @@ export function urgentQueue(notices: Notice[], limit = OVERVIEW_QUEUE_LIMIT): In
 }
 
 export type DateRowData = {appId: string; title: string; date: string; kind: DateKind; isOverdue: boolean};
+
+/**
+ * [68] How a coming date reads on the Overview: a notice deadline passed with no decision is the loudest; one within
+ * COMING_UP_SOON_DAYS is flagged; later ones are quiet text.
+ */
+export function comingUpTag(row: DateRowData, today: string): {label: string; tone: ComingUpTone} {
+  if (row.isOverdue) {
+    return {label: 'Passed with no decision', tone: COMING_UP_TONE.passed};
+  }
+  const days = daysBetween(today, row.date);
+  const label = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+  return {label, tone: days <= COMING_UP_SOON_DAYS ? COMING_UP_TONE.soon : COMING_UP_TONE.later};
+}
 
 /** Notice deadlines passed with no decision (first), then notice deadlines and renewals in the next 90 days, soonest first. */
 export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_DAYS): DateRowData[] {

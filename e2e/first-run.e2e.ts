@@ -1,7 +1,5 @@
-import {randomBytes, randomUUID, scryptSync} from 'node:crypto';
-import {expect, test, type Browser, type Page} from '@playwright/test';
-import postgres from 'postgres';
-import {E2E} from './e2e-config';
+import {expect, test} from '@playwright/test';
+import {freshWorkspaceAdmin, signedInPage} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /**
@@ -10,39 +8,6 @@ import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
  * the seeded test data, so this test makes its own workspace and Admin straight in the throwaway e2e database.
  * Fictional data only.
  */
-
-const PASSWORD = `first-run-${randomBytes(9).toString('hex')}`;
-
-/** The same format as src/lib/services/passwords.ts: scrypt$N$r$p$salt$hash (e2e files do not import app code). */
-function hashPassword(password: string): string {
-  const salt = randomBytes(16);
-  const cost = {N: 16384, r: 8, p: 5};
-  const key = scryptSync(password, salt, 64, cost);
-  return ['scrypt', cost.N, cost.r, cost.p, salt.toString('base64'), key.toString('base64')].join('$');
-}
-
-async function freshWorkspaceAdmin(): Promise<string> {
-  const sql = postgres(process.env.DATABASE_URL!, {max: 1, onnotice: () => {}});
-  const suffix = randomUUID().slice(0, 8);
-  const email = `first.run.${suffix}@example.test`;
-  try {
-    const [workspace] = await sql`insert into workspaces (id, name, slug) values (gen_random_uuid(), ${`First Run ${suffix}`}, ${`first-run-${suffix}`}) returning id`;
-    const [user] = await sql`insert into users (id, name, email, password_hash) values (gen_random_uuid(), 'Robin New', ${email}, ${hashPassword(PASSWORD)}) returning id`;
-    await sql`insert into memberships (id, workspace_id, user_id, role) values (gen_random_uuid(), ${workspace.id}, ${user.id}, 'admin')`;
-  } finally {
-    await sql.end();
-  }
-  return email;
-}
-
-async function signedInPage(browser: Browser, email: string): Promise<Page> {
-  const context = await browser.newContext({storageState: {cookies: [], origins: []}});
-  const response = await context.request.post('/api/sessions', {data: {email, password: PASSWORD}});
-  expect(response.ok()).toBe(true);
-  const {token} = (await response.json()) as {token: string};
-  await context.addCookies([{name: E2E.sessionCookie, value: token, domain: new URL(E2E.baseUrl).hostname, path: '/', httpOnly: true, sameSite: 'Lax'}]);
-  return context.newPage();
-}
 
 test('a fresh workspace explains the product, offers add or import, shows the checklist, and loads then removes demo data', async ({browser}) => {
   test.setTimeout(120_000);

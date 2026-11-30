@@ -1,8 +1,8 @@
 import {describe, expect, it} from 'vitest';
-import {AUDIT_ACTION, MATCH_STATUS, MONITORING_SOURCE_STATUS, NOTICE_SEVERITY} from '@/lib/constants';
+import {AUDIT_ACTION, COMING_UP_TONE, DATE_KIND, MATCH_STATUS, MONITORING_SOURCE_STATUS, NOTICE_SEVERITY} from '@/lib/constants';
 import type {App, AuditEvent, MonitoringSource, Notice} from './api-client';
 import {activityLine} from './activity';
-import {checkStatusLine, keyNumbers, lastSuccessfulCheck, portfolioSummary, upcomingDates, urgentQueue} from './overview';
+import {checkStatusLine, comingUpTag, keyNumbers, lastSuccessfulCheck, portfolioSummary, upcomingDates, urgentQueue} from './overview';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
@@ -56,6 +56,15 @@ describe('overview', () => {
       'Ledger notice deadline 2026-12-23',
       'Ledger renewal 2027-01-22',
     ]);
+  });
+
+  it('[68] a coming date reads loudest when its notice deadline passed with no decision, is flagged within 14 days, and is quiet after that', () => {
+    const row = (date: string, isOverdue = false) => ({appId: 'a', title: 'Payroll Cloud notice deadline', date, kind: DATE_KIND.notice, isOverdue});
+    expect(comingUpTag(row('2026-11-20', true), TODAY)).toEqual({label: 'Passed with no decision', tone: COMING_UP_TONE.passed});
+    expect(comingUpTag(row(TODAY), TODAY)).toEqual({label: 'Today', tone: COMING_UP_TONE.soon});
+    expect(comingUpTag(row('2026-11-29'), TODAY)).toEqual({label: 'Tomorrow', tone: COMING_UP_TONE.soon});
+    expect(comingUpTag(row('2026-12-12'), TODAY)).toEqual({label: 'In 14 days', tone: COMING_UP_TONE.soon});
+    expect(comingUpTag(row('2026-12-13'), TODAY)).toEqual({label: 'In 15 days', tone: COMING_UP_TONE.later});
   });
 
   it('the portfolio summary names apps that nothing monitors instead of counting them healthy; last check is the latest answer, even from a source failing now', () => {
