@@ -42,7 +42,7 @@ import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
 import {DEFAULT_INBOX_VIEW, inboxQuery, inboxRows, nextStep, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
-import {allDeductions, checkTimesLine, coverageLine, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
+import {allDeductions, checkTimesLine, coverageLine, coverageShort, formatDate, healthWord, primaryHosting, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
 import {archiveAppAction, unarchiveAppAction} from '../../actions';
 import {AppIcon} from '../../_components/AppIdentity';
@@ -181,7 +181,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
           />
         )}
         <FormError error={archive.error ?? unarchive.error} />
-        <AppHero app={app} notices={notices} today={today} />
+        <AppHero app={app} notices={notices} today={today} isPrimaryHere={tab === APP_TAB.overview} />
       </VStack>
 
       <VStack gap={4}>
@@ -236,7 +236,7 @@ const BREAKDOWN: {label: string; severities: NoticeSeverity[]}[] = [
  * with a severity breakdown (counts lead, scores support); beside them, what needs attention, the first next step being
  * the page's one primary action. The score has its own card in the Overview tab.
  */
-function AppHero({app, notices, today}: {app: AppDetail; notices: Notice[] | null; today: string}) {
+function AppHero({app, notices, today, isPrimaryHere}: {app: AppDetail; notices: Notice[] | null; today: string; isPrimaryHere: boolean}) {
   const rows = inboxRows(notices ?? [], DEFAULT_INBOX_VIEW).filter((row) => row.match.app.id === app.id);
   const headline = openNoticesHeadline(rows);
   const counts = severityCounts(rows);
@@ -271,15 +271,25 @@ function AppHero({app, notices, today}: {app: AppDetail; notices: Notice[] | nul
                 </Text>
               </HStack>
             )}
-            <Text>{rows[0] ? nextStep(rows[0].notice, rows[0].match, today) : 'Nothing open. Snoozed and handled notices are in the Notices inbox.'}</Text>
-            <HStack gap={2} wrap="wrap" paddingBlock={1}>
-              {BREAKDOWN.map(({label, severities}) => {
-                const count = severities.reduce((sum, severity) => sum + counts[severity], 0);
-                return <Badge key={label} label={`${label} ${count}`} variant={count > 0 ? NOTICE_SEVERITY_VARIANT[severities[0]] : 'neutral'} />;
-              })}
-            </HStack>
+            <Text>{heroVerdict(app, notices, rows, today)}</Text>
+            {notices !== null && (
+              <HStack gap={2} wrap="wrap" paddingBlock={1}>
+                {BREAKDOWN.map(({label, severities}) => {
+                  // The first severity present gives the colour, so an unrated notice alone stays grey, never Low's blue.
+                  const present = severities.find((severity) => counts[severity] > 0);
+                  const count = severities.reduce((sum, severity) => sum + counts[severity], 0);
+                  return <Badge key={label} label={`${label} ${count}`} variant={present ? NOTICE_SEVERITY_VARIANT[present] : 'neutral'} />;
+                })}
+              </HStack>
+            )}
+            {app.health.staleSince && (
+              // Spec §8: stale data stays visible on every tab, not only beside the score.
+              <Text size="sm" weight="bold" style={{color: 'var(--color-text-warning)'}}>
+                {`Data stale since ${formatDate(app.health.staleSince)}: a later check failed.`}
+              </Text>
+            )}
             <Text type="supporting" color="secondary">
-              {coverageLine(app.health) ?? 'Nothing recorded can be checked yet.'}
+              {coverageShort(app.health) ?? 'Nothing recorded can be checked yet.'}
             </Text>
           </VStack>
           <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
@@ -300,13 +310,22 @@ function AppHero({app, notices, today}: {app: AppDetail; notices: Notice[] | nul
                 isCompact
               />
             ) : (
-              rows.map((row, index) => <AttentionRow key={row.match.id} row={row} isPrimary={index === 0} />)
+              // The first next step is the page's one primary action on the Overview; another tab's own action is primary there.
+              rows.map((row, index) => <AttentionRow key={row.match.id} row={row} isPrimary={isPrimaryHere && index === 0} />)
             )}
           </VStack>
         </HStack>
       </Card>
     </VStack>
   );
+}
+
+/** The hero's one line: the top notice's next step, or why there is none. */
+function heroVerdict(app: AppDetail, notices: Notice[] | null, rows: InboxRow[], today: string): string {
+  if (notices === null) return 'Reload the page to see what is open; the rest of this page is current.';
+  if (rows[0]) return nextStep(rows[0].notice, rows[0].match, today);
+  // The Notices inbox leaves archived applications out, so never send people there for one.
+  return app.archivedAt ? 'Its notices closed when it was archived.' : 'Nothing open. Snoozed and handled notices are in the Notices inbox.';
 }
 
 /** One open notice on this application: what, why, and its next step; each "Review notice" is described by its title. */
@@ -345,7 +364,7 @@ function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
   );
 }
 
-/** [71] The score in its own card: the number "/ 100" in its state's colour and its word; what it is based on is the card's foot note. */
+/** [71] The score in its own card: the number "/ 100" in its state's colour, its word and its coverage (spec §8); what it is based on is the card's foot note. */
 function ScoreSummary({health}: {health: Health}) {
   const variant = HEALTH_STATUS_VARIANT[health.status];
   return (
@@ -363,6 +382,11 @@ function ScoreSummary({health}: {health: Health}) {
         </HStack>
         <Badge label={health.score === null ? (health.hasFailedCheck ? CHECK_FAILED : NO_SCORE_TITLE) : healthWord(health)} variant={variant} />
       </HStack>
+      {coverageLine(health) && (
+        <Text type="supporting" color="secondary">
+          {coverageLine(health)}
+        </Text>
+      )}
     </VStack>
   );
 }
