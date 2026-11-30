@@ -40,5 +40,6 @@ export async function closeLastTestDbs(): Promise<void> {
   const closing = lastTest;
   lastTest = thisTest;
   thisTest = [];
-  await Promise.all(closing.map((client) => client.close()));
+  // Some tests close their own; closing one twice throws.
+  await Promise.all(closing.filter((client) => !client.closed).map((client) => client.close()));
 }
