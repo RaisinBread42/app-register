@@ -20,6 +20,8 @@ LINT_CMD="" TYPECHECK_CMD="" TEST_CMD=""
 . "./$conf"
 
 failed=""
+# Taken before the checks run, so an edit made while they run is never recorded as passed.
+fingerprint="$(bash scripts/tree-fingerprint.sh)"
 
 run_check() {
   name="$1" cmd="$2"
@@ -46,4 +48,6 @@ if [ -n "$failed" ]; then
   echo "gate: FAILED:$failed"
   exit 1
 fi
+# The Stop hook skips the gate while the code still matches this (.claude/hooks/stop-gate.sh).
+echo "$fingerprint" > "$(git rev-parse --git-dir)/gate-passed"
 echo "gate: all checks passed"

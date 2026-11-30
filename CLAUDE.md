@@ -31,7 +31,7 @@ Design: [docs/design/brand.md](docs/design/brand.md) (the rules for every UI cha
 3. Changing the UI: follow [docs/design/brand.md](docs/design/brand.md) and the screen's goal in [docs/design/screens.md](docs/design/screens.md): its answer comes first, colour means state, one primary action.
 4. Not done until `bash scripts/gate.sh` passes (lint, type check, tests). A hook enforces this.
 5. Open the PR with the PR template filled in. One PR per MVP issue; link and close the issue.
-6. Before trusting a green suite on a non-trivial PR, run the `adversarial-tester` skill in a fresh agent.
+6. Before trusting a green suite on a **Medium or High** risk PR (the PR template's risk tier), run the `adversarial-tester` skill in a fresh agent. A **Low** risk PR (copy, styling, docs, internal tooling) skips it; say so in the PR's Adversarial review section.
 
 ## Tests
 

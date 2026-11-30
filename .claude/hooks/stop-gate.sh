@@ -11,6 +11,12 @@ if [ -z "$(git status --porcelain 2>/dev/null)" ]; then
   exit 0
 fi
 
+# The gate already passed on exactly this code (scripts/gate.sh records it): running it again proves nothing new.
+passed="$(git rev-parse --git-dir 2>/dev/null)/gate-passed"
+if [ -f "$passed" ] && [ "$(cat "$passed")" = "$(bash scripts/tree-fingerprint.sh)" ]; then
+  exit 0
+fi
+
 session="$(printf '%s' "$input" | grep -oE '"session_id" *: *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
 counter="${TMPDIR:-/tmp}/claude-gate-${session:-default}"
 
