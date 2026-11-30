@@ -24,29 +24,32 @@ describe('[68] adversarial: Coming up tags', () => {
     const [row] = upcomingDates([app], today);
     expect(row, 'precondition: listed in Coming up, as isDeadlineAhead says').toBeDefined();
     // Its last day, in its own zone: "Today" (the code's own labels), never a negative count of days.
-    expect(comingUpTag(row, today)).toEqual({label: 'Today', tone: COMING_UP_TONE.soon});
+    expect(comingUpTag(row, today)).toEqual({label: 'today', tone: COMING_UP_TONE.soon});
   });
 
-  it('ADV68-U2 a notice deadline with a decision already recorded is not flagged amber as due soon, while the same panel counts 0 deadlines to decide', () => {
+  it('ADV68-U2 a notice deadline with a decision already recorded is not flagged amber as due soon, and nothing counts it as overdue', () => {
     const now = new Date('2026-11-28T12:00:00Z');
     const today = '2026-11-28';
     const decided = [{id: 'd1', deadline: '2026-12-03', decision: CONTRACT_DECISION.renew, note: 'Keep it', decidedBy: 'Avery Quinn', decidedAt: now}];
     const app = appWithDeadline('Room Booker', '2026-12-03', 'UTC', now, decided);
     expect(app.contract!.decision, 'precondition: decided').not.toBeNull();
-    expect(keyNumbers([], [app], [], today, now).deadlinesSoon, 'the Coming up subtitle says 0 notice deadlines to decide').toBe(0);
+    expect(keyNumbers([], [app], [], today, now).overdue, 'a decided deadline is not one passed with no decision').toBe(0);
     const [row] = upcomingDates([app], today);
     expect(row, 'precondition: the decided deadline is still listed').toBeDefined();
     // brand.md: amber says how urgent something is; a handled (decided) date stays quiet.
     expect(comingUpTag(row, today).tone, 'a decided deadline reads as quiet text, not an amber "due soon" badge').toBe(COMING_UP_TONE.later);
   });
 
-  it('ADV68-U3 with nothing open, the hero is calm only when nothing is overdue and a source has answered; overdue outranks the rest', () => {
+  it('ADV68-U3 with nothing needing you today, the hero is calm only when nothing is overdue and a source has answered; overdue outranks the rest', () => {
     const answered = [{status: MONITORING_SOURCE_STATUS.reachable, lastRefreshedAt: '2026-11-28T08:00:00Z'}] as MonitoringSource[];
     const neverChecked = [{status: MONITORING_SOURCE_STATUS.configured, lastRefreshedAt: null}] as MonitoringSource[];
-    expect(calmHeading({overdue: 2, staleSources: 1}, neverChecked).title).toBe('Nothing open, but 2 notice deadlines passed with no decision');
-    expect(calmHeading({overdue: 0, staleSources: 0}, neverChecked).title).toBe('Nothing open yet, but nothing has been checked');
-    expect(calmHeading({overdue: 0, staleSources: 1}, answered).title).toBe('Nothing open, but some data is out of date');
-    expect(calmHeading({overdue: 0, staleSources: 0}, null).title, 'sources that could not be read are not called calm').toBe('Nothing open, but some data is out of date');
-    expect(calmHeading({overdue: 0, staleSources: 0}, answered).title).toBe('Nothing needs attention');
+    // [77] An overdue deadline is named as the title (it needs someone), whether or not other notices are open.
+    expect(calmHeading({open: 0, overdue: 2, staleSources: 1}, neverChecked).title).toBe('2 notice deadlines passed with no decision');
+    expect(calmHeading({open: 3, overdue: 1, staleSources: 0}, answered).title).toBe('1 notice deadline passed with no decision');
+    expect(calmHeading({open: 0, overdue: 0, staleSources: 0}, neverChecked).title).toBe('Nothing open yet, but nothing has been checked');
+    expect(calmHeading({open: 1, overdue: 0, staleSources: 0}, neverChecked).title, 'an open notice someone entered is not "nothing open"').toBe('Nothing needs you today, but nothing has been checked');
+    expect(calmHeading({open: 0, overdue: 0, staleSources: 1}, answered).title).toBe('Nothing needs you today, but some data is out of date');
+    expect(calmHeading({open: 0, overdue: 0, staleSources: 0}, null).title, 'sources that could not be read are not called calm').toBe('Nothing needs you today, but some data is out of date');
+    expect(calmHeading({open: 2, overdue: 0, staleSources: 0}, answered).title).toBe('Nothing needs you today');
   });
 });

@@ -7,19 +7,50 @@ import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Divider} from '@astryxdesign/core/Divider';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {Grid} from '@astryxdesign/core/Grid';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {List, ListItem} from '@astryxdesign/core/List';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {COMING_UP_TONE, MEMBER_ROLE, OVERVIEW_DATES_DAYS, OVERVIEW_DEADLINE_DAYS, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
+import {
+  APP_TAB,
+  appRoute,
+  appTabRoute,
+  COMING_UP_TONE,
+  DATE_KIND,
+  MATCH_STATUS,
+  MEMBER_ROLE,
+  NOTICE_CATEGORY,
+  OVERVIEW_DATES_DAYS,
+  OVERVIEW_QUEUE_LIMIT,
+  ROUTES,
+  SETTINGS_SECTION,
+  settingsRoute,
+  type ComingUpTone,
+} from '@/lib/constants';
 import type {App, AppImportCounts, AuditEvent, MonitoringSource, Notice, Onboarding} from '@/lib/ui/api-client';
-import {MATCH_STATUS_LABEL, NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
-import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, type InboxRow} from '@/lib/ui/notice-inbox';
+import {MATCH_STATUS_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
+import {deadlineTag, DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, kindSummary, todayQueue, type InboxRow} from '@/lib/ui/notice-inbox';
 import {activityLine} from '@/lib/ui/activity';
-import {calmHeading, checkStatusLine, comingUpTag, keyNumbers, portfolioNote, portfolioSummary, upcomingDates, urgentQueue, type DateRowData} from '@/lib/ui/overview';
-import {formatDate} from '@/lib/ui/register-view';
+import {
+  calmHeading,
+  comingUpTag,
+  freshnessLine,
+  freshSourcesNote,
+  heroFoot,
+  isHeroLoud,
+  keyNumbers,
+  portfolioSummary,
+  shortDate,
+  upcomingDates,
+  type DateRowData,
+  type FreshnessLine,
+  type KeyNumbers,
+} from '@/lib/ui/overview';
+import {formatDate, timeAgo} from '@/lib/ui/register-view';
 import {loadDemoDataAction} from './actions';
 import {CardLink, PanelCard} from './_components/Cards';
 import {useCurrentUser} from './_components/current-user';
@@ -52,18 +83,26 @@ type Props = {
 /** [38] What the product does, in one sentence (spec Journey E step 17). */
 const VALUE_SENTENCE = 'App Register keeps every application your company buys or builds in one place, and tells you which ones need attention before a renewal, an outdated dependency or a security advisory catches you out.';
 
-/** "1 critical · 2 in review · 1 snoozed", leaving out zeros; snoozed is counted, never hidden (spec Journey A). */
-function attentionDetail({critical, inReview, snoozed}: {critical: number; inReview: number; snoozed: number}): string {
-  const parts = [critical ? `${critical} critical` : 'none critical', inReview ? `${inReview} in review` : '', snoozed ? `${snoozed} snoozed` : ''];
-  return parts.filter(Boolean).join(' · ');
-}
+/** [77] How loud a date reads as a pill: passed with no decision is the loudest, soon is amber, later is quiet. */
+const TONE_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
+  [COMING_UP_TONE.passed]: 'error',
+  [COMING_UP_TONE.soon]: 'warning',
+  [COMING_UP_TONE.later]: 'neutral',
+};
 
 const noticeLink = (row: InboxRow) => `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: row.match.id})}`;
+const SNOOZED_LINK = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
+const SOURCES_LINK = settingsRoute(SETTINGS_SECTION.sources);
+/** The mockup's display number: half again the theme's display-1 size, for the one number that answers the page. */
+const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** What a coming date is, in words: "notice deadline", "renewal, auto-renews" or "renewal". */
+const dateKindWords = (row: DateRowData) => (row.kind === DATE_KIND.notice ? 'notice deadline' : row.isAutoRenew ? 'renewal, auto-renews' : 'renewal');
 
 /**
- * [68] The Overview answers one question: what needs attention today (docs/design/screens.md). The answer leads, as a
- * count and the queue beside it, each item with its next step and only the first one primary; then the dates coming
- * up, a quiet portfolio summary and recent activity. With nothing open it says so, and nothing is red.
+ * [77] The Overview answers one question: what needs you today (docs/design/screens.md). The answer leads, as a count
+ * and the queue beside it, each item with its next step and only the first one primary; then the dates coming up and
+ * a quiet portfolio side by side, and what happened recently. With nothing to do today it says so, and nothing is red.
  */
 export function OverviewView({apps, notices, sources, activity, people, addKey, onboarding, importKey, today, now}: Props) {
   const [isAdding, setIsAdding] = useState(false);
@@ -72,18 +111,15 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   const showToast = useToast();
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
   const isChecklistShown = onboarding !== null && !onboarding.isDismissed && onboarding.demoLoadedAt === null && onboarding.steps.some((step) => !step.isDone);
-  const numbers = keyNumbers(notices, apps, sources ?? [], today, new Date(now));
-  const queue = urgentQueue(notices);
+  const serverNow = new Date(now);
+  const numbers = keyNumbers(notices, apps, sources ?? [], today, serverNow);
+  const queue = todayQueue(notices, today);
   const dates = upcomingDates(apps, today);
-  const portfolio = portfolioSummary(apps, notices);
   const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
-  const snoozedLink = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
-  const nextDate = dates.find((row) => !row.isOverdue);
-  const calm = calmHeading(numbers, sources);
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>
-      <PageHeader title="Overview" description={checkStatusLine(sources)} />
+      <PageHeader title="Overview" description={<FreshnessMeta line={freshnessLine(sources, serverNow)} />} />
 
       {apps.length === 0 ? (
         <>
@@ -106,116 +142,33 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
       ) : (
         <>
           {queue.length === 0 ? (
-            <Card elevation="med" padding={6}>
-              <VStack gap={2}>
-                <Heading level={2}>{calm.title}</Heading>
-                <Text color="secondary">
-                  {[
-                    calm.detail,
-                    nextDate ? `Next due: ${nextDate.title} on ${formatDate(nextDate.date)}.` : '',
-                    numbers.snoozed ? `${numbers.snoozed} snoozed until their dates.` : '',
-                    'Snoozed and handled notices are in the Notices inbox.',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                </Text>
-                <HStack gap={4} wrap="wrap">
-                  {numbers.snoozed > 0 && <CardLink label={`${numbers.snoozed} snoozed`} href={snoozedLink} />}
-                  <CardLink label="All notices" href={ROUTES.notices} />
-                </HStack>
-              </VStack>
-            </Card>
+            <CalmHero numbers={numbers} sources={sources} next={dates.find((row) => !row.isOverdue)} />
           ) : (
-            <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
-              <HStack gap={0} wrap="wrap">
-                <VStack
-                  gap={1}
-                  padding={6}
-                  style={{flex: '1 1 16rem', backgroundColor: numbers.critical ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
-                  <HStack gap={2} vAlign="end" wrap="wrap">
-                    <Text type="display-2" hasTabularNumbers style={numbers.critical ? {color: 'var(--color-text-error)'} : undefined}>
-                      {numbers.needAttention}
-                    </Text>{' '}
-                    <Text type="large" weight="bold">
-                      {numbers.needAttention === 1 ? 'needs attention' : 'need attention'}
-                    </Text>
-                  </HStack>
-                  <Text color="secondary">{attentionDetail(numbers)}</Text>
-                  {numbers.snoozed > 0 && <CardLink label={`${numbers.snoozed} snoozed`} href={snoozedLink} />}
-                </VStack>
-                <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
-                  <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlockStart={5} paddingBlockEnd={2}>
-                    <VStack gap={0.5}>
-                      <Heading level={2}>Needs attention</Heading>
-                      <Text type="supporting" color="secondary">
-                        The most severe open notices first
-                      </Text>
-                    </VStack>
-                    <CardLink label="All notices" href={ROUTES.notices} />
-                  </HStack>
-                  {queue.map((row, index) => (
-                    <AttentionRow key={row.match.id} row={row} isPrimary={index === 0} />
-                  ))}
-                </VStack>
-              </HStack>
-            </Card>
+            <TodayHero queue={queue} numbers={numbers} today={today} now={serverNow} />
           )}
 
           {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
 
-          <PanelCard
-            title="Coming up"
-            subtitle={`Notice deadlines and renewals in the next ${OVERVIEW_DATES_DAYS} days; ${numbers.deadlinesSoon} ${numbers.deadlinesSoon === 1 ? 'notice deadline' : 'notice deadlines'} in the next ${OVERVIEW_DEADLINE_DAYS}${numbers.overdue ? `; ${numbers.overdue} passed with no decision` : ''}`}>
-            {dates.length === 0 ? (
-              <EmptyState title={`No dates in the next ${OVERVIEW_DATES_DAYS} days`} description="Add renewal and notice dates when you edit an application." isCompact />
-            ) : (
-              <VStack gap={0} paddingInline={5} paddingBlockEnd={3}>
-                {dates.map((row, index) => (
-                  <VStack key={`${row.appId}-${row.kind}`} gap={0}>
-                    {index > 0 && <Divider />}
-                    <ComingUpRow row={row} today={today} />
-                  </VStack>
-                ))}
-              </VStack>
-            )}
-          </PanelCard>
-
-          <Card variant="muted" padding={5}>
-            <VStack gap={2}>
-              <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
-                <Heading level={2}>Your applications</Heading>
-                <CardLink label="All applications" href={ROUTES.applications} />
-              </HStack>
-              <Text>{`${portfolio.total} applications · ${portfolio.withOpenNotices} with open notices`}</Text>
-              <Text color="secondary">{portfolioNote(portfolio)}</Text>
+          <HStack gap={6} wrap="wrap" vAlign="start">
+            <VStack style={{flex: '3 1 22rem', minWidth: 0}}>
+              <ComingUp dates={dates} today={today} />
             </VStack>
-          </Card>
+            <VStack style={{flex: '2 1 18rem', minWidth: 0}}>
+              <Portfolio apps={apps} notices={notices} sources={sources} now={serverNow} />
+            </VStack>
+          </HStack>
 
           {numbers.staleSources > 0 && (
             <Banner
               status="warning"
               title={`${numbers.staleSources} ${numbers.staleSources === 1 ? 'source is' : 'sources are'} out of date`}
               description="They did not answer, or were not checked recently, so some findings may be missing."
-              endContent={<CardLink label="Open sources" href={settingsRoute(SETTINGS_SECTION.sources)} />}
+              endContent={<CardLink label="Open sources" href={SOURCES_LINK} />}
               collapsible={false}
             />
           )}
 
-          <PanelCard title="Recent activity">
-            {activity === null ? (
-              <EmptyState title="Activity could not be loaded" description="Reload the page to try again; everything above is current." isCompact />
-            ) : activity.length === 0 ? (
-              <EmptyState title="No activity yet" description="Actions on notices and applications show here." isCompact />
-            ) : (
-              <VStack gap={1} paddingInline={5} paddingBlockEnd={5}>
-                {activity.map((event) => (
-                  <Text key={event.id} size="sm" color="secondary">
-                    {activityLine(event)}
-                  </Text>
-                ))}
-              </VStack>
-            )}
-          </PanelCard>
+          <Recently activity={activity} now={serverNow} />
         </>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
@@ -224,59 +177,240 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   );
 }
 
-/**
- * One open notice: its severity, what and where, why we think so, and its next step (the first one is the screen's primary).
- * Each "Review notice" is described by its row's title, so a screen reader can tell them apart (WCAG 2.4.4).
- */
-function AttentionRow({row, isPrimary}: {row: InboxRow; isPrimary: boolean}) {
-  const {notice, match} = row;
-  const titleId = useId();
+/** "Checked 4 min ago · all 3 sources up to date"; a state that is not up to date links to Settings › Sources. */
+function FreshnessMeta({line}: {line: FreshnessLine}) {
+  const state = line.state && (line.isOutOfDate ? <Link href={SOURCES_LINK}>{line.state}</Link> : line.state);
   return (
-    <VStack gap={0}>
-      <Divider />
-      <HStack gap={3} vAlign="start" wrap="wrap" paddingInline={5} paddingBlock={4}>
-        <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />
-        <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
-          <VStack gap={0.5}>
-            <Link id={titleId} href={noticeLink(row)} weight="bold">
-              {notice.title}
-            </Link>
-            <Text type="supporting" color="secondary">
-              {`${match.app.name} · ${NOTICE_CATEGORY_LABEL[notice.category]} · ${MATCH_STATUS_LABEL[match.status]}`}
-            </Text>
-          </VStack>
-          {match.matchReason && (
-            <Text size="sm" maxLines={2}>
-              {match.matchReason}
-            </Text>
-          )}
-        </VStack>
-        <Button label="Review notice" aria-describedby={titleId} size="sm" variant={isPrimary ? 'primary' : 'secondary'} href={noticeLink(row)} />
-      </HStack>
-    </VStack>
+    <>
+      {line.checked}
+      {line.checked && state && ' · '}
+      {state}
+    </>
   );
 }
 
-/** A date coming up: when, what, and how soon; a passed notice deadline with no decision is the loudest. */
+/**
+ * The hero with something to do today: the count in the display style (red when anything is critical or passed), what
+ * kind, and a quiet foot (snoozed is counted, never hidden); beside it the queue, each row with its one action.
+ */
+function TodayHero({queue, numbers, today, now}: {queue: InboxRow[]; numbers: KeyNumbers; today: string; now: Date}) {
+  const isLoud = isHeroLoud(queue, today);
+  return (
+    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
+      <HStack gap={0} wrap="wrap">
+        <VStack gap={6} padding={6} vAlign="between" style={{flex: '1 1 16rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
+          <VStack gap={2}>
+            <Heading level={2} style={{fontSize: 'var(--font-size-xl)'}}>
+              <Text type="display-1" display="block" hasTabularNumbers style={{fontSize: DISPLAY_SIZE, color: isLoud ? 'var(--color-text-error)' : undefined}}>
+                {queue.length}
+              </Text>{' '}
+              {queue.length === 1 ? 'needs you today' : 'need you today'}
+            </Heading>
+            <Text color="secondary">{kindSummary(queue)}</Text>
+          </VStack>
+          <VStack gap={1} hAlign="start">
+            <Text type="supporting" color="secondary">
+              {heroFoot(queue, numbers.handledThisWeek)}
+            </Text>
+            {numbers.snoozed > 0 && (
+              <Link href={SNOOZED_LINK} size="sm" weight="bold">
+                {`${numbers.snoozed} snoozed`}
+              </Link>
+            )}
+          </VStack>
+        </VStack>
+        <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
+          <List aria-label="Needs you today" hasDividers density="spacious">
+            {queue.slice(0, OVERVIEW_QUEUE_LIMIT).map((row, index) => (
+              <TodayRow key={row.match.id} row={row} isPrimary={index === 0} today={today} now={now} />
+            ))}
+          </List>
+          <Divider />
+          <HStack hAlign="end" paddingInline={5} paddingBlock={4}>
+            <Link href={ROUTES.notices} size="sm" weight="bold">
+              {numbers.open === 1 ? 'See the open notice' : `See all ${numbers.open} open notices`}
+            </Link>
+          </HStack>
+        </VStack>
+      </HStack>
+    </Card>
+  );
+}
+
+/**
+ * One thing that needs you today: its pill (severity, or how soon a deadline is), what and which application, why we
+ * think so, its source and freshness, and one action. A deadline row's action records the decision on the Licences tab.
+ * Each action is described by its row's title line, so a screen reader can tell them apart (WCAG 2.4.4).
+ */
+function TodayRow({row, isPrimary, today, now}: {row: InboxRow; isPrimary: boolean; today: string; now: Date}) {
+  const {notice, match} = row;
+  const titleId = useId();
+  const tag = deadlineTag(notice, today);
+  const isDeadline = notice.category === NOTICE_CATEGORY.deadline;
+  const source = isDeadline ? ['Contract'] : [notice.externalId, notice.sourceName, `found ${timeAgo(match.firstSeenAt, now)}`];
+  const meta = [...source, match.status === MATCH_STATUS.reviewing ? MATCH_STATUS_LABEL[match.status] : null].filter(Boolean).join(' · ');
+  return (
+    <ListItem
+      align="start"
+      startContent={tag ? <Badge label={tag.label} variant={TONE_VARIANT[tag.tone]} /> : <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />}
+      label={
+        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
+          <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
+            <Text id={titleId} weight="semibold">
+              {isDeadline ? 'Decide on renewal' : notice.title} · <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
+            </Text>
+            {match.matchReason && <Text color="secondary">{match.matchReason}</Text>}
+            <Text type="supporting" color="secondary">
+              {meta}
+            </Text>
+          </VStack>
+          <Button
+            label={isDeadline ? 'Record decision' : 'Review notice'}
+            aria-describedby={titleId}
+            variant={isPrimary ? 'primary' : 'secondary'}
+            href={isDeadline ? appTabRoute(match.app.id, APP_TAB.licence) : noticeLink(row)}
+          />
+        </HStack>
+      }
+    />
+  );
+}
+
+/**
+ * The hero when nothing needs you today: it says so, and when the next date is due, with no red and no primary button.
+ * It is calm only when nothing else is owed (calmHeading); open notices that are not urgent, and snoozed ones, are
+ * counted and linked, never hidden.
+ */
+function CalmHero({numbers, sources, next}: {numbers: KeyNumbers; sources: MonitoringSource[] | null; next: DateRowData | undefined}) {
+  const calm = calmHeading(numbers, sources);
+  const nextDue = next ? `Next due: ${next.appName} ${dateKindWords(next)} on ${formatDate(next.date)}.` : `Nothing is due in the next ${OVERVIEW_DATES_DAYS} days.`;
+  return (
+    <Card elevation="med" padding={6}>
+      <VStack gap={2}>
+        <Heading level={2}>{calm.title}</Heading>
+        <Text color="secondary">{[calm.detail, nextDue].filter(Boolean).join(' ')}</Text>
+        <HStack gap={4} wrap="wrap">
+          <CardLink label={numbers.open ? `${plural(numbers.open, 'open notice', 'open notices')} to look at` : 'All notices'} href={ROUTES.notices} />
+          {numbers.snoozed > 0 && <CardLink label={`${numbers.snoozed} snoozed`} href={SNOOZED_LINK} />}
+        </HStack>
+      </VStack>
+    </Card>
+  );
+}
+
+/** Notice deadlines and renewals in the next 30 days, a passed one with no decision first; each opens the app's Licences tab. */
+function ComingUp({dates, today}: {dates: DateRowData[]; today: string}) {
+  return (
+    <PanelCard
+      title="Coming up"
+      action={
+        <Text type="supporting" color="secondary">
+          {`Next ${OVERVIEW_DATES_DAYS} days`}
+        </Text>
+      }
+      isFlush>
+      {dates.length === 0 ? (
+        <EmptyState title={`No dates in the next ${OVERVIEW_DATES_DAYS} days`} description="Add renewal and notice dates when you edit an application." isCompact />
+      ) : (
+        <List aria-label="Coming up" hasDividers density="spacious">
+          {dates.map((row) => (
+            <ComingUpRow key={`${row.appId}-${row.kind}`} row={row} today={today} />
+          ))}
+        </List>
+      )}
+    </PanelCard>
+  );
+}
+
+/** A date coming up: when, which application and what, and how soon; a passed notice deadline with no decision is the loudest. */
 function ComingUpRow({row, today}: {row: DateRowData; today: string}) {
   const tag = comingUpTag(row, today);
   return (
-    <HStack gap={3} vAlign="center" hAlign="between" paddingBlock={3} wrap="wrap">
-      <HStack gap={3} vAlign="center" style={{minWidth: 0}}>
-        <Text size="sm" weight="semibold" hasTabularNumbers>
-          {formatDate(row.date)}
+    <ListItem
+      href={appTabRoute(row.appId, APP_TAB.licence)}
+      startContent={
+        <Text weight="semibold" hasTabularNumbers style={{display: 'inline-block', minWidth: '4.5rem'}}>
+          {shortDate(row.date, today)}
         </Text>
-        <Link href={`${ROUTES.applications}/${encodeURIComponent(row.appId)}`} size="sm" weight="bold">
-          {row.title}
-        </Link>
-      </HStack>
-      {tag.tone === COMING_UP_TONE.later ? (
-        <Text size="sm" color="secondary" hasTabularNumbers>
-          {tag.label}
+      }
+      label={
+        <Text>
+          {row.appName} <Text color="secondary">{`· ${dateKindWords(row)}`}</Text>
+        </Text>
+      }
+      endContent={
+        tag.tone === COMING_UP_TONE.later ? (
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {tag.label}
+          </Text>
+        ) : (
+          <Badge label={tag.label} variant={TONE_VARIANT[tag.tone]} />
+        )
+      }
+    />
+  );
+}
+
+/** Quiet counts on the muted surface, in the Applications list's own groups, and how fresh the sources are. */
+function Portfolio({apps, notices, sources, now}: {apps: App[]; notices: Notice[]; sources: MonitoringSource[] | null; now: Date}) {
+  const portfolio = portfolioSummary(apps, notices);
+  const sourcesNote = freshSourcesNote(sources, now);
+  const figures = [
+    {label: 'Healthy', count: portfolio.healthy, color: 'var(--color-text-success)'},
+    {label: 'Need attention', count: portfolio.attention},
+    {label: 'Not monitored', count: portfolio.notMonitored},
+  ];
+  return (
+    <Card variant="muted" padding={5}>
+      <VStack gap={4}>
+        <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
+          <Heading level={2}>Portfolio</Heading>
+          <Link href={ROUTES.applications} size="sm" weight="bold">
+            Open Applications
+          </Link>
+        </HStack>
+        <Grid columns={3} gap={3}>
+          {figures.map(({label, count, color}) => (
+            <VStack key={label} gap={0.5}>
+              <Text size="xl" weight="semibold" hasTabularNumbers>
+                {count}
+              </Text>
+              <Text size="sm" style={color ? {color} : undefined}>
+                {label}
+              </Text>
+            </VStack>
+          ))}
+        </Grid>
+        <Text type="supporting" color="secondary">
+          {[plural(portfolio.total, 'application', 'applications'), sourcesNote].filter(Boolean).join(' · ')}
+        </Text>
+      </VStack>
+    </Card>
+  );
+}
+
+/** The latest few events, quiet, each ending in how long ago. */
+function Recently({activity, now}: {activity: AuditEvent[] | null; now: Date}) {
+  return (
+    <VStack gap={2}>
+      <Heading level={2} color="secondary">
+        Recently
+      </Heading>
+      {activity === null ? (
+        <Text size="sm" color="secondary">
+          Activity could not be loaded. Reload the page to try again; everything above is current.
+        </Text>
+      ) : activity.length === 0 ? (
+        <Text size="sm" color="secondary">
+          No activity yet. Actions on notices and applications show here.
         </Text>
       ) : (
-        <Badge label={tag.label} variant={tag.tone === COMING_UP_TONE.passed ? 'error' : 'warning'} />
+        activity.map((event) => (
+          <Text key={event.id} size="sm" color="secondary">
+            {activityLine(event, now)}
+          </Text>
+        ))
       )}
-    </HStack>
+    </VStack>
   );
 }

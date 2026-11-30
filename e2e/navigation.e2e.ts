@@ -6,7 +6,7 @@ const topbarSearch = (page: Page) => page.getByRole('searchbox', {name: 'Search 
 test('primary navigation is Overview, Applications, Notices and Settings, reachable by keyboard with the current page marked', async ({page}) => {
   await page.goto('/');
   const nav = page.getByRole('navigation').first();
-  for (const name of [/^Overview$/, /^Applications$/, /^Notices( \d+)?$/, /^Settings$/]) {
+  for (const name of [/^Overview( \d+)?$/, /^Applications( \d+)?$/, /^Notices( \d+)?$/, /^Settings$/]) {
     await expect(nav.getByRole('link', {name})).toBeVisible();
   }
   await expect(nav.getByRole('link', {name: 'Sources', exact: true})).toHaveCount(0);

@@ -709,16 +709,19 @@ export const HANDLED_RECENTLY_DAYS = 30;
 /** Governance Board ([49]): the windows for upcoming dates, each listing the days after the one before. */
 export const GOVERNANCE_UPCOMING_DAYS = [30, 60, 90] as const;
 
-/** Overview (spec §4.1): how far ahead the key number and the date list look, and list lengths. A passed deadline stays until it is decided ([34]). */
-export const OVERVIEW_DEADLINE_DAYS = 30;
-export const OVERVIEW_DATES_DAYS = 90;
+/** Overview (spec §4.1): how far ahead Coming up looks ([77]: the next 30 days), and list lengths. A passed deadline stays until it is decided ([34]). */
+export const OVERVIEW_DATES_DAYS = 30;
 export const OVERVIEW_QUEUE_LIMIT = 5;
 /** [68] A coming date within this many days is flagged as soon; later ones read as quiet text. */
 export const COMING_UP_SOON_DAYS = 14;
 /** [68] How loudly a coming date reads on the Overview: passed with no decision, soon, or later. */
 export const COMING_UP_TONE = {passed: 'passed', soon: 'soon', later: 'later'} as const;
 export type ComingUpTone = (typeof COMING_UP_TONE)[keyof typeof COMING_UP_TONE];
-export const OVERVIEW_ACTIVITY_LIMIT = 5;
+export const OVERVIEW_ACTIVITY_LIMIT = 3;
+// [77] Overview, as the approved mockup
+/** "N handled this week" at the foot of the Overview's hero counts notices handled in the last this many days. */
+export const OVERVIEW_HANDLED_DAYS = 7;
+// [77] end
 
 /**
  * [34] Contracts and deadlines (Journey D). The cancellation deadline is the renewal date

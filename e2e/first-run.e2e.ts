@@ -22,7 +22,7 @@ test('a fresh workspace explains the product, offers add or import, shows the ch
     await expect(page.getByRole('link', {name: new RegExp(step)})).toBeVisible();
   }
   // An empty inventory is never shown as healthy.
-  await expect(page.getByText('Nothing needs attention')).toHaveCount(0);
+  await expect(page.getByText(/^Nothing needs you today/)).toHaveCount(0);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'first-run-overview');
 

@@ -1,6 +1,6 @@
 /**
  * Adversarial e2e for [68] Overview redesign. Each test makes its own workspace (e2e/fresh-workspace.ts), so the
- * run's seeded workspace is untouched. Fictional data only. Left uncommitted on purpose: a failure is a finding.
+ * run's seeded workspace is untouched. Fictional data only. [77] Rewritten to the mockup's layout, same intent.
  */
 import {randomUUID} from 'node:crypto';
 import {expect, test, type Page} from '@playwright/test';
@@ -49,8 +49,8 @@ test('ADV68-E1 AC2: a deadline passed with no decision (its notice snoozed for a
 
   // Decided in [68]: overdue is the loudest state (brand.md), so the page is not calm; its red badge in Coming up stays.
   await page.goto('/');
-  await expect(page.getByRole('heading', {level: 2, name: 'Nothing open, but 1 notice deadline passed with no decision'})).toBeVisible();
-  await expect(page.getByText('Nothing needs attention')).toHaveCount(0);
+  await expect(page.getByRole('heading', {level: 2, name: '1 notice deadline passed with no decision'})).toBeVisible();
+  await expect(page.getByText('Nothing needs you today')).toHaveCount(0);
   expect(await redOn(page)).toEqual(['Passed with no decision']);
   await page.context().close();
 });
@@ -70,7 +70,7 @@ test('ADV68-E2 AC1: with open notices and sources out of date, the count and the
   }
 
   await page.goto('/');
-  const count = page.getByText(/^\d+ needs? attention$/);
+  const count = page.getByRole('heading', {level: 2, name: /^\d+ needs? you today$/});
   const banner = page.getByText(/^\d+ sources? (is|are) out of date$/);
   await expect(count, 'precondition: the count shows').toBeVisible();
   await expect(banner, 'precondition: the stale-source banner shows').toBeVisible();

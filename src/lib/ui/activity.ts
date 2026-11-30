@@ -1,7 +1,7 @@
 import {AUDIT_ACTION, MATCH_STATUS, NOTICE_SOURCE_NAME, type ContractDecision, type MatchStatus} from '@/lib/constants';
 import type {AuditEvent} from './api-client';
 import {AUDIT_ACTION_LABEL, CONTRACT_DECISION_LABEL, MATCH_STATUS_LABEL} from './copy';
-import {formatDate, formatDateTime} from './register-view';
+import {formatDate, formatDateTime, timeAgo} from './register-view';
 
 /** How a score-change event reads when there was no score before or after. */
 const NO_SCORE = 'none';
@@ -94,7 +94,7 @@ export function activityDetail(event: AuditEvent): string {
   return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 
-/** One history line for short lists: when, then the summary. */
-export function activityLine(event: AuditEvent): string {
-  return `${formatDateTime(event.occurredAt)} · ${activitySummary(event)}`;
+/** [77] One history line for the Overview's Recently: the summary, then how long ago ("· 20 min ago"), from the page's `now`. */
+export function activityLine(event: AuditEvent, now: Date): string {
+  return `${activitySummary(event)} · ${timeAgo(event.occurredAt, now)}`;
 }

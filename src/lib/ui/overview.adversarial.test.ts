@@ -12,7 +12,8 @@ import {refreshHostingHealth} from '@/lib/services/hosting-monitor';
 import {listMonitoringSources} from '@/lib/services/monitoring-sources';
 import {createPerson} from '@/lib/services/people';
 import type {App, Notice} from './api-client';
-import {keyNumbers, lastSuccessfulCheck, portfolioNote, portfolioSummary, upcomingDates, urgentQueue} from './overview';
+import {todayQueue} from './notice-inbox';
+import {comingUpTag, keyNumbers, lastSuccessfulCheck, portfolioSummary, upcomingDates} from './overview';
 
 const TODAY = '2026-11-28';
 /** [34] The contract the server derives from a notice deadline with no decision: overdue once it has passed (UTC). */
@@ -36,9 +37,9 @@ describe('[28] Overview adversarial — pure rules', () => {
   it('ADV1 AC4: a snoozed critical notice is counted separately on the Overview (not silently dropped)', () => {
     const notices = [notice('Request smuggling', NOTICE_SEVERITY.critical, 'Portal', MATCH_STATUS.snoozed), notice('Minor', NOTICE_SEVERITY.low, 'Fleet')];
     const numbers = keyNumbers(notices, [app('Portal'), app('Fleet')], [], TODAY);
-    const queue = urgentQueue(notices);
-    // The snoozed critical is in neither the queue nor any number the Overview renders.
-    expect(queue.map((row) => row.notice.title)).toEqual(['Minor']);
+    // [77] The snoozed critical is not in what needs you today, and the low one is open but not urgent: both stay counted.
+    expect(todayQueue(notices, TODAY)).toEqual([]);
+    expect(numbers.open, 'the open low notice is counted as open').toBe(1);
     expect(numbers, 'AC4: "snoozed items are counted separately" — no snoozed count exists').toHaveProperty('snoozed', 1);
   });
 
@@ -46,12 +47,14 @@ describe('[28] Overview adversarial — pure rules', () => {
     const apps = [app('Ledgerline', {noticeDeadline: '2026-11-27', renewalDate: '2026-12-27'})];
     const dates = upcomingDates(apps, TODAY);
     const numbers = keyNumbers([], apps, [], TODAY);
-    // Yesterday it was "1 notice deadline in 30 days" and listed; today it is gone from every Overview section.
+    // Yesterday it was due today in Coming up; today it must not be gone from every Overview section.
     // [34] Yesterday the contract's deadline had not passed yet.
     const yesterday = [{...apps[0], contract: {...apps[0].contract!, isDeadlinePassed: false, isOverdue: false}}];
-    expect(keyNumbers([], yesterday, [], '2026-11-27').deadlinesSoon).toBe(1);
-    expect(numbers.deadlinesSoon).toBe(0);
-    expect(dates.map((row) => `${row.kind} ${row.date}`), 'overdue notice deadline silently disappears').toContain('notice 2026-11-27');
+    const [yesterdayRow] = upcomingDates(yesterday, '2026-11-27');
+    expect(comingUpTag(yesterdayRow, '2026-11-27').label).toBe('today');
+    const passed = dates.find((row) => row.kind === 'notice');
+    expect(passed && `${passed.kind} ${passed.date}`, 'overdue notice deadline silently disappears').toBe('notice 2026-11-27');
+    expect(comingUpTag(passed!, TODAY).label, 'it reads as passed, not as due').toBe('Passed with no decision');
     expect(numbers.overdue, 'the passed deadline is counted').toBe(1);
   });
 
@@ -79,14 +82,13 @@ describe('[28] Overview adversarial — against the real services', () => {
   const newApp = async (name: string) =>
     (await createApp(t.db, t.workspaceId, {name, kind: APP_KIND.inHouse, ownerId, backupOwnerId})).id;
 
-  it('ADV3 portfolio copy: an app WITH a recorded dependency (not yet checked) is not described as "no dependencies or hosting recorded"', async () => {
+  it('ADV3 portfolio: an app WITH a recorded dependency (not yet checked) is counted as not monitored, never as healthy', async () => {
     const appId = await newApp('Customer Portal');
     await addDependency(t.db, t.workspaceId, appId, {name: 'express', currentVersion: '4.17.1'});
     const apps = (await listActiveApps(t.db, t.workspaceId, {}, TODAY)) as unknown as App[];
 
-    const note = portfolioNote(portfolioSummary(apps, []));
-    expect(note, 'Overview must not claim this app has "no dependencies or hosting recorded"; it has 1 dependency').not.toMatch(/no dependencies or hosting recorded/);
-    expect(note).toMatch(/not checked yet/);
+    // [77] The portfolio shows three figures; nothing checked yet is "Not monitored", not "Healthy".
+    expect(portfolioSummary(apps, [])).toEqual({total: 1, healthy: 0, attention: 0, notMonitored: 1});
   });
 
   it('ADV4 "Last successful check" must not show the time of a check run in which every source failed', async () => {
