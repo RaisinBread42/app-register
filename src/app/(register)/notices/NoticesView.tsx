@@ -13,10 +13,11 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
+import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY} from '@/lib/constants';
+import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, NOTICE_URGENCY, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY, type NoticeUrgency} from '@/lib/constants';
 import type {Notice} from '@/lib/ui/api-client';
 import {
   MATCH_STATUS_LABEL,
@@ -25,6 +26,8 @@ import {
   NOTICE_SEVERITY_VARIANT,
 } from '@/lib/ui/copy';
 import {
+  actNowCount,
+  DEFAULT_INBOX_VIEW,
   INBOX_GROUP,
   INBOX_STATUS,
   hasNarrowingFilters,
@@ -32,6 +35,7 @@ import {
   inboxQuery,
   inboxRows,
   inboxViewFrom,
+  openCount,
   type InboxRow,
   type InboxView,
 } from '@/lib/ui/notice-inbox';
@@ -44,16 +48,31 @@ import {AddNoticeDialog} from './AddNoticeDialog';
 import {DONE_MESSAGE, NoticeDrawer} from './NoticeDrawer';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
 
-const STATUS_OPTIONS = [
-  {value: INBOX_STATUS.open, label: 'Needs attention'},
+/** [70] The view switch. "Handled recently" (the Governance Board's link) shows under Handled. */
+const STATUS_TABS = [
+  {value: INBOX_STATUS.open, label: 'Open'},
   {value: INBOX_STATUS.snoozed, label: 'Snoozed'},
   {value: INBOX_STATUS.handled, label: 'Handled'},
-  {value: INBOX_STATUS.handledRecently, label: `Handled in the last ${HANDLED_RECENTLY_DAYS} days`},
-  {value: INBOX_STATUS.all, label: 'All statuses'},
+  {value: INBOX_STATUS.all, label: 'All'},
 ];
+const statusTab = (status: InboxView['status']) => (status === INBOX_STATUS.handledRecently ? INBOX_STATUS.handled : status);
+const EMPTY_VIEW: Partial<Record<InboxView['status'], string>> = {
+  [INBOX_STATUS.snoozed]: 'No snoozed notices',
+  [INBOX_STATUS.handled]: 'No handled notices',
+};
+/** The list the view switch controls (its tabs' aria-controls). */
+const INBOX_PANEL_ID = 'notices-list';
+/** [70] Each urgency heading in its state's colour, on the list's own surface. */
+const URGENCY_COLOR: Record<NoticeUrgency, string> = {
+  [NOTICE_URGENCY.actNow]: 'var(--color-text-error)',
+  [NOTICE_URGENCY.dueSoon]: 'var(--color-text-warning)',
+  [NOTICE_URGENCY.toLookAt]: 'var(--color-text-info)',
+  [NOTICE_URGENCY.notOpen]: 'var(--color-text-secondary)',
+};
 const SEVERITY_OPTIONS = [{value: FILTER_ALL, label: 'All severities'}, ...NOTICE_SEVERITIES.map((value) => ({value, label: NOTICE_SEVERITY_LABEL[value]}))];
 const CATEGORY_OPTIONS = [{value: FILTER_ALL, label: 'All kinds'}, ...NOTICE_CATEGORIES.map((value) => ({value, label: NOTICE_CATEGORY_LABEL[value]}))];
 const GROUP_OPTIONS = [
+  {value: INBOX_GROUP.urgency, label: 'By urgency'},
   {value: INBOX_GROUP.severity, label: 'Most severe first'},
   {value: INBOX_GROUP.app, label: 'Group by application'},
   {value: INBOX_GROUP.category, label: 'Group by kind'},
@@ -194,6 +213,10 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
   });
 
   const nothingOpen = view.status === INBOX_STATUS.open && !hasNarrowingFilters(view) && rows.length === 0;
+  const openRows = openCount(notices);
+  const actNow = actNowCount(notices);
+  const snoozedRows = inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed}).length;
+  const tabCount: Partial<Record<InboxView['status'], number>> = {[INBOX_STATUS.open]: openRows, [INBOX_STATUS.snoozed]: snoozedRows};
   const isStale = staleSources.length > 0 || !hasAnySourceAnswered;
   const groups = inboxGroups(rows, view.group);
   const columns = [
@@ -265,18 +288,28 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       }
       isCompact
     />
-  ) : (
+  ) : hasNarrowingFilters(view) ? (
     <EmptyState title="No notices match your filters" description="Change or clear the filters to see more." isCompact />
+  ) : (
+    // [70] The view switch is not a filter: an empty Snoozed or Handled view says so, with nothing to clear.
+    <EmptyState title={EMPTY_VIEW[statusTab(view.status)] ?? 'No notices here'} description="Open notices are on the Open tab." isCompact />
   );
 
   return (
     <PageFrame crumbs={[{label: 'Notices'}]}>
       <PageHeader
         title="Notices"
-        description="What changed or is due for your applications, most severe first, with where it came from and what to do."
+        description={
+          openRows > 0
+            ? `${openRows} open · ${actNow} to act on now`
+            : 'What changed or is due for your applications, grouped by how soon it needs you, with where it came from and what to do.'
+        }
         actions={
-          <HStack gap={2} wrap="wrap">
-            <Button label="Keyboard shortcuts" variant="secondary" onClick={() => setHelpOpen(true)} />
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <Text type="supporting" color="secondary">
+              j and k to move · r for reviewing · ? for all
+            </Text>
+            <Button label="Keyboard shortcuts" variant="ghost" onClick={() => setHelpOpen(true)} />
             <Button label="Add a notice" variant="primary" isDisabled={activeApps.length === 0} onClick={() => setAddOpen(true)} />
           </HStack>
         }
@@ -300,24 +333,48 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       )}
       <Card padding={0}>
         <VStack gap={0}>
-          <HStack gap={2} padding={4} wrap="wrap" vAlign="center">
-            <Selector label="Status" isLabelHidden options={STATUS_OPTIONS} value={view.status} onChange={(value) => go({status: value as InboxView['status']})} width={180} />
+          <HStack paddingInline={4} paddingBlockStart={3}>
+            <TabList value={statusTab(view.status)} onChange={(value) => go({status: value as InboxView['status']})} role="tablist" aria-label="Notices view">
+              {STATUS_TABS.map(({value, label}) => (
+                <Tab
+                  key={value}
+                  value={value}
+                  label={label}
+                  panelId={INBOX_PANEL_ID}
+                  endContent={tabCount[value] === undefined ? undefined : <Badge variant="neutral" label={String(tabCount[value])} />}
+                />
+              ))}
+            </TabList>
+          </HStack>
+          {view.status === INBOX_STATUS.handledRecently && (
+            <HStack gap={2} paddingInline={4} paddingBlockStart={3} wrap="wrap" vAlign="center">
+              <Text size="sm" color="secondary">{`Showing notices handled in the last ${HANDLED_RECENTLY_DAYS} days.`}</Text>
+              <Link href={`${ROUTES.notices}${inboxQuery({...view, status: INBOX_STATUS.handled})}`} size="sm">
+                Show every handled notice
+              </Link>
+            </HStack>
+          )}
+          <HStack gap={2} paddingInline={4} paddingBlock={3} wrap="wrap" vAlign="center">
             <Selector label="Severity" isLabelHidden options={SEVERITY_OPTIONS} value={view.severity} onChange={(value) => go({severity: value as InboxView['severity']})} width={160} />
             <Selector label="Kind" isLabelHidden options={CATEGORY_OPTIONS} value={view.category} onChange={(value) => go({category: value as InboxView['category']})} width={180} />
             <Selector label="Application" isLabelHidden options={appOptions} value={view.app} onChange={(value) => go({app: value ?? FILTER_ALL})} width={200} />
             <Selector label="Order" isLabelHidden options={GROUP_OPTIONS} value={view.group} onChange={(value) => go({group: value as InboxView['group']})} width={200} />
           </HStack>
+          <VStack id={INBOX_PANEL_ID} role="tabpanel" aria-label="Notices list" gap={0}>
           {groups.map((group) => (
             <VStack key={group.key} gap={0}>
               {group.label && (
                 <HStack paddingInline={4} paddingBlockStart={4} paddingBlockEnd={2}>
-                  <Heading level={2}>{`${group.label} (${group.rows.length})`}</Heading>
+                  <Heading level={2} style={view.group === INBOX_GROUP.urgency ? {color: URGENCY_COLOR[group.key as NoticeUrgency]} : undefined}>
+                    {`${group.label} (${group.rows.length})`}
+                  </Heading>
                 </HStack>
               )}
               <Table data={group.rows.map((row): TableRow => ({id: row.match.id, row}))} idKey="id" hasHover emptyState={emptyState} columns={columns} />
             </VStack>
           ))}
           {groups.length === 0 && <Table data={[] as TableRow[]} idKey="id" emptyState={emptyState} columns={columns} />}
+          </VStack>
         </VStack>
       </Card>
       <NoticeDrawer key={open?.match.id ?? ''} row={open} people={people} keys={keys} today={today} onClose={closeNotice} activeApps={activeApps} linkKey={linkKey} />

@@ -10,7 +10,7 @@ The exact values are in [tokens.md](tokens.md). The approved mockups (Overview, 
 2. **Colour means state, and only state.** Red, amber and green say how urgent something is. The brand purple says "you can press this". Nothing is coloured for decoration.
 3. **Calm by default.** Healthy applications and handled notices stay visible but quiet: secondary text, and green only in a small badge with its word. A screen with nothing urgent says so in words ("Nothing needs attention") and shows no red.
 4. **One primary action per view.** One primary button per screen or panel; everything else is secondary or quiet. The primary button names the next step ("Review notice", "Record decision"), never "Submit" or "OK".
-5. **Explain, then act.** Every urgent item shows what happened, which application, why we think so (with its source and freshness), and what to do, in that order, before any button.
+5. **Explain, then act.** Every urgent item says what it is and which application, why we think so (with its source and freshness) and what to do before any button. In a list row that is the title, the application and the why line, then the button. In an open notice ([70]) the title and application lead, then "What to do" with its actions, then the full evidence: the next step is never below the fold.
 6. **Counts lead, scores support.** A hero shows a count of what needs action ("3 need attention", "1 critical of 2 open notices"), never a composite score: a big "48 / 100" reads as "48 of 100 alerts". A score sits in a smaller card of its own, always with what lowers it.
 7. **Words carry meaning, colour reinforces it.** Every badge has a word; every icon has a label or a tooltip.
 
