@@ -55,10 +55,10 @@ type Props = {
 };
 
 /**
- * The notice drawer, in the order spec §6 sets: what happened → which app → why we
- * think so → what to do → source. Actions sit beside it; each confirms with a toast
- * that offers Undo. The page mounts one per notice (keyed by match), so nothing typed
- * for one notice carries over to the next.
+ * The notice drawer ([70], docs/design/screens.md): severity, title and the application, then what to do with its
+ * actions under it, then the evidence (what happened, why we think so, the source). Each action confirms with a toast
+ * that offers Undo. The page mounts one per notice (keyed by match), so nothing typed for one notice carries over to
+ * the next.
  */
 export function NoticeDrawer({row, people, keys, today, onClose, activeApps, linkKey}: Props) {
   const [mode, setMode] = useState<Mode>(null);

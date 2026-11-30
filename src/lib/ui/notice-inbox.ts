@@ -144,8 +144,14 @@ export function inboxRows(notices: Notice[], view: InboxView, today = todayIso()
 
 export type InboxGroupRows = {key: string; label: string; rows: InboxRow[]};
 
-/** [70] How soon a notice needs someone: critical and high now, a deadline soon, the rest to look at. */
-export function urgencyOf(notice: Pick<Notice, 'severity' | 'category'>): NoticeUrgency {
+/**
+ * [70] How soon a notice on an app needs someone: an open critical or high one now, an open deadline soon, the other open
+ * ones to look at. A snoozed or handled one is not urgent, however severe (brand.md: handled stays quiet).
+ */
+export function urgencyOf({notice, match}: {notice: Pick<Notice, 'severity' | 'category'>; match: Pick<NoticeMatch, 'status'>}): NoticeUrgency {
+  if (!OPEN_MATCH_STATUSES.includes(match.status)) {
+    return NOTICE_URGENCY.notOpen;
+  }
   if (notice.severity === NOTICE_SEVERITY.critical || notice.severity === NOTICE_SEVERITY.high) {
     return NOTICE_URGENCY.actNow;
   }
@@ -161,7 +167,7 @@ export function inboxGroups(rows: InboxRow[], group: InboxGroup): InboxGroupRows
     return [{key: group, label: '', rows}];
   }
   if (group === INBOX_GROUP.urgency) {
-    return NOTICE_URGENCIES.map((urgency) => ({key: urgency, label: NOTICE_URGENCY_LABEL[urgency], rows: rows.filter((row) => urgencyOf(row.notice) === urgency)})).filter(
+    return NOTICE_URGENCIES.map((urgency) => ({key: urgency, label: NOTICE_URGENCY_LABEL[urgency], rows: rows.filter((row) => urgencyOf(row) === urgency)})).filter(
       (urgencyGroup) => urgencyGroup.rows.length > 0,
     );
   }
@@ -188,7 +194,7 @@ export function openCount(notices: Notice[]): number {
 
 /** [70] Of the open rows, the ones to act on now (critical and high), for the page's header. */
 export function actNowCount(notices: Notice[]): number {
-  return inboxRows(notices, DEFAULT_INBOX_VIEW).filter((row) => urgencyOf(row.notice) === NOTICE_URGENCY.actNow).length;
+  return inboxRows(notices, DEFAULT_INBOX_VIEW).filter((row) => urgencyOf(row) === NOTICE_URGENCY.actNow).length;
 }
 
 /**

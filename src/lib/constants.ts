@@ -443,8 +443,8 @@ export const NOTICE_CATEGORY = {
 export const NOTICE_CATEGORIES = Object.values(NOTICE_CATEGORY);
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
 
-/** [70] The Notices inbox's groups, in their order: critical and high; deadlines; everything else. */
-export const NOTICE_URGENCY = {actNow: 'act_now', dueSoon: 'due_soon', toLookAt: 'to_look_at'} as const;
+/** [70] The Notices inbox's groups, in their order: open critical and high; open deadlines; the other open ones; then snoozed or handled. */
+export const NOTICE_URGENCY = {actNow: 'act_now', dueSoon: 'due_soon', toLookAt: 'to_look_at', notOpen: 'not_open'} as const;
 export const NOTICE_URGENCIES = Object.values(NOTICE_URGENCY);
 export type NoticeUrgency = (typeof NOTICE_URGENCIES)[number];
 

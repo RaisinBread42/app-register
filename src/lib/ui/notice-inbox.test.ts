@@ -120,7 +120,8 @@ describe('notice inbox', () => {
       ['Due soon', ['Renewal decision']],
       ['To look at', ['Medium advisory', 'Low advisory']],
     ]);
-    expect(urgencyOf({severity: NOTICE_SEVERITY.high, category: NOTICE_CATEGORY.deadline}), 'a high deadline is to act on now').toBe(NOTICE_URGENCY.actNow);
+    expect(urgencyOf({notice: {severity: NOTICE_SEVERITY.high, category: NOTICE_CATEGORY.deadline}, match: {status: MATCH_STATUS.new}}), 'a high deadline is to act on now').toBe(NOTICE_URGENCY.actNow);
+    expect(urgencyOf({notice: {severity: NOTICE_SEVERITY.critical, category: NOTICE_CATEGORY.security}, match: {status: MATCH_STATUS.handled}}), 'handled is never urgent').toBe(NOTICE_URGENCY.notOpen);
     expect(actNowCount(notices)).toBe(2);
     expect(inboxGroups([], INBOX_GROUP.urgency), 'no empty headings').toEqual([]);
   });

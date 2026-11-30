@@ -182,6 +182,7 @@ export const NOTICE_URGENCY_LABEL: Record<NoticeUrgency, string> = {
   [NOTICE_URGENCY.actNow]: "Act now",
   [NOTICE_URGENCY.dueSoon]: "Due soon",
   [NOTICE_URGENCY.toLookAt]: "To look at",
+  [NOTICE_URGENCY.notOpen]: "Snoozed or handled",
 };
 
 export const HEALTH_FILTER_OPTIONS = [

@@ -239,12 +239,10 @@ test('ADV69-E9 Back from an app, and the detail page\'s "All applications" link,
 });
 
 test('ADV69-E11 [23] ADV23-E7\'s rule holds for the groups: an app whose dependency check failed is not filed under "Not monitored"', async ({browser}) => {
-  const {page, post, get, addApp} = await workspace(browser);
+  const {page, post, addApp} = await workspace(browser);
   const app = await addApp('Payroll Bridge');
   // The same set-up as ADV23-E7: a recorded dependency whose check fails (outside sources are blocked in e2e).
   await post(`/api/apps/${app.id}/dependencies`, {name: 'left-pad', currentVersion: '1.3.0'});
-  const {app: detail} = await get(`/api/apps/${app.id}`);
-
   await page.goto('/applications');
   const row = appRow(page, 'Payroll Bridge');
   await expect(row.getByText('Check failed').first(), 'precondition: the row says the check failed').toBeVisible();
@@ -260,10 +258,6 @@ test('ADV69-E12 "Needs attention" means one set of apps on this page: the header
   const healthy = await addApp('Ledger Lite');
   await addCheckedDependency(healthy.id, 'left-pad', '1.3.0', '1.3.0');
 
-  await page.goto('/governance');
-  const boardLink = page.locator('a[href*="health=attention"]').first();
-  await expect(page.getByRole('heading', {level: 1})).toBeVisible();
-  const boardText = (await boardLink.count()) ? `${(await boardLink.innerText()).replace(/\s+/g, ' ')} → ${await boardLink.getAttribute('href')}` : 'no link';
   await page.goto('/applications');
   const header = await page.getByText(/^\d+ active · \d+ needs? attention$/).innerText();
   await page.goto('/applications?attention=1');
@@ -272,7 +266,6 @@ test('ADV69-E12 "Needs attention" means one set of apps on this page: the header
   await page.goto('/applications?health=attention');
   await listShown(page);
   const filterRows = await appRows(page).count();
-  const selectedTab = (await page.getByRole('tab', {selected: true}).innerText()).replace(/\s+/g, ' ');
   // Decided in [69]: the Health filter counts scores only, so it is named "Low or stale score", not "Needs attention".
   expect(Number(/(\d+) needs? attention$/.exec(header)![1]), 'the header counts the Needs attention view').toBe(tabRows);
   await expect(page.getByRole('combobox', {name: 'Health'})).toHaveText(/Low or stale score/);

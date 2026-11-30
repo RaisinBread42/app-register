@@ -17,7 +17,7 @@ import {Tab, TabList} from '@astryxdesign/core/TabList';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, NOTICE_URGENCY, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY, type NoticeUrgency} from '@/lib/constants';
+import {AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, FILTER_ALL, HANDLED_RECENTLY_DAYS, MATCH_STATUS, NOTICE_CATEGORIES, NOTICE_SEVERITIES, NOTICE_URGENCY, ROUTES, SOURCE_FRESH_HOURS, UI_QUERY, type NoticeUrgency} from '@/lib/constants';
 import type {Notice} from '@/lib/ui/api-client';
 import {
   MATCH_STATUS_LABEL,
@@ -56,6 +56,10 @@ const STATUS_TABS = [
   {value: INBOX_STATUS.all, label: 'All'},
 ];
 const statusTab = (status: InboxView['status']) => (status === INBOX_STATUS.handledRecently ? INBOX_STATUS.handled : status);
+const EMPTY_VIEW: Partial<Record<InboxView['status'], string>> = {
+  [INBOX_STATUS.snoozed]: 'No snoozed notices',
+  [INBOX_STATUS.handled]: 'No handled notices',
+};
 /** The list the view switch controls (its tabs' aria-controls). */
 const INBOX_PANEL_ID = 'notices-list';
 /** [70] Each urgency heading in its state's colour, on the list's own surface. */
@@ -63,6 +67,7 @@ const URGENCY_COLOR: Record<NoticeUrgency, string> = {
   [NOTICE_URGENCY.actNow]: 'var(--color-text-error)',
   [NOTICE_URGENCY.dueSoon]: 'var(--color-text-warning)',
   [NOTICE_URGENCY.toLookAt]: 'var(--color-text-info)',
+  [NOTICE_URGENCY.notOpen]: 'var(--color-text-secondary)',
 };
 const SEVERITY_OPTIONS = [{value: FILTER_ALL, label: 'All severities'}, ...NOTICE_SEVERITIES.map((value) => ({value, label: NOTICE_SEVERITY_LABEL[value]}))];
 const CATEGORY_OPTIONS = [{value: FILTER_ALL, label: 'All kinds'}, ...NOTICE_CATEGORIES.map((value) => ({value, label: NOTICE_CATEGORY_LABEL[value]}))];
@@ -283,8 +288,11 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       }
       isCompact
     />
-  ) : (
+  ) : hasNarrowingFilters(view) ? (
     <EmptyState title="No notices match your filters" description="Change or clear the filters to see more." isCompact />
+  ) : (
+    // [70] The view switch is not a filter: an empty Snoozed or Handled view says so, with nothing to clear.
+    <EmptyState title={EMPTY_VIEW[statusTab(view.status)] ?? 'No notices here'} description="Open notices are on the Open tab." isCompact />
   );
 
   return (
@@ -294,7 +302,7 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
         description={
           openRows > 0
             ? `${openRows} open · ${actNow} to act on now`
-            : 'What changed or is due for your applications, most severe first, with where it came from and what to do.'
+            : 'What changed or is due for your applications, grouped by how soon it needs you, with where it came from and what to do.'
         }
         actions={
           <HStack gap={2} wrap="wrap" vAlign="center">
@@ -338,6 +346,14 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
               ))}
             </TabList>
           </HStack>
+          {view.status === INBOX_STATUS.handledRecently && (
+            <HStack gap={2} paddingInline={4} paddingBlockStart={3} wrap="wrap" vAlign="center">
+              <Text size="sm" color="secondary">{`Showing notices handled in the last ${HANDLED_RECENTLY_DAYS} days.`}</Text>
+              <Link href={`${ROUTES.notices}${inboxQuery({...view, status: INBOX_STATUS.handled})}`} size="sm">
+                Show every handled notice
+              </Link>
+            </HStack>
+          )}
           <HStack gap={2} paddingInline={4} paddingBlock={3} wrap="wrap" vAlign="center">
             <Selector label="Severity" isLabelHidden options={SEVERITY_OPTIONS} value={view.severity} onChange={(value) => go({severity: value as InboxView['severity']})} width={160} />
             <Selector label="Kind" isLabelHidden options={CATEGORY_OPTIONS} value={view.category} onChange={(value) => go({category: value as InboxView['category']})} width={180} />
