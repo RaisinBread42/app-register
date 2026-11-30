@@ -53,7 +53,7 @@ Write it as markdown, NOT inside a code block (``` renders as one unwrapped line
 
 ## Adversarial review
 
-<!-- Result of the adversarial-tester skill (run in a fresh agent before the PR was opened). Markdown, not a code block. -->
+<!-- Result of the adversarial-tester skill (run in a fresh agent before the PR was opened) for a Medium or High risk PR; for a Low risk PR, write "Not run: Low risk" and why. Markdown, not a code block. -->
 
 **Verdict:**
 
