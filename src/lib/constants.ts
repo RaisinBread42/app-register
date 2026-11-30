@@ -707,6 +707,20 @@ export type HistoryChange = (typeof HISTORY_CHANGES)[number];
 export const HANDLED_RECENTLY_DAYS = 30;
 /** Governance Board ([49]): the windows for upcoming dates, each listing the days after the one before. */
 export const GOVERNANCE_UPCOMING_DAYS = [30, 60, 90] as const;
+/**
+ * [78] Why an item on the Governance Board needs a decision, loudest first: the hero orders its rows by it, and an
+ * item with several reasons takes its next step from the loudest.
+ */
+export const DECISION_REASON = {
+  ownerLeft: 'owner_left',
+  unassigned: 'unassigned',
+  deadlinePassed: 'deadline_passed',
+  datePassed: 'date_passed',
+  noBackup: 'no_backup',
+  reopened: 'reopened',
+} as const;
+export const DECISION_REASONS = Object.values(DECISION_REASON);
+export type DecisionReason = (typeof DECISION_REASONS)[number];
 
 /** Overview (spec §4.1): how far ahead Coming up looks ([77]: the next 30 days), and list lengths. A passed deadline stays until it is decided ([34]). */
 export const OVERVIEW_DATES_DAYS = 30;
