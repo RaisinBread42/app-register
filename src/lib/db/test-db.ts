@@ -7,11 +7,38 @@ import * as schema from './schema';
 
 export type TestDb = {db: AppDatabase; client: PGlite; workspaceId: string};
 
-/** A fresh in-memory Postgres (PGlite) built by running the real migrations. */
-export async function createTestDb(): Promise<TestDb> {
+/** The database after the real migrations, made once per test file and copied for each test. */
+let migrated: Promise<Blob> | undefined;
+
+async function migrateOnce(): Promise<Blob> {
   const client = new PGlite();
+  await migrate(drizzle(client, {schema}), {migrationsFolder: MIGRATIONS_FOLDER});
+  const dump = await client.dumpDataDir('none');
+  await client.close();
+  return dump;
+}
+
+/** A fresh in-memory Postgres (PGlite) with the real migrations applied. */
+export async function createTestDb(): Promise<TestDb> {
+  migrated ??= migrateOnce();
+  const client = new PGlite({loadDataDir: await migrated});
+  thisTest.push(client);
   const db = drizzle(client, {schema});
-  await migrate(db, {migrationsFolder: MIGRATIONS_FOLDER});
   const workspaceId = await ensureDefaultWorkspace(db);
   return {db, client, workspaceId};
+}
+
+/**
+ * Each database holds about 200 MB, so they are closed rather than left to garbage collection. A test can answer
+ * while work it started is still querying (a route that fails fast on one of several reads), and closing a PGlite
+ * under a running query never returns. So each test's databases are closed one test later, after that work is done.
+ */
+let thisTest: PGlite[] = [];
+let lastTest: PGlite[] = [];
+
+export async function closeLastTestDbs(): Promise<void> {
+  const closing = lastTest;
+  lastTest = thisTest;
+  thisTest = [];
+  await Promise.all(closing.map((client) => client.close()));
 }

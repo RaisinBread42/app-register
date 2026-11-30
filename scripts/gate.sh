@@ -19,6 +19,11 @@ LINT_CMD="" TYPECHECK_CMD="" TEST_CMD=""
 # shellcheck disable=SC1090
 . "./$conf"
 
+# One gate at a time: a second run (the Stop hook while another gate is going) waits for the first to finish.
+# The checks get no copy of the lock (9>&- below), so a process they leave behind cannot hold it.
+exec 9>"$(git rev-parse --git-dir)/gate.lock"
+if command -v flock >/dev/null; then flock 9; fi
+
 failed=""
 # Taken before the checks run, so an edit made while they run is never recorded as passed.
 fingerprint="$(bash scripts/tree-fingerprint.sh)"
@@ -30,7 +35,7 @@ run_check() {
     return
   fi
   echo "gate: $name → $cmd"
-  out="$(bash -c "$cmd" 2>&1)"
+  out="$(bash -c "$cmd" 2>&1 9>&-)"
   if [ $? -ne 0 ]; then
     echo "gate: $name FAILED. Last 40 lines:"
     echo "$out" | tail -n 40
