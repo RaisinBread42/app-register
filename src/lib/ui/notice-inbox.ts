@@ -6,14 +6,17 @@ import {
   NOTICE_CATEGORY,
   NOTICE_SEVERITIES,
   NOTICE_SEVERITY,
+  NOTICE_URGENCIES,
+  NOTICE_URGENCY,
   OPEN_MATCH_STATUSES,
   UI_QUERY,
   type NoticeCategory,
   type NoticeSeverity,
+  type NoticeUrgency,
 } from '@/lib/constants';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import type {Notice, NoticeMatch} from './api-client';
-import {NOTICE_CATEGORY_LABEL} from './copy';
+import {NOTICE_CATEGORY_LABEL, NOTICE_URGENCY_LABEL} from './copy';
 import type {SearchParams} from './list-filters';
 import {formatDate} from './register-view';
 
@@ -30,8 +33,8 @@ export const INBOX_STATUS = {open: 'open', snoozed: 'snoozed', handled: 'handled
 export const INBOX_STATUSES = Object.values(INBOX_STATUS);
 export type InboxStatus = (typeof INBOX_STATUSES)[number];
 
-/** `severity` is one list, most severe first; `app` and `category` add a heading per group. */
-export const INBOX_GROUP = {severity: 'severity', app: 'app', category: 'category'} as const;
+/** `urgency` (the default) heads Act now, Due soon and To look at; `severity` is one list; `app` and `category` head each group. */
+export const INBOX_GROUP = {urgency: 'urgency', severity: 'severity', app: 'app', category: 'category'} as const;
 export const INBOX_GROUPS = Object.values(INBOX_GROUP);
 export type InboxGroup = (typeof INBOX_GROUPS)[number];
 
@@ -50,7 +53,7 @@ export const DEFAULT_INBOX_VIEW: InboxView = {
   severity: FILTER_ALL,
   category: FILTER_ALL,
   app: FILTER_ALL,
-  group: INBOX_GROUP.severity,
+  group: INBOX_GROUP.urgency,
   notice: '',
 };
 
@@ -141,10 +144,26 @@ export function inboxRows(notices: Notice[], view: InboxView, today = todayIso()
 
 export type InboxGroupRows = {key: string; label: string; rows: InboxRow[]};
 
-/** The rows under one heading per application or kind, in the order `inboxRows` gives; one unnamed group when not grouped. */
+/** [70] How soon a notice needs someone: critical and high now, a deadline soon, the rest to look at. */
+export function urgencyOf(notice: Pick<Notice, 'severity' | 'category'>): NoticeUrgency {
+  if (notice.severity === NOTICE_SEVERITY.critical || notice.severity === NOTICE_SEVERITY.high) {
+    return NOTICE_URGENCY.actNow;
+  }
+  return notice.category === NOTICE_CATEGORY.deadline ? NOTICE_URGENCY.dueSoon : NOTICE_URGENCY.toLookAt;
+}
+
+/**
+ * The rows under one heading per urgency, application or kind, in the order `inboxRows` gives (empty urgency groups are
+ * left out); one unnamed group when not grouped.
+ */
 export function inboxGroups(rows: InboxRow[], group: InboxGroup): InboxGroupRows[] {
   if (group === INBOX_GROUP.severity) {
     return [{key: group, label: '', rows}];
+  }
+  if (group === INBOX_GROUP.urgency) {
+    return NOTICE_URGENCIES.map((urgency) => ({key: urgency, label: NOTICE_URGENCY_LABEL[urgency], rows: rows.filter((row) => urgencyOf(row.notice) === urgency)})).filter(
+      (urgencyGroup) => urgencyGroup.rows.length > 0,
+    );
   }
   const groups = new Map<string, InboxGroupRows>();
   for (const row of rows) {
@@ -165,6 +184,11 @@ export function hasNarrowingFilters(view: InboxView): boolean {
 /** Rows that still need someone: open status on an open notice. Used for the nav count. */
 export function openCount(notices: Notice[]): number {
   return inboxRows(notices, DEFAULT_INBOX_VIEW).length;
+}
+
+/** [70] Of the open rows, the ones to act on now (critical and high), for the page's header. */
+export function actNowCount(notices: Notice[]): number {
+  return inboxRows(notices, DEFAULT_INBOX_VIEW).filter((row) => urgencyOf(row.notice) === NOTICE_URGENCY.actNow).length;
 }
 
 /**

@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Button} from '@astryxdesign/core/Button';
+import {Card} from '@astryxdesign/core/Card';
 import {DateInput} from '@astryxdesign/core/DateInput';
 import {Drawer} from '@astryxdesign/core/Drawer';
 import {Heading} from '@astryxdesign/core/Heading';
@@ -131,6 +132,95 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
           </Heading>
         </VStack>
 
+        <Section title="Which application">
+          <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
+          <Text type="supporting" color="secondary">
+            {[match.component, match.version, match.region].filter(Boolean).join(' · ')}
+          </Text>
+        </Section>
+
+        {/* [70] What to do and its actions come before the evidence: the next step is the most obvious thing here. */}
+        <Card padding={4}>
+          <VStack gap={3}>
+            <Section title="What to do">
+              <Text>{nextStep(notice, match, today)}</Text>
+            </Section>
+            <FormError error={action.error} />
+
+            {mode === 'snooze' && (
+              <VStack gap={3}>
+                <DateInput label="Snooze until" value={isoDate(until)} onChange={(value) => setUntil(value ?? '')} min={isoDate(tomorrow(today))} isRequired />
+                <TextArea label="Reason" value={note} onChange={(value) => setNote(value ?? '')} isRequired />
+                <HStack gap={2}>
+                  <Button label="Snooze" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.snoozed, {note, snoozedUntil: until})} />
+                  <Button label="Cancel" variant="ghost" onClick={reset} />
+                </HStack>
+              </VStack>
+            )}
+            {mode === 'handle' && (
+              <VStack gap={3}>
+                <TextArea label="Evidence" description="What was done, and where to see it (a change, ticket or decision)." value={note} onChange={(value) => setNote(value ?? '')} isRequired />
+                <HStack gap={2}>
+                  <Button label="Mark handled" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.handled, {note})} />
+                  <Button label="Cancel" variant="ghost" onClick={reset} />
+                </HStack>
+              </VStack>
+            )}
+            {mode === 'assign' && (
+              <VStack gap={3}>
+                <Selector label="Owner" options={people} value={assignee} onChange={setAssignee} hasSearch hasClear placeholder="No owner" />
+                <HStack gap={2}>
+                  <Button label="Assign owner" variant="primary" isLoading={action.isPending} onClick={assign} />
+                  <Button label="Cancel" variant="ghost" onClick={reset} />
+                </HStack>
+              </VStack>
+            )}
+            {mode === 'link' && (
+              <VStack gap={3}>
+                <MultiSelector
+                  label="Also affects"
+                  options={linkable.map(({id, name}) => ({value: id, label: name}))}
+                  value={linkIds}
+                  onChange={setLinkIds}
+                  triggerDisplay="labels"
+                  placeholder="Choose applications"
+                  hasSearch
+                  width="100%"
+                />
+                <HStack gap={2}>
+                  <Button label="Link applications" variant="primary" isDisabled={linkIds.length === 0} isLoading={action.isPending} onClick={link} />
+                  <Button label="Cancel" variant="ghost" onClick={reset} />
+                </HStack>
+              </VStack>
+            )}
+            {mode === null && (
+              <HStack gap={2} wrap="wrap">
+                {match.status === MATCH_STATUS.new && (
+                  <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
+                )}
+                {(match.status === MATCH_STATUS.new || match.status === MATCH_STATUS.reviewing) && (
+                  <>
+                    <Button label="Mark handled" variant={match.status === MATCH_STATUS.reviewing ? 'primary' : 'secondary'} onClick={() => setMode('handle')} />
+                    <Button label="Snooze" variant="ghost" onClick={() => setMode('snooze')} />
+                  </>
+                )}
+                {(match.status === MATCH_STATUS.snoozed || match.status === MATCH_STATUS.handled) && (
+                  <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />
+                )}
+                <Button
+                  label="Assign owner"
+                  variant="ghost"
+                  onClick={() => {
+                    setAssignee(match.assignee?.id ?? null);
+                    setMode('assign');
+                  }}
+                />
+                {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
+              </HStack>
+            )}
+          </VStack>
+        </Card>
+
         <Section title="What happened">
           {/* [46] Generated, extractive: the first sentences of the text below, quoted as they are, and marked so. */}
           {notice.generatedSummary && (
@@ -148,20 +238,9 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
           {notice.dueOn && <Text type="supporting" color="secondary">{`${isEntered ? 'Effective' : 'Date'}: ${formatDate(notice.dueOn)}`}</Text>}
         </Section>
 
-        <Section title="Which application">
-          <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
-          <Text type="supporting" color="secondary">
-            {[match.component, match.version, match.region].filter(Boolean).join(' · ')}
-          </Text>
-        </Section>
-
         <Section title="Why we think so">
           <Text>{match.matchReason}</Text>
           <Text type="supporting" color="secondary">{MATCH_CONFIDENCE_LABEL[match.confidence]}</Text>
-        </Section>
-
-        <Section title="What to do">
-          <Text>{nextStep(notice, match, today)}</Text>
         </Section>
 
         <Section title="Source">
@@ -194,80 +273,6 @@ export function NoticeDrawer({row, people, keys, today, onClose, activeApps, lin
           </Text>
           {match.statusNote && <Text type="supporting" color="secondary">{match.statusNote}</Text>}
         </Section>
-
-        <FormError error={action.error} />
-
-        {mode === 'snooze' && (
-          <VStack gap={3}>
-            <DateInput label="Snooze until" value={isoDate(until)} onChange={(value) => setUntil(value ?? '')} min={isoDate(tomorrow(today))} isRequired />
-            <TextArea label="Reason" value={note} onChange={(value) => setNote(value ?? '')} isRequired />
-            <HStack gap={2}>
-              <Button label="Snooze" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.snoozed, {note, snoozedUntil: until})} />
-              <Button label="Cancel" variant="ghost" onClick={reset} />
-            </HStack>
-          </VStack>
-        )}
-        {mode === 'handle' && (
-          <VStack gap={3}>
-            <TextArea label="Evidence" description="What was done, and where to see it (a change, ticket or decision)." value={note} onChange={(value) => setNote(value ?? '')} isRequired />
-            <HStack gap={2}>
-              <Button label="Mark handled" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.handled, {note})} />
-              <Button label="Cancel" variant="ghost" onClick={reset} />
-            </HStack>
-          </VStack>
-        )}
-        {mode === 'assign' && (
-          <VStack gap={3}>
-            <Selector label="Owner" options={people} value={assignee} onChange={setAssignee} hasSearch hasClear placeholder="No owner" />
-            <HStack gap={2}>
-              <Button label="Assign owner" variant="primary" isLoading={action.isPending} onClick={assign} />
-              <Button label="Cancel" variant="ghost" onClick={reset} />
-            </HStack>
-          </VStack>
-        )}
-        {mode === 'link' && (
-          <VStack gap={3}>
-            <MultiSelector
-              label="Also affects"
-              options={linkable.map(({id, name}) => ({value: id, label: name}))}
-              value={linkIds}
-              onChange={setLinkIds}
-              triggerDisplay="labels"
-              placeholder="Choose applications"
-              hasSearch
-              width="100%"
-            />
-            <HStack gap={2}>
-              <Button label="Link applications" variant="primary" isDisabled={linkIds.length === 0} isLoading={action.isPending} onClick={link} />
-              <Button label="Cancel" variant="ghost" onClick={reset} />
-            </HStack>
-          </VStack>
-        )}
-        {mode === null && (
-          <HStack gap={2} wrap="wrap">
-            {match.status === MATCH_STATUS.new && (
-              <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
-            )}
-            {(match.status === MATCH_STATUS.new || match.status === MATCH_STATUS.reviewing) && (
-              <>
-                <Button label="Mark handled" variant={match.status === MATCH_STATUS.reviewing ? 'primary' : 'secondary'} onClick={() => setMode('handle')} />
-                <Button label="Snooze" variant="secondary" onClick={() => setMode('snooze')} />
-              </>
-            )}
-            {(match.status === MATCH_STATUS.snoozed || match.status === MATCH_STATUS.handled) && (
-              <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />
-            )}
-            <Button
-              label="Assign owner"
-              variant="secondary"
-              onClick={() => {
-                setAssignee(match.assignee?.id ?? null);
-                setMode('assign');
-              }}
-            />
-            {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="secondary" onClick={() => setMode('link')} />}
-          </HStack>
-        )}
       </VStack>
     </Drawer>
   );

@@ -12,6 +12,7 @@ import {
   MATCH_CONFIDENCE,
   MATCH_STATUS,
   NOTICE_CATEGORY,
+  NOTICE_URGENCY,
   NOTICE_SEVERITY,
   CENTS_PER_UNIT,
   DEPENDENCY_CHECK_ERROR,
@@ -29,6 +30,7 @@ import {
   type MatchConfidence,
   type MatchStatus,
   type NoticeCategory,
+  type NoticeUrgency,
   type NoticeSeverity,
   type DependencyCheckError,
   type HealthDimension,
@@ -174,6 +176,13 @@ export const NOT_MONITORED = "Not monitored";
 /** An app with no score because its checks failed before any answered (never "Not monitored"). */
 export const CHECK_FAILED = "Check failed";
 
+
+/** [70] The Notices inbox's group headings. */
+export const NOTICE_URGENCY_LABEL: Record<NoticeUrgency, string> = {
+  [NOTICE_URGENCY.actNow]: "Act now",
+  [NOTICE_URGENCY.dueSoon]: "Due soon",
+  [NOTICE_URGENCY.toLookAt]: "To look at",
+};
 
 export const HEALTH_FILTER_OPTIONS = [
   { value: FILTER_ALL, label: "All health" },

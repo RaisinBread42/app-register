@@ -28,8 +28,8 @@ test('Journey C: open a notice, see app, reason and source, snooze it with a rea
   await page.goBack();
   await expect(page).not.toHaveURL(/notice=/);
   await expect(page.locator('a[data-inbox-row]', {hasText: 'request smuggling'})).toHaveCount(0);
-  await page.getByRole('combobox', {name: 'Status'}).click();
-  await page.getByRole('option', {name: 'Snoozed'}).click();
+  // [70] The view switch replaced the Status list.
+  await page.getByRole('tab', {name: /^Snoozed/}).click();
   await expect(page.locator('a[data-inbox-row]', {hasText: 'request smuggling'})).toHaveCount(1);
 });
 

@@ -443,6 +443,11 @@ export const NOTICE_CATEGORY = {
 export const NOTICE_CATEGORIES = Object.values(NOTICE_CATEGORY);
 export type NoticeCategory = (typeof NOTICE_CATEGORIES)[number];
 
+/** [70] The Notices inbox's groups, in their order: critical and high; deadlines; everything else. */
+export const NOTICE_URGENCY = {actNow: 'act_now', dueSoon: 'due_soon', toLookAt: 'to_look_at'} as const;
+export const NOTICE_URGENCIES = Object.values(NOTICE_URGENCY);
+export type NoticeUrgency = (typeof NOTICE_URGENCIES)[number];
+
 /**
  * [36] The kinds of notice only a person enters: no free public source reports licensing or
  * pricing changes, so App Register never claims to monitor them (spec §9, §10 item 32).

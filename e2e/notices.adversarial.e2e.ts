@@ -222,7 +222,8 @@ test('L: at 360px the open drawer causes no horizontal page scroll and keeps its
 
 test('M: j typed while a filter menu is open does not pull focus to the rows behind it', async ({page}) => {
   await page.goto('/notices');
-  await page.getByRole('combobox', {name: 'Status'}).click();
+  // [70] The Status list became tabs; any filter menu still has to hold its own keys.
+  await page.getByRole('combobox', {name: 'Kind'}).click();
   await expect(page.getByRole('listbox')).toBeVisible();
   await page.keyboard.press('j');
   await expect(rows(page).first(), 'focus jumped to a row with the menu open').not.toBeFocused();

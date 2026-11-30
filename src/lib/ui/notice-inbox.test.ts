@@ -1,7 +1,8 @@
 import {describe, expect, it} from 'vitest';
-import {MATCH_CONFIDENCE, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE, type MatchStatus, type NoticeSeverity} from '@/lib/constants';
+import {MATCH_CONFIDENCE, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE, NOTICE_URGENCY, type MatchStatus, type NoticeSeverity} from '@/lib/constants';
 import type {Notice, NoticeMatch} from './api-client';
 import {
+  actNowCount,
   DEFAULT_INBOX_VIEW,
   INBOX_GROUP,
   INBOX_STATUS,
@@ -13,6 +14,7 @@ import {
   nextStep,
   openCount,
   tomorrow,
+  urgencyOf,
 } from './notice-inbox';
 
 function match(app: string, status: MatchStatus = MATCH_STATUS.new, resolvedAt: string | null = null): NoticeMatch {
@@ -100,5 +102,26 @@ describe('notice inbox', () => {
     expect(inboxGroups(rows, INBOX_GROUP.severity)).toHaveLength(1);
     expect(hasNarrowingFilters({...DEFAULT_INBOX_VIEW, category: NOTICE_CATEGORY.deadline})).toBe(true);
     expect(hasNarrowingFilters({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.handled})).toBe(false);
+  });
+
+  it('[70] AC1: by default the inbox is grouped Act now (critical and high), Due soon (deadlines), To look at (the rest), most severe first inside each; the header counts the ones to act on now', () => {
+    const deadline = (title: string, severity: NoticeSeverity, app: string) => ({...notice(title, severity, [match(app)]), category: NOTICE_CATEGORY.deadline});
+    const notices = [
+      notice('Medium advisory', NOTICE_SEVERITY.medium, [match('Gamma')]),
+      deadline('Renewal decision', NOTICE_SEVERITY.medium, 'Delta'),
+      deadline('Deadline passed', NOTICE_SEVERITY.high, 'Epsilon'),
+      notice('Critical advisory', NOTICE_SEVERITY.critical, [match('Alpha')]),
+      notice('Low advisory', NOTICE_SEVERITY.low, [match('Zeta')]),
+    ];
+    expect(DEFAULT_INBOX_VIEW.group).toBe(INBOX_GROUP.urgency);
+    const groups = inboxGroups(inboxRows(notices, DEFAULT_INBOX_VIEW), DEFAULT_INBOX_VIEW.group);
+    expect(groups.map((group) => [group.label, group.rows.map((row) => row.notice.title)])).toEqual([
+      ['Act now', ['Critical advisory', 'Deadline passed']],
+      ['Due soon', ['Renewal decision']],
+      ['To look at', ['Medium advisory', 'Low advisory']],
+    ]);
+    expect(urgencyOf({severity: NOTICE_SEVERITY.high, category: NOTICE_CATEGORY.deadline}), 'a high deadline is to act on now').toBe(NOTICE_URGENCY.actNow);
+    expect(actNowCount(notices)).toBe(2);
+    expect(inboxGroups([], INBOX_GROUP.urgency), 'no empty headings').toEqual([]);
   });
 });
