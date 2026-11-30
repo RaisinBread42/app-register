@@ -1,4 +1,5 @@
 import {PGlite} from '@electric-sql/pglite';
+import {afterEach, beforeAll} from 'vitest';
 import {drizzle} from 'drizzle-orm/pglite';
 import {migrate} from 'drizzle-orm/pglite/migrator';
 import {ensureDefaultWorkspace} from '@/lib/services/workspaces';
@@ -18,6 +19,13 @@ async function migrateOnce(): Promise<Blob> {
   return dump;
 }
 
+// Every file that uses a test database migrates once before its tests, under the hook's time limit rather than the
+// first test's, and closes each test's databases one test later (below).
+beforeAll(async () => {
+  migrated ??= migrateOnce();
+  await migrated;
+});
+
 /** A fresh in-memory Postgres (PGlite) with the real migrations applied. */
 export async function createTestDb(): Promise<TestDb> {
   migrated ??= migrateOnce();
@@ -36,10 +44,12 @@ export async function createTestDb(): Promise<TestDb> {
 let thisTest: PGlite[] = [];
 let lastTest: PGlite[] = [];
 
-export async function closeLastTestDbs(): Promise<void> {
+async function closeLastTestDbs(): Promise<void> {
   const closing = lastTest;
   lastTest = thisTest;
   thisTest = [];
   // Some tests close their own; closing one twice throws.
   await Promise.all(closing.filter((client) => !client.closed).map((client) => client.close()));
 }
+
+afterEach(closeLastTestDbs);
