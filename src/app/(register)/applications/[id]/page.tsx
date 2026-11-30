@@ -44,6 +44,7 @@ export default async function AppPage({params, searchParams}: Props) {
       scoreHistory={scoreHistory}
       otherApps={apps.filter((other) => other.id !== id).map((other) => ({id: other.id, name: other.name}))}
       today={todayIso()}
+      now={new Date().toISOString()}
       initialTab={appTab(query[UI_QUERY.tab])}
       keys={{
         archive: crypto.randomUUID(),

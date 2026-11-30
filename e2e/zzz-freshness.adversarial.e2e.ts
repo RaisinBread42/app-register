@@ -84,20 +84,25 @@ test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red scor
 
 test('ADV31-E3 AC2: the detail page of a stale app never calls it "Healthy" and shows no green tick', async ({page, request}) => {
   await openDetail(page, request, 'Staff Directory');
+  // [71][77] The score has its own card beside About; its full breakdown is under "How the score works".
+  const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+  await card.getByRole('button', {name: 'How the score works'}).click();
   await expect(page.getByText('Current health score')).toBeVisible();
   await shot(page, 'staff-directory-detail');
-  // [71] The score has its own card (counts lead the hero); its word says the reading is stale.
-  const hero = await page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]').innerText();
+  // Its word says the reading is stale.
+  const hero = await card.innerText();
   const breakdown = squash(await page.getByText('Current health score').locator('xpath=ancestor::*[contains(., "Starting score")][1]').innerText());
   expect(hero).toContain('Stale since');
   expect(breakdown, 'the breakdown must not call stale data healthy').not.toMatch(/Current health score Healthy/);
   await expect(page.getByText('✓', {exact: true})).toHaveCount(0);
 });
 
-test('ADV31-E4 the "Last checked" line does not say hosting was never checked when its last good reading is the one shown', async ({page, request}) => {
+test('ADV31-E4 the "checked" line does not say hosting was never checked when its last good reading is the one shown', async ({page, request}) => {
   await openDetail(page, request, 'Staff Directory');
-  const line = squash(await page.locator('body').innerText()).match(/Last checked (.{0,70})/)?.[1];
-  expect(line, 'the hosting reading is kept and labelled stale, so it was checked').not.toContain('Hosting not checked yet');
+  // [77] How fresh it is sits in the identity line and the hero's foot ("… · checked 2 days ago"), where "Last checked" was.
+  const lines = await page.getByText(/· checked/).allInnerTexts();
+  expect(lines.length, 'the page says when it was checked').toBeGreaterThan(0);
+  expect(lines.join(' '), 'the hosting reading is kept and labelled stale, so it was checked').not.toMatch(/Hosting not checked yet/i);
 });
 
 test('ADV31-E5 Hosting tab after a failed "Check now": Last checked moves, and the row says which reading it shows and why', async ({page, request}) => {

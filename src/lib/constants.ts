@@ -109,9 +109,8 @@ export const UI_QUERY = {
 } as const;
 export const UI_QUERY_ON = '1';
 
-/** Tabs on the application detail page. */
+/** Tabs on the application detail page. [77] No Overview tab: Dependencies opens first, and `?tab=overview` falls back to it. */
 export const APP_TAB = {
-  overview: 'overview',
   dependencies: 'dependencies',
   hosting: 'hosting',
   licence: 'licence',
@@ -1300,3 +1299,15 @@ export const MONITORING_FOLLOW_UP_BUDGET_MS = 15_000;
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
 export const ADVISORY_MAX_ALIASES = 20;
+
+// [77] Application detail
+/** What a package's Status cell says on the Dependencies tab, worst first. */
+export const PACKAGE_STATE = {
+  /** Known advisories: their severity pills. */
+  advisories: 'advisories',
+  /** The status pill and why: not checked, check failed, stale or a version range. */
+  check: 'check',
+  updateAvailable: 'update_available',
+  upToDate: 'up_to_date',
+} as const;
+export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];

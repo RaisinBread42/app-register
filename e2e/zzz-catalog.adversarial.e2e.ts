@@ -78,14 +78,15 @@ test('ADV23-E3 AC3: a shared link with an owner who owns nothing now says which 
   expect(owner, 'the owner filter names the active owner instead of an unset placeholder').not.toMatch(/^(Select…|All owners)?$/);
 });
 
-test('ADV23-E4 AC3 (held?): the detail page "All applications" link returns to the filtered list', async ({page, request}) => {
+test('ADV23-E4 AC3 (held?): the detail page\'s breadcrumb "Applications" link returns to the filtered list', async ({page, request}) => {
   await page.goto('/applications');
   await page.getByRole('combobox', {name: 'Criticality'}).click();
   await page.getByRole('option', {name: 'High', exact: true}).click();
   await expect(page).toHaveURL(/criticality=high/);
   await rows(page).first().getByRole('link').first().click();
   await expect(page.getByRole('heading', {level: 1})).toBeVisible();
-  await page.getByRole('link', {name: 'All applications'}).click();
+  // [77] The breadcrumb's "Applications" replaced the "All applications" link.
+  await page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'}).click();
   await expect(page).toHaveURL(/criticality=high/);
   // [77] Criticality is no longer a column (the filter keeps it): each listed app's criticality is read from the API.
   const {apps} = (await (await request.get('/api/apps', {headers: API})).json()) as {apps: {name: string; criticality: string | null}[]};

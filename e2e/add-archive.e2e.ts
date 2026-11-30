@@ -34,7 +34,9 @@ test('adding by keyboard lands on the new app with its setup checklist and no sc
   await expect(page.getByText('100', {exact: true})).toHaveCount(0);
   await expectNoAxeViolations(page);
 
-  await page.getByRole('button', {name: 'Archive'}).click();
+  // [77] Archive sits in the page's "More actions" menu.
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Archive'}).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm).toContainText('alerts stop');
   await expect(confirm).toContainText('leaves the applications list');
@@ -50,7 +52,8 @@ test('adding by keyboard lands on the new app with its setup checklist and no sc
 
   // Archive again, then bring it back from the Archived list.
   await page.getByRole('link', {name}).first().click();
-  await page.getByRole('button', {name: 'Archive'}).click();
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Archive'}).click();
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   // [69] The view switch replaced the Status list ([77]: a segmented control); the URL still keeps the view.

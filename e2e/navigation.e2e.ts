@@ -65,10 +65,11 @@ test('the URL and the list always agree: topbar search and the side nav reset th
   await expect(listSearch(page)).toHaveValue('');
 });
 
-test('"All applications" on a detail page returns to the list as it was left', async ({page}) => {
+test('the breadcrumb\'s "Applications" on a detail page returns to the list as it was left', async ({page}) => {
   await page.goto('/applications?q=ledger');
   await page.getByRole('link', {name: 'Ledgerline'}).first().click();
-  await page.getByRole('link', {name: 'All applications'}).click();
+  // [77] The breadcrumb replaced the "All applications" link.
+  await page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'}).click();
   await expect(listSearch(page)).toHaveValue('ledger');
 });
 

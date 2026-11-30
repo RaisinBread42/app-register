@@ -28,9 +28,15 @@ async function readApp(request: APIRequestContext, id: string): Promise<{archive
 
 const toasts = (page: Page) => page.getByRole('region', {name: 'Notifications'});
 
+/** [77] Archive sits in the page's "More actions" menu. */
+async function chooseArchive(page: Page) {
+  await page.getByRole('button', {name: 'More actions'}).click();
+  await page.getByRole('menuitem', {name: 'Archive'}).click();
+}
+
 async function archiveFromPage(page: Page, id: string) {
   await page.goto(`/applications/${id}`);
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
 }
@@ -242,14 +248,14 @@ test('ADV-E10 archive → Undo → browser Back to the app page → Archive agai
   const app = await newApp(request, name);
   await page.goto('/applications');
   await page.goto(`/applications/${app.id}`);
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await toasts(page).getByRole('button', {name: 'Undo'}).first().click();
   await expect(page.getByText(`${name} is active again`).first()).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name})).toBeVisible();
-  await page.getByRole('button', {name: 'Archive', exact: true}).click();
+  await chooseArchive(page);
   await page.getByRole('alertdialog').getByRole('button', {name: 'Archive application'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   const after = await readApp(request, app.id);

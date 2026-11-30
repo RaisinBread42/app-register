@@ -27,7 +27,7 @@ test('AC1: the hero leads with the open notices as a count and a severity breakd
   for (const severity of ['Critical', 'High', 'Medium', 'Low and info']) {
     await expect(page.getByText(new RegExp(`^${severity} \\d+$`))).toBeVisible();
   }
-  const hero = page.getByRole('heading', {level: 2, name: 'Needs attention'}).locator('xpath=ancestor::*[4]');
+  const hero = page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(hero, 'the hero holds the count and the queue').toContainText(HEADLINE_IN);
   await expect(hero, 'no score in the hero').not.toContainText('/ 100');
   const scoreCard = page.getByRole('heading', {level: 2, name: 'Health score'});
@@ -37,11 +37,14 @@ test('AC1: the hero leads with the open notices as a count and a severity breakd
 
 test('AC2: the score shows in its own card, with its word and what lowers it', async ({page, request}) => {
   await openApp(page, request, 'Northwind Portal');
-  const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]');
+  const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(card).toContainText('/ 100');
+  await expect(card).toContainText('What lowers it');
+  await expect(card).toContainText(/Needs attention|Critical|Healthy/);
+  // [77] The full breakdown is behind "How the score works".
+  await card.getByRole('button', {name: 'How the score works'}).click();
   await expect(card).toContainText('Starting score');
   await expect(card).toContainText(/−\d+ pts/);
-  await expect(card).toContainText(/Needs attention|Critical|Healthy/);
 });
 
 test('AC3: the page has one primary button, the first "Review notice"', async ({page, request}) => {

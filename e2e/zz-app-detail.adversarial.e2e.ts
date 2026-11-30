@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
+import {expect, test, type APIRequestContext, type Locator, type Page} from '@playwright/test';
 import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /**
@@ -39,15 +39,20 @@ async function appId(request: APIRequestContext, name: string): Promise<string> 
   return app.id;
 }
 
-/** [71] The score has its own card in the Overview tab (counts lead the hero); this reads that card. */
-const hero = (page: Page) => page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[.//*[normalize-space()="Current health score"]][1]');
+/** [71][77] The score has its own card beside About (counts lead the hero); this reads that card. */
+const hero = (page: Page) => page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+/** [77] The hero card, with Needs attention on its right. */
+const attention = (page: Page) => page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+/** [77] The breadcrumb's "Applications", which replaced the "All applications" link and keeps the list as it was left. */
+const backToList = (page: Page) => page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'});
 
 test.beforeEach(async ({request}) => resetMatches(request));
 test.afterAll(async ({request}) => resetMatches(request));
 
 test('ADV-E1 AC6: the tabs follow the WAI-ARIA tabs pattern (tab → aria-controls → tabpanel)', async ({page, request}) => {
   await page.goto(`/applications/${await appId(request, 'Northwind Portal')}`);
-  const selected = page.getByRole('tab', {name: 'Overview', selected: true});
+  // [77] No Overview tab: Dependencies opens first.
+  const selected = page.getByRole('tab', {name: /^Dependencies/, selected: true});
   await expect(selected).toBeVisible();
   const controls = await selected.getAttribute('aria-controls');
   const panels = await page.getByRole('tabpanel').count();
@@ -58,19 +63,20 @@ test('ADV-E1 AC6: the tabs follow the WAI-ARIA tabs pattern (tab → aria-contro
 
 test('ADV-E2 AC6: arrow keys, Home and End move between tabs; Enter opens one and puts it in the URL', async ({page, request}) => {
   await page.goto(`/applications/${await appId(request, 'Northwind Portal')}`);
-  await page.getByRole('tab', {name: 'Overview'}).focus();
+  // [77] Dependencies is the first tab now; Hosting follows it.
+  await page.getByRole('tab', {name: /^Dependencies/}).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', {name: 'Dependencies'})).toBeFocused();
+  await expect(page.getByRole('tab', {name: /^Hosting/})).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('tab', {name: 'Dependencies', selected: true})).toBeVisible();
-  await expect(page).toHaveURL(/tab=dependencies/);
+  await expect(page.getByRole('tab', {name: /^Hosting/, selected: true})).toBeVisible();
+  await expect(page).toHaveURL(/tab=hosting/);
   await page.keyboard.press('End');
   await expect(page.getByRole('tab', {name: 'Activity'})).toBeFocused();
   await page.keyboard.press('Home');
-  await expect(page.getByRole('tab', {name: 'Overview'})).toBeFocused();
+  await expect(page.getByRole('tab', {name: /^Dependencies/})).toBeFocused();
 });
 
-test('ADV-E3 AC6: at 360 px the Overview tab stacks its columns and nothing overflows its card', async ({page, request}) => {
+test('ADV-E3 AC6: at 360 px About and the Health score stack and nothing overflows its card', async ({page, request}) => {
   const id = await appId(request, 'Northwind Portal');
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto(`/applications/${id}`);
@@ -80,38 +86,29 @@ test('ADV-E3 AC6: at 360 px the Overview tab stacks its columns and nothing over
   await page.screenshot({path: `${SHOTS}/adv29-detail-360.png`, fullPage: true});
   await expectNoHorizontalScroll(page);
 
-  const layout = await page.evaluate(() => {
-    const byText = (text: string) =>
-      [...document.querySelectorAll<HTMLElement>('h1,h2,h3,span,p,div')].find((el) => el.childElementCount === 0 && el.textContent?.trim() === text);
-    /** The nearest ancestor whose parent is a CSS grid (a grid cell). */
-    const cell = (el: HTMLElement | undefined) => {
-      let node = el ?? null;
-      while (node?.parentElement && getComputedStyle(node.parentElement).display !== 'grid') node = node.parentElement;
-      return node;
-    };
-    // [71] "Needs attention" is in the hero now; the Overview tab's cards are the grid cells.
-    const needs = byText('Open notices on this application, most severe first')?.closest<HTMLElement>('[data-astryx-card], section, article') ?? byText('Open notices on this application, most severe first')?.parentElement?.parentElement?.parentElement;
-    const status = cell(byText('Status by monitored dimension'));
-    const scoreLabel = byText('Health score');
-    const about = cell(byText('Who owns it, what it does, and what it runs on'));
-    const review = [...document.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Review notice');
-    const box = (el: Element | null | undefined) => (el ? el.getBoundingClientRect() : null);
-    return {
-      needsWidth: Math.round(box(needs)?.width ?? -1),
-      statusLeft: Math.round(box(status)?.left ?? -1),
-      needsLeft: Math.round(box(needs)?.left ?? -1),
-      aboutLeft: Math.round(box(about)?.left ?? -1),
-      reviewRight: Math.round(box(review)?.right ?? -1),
-      needsRight: Math.round(box(needs)?.right ?? -1),
-      scoreLabelRight: Math.round(box(scoreLabel)?.right ?? -1),
-      viewport: document.documentElement.clientWidth,
-    };
-  });
+  // [77] The cards side by side at 1280 px are About and the Health score (the "Current status" card is gone).
+  const box = async (locator: Locator) => (await locator.boundingBox())!;
+  const about = await box(page.getByRole('heading', {level: 2, name: 'About this application'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]'));
+  const score = await box(hero(page));
+  const needs = await box(attention(page));
+  const review = await box(attention(page).getByRole('link', {name: 'Review notice'}).first());
+  const scoreLabel = await box(page.getByRole('heading', {level: 2, name: 'Health score'}));
+  const layout = {
+    aboutLeft: Math.round(about.x),
+    scoreLeft: Math.round(score.x),
+    scoreTop: Math.round(score.y),
+    aboutBottom: Math.round(about.y + about.height),
+    needsWidth: Math.round(needs.width),
+    reviewRight: Math.round(review.x + review.width),
+    needsRight: Math.round(needs.x + needs.width),
+    scoreLabelRight: Math.round(scoreLabel.x + scoreLabel.width),
+  };
   console.log('ADV-E3 360px layout:', JSON.stringify(layout));
-  expect.soft(layout.statusLeft, '"Current status" card sits below "About this application", not beside it').toBe(layout.aboutLeft);
+  expect.soft(layout.scoreLeft, '"Health score" sits below "About this application", not beside it').toBe(layout.aboutLeft);
+  expect.soft(layout.scoreTop, '"Health score" comes after "About this application"').toBeGreaterThanOrEqual(layout.aboutBottom);
   expect.soft(layout.needsWidth, '"Needs attention" uses the phone width').toBeGreaterThan(280);
   expect.soft(layout.reviewRight, '"Review notice" stays inside its card').toBeLessThanOrEqual(layout.needsRight);
-  expect.soft(layout.scoreLabelRight, 'the health score is on screen, not clipped past the right edge').toBeLessThanOrEqual(layout.viewport);
+  expect.soft(layout.scoreLabelRight, 'the health score is on screen, not clipped past the right edge').toBeLessThanOrEqual(360);
   await expectNoAxeViolations(page);
 });
 
@@ -126,16 +123,19 @@ test('ADV-E4 Verification: open a notice from "Needs attention", then Back retur
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
   expect(page.url()).toBe(detailUrl);
-  await expect(page.getByRole('tab', {name: 'Overview', selected: true})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
 });
 
 test('ADV-E5 acting on a notice, then Back: "Needs attention" shows the new status, not the old one', async ({page}) => {
   await page.goto('/applications');
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
-  const statusLine = page.getByText(/ · New$/).first();
-  const title = (await statusLine.locator('xpath=preceding-sibling::*[1]').textContent())!.trim();
-  const row = statusLine.locator('xpath=ancestor::*[.//a[normalize-space()="Review notice"]][1]');
-  await row.getByRole('link', {name: 'Review notice'}).click();
+  // [77] A row's meta line ("GHSA-… · OSV · found 20 min ago") says "Reviewing" once someone is on it; the title names the row.
+  const review = attention(page).getByRole('link', {name: 'Review notice'}).first();
+  const titleId = (await review.getAttribute('aria-describedby'))!;
+  const title = (await page.locator(`[id="${titleId}"]`).textContent())!.trim();
+  const meta = () => attention(page).getByText(title, {exact: true}).last().locator('xpath=following-sibling::*[last()]');
+  await expect(meta()).not.toContainText('Reviewing');
+  await review.click();
   // [77] On a wide screen the notice opens in a panel beside the Notices list, not in a modal drawer.
   const drawer = page.getByRole('region', {name: 'Selected notice'});
   await expect(drawer.getByRole('heading', {level: 2, name: title})).toBeVisible();
@@ -143,7 +143,7 @@ test('ADV-E5 acting on a notice, then Back: "Needs attention" shows the new stat
   await expect(drawer.getByText(/ · Reviewing · /)).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
-  const after = await page.getByText(title, {exact: true}).locator('xpath=following-sibling::*[1]').textContent();
+  const after = await meta().textContent();
   console.log('ADV-E5', title, '→ after Back:', after);
   expect(after).toMatch(/· Reviewing$/);
 });
@@ -153,7 +153,7 @@ test('ADV-E6 AC4: the open tab is restored on Back after leaving the page', asyn
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await page.getByRole('tab', {name: 'Activity'}).click();
   await expect(page).toHaveURL(/tab=activity/);
-  await page.getByRole('link', {name: 'All applications'}).click();
+  await backToList(page).click();
   await expect(page.getByRole('heading', {level: 1, name: 'Applications'})).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/tab=activity/);
@@ -166,9 +166,9 @@ test('ADV-E7 AC4: Back after switching tabs on the page (record where it lands)'
   await page.goto('/applications');
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
-  await page.getByRole('tab', {name: 'Dependencies'}).click();
+  await page.getByRole('tab', {name: /^Dependencies/}).click();
   await expect(page).toHaveURL(/tab=dependencies/);
-  await page.getByRole('tab', {name: 'Hosting & infrastructure'}).click();
+  await page.getByRole('tab', {name: /^Hosting/}).click();
   await expect(page).toHaveURL(/tab=hosting/);
   await page.goBack();
   await page.waitForLoadState('networkidle');
@@ -178,10 +178,10 @@ test('ADV-E7 AC4: Back after switching tabs on the page (record where it lands)'
 
 test('ADV-E8 AC1: the header shows coverage beside the score, and does not claim hosting for an app with no hosting', async ({page, request}) => {
   await page.goto(`/applications/${await appId(request, 'Fleet Tracker')}`);
+  // [77] What the score is based on is under "How the score works" (the "Current status" card is gone).
+  await hero(page).getByRole('button', {name: 'How the score works'}).click();
   const text = (await hero(page).innerText()).replace(/\n+/g, ' / ');
-  const hosting = await page.getByText('Hosting & infrastructure', {exact: true}).last().locator('xpath=ancestor::*[2]').innerText();
-  console.log('ADV-E8 Fleet Tracker header:', text);
-  console.log('ADV-E8 Fleet Tracker "Current status" hosting row:', hosting.replace(/\n+/g, ' '));
+  console.log('ADV-E8 Fleet Tracker score card:', text);
   expect.soft(text, 'AC1: "score plus coverage"').toMatch(/coverage|\d of \d/i);
   expect.soft(text, 'Fleet Tracker records no hosting, so the score is not based on hosting').not.toContain('dependencies and hosting');
 });
@@ -206,7 +206,7 @@ test('ADV-E9 Activity: no person ids or emails; a snooze says until when', async
 test('ADV-E10 AC4: an unknown or repeated tab in the URL falls back safely', async ({page, request}) => {
   const id = await appId(request, 'Northwind Portal');
   await page.goto(`/applications/${id}?tab=../../settings`);
-  await expect(page.getByRole('tab', {name: 'Overview', selected: true})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
   await page.goto(`/applications/${id}?tab=activity&tab=hosting`);
   await expect(page.getByRole('tab', {name: 'Activity', selected: true})).toBeVisible();
   await page.goto(`/applications/${id}?tab=licence`);
@@ -214,30 +214,36 @@ test('ADV-E10 AC4: an unknown or repeated tab in the URL falls back safely', asy
   await expectNoAxeViolations(page);
 });
 
-test('ADV-E11 AC5: "See scoring details" toggles all deductions and says it is expanded; copy fits the count', async ({page, request}) => {
+test('ADV-E11 AC5: "How the score works" toggles all deductions and says it is expanded; copy fits the count', async ({page, request}) => {
   await page.goto(`/applications/${await appId(request, 'Northwind Portal')}`);
-  const toggle = page.getByRole('button', {name: 'See scoring details'});
-  await expect(page.getByText(/^−\d+ pts$/)).toHaveCount(3);
+  // [77] "What lowers it" shows the top three as label and points (no "pts"); the toggle opens the full breakdown.
+  const card = hero(page);
+  const toggle = card.getByRole('button', {name: 'How the score works'});
+  const summary = card.getByText(/^−\d+$/);
+  const remainder = card.getByText(/^\d+ more deductions?$/);
+  await expect(remainder, 'Northwind has more than three deductions: the rest are said to be hidden').toBeVisible();
+  await expect(summary, 'the top three, then one line for the rest').toHaveCount(4);
   console.log('ADV-E11 aria-expanded before:', await toggle.getAttribute('aria-expanded'));
   expect.soft(await toggle.getAttribute('aria-expanded'), 'a show-more toggle exposes its state').toBe('false');
   await toggle.click();
-  const all = await page.getByText(/^−\d+ pts$/).count();
-  await page.getByRole('button', {name: 'Show the top three'}).click();
-  await expect(page.getByText(/^−\d+ pts$/)).toHaveCount(3);
+  expect.soft(await toggle.getAttribute('aria-expanded')).toBe('true');
+  const all = await card.getByText(/^−\d+ pts$/).count();
   console.log('ADV-E11 Northwind deductions in full:', all);
+  expect(all, 'every deduction once the breakdown is open').toBeGreaterThan(3);
+  await toggle.click();
+  await expect(card.getByText(/^−\d+ pts$/)).toHaveCount(0);
 
-  const visible = await page.getByText(/^−\d+ pts$/).allTextContents();
-  const lost = visible.reduce((total, text) => total + Number(text.replace(/\D/g, '')), 0);
-  const score = Number(await page.getByText('Current health score').locator('xpath=ancestor::*[2]').innerText().then((text) => text.replace(/\D/g, '')));
-  const remainder = await page.getByText(/more deduction|other deduction/i).count();
-  console.log('ADV-E11 default breakdown: 100 −', lost, '≠', score, '| remainder rows:', remainder);
-  expect.soft(100 - lost === score || remainder > 0, 'the default breakdown reads as a ledger: 100 − shown = score, or says the rest are hidden').toBe(true);
+  const lost = (await summary.allTextContents()).reduce((total, text) => total + Number(text.replace(/\D/g, '')), 0);
+  const score = Number((await card.getByText(/^\d+$/).first().textContent())!.trim());
+  console.log('ADV-E11 "What lowers it": 100 −', lost, 'vs', score);
+  expect.soft(100 - lost === score || (await remainder.count()) > 0, 'the summary reads as a ledger: 100 − shown = score, or says the rest are hidden').toBe(true);
 
   await page.goto(`/applications/${await appId(request, 'Fleet Tracker')}`);
-  const shown = await page.getByText(/^−\d+ pts$/).count();
-  const subtitle = await page.getByText(/three biggest deductions|Every deduction/).textContent();
-  console.log('ADV-E11 Fleet Tracker deductions:', shown, '| subtitle:', subtitle);
-  expect.soft(shown < 3 ? subtitle : 'n/a', 'with fewer than three deductions the subtitle should not promise three').not.toBe('The three biggest deductions that lower it');
+  const shown = await hero(page).getByText(/^−\d+$/).count();
+  console.log('ADV-E11 Fleet Tracker deductions:', shown);
+  if (shown < 3) {
+    await expect(hero(page).getByText(/more deduction/), 'with fewer than three deductions nothing is said to be hidden').toHaveCount(0);
+  }
 });
 
 test('ADV-E12 AC6: long names and values do not overflow at 360 px', async ({page, request}) => {
@@ -284,10 +290,11 @@ test('ADV-E13 archived application: read-only, Activity shows the archive, Needs
   await post(request, `/api/apps/${id}/archive`);
   await page.goto(`/applications/${id}`);
   await expect(page.getByText('Archived', {exact: true})).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Archive', exact: true})).toHaveCount(0);
+  // [77] Archive sits in the "More actions" menu and Edit is "Edit details": neither shows for an archived app.
+  await expect(page.getByRole('button', {name: 'More actions'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Unarchive'}).first()).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Edit application'})).toHaveCount(0);
-  const needs = await page.getByRole('heading', {level: 2, name: 'Needs attention'}).locator('xpath=ancestor::*[3]').innerText();
+  await expect(page.getByRole('link', {name: 'Edit details'})).toHaveCount(0);
+  const needs = await attention(page).innerText();
   const inbox = (await allMatches(request)).filter((match) => match.app.id === id).length;
   console.log('ADV-E13 matches before archive:', before, '| in inbox after:', inbox, '| Needs attention:', needs.replace(/\n+/g, ' / '));
   await page.getByRole('tab', {name: 'Activity'}).click();

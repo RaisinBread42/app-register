@@ -1,0 +1,137 @@
+import {
+  ADVISORY_SEVERITIES,
+  ADVISORY_SEVERITY,
+  APP_KIND,
+  HEALTH_ATTENTION_BELOW,
+  HEALTH_CRITICAL_BELOW,
+  HEALTH_MAX_SCORE,
+  HEALTH_STATUS,
+  MATCH_STATUS,
+  NOTICE_CATEGORY,
+  OPEN_MATCH_STATUSES,
+  PACKAGE_STATE,
+  type HealthStatus,
+  type PackageState,
+} from '@/lib/constants';
+import type {AppDetail, Dependency, Repository} from './api-client';
+import {ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
+import {isCodeFixable} from './fix-instructions';
+import type {InboxRow} from './notice-inbox';
+import {checkTimes, checkTimesLine, formatDate, handRecordedAdvisories, statusNote, timeAgo} from './register-view';
+
+/**
+ * [77] The application page's display rules, as the approved mockup shows them: what the hero says first, how fresh the
+ * page is, the About card's values, and the Dependencies tab's order and status. Display only; the API keeps the rules.
+ */
+
+const notCheckedYet = NOT_CHECKED_YET.toLowerCase();
+const isOpen = (row: InboxRow) => OPEN_MATCH_STATUSES.includes(row.match.status);
+
+/** The hero's bold line: "Fix xlsx first" when a code change fixes the top notice, otherwise that notice's title. */
+export function firstToFix({notice, match}: InboxRow): string {
+  return isCodeFixable(notice) && match.component ? `Fix ${match.component} first` : notice.title;
+}
+
+/**
+ * "checked 4 min ago": when the stalest source this app records last answered, so an old reading is never hidden behind
+ * a fresh one (spec §8). When one of them has never answered, each says its own; "not checked yet" when none is recorded.
+ */
+export function checkedAgo(app: Pick<AppDetail, 'dependencies' | 'hosting'>, now: Date): string {
+  const times = checkTimes(app);
+  const recorded = [...(app.dependencies.length ? [times.dependencies] : []), ...(app.hosting.length ? [times.hosting] : [])];
+  if (recorded.length === 0) return notCheckedYet;
+  const answered = recorded.filter((time): time is string => time !== null).sort();
+  return answered.length === recorded.length ? `checked ${timeAgo(answered[0], now)}` : `checked: ${checkTimesLine(app)}`;
+}
+
+/** The hero's foot: "8 of 8 items checked · checked 4 min ago" (spec §8 coverage), or that nothing can be checked yet. */
+export function checkedCoverageLine(app: Pick<AppDetail, 'dependencies' | 'hosting' | 'health'>, now: Date): string {
+  const {checked, total} = app.health.coverage;
+  return total > 0 ? `${checked} of ${total} ${total === 1 ? 'item' : 'items'} checked · ${checkedAgo(app, now)}` : 'Nothing recorded can be checked yet';
+}
+
+/** A Needs attention row's meta: "GHSA-4r6h-8v6p-xvw6 · OSV · found 20 min ago", and "Reviewing" once someone is on it. */
+export function attentionMeta({notice, match}: InboxRow, now: Date): string {
+  const reviewing = match.status === MATCH_STATUS.reviewing ? MATCH_STATUS_LABEL[match.status] : null;
+  return [notice.externalId, notice.sourceName, `found ${timeAgo(match.firstSeenAt, now)}`, reviewing].filter(Boolean).join(' · ');
+}
+
+/**
+ * The colour of a deduction's points: the state that deduction alone would put a full score in (red below the critical
+ * line, amber below healthy), so "−40" reads red and "−4" stays quiet.
+ */
+export function deductionTone(points: number): StatusVariant {
+  const alone = HEALTH_MAX_SCORE - points;
+  const status: HealthStatus = alone < HEALTH_CRITICAL_BELOW ? HEALTH_STATUS.critical : alone < HEALTH_ATTENTION_BELOW ? HEALTH_STATUS.attention : HEALTH_STATUS.na;
+  return HEALTH_STATUS_VARIANT[status];
+}
+
+/** "Production, staging": the environments in sentence case, or null when none is recorded. */
+export function environmentsLine(app: Pick<AppDetail, 'environments'>): string | null {
+  const labels = app.environments.map((environment, index) => (index === 0 ? ENVIRONMENT_LABEL[environment] : ENVIRONMENT_LABEL[environment].toLowerCase()));
+  return labels.length ? labels.join(', ') : null;
+}
+
+/** "Runs on": each hosting row ("Azure App Service · uksouth"), then where it runs in the owner's words. */
+export function runsOn(app: Pick<AppDetail, 'hosting' | 'runtimeLocation'>): string[] {
+  const hosting = app.hosting.map((row) => [`${row.provider} ${row.service}`, row.region].filter(Boolean).join(' · '));
+  return app.runtimeLocation ? [...hosting, app.runtimeLocation] : hosting;
+}
+
+/** A repository link's text without its scheme: "git.example.com/acme/portal". */
+export function repositoryLabel(url: string): string {
+  return url.replace(/^https?:\/\//, '');
+}
+
+/** The About card's Contract: its renewal and notice deadline, "None: built in-house" for an in-house app with neither, or null. */
+export function contractLine(app: Pick<AppDetail, 'kind' | 'contract' | 'renewalDate' | 'noticeDeadline'>): string | null {
+  const renewal = app.contract?.renewalDate ?? app.renewalDate;
+  const deadline = app.contract?.cancellationDeadline ?? app.noticeDeadline;
+  if (renewal && deadline) return `Renews ${formatDate(renewal)} · notice deadline ${formatDate(deadline)}`;
+  if (renewal) return `Renews ${formatDate(renewal)}`;
+  if (deadline) return `Notice deadline ${formatDate(deadline)}`;
+  return app.kind === APP_KIND.inHouse ? 'None: built in-house' : null;
+}
+
+const hasAdvisories = (dependency: Dependency) => dependency.advisories.length > 0 || handRecordedAdvisories(dependency).length > 0;
+
+/** The open notices on one package that a code change can fix: what its "Copy fix instructions" copies (#119). */
+export function packageFixRows(rows: InboxRow[], name: string): InboxRow[] {
+  return rows.filter((row) => row.match.component === name && isOpen(row) && isCodeFixable(row.notice));
+}
+
+/** At risk: a package with known advisories (found or recorded by hand), or with an open end-of-support notice. */
+export function isPackageAtRisk(dependency: Dependency, rows: InboxRow[]): boolean {
+  return hasAdvisories(dependency) || rows.some((row) => row.match.component === dependency.name && isOpen(row) && row.notice.category === NOTICE_CATEGORY.lifecycle);
+}
+
+/** What a package's Status cell says. A reading that is stale, failed or not taken yet is never "Up to date" (spec §8). */
+export function packageState(dependency: Dependency): PackageState {
+  if (hasAdvisories(dependency)) return PACKAGE_STATE.advisories;
+  const isCurrent = (dependency.status === HEALTH_STATUS.ok || dependency.status === HEALTH_STATUS.attention) && statusNote(dependency) === null;
+  if (!isCurrent) return PACKAGE_STATE.check;
+  if (dependency.latestVersion !== null && dependency.latestVersion !== dependency.currentVersion) return PACKAGE_STATE.updateAvailable;
+  return dependency.status === HEALTH_STATUS.ok ? PACKAGE_STATE.upToDate : PACKAGE_STATE.check;
+}
+
+/** Most at risk first: the worst advisory (critical first), then the package's own status, then by name. */
+const STATUS_RISK: HealthStatus[] = [HEALTH_STATUS.critical, HEALTH_STATUS.attention, HEALTH_STATUS.stale, HEALTH_STATUS.na, HEALTH_STATUS.ok];
+
+function worstAdvisory(dependency: Dependency): number {
+  const severities = [...dependency.advisories.map((advisory) => advisory.severity), ...handRecordedAdvisories(dependency).map(() => ADVISORY_SEVERITY.unknown)];
+  return Math.min(ADVISORY_SEVERITIES.length, ...severities.map((severity) => ADVISORY_SEVERITIES.indexOf(severity)));
+}
+
+export function riskiestPackagesFirst(dependencies: Dependency[]): Dependency[] {
+  return [...dependencies].sort(
+    (a, b) => worstAdvisory(a) - worstAdvisory(b) || STATUS_RISK.indexOf(a.status) - STATUS_RISK.indexOf(b.status) || a.name.localeCompare(b.name),
+  );
+}
+
+/** The Dependencies tab's header: "14 packages from package-lock.json · read 2 days ago · checked 4 min ago". */
+export function packagesLine(dependencies: Dependency[], repository: Repository | null, now: Date): string {
+  const count = `${dependencies.length} ${dependencies.length === 1 ? 'package' : 'packages'}`;
+  const source = repository?.manifestFile ? [`${count} from ${repository.manifestFile}`, ...(repository.syncedAt ? [`read ${timeAgo(repository.syncedAt, now)}`] : [])] : [count];
+  const checked = checkTimes({dependencies, hosting: []}).dependencies;
+  return [...source, checked ? `checked ${timeAgo(checked, now)}` : notCheckedYet].join(' · ');
+}
