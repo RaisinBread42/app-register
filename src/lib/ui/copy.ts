@@ -84,9 +84,10 @@ export const NOTICE_SEVERITY_LABEL: Record<NoticeSeverity, string> = {
 };
 
 /** Badge colour per severity; the label always carries the meaning too (spec §6). */
-export const NOTICE_SEVERITY_VARIANT: Record<NoticeSeverity, "red" | "orange" | "yellow" | "gray" | "blue"> = {
-  [NOTICE_SEVERITY.critical]: "red",
-  [NOTICE_SEVERITY.high]: "orange",
+/** [77] As the approved mockups: Critical is the one solid red pill; High is the tinted red. */
+export const NOTICE_SEVERITY_VARIANT: Record<NoticeSeverity, "error" | "red" | "yellow" | "gray" | "blue"> = {
+  [NOTICE_SEVERITY.critical]: "error",
+  [NOTICE_SEVERITY.high]: "red",
   [NOTICE_SEVERITY.medium]: "yellow",
   [NOTICE_SEVERITY.low]: "blue",
   [NOTICE_SEVERITY.unknown]: "gray",

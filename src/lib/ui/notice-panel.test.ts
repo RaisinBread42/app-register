@@ -63,7 +63,7 @@ const rowOf = (item: Notice) => ({notice: item, match: item.matches[0]});
 
 describe('notice panel', () => {
   it('a row leads with its severity, or with when a deadline is due in its urgency colour; a snoozed or handled deadline stays quiet', () => {
-    expect(noticePill(rowOf(notice('Prototype pollution', [match('Harbour Bookings')])), TODAY)).toEqual({label: 'Critical', variant: 'red'});
+    expect(noticePill(rowOf(notice('Prototype pollution', [match('Harbour Bookings')])), TODAY)).toEqual({label: 'Critical', variant: 'error'});
     const deadline = (dueOn: string, status: MatchStatus = MATCH_STATUS.new) =>
       rowOf(notice('Decide on renewal', [match('Payroll Cloud', 'Contract', status)], {category: NOTICE_CATEGORY.deadline, severity: NOTICE_SEVERITY.high, dueOn}));
     expect(noticePill(deadline('2026-12-06'), TODAY)).toEqual({label: 'Due in 6 days', variant: 'warning'});
