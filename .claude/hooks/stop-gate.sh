@@ -11,9 +11,13 @@ if [ -z "$(git status --porcelain 2>/dev/null)" ]; then
   exit 0
 fi
 
-# A gate already running finishes first (scripts/gate.sh holds this lock), so its result can count below.
+# A gate already running finishes first (scripts/gate.sh holds this lock), so its result can count below. The wait is
+# capped so the wait plus a gate of our own stays inside the hook's timeout (.claude/settings.json): past it, not done.
 lock="$(git rev-parse --git-dir 2>/dev/null)/gate.lock"
-if command -v flock >/dev/null; then flock "$lock" true; fi
+if command -v flock >/dev/null && ! flock -w 400 "$lock" true; then
+  echo "You are not done: a gate is still running after 400 s. Wait for it, then stop again." >&2
+  exit 2
+fi
 
 # The gate already passed on exactly this code (scripts/gate.sh records it): running it again proves nothing new.
 passed="$(git rev-parse --git-dir 2>/dev/null)/gate-passed"

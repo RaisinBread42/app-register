@@ -18,7 +18,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_TAB, AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_CATEGORY, OPEN_MATCH_STATUSES, appRoute, appTabRoute, type MatchStatus} from '@/lib/constants';
-import type {Notice} from '@/lib/ui/api-client';
+import type {Dependency, Notice} from '@/lib/ui/api-client';
 import {MATCH_CONFIDENCE_LABEL} from '@/lib/ui/copy';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
 import {nextStep, tomorrow, type InboxRow} from '@/lib/ui/notice-inbox';
@@ -47,7 +47,8 @@ export const NOTICE_PANEL_TITLE_ID = 'notice-panel-title';
 const PADDING = 6;
 
 /** [77] An application the page knows, with its repository for Copy fix instructions (#119). */
-export type ActiveApp = {id: string; name: string; repositoryUrl: string | null};
+/** An active app, with each package's latest known version for Copy fix instructions (#119). */
+export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
 
 type Props = {
   row: InboxRow | null;
@@ -222,7 +223,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
             {isOpen && isCodeFixable(notice) && (
               <CopyFixButton
                 label="Copy fix instructions"
-                markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row]})}
+                markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages})}
               />
             )}
             {notice.category === NOTICE_CATEGORY.deadline && (

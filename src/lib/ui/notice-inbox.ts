@@ -207,8 +207,11 @@ export function actNowCount(notices: Notice[]): number {
  */
 export function deadlineTag(notice: Pick<Notice, 'category' | 'dueOn'>, today: string): {label: string; tone: ComingUpTone} | null {
   if (notice.category !== NOTICE_CATEGORY.deadline || !notice.dueOn) return null;
-  const days = daysBetween(today, notice.dueOn.slice(0, 10));
-  if (days < 0) return {label: 'Passed', tone: COMING_UP_TONE.passed};
+  const behind = daysBetween(today, notice.dueOn.slice(0, 10));
+  // A deadline still ahead in its own time zone can be a day behind today's UTC date ([34] isDeadlineAhead, comingUpTag):
+  // that is its last day, not passed.
+  if (behind < -1) return {label: 'Passed', tone: COMING_UP_TONE.passed};
+  const days = Math.max(0, behind);
   const label = days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : `Due in ${days} days`;
   return {label, tone: days <= COMING_UP_SOON_DAYS ? COMING_UP_TONE.soon : COMING_UP_TONE.later};
 }

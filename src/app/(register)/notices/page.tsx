@@ -1,5 +1,7 @@
+import {OPEN_MATCH_STATUSES} from '@/lib/constants';
 import {todayIso} from '@/lib/notice-alerts';
 import {apiClient} from '@/lib/ui/api-client';
+import {isCodeFixable} from '@/lib/ui/fix-instructions';
 import {hasEverAnswered, staleSources} from '@/lib/ui/freshness';
 import {checkedLine} from '@/lib/ui/notice-panel';
 import {ownerOptions} from '../applications/people-options';
@@ -12,6 +14,16 @@ export default async function NoticesPage() {
   const [notices, people, sources, apps] = await Promise.all([client.listNotices(), client.listPeople(), client.listMonitoringSources(), client.listApps()]);
   const matches = notices.flatMap((notice) => notice.matches);
   const now = new Date();
+  // #119: the latest known version of each package, for the apps that have something to copy fix instructions for.
+  const fixableAppIds = new Set(
+    notices
+      .filter(isCodeFixable)
+      .flatMap((notice) => notice.matches)
+      .filter((match) => OPEN_MATCH_STATUSES.includes(match.status))
+      .map((match) => match.app.id),
+  );
+  const details = await Promise.all([...fixableAppIds].map((id) => client.getApp(id).catch(() => null)));
+  const packages = new Map(details.flatMap((detail) => (detail ? [[detail.id, detail.dependencies.map(({name, latestVersion}) => ({name, latestVersion}))] as const] : [])));
   return (
     <NoticesView
       notices={notices}
@@ -22,7 +34,7 @@ export default async function NoticesPage() {
       checked={checkedLine(sources, now)}
       today={todayIso()}
       now={now.toISOString()}
-      activeApps={apps.map(({id, name, repositoryUrl}) => ({id, name, repositoryUrl}))}
+      activeApps={apps.map(({id, name, repositoryUrl}) => ({id, name, repositoryUrl, packages: packages.get(id) ?? []}))}
       addKey={crypto.randomUUID()}
       linkKey={crypto.randomUUID()}
     />

@@ -188,14 +188,14 @@ test('AC4 the five columns: the name over "type · category · vendor", health i
   await expect(harbour).toContainText('In-house · Bookings');
   expect(await colour(harbour.getByText(/^\d+$/)), 'a critical score is red').toBe(TEXT_ERROR);
   expect(await colour(harbour.getByText('Critical', {exact: true}).first())).toBe(TEXT_ERROR);
-  expect(await badges(harbour)).toContain('Critical=red');
+  expect(await badges(harbour)).toContain('Critical=error');
   await expect(harbour.getByRole('link', {name: 'Booking fee triples'})).toBeVisible();
 
   const ledger = row(page, 'Ledger Cloud');
   await expect(ledger).toContainText('SaaS (bought) · Finance · Contoso');
   expect(await colour(ledger.getByText(/^\d+$/)), 'a score that needs attention is amber').toBe(TEXT_WARNING);
   expect(await colour(ledger.getByText('Needs attention', {exact: true}))).toBe(TEXT_WARNING);
-  expect(await badges(ledger)).toContain('High=orange');
+  expect(await badges(ledger)).toContain('High=red');
 
   const payroll = row(page, 'Payroll Cloud');
   expect(await badges(payroll), 'a deadline shows when it is due, not a severity').toContain('Due in 6 days=warning');

@@ -133,7 +133,8 @@ test('ADV-E5 the application page says plainly that pricing is entered by hand, 
   const app = await newApp(request, 'Adv Detail');
   await enter(request, [app.id], `Rise (${app.name})`);
   await page.goto(`/applications/${app.id}`);
-  await expect(page.getByText('Not monitored').first()).toBeVisible();
+  // [77] The page has loaded (the entered price scores it, so it no longer reads "Not monitored").
+  await expect(page.getByRole('heading', {level: 1, name: app.name})).toBeVisible();
   await page.screenshot({path: `${SHOTS}/adv36-app-detail.png`, fullPage: true});
   // Found: "Based on pricing (1 of 3 checks); dependencies and hosting not checked yet. Licence is not monitored: nothing has been entered for it."
   await expect(page.getByText(/pricing \(\d of \d checks\)/)).toHaveCount(0);

@@ -20,7 +20,7 @@ export type FixInstructionsInput = {
   /** The application's notices; only open ones are used. */
   rows: InboxRow[];
   /** The application's dependencies, for the latest known version of each package. */
-  dependencies?: Dependency[];
+  dependencies?: Pick<Dependency, 'name' | 'latestVersion'>[];
   /** "Copy fix instructions for all": ends with the open notices a code change cannot fix. */
   isAll?: boolean;
 };
@@ -45,14 +45,21 @@ const quoted = (text: string) =>
 
 const isOpen = (row: InboxRow) => OPEN_MATCH_STATUSES.includes(row.match.status);
 
+/** An advisory id or a version is outside text too: written inline only when it is a plain token, else quoted. */
+const PLAIN_TOKEN = /^[\w.:+~^-]{1,100}$/;
+const valueLines = (label: string, value: string | null | undefined, missing: string): string[] =>
+  !value ? [`- ${label}: ${missing}`] : PLAIN_TOKEN.test(value) ? [`- ${label}: ${value}`] : [`- ${label}, as the source gave it:`, quoted(value)];
+
 /** One notice under its package or runtime: the advisory or the end-of-support date, its severity and its source. */
 function noticeLines({notice}: InboxRow): string[] {
   const source = notice.sourceUrl ? `[${notice.sourceName}](${notice.sourceUrl})` : notice.sourceName;
+  const id = notice.externalId;
+  const isPlainId = id !== null && PLAIN_TOKEN.test(id);
   const what =
     notice.category === NOTICE_CATEGORY.lifecycle
       ? `End of support${notice.dueOn ? ` on ${formatDate(notice.dueOn)}` : ''}`
-      : `Advisory ${notice.externalId ?? '(no ID given)'}`;
-  return [`- **${what}** (${NOTICE_SEVERITY_LABEL[notice.severity]}), source: ${source}`, quoted(notice.title)];
+      : `Advisory ${isPlainId ? id : id === null ? '(no ID given)' : '(its ID, as the source gave it, is quoted below)'}`;
+  return [`- **${what}** (${NOTICE_SEVERITY_LABEL[notice.severity]}), source: ${source}`, ...(id !== null && !isPlainId ? [quoted(id)] : []), quoted(notice.title)];
 }
 
 /** The Markdown to paste into an AI agent; the same function serves one notice, one package and the whole application. */
@@ -77,8 +84,8 @@ export function fixInstructions({app, rows, dependencies = [], isAll = false}: F
       '',
       `## ${component}`,
       '',
-      `- In use: ${groupRows[0].match.version ?? 'not recorded'}`,
-      `- Latest known: ${latest ?? 'not known'}`,
+      ...valueLines('In use', groupRows[0].match.version, 'not recorded'),
+      ...valueLines('Latest known', latest, 'not known'),
       ...groupRows.flatMap(noticeLines),
     );
   }

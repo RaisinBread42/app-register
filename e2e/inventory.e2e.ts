@@ -34,5 +34,6 @@ test('editing an application records its environments and repository, shown on i
   await expect(page.getByRole('checkbox', {name: 'Production'})).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('Production', {exact: true}).first()).toBeVisible();
-  await expect(page.getByRole('link', {name: 'https://git.example.test/facilities/room-booker'})).toHaveAttribute('rel', /noopener/);
+  // [77] The link reads as the repository's short name; it still opens the recorded address, safely.
+  await expect(page.locator('a[href="https://git.example.test/facilities/room-booker"]')).toHaveAttribute('rel', /noopener/);
 });
