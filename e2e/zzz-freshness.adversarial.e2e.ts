@@ -130,6 +130,7 @@ test('ADV31-E6 AC3/AC4: Settings › Monitoring sources and the Overview after t
   await page.goto('/');
   await expect(page.getByRole('heading', {name: 'Overview'})).toBeVisible();
   await shot(page, 'overview');
-  await expect(page.getByText(/Last successful check/).first()).toBeVisible();
+  // [77] The header says when a source last answered, and how many of the sources in use are out of date.
+  await expect(page.getByText(/^Checked .+ · \d+ of \d+ sources? out of date$/).first()).toBeVisible();
   expect((await page.getByText(/out of date/).allInnerTexts()).length, 'stale sources are flagged').toBeGreaterThan(0);
 });

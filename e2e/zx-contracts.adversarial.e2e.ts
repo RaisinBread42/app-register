@@ -104,7 +104,8 @@ test('ADV-34-E5 a passed deadline with no decision is on the Overview and in Not
   const id = await appIdOf(request, 'Room Booker');
   await post(request, `/api/apps/${id}/contract`, {renewalDate: day(5), noticePeriodDays: 30});
   await page.goto('/');
-  await expect(page.getByText(/passed with no decision/).first()).toBeVisible();
+  // [77] Coming up lists it, with the other passed ones first, as passed with no decision.
+  await expect(page.getByRole('list', {name: 'Coming up'}).getByRole('listitem').filter({hasText: 'Room Booker · notice deadline'})).toContainText('Passed with no decision');
   await page.screenshot({path: `${SHOTS}/adv34-overview.png`, fullPage: true});
   await page.goto('/notices');
   await expect(page.getByText(/Room Booker: the cancellation deadline passed on/).first()).toBeVisible();

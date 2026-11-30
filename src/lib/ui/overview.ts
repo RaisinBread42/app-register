@@ -1,38 +1,39 @@
 import {
+  APP_GROUP,
   COMING_UP_SOON_DAYS,
   COMING_UP_TONE,
   DATE_KIND,
   MATCH_STATUS,
   MONITORING_SOURCE_STATUS,
+  MS_PER_HOUR,
   NOTICE_SEVERITY,
   OVERVIEW_DATES_DAYS,
-  OVERVIEW_DEADLINE_DAYS,
-  OVERVIEW_QUEUE_LIMIT,
+  OVERVIEW_HANDLED_DAYS,
+  SOURCE_FRESH_HOURS,
   type ComingUpTone,
   type DateKind,
 } from '@/lib/constants';
 import {daysBetween} from '@/lib/contract-dates';
 import {addDaysIso} from '@/lib/notice-alerts';
 import type {App, MonitoringSource, Notice} from './api-client';
+import {appGroup, topIssues} from './catalog';
 import {hasEverAnswered, staleSources} from './freshness';
-import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxRows, type InboxRow} from './notice-inbox';
-import {formatDateTime} from './register-view';
+import {DEFAULT_INBOX_VIEW, deadlineTag, INBOX_STATUS, inboxRows, type InboxRow} from './notice-inbox';
+import {formatDate, formatDateTime, timeAgo} from './register-view';
 
 /**
- * The Overview's rules (spec §4.1, Journey A): what needs attention first, in a few
- * numbers and a short queue, then dates and the portfolio. Pure, so they are tested
- * without a page. Nothing unhandled drops out silently: snoozed notices and passed
- * notice deadlines are counted and shown.
+ * The Overview's rules (spec §4.1, Journey A): what needs you today first, as a count and a short queue, then dates
+ * and the portfolio. Pure, so they are tested without a page. Nothing unhandled drops out silently: snoozed notices
+ * and passed notice deadlines are counted and shown.
  */
 
 export type KeyNumbers = {
-  /** Open notices (new or in review). */
-  needAttention: number;
-  critical: number;
-  inReview: number;
+  /** Open notices (new or in review), urgent or not. */
+  open: number;
   /** Counted apart from the open ones, never hidden. */
   snoozed: number;
-  deadlinesSoon: number;
+  /** [77] Marked handled in the last OVERVIEW_HANDLED_DAYS days, for "N handled this week". */
+  handledThisWeek: number;
   /** Cancellation deadlines that passed with no decision recorded ([34]): they stay until someone decides. */
   overdue: number;
   /** Sources whose last check failed or is older than the freshness window. */
@@ -40,15 +41,13 @@ export type KeyNumbers = {
 };
 
 export function keyNumbers(notices: Notice[], apps: App[], sources: MonitoringSource[], today: string, now = new Date(`${today}T12:00:00Z`)): KeyNumbers {
-  const open = inboxRows(notices, DEFAULT_INBOX_VIEW);
-  const until = addDaysIso(today, OVERVIEW_DEADLINE_DAYS);
+  const weekStart = addDaysIso(today, 1 - OVERVIEW_HANDLED_DAYS);
   return {
-    needAttention: open.length,
-    critical: open.filter((row) => row.notice.severity === NOTICE_SEVERITY.critical).length,
-    inReview: open.filter((row) => row.match.status === MATCH_STATUS.reviewing).length,
-    snoozed: inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed}).length,
-    // Still open in its own time zone, within 30 days, and not decided yet: the ones to decide before they pass.
-    deadlinesSoon: apps.filter((app) => isDeadlineAhead(app, today) && app.noticeDeadline! <= until && !app.contract?.decision).length,
+    open: inboxRows(notices, DEFAULT_INBOX_VIEW, today).length,
+    snoozed: inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed}, today).length,
+    handledThisWeek: inboxRows(notices, {...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.handled}, today).filter(
+      (row) => (row.match.statusChangedAt ?? '').slice(0, 10) >= weekStart,
+    ).length,
     overdue: apps.filter(isOverdue).length,
     staleSources: staleSources(sources, now).length,
   };
@@ -70,16 +69,25 @@ export function isDeadlineAhead(app: Pick<App, 'contract' | 'noticeDeadline'>, t
   return app.contract ? !app.contract.isDeadlinePassed : app.noticeDeadline >= today;
 }
 
-/** The most urgent open notices, as the inbox orders them. Snoozed and handled ones are counted elsewhere, never hidden silently. */
-export function urgentQueue(notices: Notice[], limit = OVERVIEW_QUEUE_LIMIT): InboxRow[] {
-  return inboxRows(notices, DEFAULT_INBOX_VIEW).slice(0, limit);
+/** [77] The hero's left panel is in the error colours when something in the queue is critical or a deadline in it has passed. */
+export function isHeroLoud(queue: InboxRow[], today: string): boolean {
+  return queue.some((row) => row.notice.severity === NOTICE_SEVERITY.critical || deadlineTag(row.notice, today)?.tone === COMING_UP_TONE.passed);
 }
 
-export type DateRowData = {appId: string; title: string; date: string; kind: DateKind; isOverdue: boolean; isDecided: boolean};
+/**
+ * [77] The quiet line at the foot of the hero: the queue's order, how many of it are in review (so acting on an item
+ * shows on return, Journey A), and how many notices were handled this week.
+ */
+export function heroFoot(queue: InboxRow[], handledThisWeek: number): string {
+  const inReview = queue.filter((row) => row.match.status === MATCH_STATUS.reviewing).length;
+  return ['Most severe first.', inReview ? `${inReview} in review.` : '', `${handledThisWeek} handled this week.`].filter(Boolean).join(' ');
+}
+
+export type DateRowData = {appId: string; appName: string; date: string; kind: DateKind; isOverdue: boolean; isDecided: boolean; isAutoRenew: boolean};
 
 /**
  * [68] How a coming date reads on the Overview: a notice deadline passed with no decision is the loudest; one within
- * COMING_UP_SOON_DAYS is flagged; later ones, and deadlines already decided, are quiet text.
+ * COMING_UP_SOON_DAYS is flagged; later ones, and deadlines already decided, are quiet text ([77] "in 6 days").
  */
 export function comingUpTag(row: DateRowData, today: string): {label: string; tone: ComingUpTone} {
   if (row.isOverdue) {
@@ -87,7 +95,7 @@ export function comingUpTag(row: DateRowData, today: string): {label: string; to
   }
   // A deadline still ahead in its own time zone can be a day behind today's UTC date ([34] isDeadlineAhead): its last day.
   const days = Math.max(0, daysBetween(today, row.date));
-  const when = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+  const when = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
   if (row.isDecided) {
     return {label: `${when} · decided`, tone: COMING_UP_TONE.later};
   }
@@ -95,51 +103,79 @@ export function comingUpTag(row: DateRowData, today: string): {label: string; to
 }
 
 /**
- * [68] The hero's words when no notice is open. It is calm only when nothing else is owed: a notice deadline that
- * passed with no decision is the loudest state (brand.md), and a register no source has answered may still hide notices.
+ * [68] The hero's words when nothing needs you today. It is calm only when nothing else is owed: a notice deadline
+ * that passed with no decision is the loudest state (brand.md), and a register no source has answered, or whose
+ * sources are out of date or could not be read, may still hide notices.
  */
-export function calmHeading(numbers: Pick<KeyNumbers, 'overdue' | 'staleSources'>, sources: MonitoringSource[] | null): {title: string; detail: string} {
+export function calmHeading(numbers: Pick<KeyNumbers, 'open' | 'overdue' | 'staleSources'>, sources: MonitoringSource[] | null): {title: string; detail: string} {
   if (numbers.overdue) {
     const deadlines = numbers.overdue === 1 ? '1 notice deadline' : `${numbers.overdue} notice deadlines`;
-    return {title: `Nothing open, but ${deadlines} passed with no decision`, detail: 'Record a decision on the application’s page; until then it stays in Coming up.'};
+    return {title: `${deadlines} passed with no decision`, detail: 'Record a decision on the application’s Licences tab; until then it stays in Coming up.'};
   }
   if (sources !== null && !hasEverAnswered(sources)) {
-    return {title: 'Nothing open yet, but nothing has been checked', detail: 'No source has answered yet, so there may be notices still to find.'};
+    return {
+      title: numbers.open ? 'Nothing needs you today, but nothing has been checked' : 'Nothing open yet, but nothing has been checked',
+      detail: 'No source has answered yet, so there may be notices still to find.',
+    };
   }
   if (numbers.staleSources || sources === null) {
-    return {title: 'Nothing open, but some data is out of date', detail: ''};
+    return {title: 'Nothing needs you today, but some data is out of date', detail: ''};
   }
-  return {title: 'Nothing needs attention', detail: ''};
+  return {title: 'Nothing needs you today', detail: ''};
 }
 
-/** Notice deadlines passed with no decision (first), then notice deadlines and renewals in the next 90 days, soonest first. */
+/** Notice deadlines passed with no decision (first), then notice deadlines and renewals in the next 30 days, soonest first. */
 export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_DAYS): DateRowData[] {
   const until = addDaysIso(today, days);
-  const rows: DateRowData[] = apps.flatMap((app) => [
-    ...(app.noticeDeadline && (isOverdue(app) || (isDeadlineAhead(app, today) && app.noticeDeadline <= until))
-      ? [{appId: app.id, title: `${app.name} notice deadline`, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app), isDecided: Boolean(app.contract?.decision)}]
-      : []),
-    ...(app.renewalDate && app.renewalDate >= today && app.renewalDate <= until
-      ? [{appId: app.id, title: `${app.name} renewal`, date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false, isDecided: false}]
-      : []),
-  ]);
-  return rows.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  const rows: DateRowData[] = apps.flatMap((app) => {
+    const base = {appId: app.id, appName: app.name, isAutoRenew: app.contract?.isAutoRenew === true};
+    return [
+      ...(app.noticeDeadline && (isOverdue(app) || (isDeadlineAhead(app, today) && app.noticeDeadline <= until))
+        ? [{...base, date: app.noticeDeadline, kind: DATE_KIND.notice, isOverdue: isOverdue(app), isDecided: Boolean(app.contract?.decision)}]
+        : []),
+      ...(app.renewalDate && app.renewalDate >= today && app.renewalDate <= until ? [{...base, date: app.renewalDate, kind: DATE_KIND.renewal, isOverdue: false, isDecided: false}] : []),
+    ];
+  });
+  return rows.sort((a, b) => a.date.localeCompare(b.date) || a.appName.localeCompare(b.appName) || a.kind.localeCompare(b.kind));
 }
 
-export type PortfolioSummary = {total: number; monitored: number; notMonitored: number; withOpenNotices: number};
+const SHORT_DATE = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'});
 
-/** Monitored means something has been checked (a health score exists); the rest are named, not hidden or called healthy. */
+/** [77] "14 Dec", as Coming up shows a date; a passed date from another year keeps its year. */
+export function shortDate(iso: string, today: string): string {
+  const isOtherYear = iso < today && iso.slice(0, 4) !== today.slice(0, 4);
+  return isOtherYear ? formatDate(iso) : SHORT_DATE.format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
+}
+
+export type PortfolioSummary = {total: number; healthy: number; attention: number; notMonitored: number};
+
+/**
+ * [77] The portfolio in the Applications list's own groups ([69] appGroup), so the two pages agree: healthy when
+ * checked and fine, need attention, and not monitored (nothing has checked it, so it is never counted healthy).
+ */
 export function portfolioSummary(apps: App[], notices: Notice[]): PortfolioSummary {
-  const withOpen = new Set(inboxRows(notices, DEFAULT_INBOX_VIEW).map((row) => row.match.app.id));
-  const monitored = apps.filter((app) => app.health.score !== null).length;
-  return {total: apps.length, monitored, notMonitored: apps.length - monitored, withOpenNotices: withOpen.size};
+  const issues = topIssues(notices);
+  const count = (group: string) => apps.filter((app) => appGroup(app, issues) === group).length;
+  return {total: apps.length, healthy: count(APP_GROUP.good), attention: count(APP_GROUP.attention), notMonitored: count(APP_GROUP.notMonitored)};
 }
 
-/** The portfolio line under the totals. An app with no score may have nothing recorded, or not be checked yet. */
-export function portfolioNote(summary: PortfolioSummary): string {
-  return summary.notMonitored
-    ? `${summary.monitored} have a health score. ${summary.notMonitored} have none yet (nothing recorded to check, or not checked yet), so they are not counted as healthy.`
-    : `All ${summary.monitored} have a health score.`;
+/** "A, B and C". */
+const listWords = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''));
+
+/**
+ * [77] The portfolio's footnote about sources: the ones in use that answered within the freshness window, and how
+ * recently ("OSV.dev and endoflife.date checked in the last hour"). Null when none has.
+ */
+export function freshSourcesNote(sources: MonitoringSource[] | null, now: Date): string | null {
+  const oldest = now.getTime() - SOURCE_FRESH_HOURS * MS_PER_HOUR;
+  const fresh = (sources ?? []).filter(
+    (source) => source.appNames.length > 0 && source.status === MONITORING_SOURCE_STATUS.reachable && source.lastRefreshedAt && Date.parse(source.lastRefreshedAt) >= oldest,
+  );
+  if (!fresh.length) {
+    return null;
+  }
+  const hours = Math.max(1, Math.ceil((now.getTime() - Math.min(...fresh.map((source) => Date.parse(source.lastRefreshedAt!)))) / MS_PER_HOUR));
+  return `${listWords(fresh.map((source) => source.name))} checked in the last ${hours === 1 ? 'hour' : `${hours} hours`}`;
 }
 
 /** The latest time any source answered, or null when none has yet; known even while every source is failing now. */
@@ -148,16 +184,47 @@ export function lastSuccessfulCheck(sources: MonitoringSource[]): string | null 
   return times.length ? times.sort().at(-1)! : null;
 }
 
-/** The header line: when data was last good, or why there is no such time. */
+/** The words when no source has answered: none answered on its last check, or none was ever asked. */
+const noAnswerWords = (sources: MonitoringSource[]) =>
+  sources.some((source) => source.status === MONITORING_SOURCE_STATUS.unavailable) ? 'No source answered on the last check.' : 'No source has been checked yet.';
+
+/** The header line: when data was last good, or why there is no such time (the Governance board). */
 export function checkStatusLine(sources: MonitoringSource[] | null): string {
   if (sources === null) {
     return 'Could not read the monitoring sources just now.';
   }
   const last = lastSuccessfulCheck(sources);
-  if (last) {
-    return `Last successful check: ${formatDateTime(last)}`;
+  return last ? `Last successful check: ${formatDateTime(last)}` : noAnswerWords(sources);
+}
+
+/** [77] The Overview's freshness line, in parts: when a source last answered, then the state of the sources in use. */
+export type FreshnessLine = {checked: string | null; state: string | null; isOutOfDate: boolean};
+
+/**
+ * [77] "Checked 4 min ago · all 3 sources up to date"; when sources are out of date, not checked yet or could not be
+ * read, the state says so instead (and the page links it to Settings › Sources). Sources nothing uses are not counted.
+ */
+export function freshnessLine(sources: MonitoringSource[] | null, now: Date): FreshnessLine {
+  if (sources === null) {
+    return {checked: null, state: 'Could not read the sources just now', isOutOfDate: true};
   }
-  return sources.some((source) => source.status === MONITORING_SOURCE_STATUS.unavailable)
-    ? 'No source answered on the last check.'
-    : 'No source has been checked yet.';
+  const inUse = sources.filter((source) => source.appNames.length > 0);
+  const last = lastSuccessfulCheck(sources);
+  if (!last) {
+    return {checked: null, state: noAnswerWords(sources).slice(0, -1), isOutOfDate: inUse.length > 0};
+  }
+  const checked = `Checked ${timeAgo(last, now)}`;
+  if (!inUse.length) {
+    return {checked, state: null, isOutOfDate: false};
+  }
+  const stale = staleSources(sources, now).length;
+  const unchecked = inUse.filter((source) => source.status === MONITORING_SOURCE_STATUS.configured).length;
+  const of = `of ${inUse.length} ${inUse.length === 1 ? 'source' : 'sources'}`;
+  if (stale) {
+    return {checked, state: `${stale} ${of} out of date`, isOutOfDate: true};
+  }
+  if (unchecked) {
+    return {checked, state: `${unchecked} ${of} not checked yet`, isOutOfDate: true};
+  }
+  return {checked, state: inUse.length === 1 ? '1 source up to date' : `all ${inUse.length} sources up to date`, isOutOfDate: false};
 }

@@ -4,7 +4,7 @@ Each screen answers one question. The table says what comes first, second and th
 
 | Screen | Question | 1st: the hero | 2nd | 3rd, quiet |
 | --- | --- | --- | --- | --- |
-| Overview | What needs attention today? | The urgent count as the display number and the attention queue, most severe first, each row with its next step | Coming dates (renewals, notice deadlines) in the next 90 days | Portfolio summary on a muted surface; source freshness; recent activity |
+| Overview | What needs you today? | The count of what needs you today as the display number and the queue beside it, most severe first, each row with its next step | Coming dates (renewals, notice deadlines) in the next 30 days, beside a quiet portfolio summary | Source freshness; what happened recently |
 | Applications | What do we manage, and which ones need help? | Search and the list, sorted by needs attention, grouped by state, each row's highest issue as a badge | Filters, kept to one compact row | Add and Import, top right; archived applications behind the view switch |
 | Application detail | Is this application healthy, and why? | Its open notices as a count ("1 critical of 2 open notices") with a severity breakdown, and its "Needs attention" findings with next steps | Owner, type, environments, contract dates; the health score in its own card with what lowers it | Tabs for dependencies, hosting, licences, relationships and activity |
 | Notices | What changed or is due, and what do I do about it? | The inbox grouped by urgency (Act now, Due soon, To look at), with the selected notice open beside it: "What to do" and its actions before the evidence | The view switch and filters; keyboard shortcuts as quiet text | Snoozed and handled notices, behind the view switch |
@@ -15,14 +15,15 @@ Each screen answers one question. The table says what comes first, second and th
 
 ## Overview, in detail
 
-- **Header:** the page title "Overview" with "Checked 4 min ago" as meta. No other button competes here.
-- **Hero:** one raised panel.
-  - The count leads in the display style: in the error colour when anything is critical, in the primary text colour otherwise.
-  - Then the words "need attention", and one line of what kind ("1 critical · 2 in review · 1 snoozed").
-  - Beside it, the attention queue. Each row has a severity badge, the title, the application, the why line, the source and time as meta, and one button naming the next step. The first row's button is the screen's one primary.
-- **Nothing urgent:** the hero says "Nothing needs attention", and when the next thing is due, with links to the Notices inbox. No red anywhere, and no primary button: there is nothing to act on.
-  - It is calm only when nothing else is owed. A notice deadline that passed with no decision is the loudest state, so the hero names it instead ("Nothing open, but 1 notice deadline passed with no decision").
-  - When no source has answered yet, the hero says so ("Nothing open yet, but nothing has been checked").
-- **Coming up:** a compact list of dates in the next 90 days, each with "In 6 days". A badge appears only within 14 days. A deadline already decided reads as quiet text.
-- **Source freshness:** a warning banner when sources are out of date, after the portfolio summary, never above the hero.
-- **Portfolio:** quiet counts on a muted surface (healthy, need attention, not monitored), with a link to Applications. No charts unless a comparison over time changes a decision.
+- **Header:** the page title "Overview" with "Checked 4 min ago · all 3 sources up to date" as meta: when a source last answered, then the sources in use. When some are out of date, not checked yet, or could not be read, the second part says so instead ("1 of 3 sources out of date"), linked to Settings › Sources. No other button competes here.
+- **Hero:** one raised panel. What needs you today is an open notice that is critical or high, or a notice deadline that has passed or falls within 14 days.
+  - Left, on the error-muted surface when anything in it is critical or passed (muted otherwise): the count in the display style (in the error colour when loud), the words "need you today", and one line of what kind ("2 security advisories · 1 renewal decision"). At its foot, quiet: "Most severe first. 1 in review. 5 handled this week." and a "2 snoozed" link to the snoozed notices (snoozed is counted, never hidden).
+  - Right, the queue with no heading of its own (a list named "Needs you today" for screen readers). Each row has a pill (the severity, or for a deadline how soon: "Due in 6 days", "Passed"), "Title · Application" with the application as a link, the why line, the source and time as meta ("GHSA-… · OSV · found 20 min ago"; "Contract" for a deadline), and one button naming the next step: "Review notice", or "Record decision" (the application's Licences tab) for a deadline. The first row's button is the screen's one primary. At the foot, "See all 7 open notices".
+- **Nothing needs you today:** the hero says "Nothing needs you today", when the next thing is due, and "2 open notices to look at" when some are open but none is urgent. No red anywhere, and no primary button: there is nothing to act on.
+  - It is calm only when nothing else is owed. A notice deadline that passed with no decision is the loudest state, so the hero names it instead ("1 notice deadline passed with no decision").
+  - When no source has answered yet, the hero says so ("Nothing open yet, but nothing has been checked"); sources out of date or unreadable say "Nothing needs you today, but some data is out of date".
+- **Below the hero, side by side:**
+  - **Coming up** ("Next 30 days" beside its title): one row per date, "14 Dec", "Payroll Cloud · notice deadline" (the application first, the kind quieter), and how soon. A pill appears only within 14 days ("in 6 days"); later dates are plain text ("in 26 days"); a deadline passed with no decision comes first, in the error colour; a deadline already decided reads as quiet text. Each row opens the application's Licences tab.
+  - **Portfolio** on a muted surface, with "Open Applications": three quiet figures in the Applications list's own groups (Healthy in the success colour, Need attention, Not monitored), and a footnote ("24 applications · OSV.dev and endoflife.date checked in the last hour") built from the sources in use. No charts unless a comparison over time changes a decision.
+- **Source freshness:** a warning banner when sources are out of date, below Coming up and Portfolio, never above the hero.
+- **Recently:** a plain section (no card), the latest few events as quiet lines, each ending in how long ago.
