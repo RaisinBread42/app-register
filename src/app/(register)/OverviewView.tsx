@@ -115,7 +115,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   const numbers = keyNumbers(notices, apps, sources ?? [], today, serverNow);
   const queue = todayQueue(notices, today);
   const dates = upcomingDates(apps, today);
-  const addButton = <Button label="+ Add application" variant="primary" onClick={() => setIsAdding(true)} />;
+  const addButton = <Button label="Add application" variant="primary" onClick={() => setIsAdding(true)} />;
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>

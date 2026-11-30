@@ -15,7 +15,7 @@ test('a fresh workspace explains the product, offers add or import, shows the ch
 
   await page.goto('/');
   await expect(page.getByText(/keeps every application your company buys or builds in one place/)).toBeVisible();
-  await expect(page.getByRole('button', {name: '+ Add application'}).first()).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Add application'}).first()).toBeVisible();
   await expect(page.getByRole('button', {name: 'Import CSV'})).toBeVisible();
   await expect(page.getByText('0 of 3 done')).toBeVisible();
   for (const step of ['Add your applications', 'Connect sources', 'Configure notices']) {
