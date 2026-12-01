@@ -527,6 +527,8 @@ export type ApiClientConfig = {
 export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
 export type CurrentSession = {user: SignedInUser | null; workspace: {id: string; name: string}};
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
+/** [82] After a Cognito sign-in: the session, in the person's starting workspace. */
+export type CognitoSessionStart = {token: string; expiresAt: string; workspace: {id: string; name: string}};
 export type WorkspaceUser = {id: string; name: string; email: string; role: MemberRole; createdAt: string};
 export type NewUserInput = {name: string; email: string; password: string; role: MemberRole};
 export type FirstAdminInput = {setupPassword: string; name: string; email: string; password: string};
@@ -600,6 +602,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
   return {
     async signIn(email: string, password: string): Promise<SessionStart> {
       return request<SessionStart>(HTTP_METHOD.post, API_ROUTES.sessions, {body: {email, password}});
+    },
+    /** [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. */
+    async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string}): Promise<CognitoSessionStart> {
+      return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input});
     },
     async isSetupNeeded(): Promise<boolean> {
       return (await get<{isNeeded: boolean}>(API_ROUTES.setup)).isNeeded;

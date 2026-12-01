@@ -26,6 +26,22 @@ param uiApiKey string = ''
 @description('[42] 32 random bytes in base64 that encrypt GitHub and Azure DevOps tokens at rest (D11). Empty: no token can be added.')
 param credentialsKey string = ''
 
+@allowed(['local', 'cognito'])
+@description('[82] How people sign in: local (email and password, the default) or cognito (AWS Cognito managed login, docs/auth-cognito.md). Cognito needs the four cognito* values below.')
+param authProvider string = 'local'
+
+@description('[82] The Cognito user pool\'s region, e.g. eu-west-2 (the Region output of infra/cognito/uat.yaml). Empty until Cognito is set up.')
+param cognitoRegion string = ''
+
+@description('[82] The Cognito user pool id (the UserPoolId output). Not a secret.')
+param cognitoUserPoolId string = ''
+
+@description('[82] The public app client id, no secret (the ClientId output). Not a secret.')
+param cognitoClientId string = ''
+
+@description('[82] The managed-login host name, e.g. name.auth.eu-west-2.amazoncognito.com (the Domain output). Not a secret.')
+param cognitoDomain string = ''
+
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
 var suffix = uniqueString(resourceGroup().id)
@@ -148,7 +164,13 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
             // [37] The UI needs no API key: it acts with each user's session. UI_PASSWORD only until the first Admin exists.
             empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}],
             // [42] Encrypts source tokens at rest; without it the GitHub sync cannot be set up.
-            empty(credentialsKey) ? [] : [{name: 'CREDENTIALS_KEY', secretRef: 'credentials-key'}]
+            empty(credentialsKey) ? [] : [{name: 'CREDENTIALS_KEY', secretRef: 'credentials-key'}],
+            // [82] Sign-in: local until authProvider is cognito. The Cognito ids are public values, not secrets.
+            [{name: 'AUTH_PROVIDER', value: authProvider}],
+            empty(cognitoRegion) ? [] : [{name: 'COGNITO_REGION', value: cognitoRegion}],
+            empty(cognitoUserPoolId) ? [] : [{name: 'COGNITO_USER_POOL_ID', value: cognitoUserPoolId}],
+            empty(cognitoClientId) ? [] : [{name: 'COGNITO_CLIENT_ID', value: cognitoClientId}],
+            empty(cognitoDomain) ? [] : [{name: 'COGNITO_DOMAIN', value: cognitoDomain}]
           )
         }
       ]

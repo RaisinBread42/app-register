@@ -1,0 +1,158 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  [82] App Register UAT sign-in: an Amazon Cognito user pool (Essentials) with managed login (version 2, default
+  branding) and one public app client (authorization code with PKCE, no secret). People sign up with a username,
+  an email (verified) and a password, and sign in with their email or username and password; with an SES sender,
+  also with a one-time code by email. Steps: docs/auth-cognito.md. UAT only; never PROD.
+
+Parameters:
+  PoolName:
+    Type: String
+    Default: app-register-uat
+    Description: The user pool's name, as the Cognito console lists it.
+  DomainPrefix:
+    Type: String
+    AllowedPattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
+    Description: >-
+      The managed-login prefix, unique in the region: the sign-in pages live at
+      https://<prefix>.auth.<region>.amazoncognito.com. Lowercase letters, numbers and hyphens; Cognito refuses
+      prefixes containing aws, amazon or cognito.
+  AppUrl:
+    Type: String
+    Default: https://appreg-uat.salmongrass-5614a0a0.centralus.azurecontainerapps.io
+    AllowedPattern: '^https://[^/]+$'
+    Description: App Register UAT's public URL (APP_PUBLIC_URL), no trailing slash. Cognito sends people back to <AppUrl>/auth/callback.
+  SesIdentityArn:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional. The ARN of an Amazon SES verified identity (an email address or a domain) in this account, such as
+      arn:aws:ses:eu-west-2:123456789012:identity/sign-in@example.com. Empty: Cognito sends its own emails (a small
+      daily quota) and the one-time code by email is not offered, because Cognito requires SES for it.
+  SesFromAddress:
+    Type: String
+    Default: ''
+    Description: Optional, with SesIdentityArn. The From address, such as "App Register <sign-in@example.com>"; it must belong to that identity.
+
+Conditions:
+  HasSes: !Not [!Equals [!Ref SesIdentityArn, '']]
+  HasFrom: !Not [!Equals [!Ref SesFromAddress, '']]
+
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Ref PoolName
+      # Managed login and choice-based sign-in (passwordless one-time codes) need Essentials or Plus.
+      UserPoolTier: ESSENTIALS
+      DeletionProtection: ACTIVE
+      # A username at sign-up; the verified email also signs in (an alias). Fixed once the pool exists.
+      AliasAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+      AutoVerifiedAttributes:
+        - email
+      # A changed email only replaces the old one once the new one is verified.
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate:
+          - email
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      # One-time codes as a first factor do not work with required MFA.
+      MfaConfiguration: 'OFF'
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+        SignInPolicy:
+          AllowedFirstAuthFactors: !If [HasSes, [PASSWORD, EMAIL_OTP], [PASSWORD]]
+      EmailConfiguration: !If
+        - HasSes
+        - EmailSendingAccount: DEVELOPER
+          SourceArn: !Ref SesIdentityArn
+          # An email identity is its own From; a domain identity needs one.
+          From: !If [HasFrom, !Ref SesFromAddress, !Ref 'AWS::NoValue']
+        - EmailSendingAccount: COGNITO_DEFAULT
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref DomainPrefix
+      # 2 = managed login (1 is the classic hosted UI).
+      ManagedLoginVersion: 2
+
+  AppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: app-register-uat
+      # Public client: App Register proves itself with PKCE, not a secret.
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      SupportedIdentityProviders:
+        - COGNITO
+      CallbackURLs:
+        - !Sub '${AppUrl}/auth/callback'
+      LogoutURLs:
+        - !Sub '${AppUrl}/sign-in'
+      ExplicitAuthFlows:
+        - ALLOW_USER_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      # App Register reads the ID token once, at sign-in, and keeps its own session.
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+        RefreshToken: days
+
+  # An app client made outside the console has no managed-login style until one is created; these are Cognito's defaults.
+  ManagedLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref AppClient
+      UseCognitoProvidedValues: true
+
+Outputs:
+  Region:
+    Description: COGNITO_REGION
+    Value: !Ref 'AWS::Region'
+  UserPoolId:
+    Description: COGNITO_USER_POOL_ID
+    Value: !Ref UserPool
+  ClientId:
+    Description: COGNITO_CLIENT_ID
+    Value: !Ref AppClient
+  Domain:
+    Description: COGNITO_DOMAIN (a host name, no https://)
+    Value: !Sub '${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com'
+  OneTimeCodeByEmail:
+    Description: Whether the one-time code by email is offered (needs an SES identity)
+    Value: !If [HasSes, 'yes', 'no: deploy again with SesIdentityArn to offer it']

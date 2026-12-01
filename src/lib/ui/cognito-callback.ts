@@ -1,0 +1,53 @@
+import {HTTP_STATUS, OAUTH_PARAM, ROUTES, SIGN_IN_ERROR, UI_QUERY, type SignInError} from '@/lib/constants';
+import {ApiError, type CognitoSessionStart} from './api-client';
+import {isSameState, type CognitoFlow} from './cognito-flow';
+import {safeNextPath} from './ui-access';
+
+/**
+ * [82] What `/auth/callback` does when Cognito sends the browser back: the flow this browser started must still be
+ * there (it is read once) and its state must match; then the API exchanges the code and verifies the ID token, and the
+ * person goes to the page they asked for, in their starting workspace (a new person's own, if they had none). Anything
+ * else goes back to sign-in with a reason in words, never the token or what Cognito said.
+ */
+
+export type CallbackOutcome = {session: CognitoSessionStart | null; destination: string};
+
+type SignInWithCognito = (input: {code: string; codeVerifier: string; nonce: string}) => Promise<CognitoSessionStart>;
+
+export async function finishCognitoSignIn(flow: CognitoFlow | null, params: URLSearchParams, signIn: SignInWithCognito): Promise<CallbackOutcome> {
+  if (!flow) {
+    console.warn('Cognito sign-in refused: no sign-in was started in this browser, or it was already used');
+    return refused(SIGN_IN_ERROR.expired);
+  }
+  if (!isSameState(flow, params.get(OAUTH_PARAM.state))) {
+    console.warn('Cognito sign-in refused: state does not match');
+    return refused(SIGN_IN_ERROR.failed);
+  }
+  const code = params.get(OAUTH_PARAM.code);
+  if (params.get(OAUTH_PARAM.error) || !code) {
+    console.warn('Cognito sign-in refused: Cognito returned no code');
+    return refused(SIGN_IN_ERROR.failed);
+  }
+  try {
+    const session = await signIn({code, codeVerifier: flow.verifier, nonce: flow.nonce});
+    return {session, destination: safeNextPath(flow.next, ROUTES.home)};
+  } catch (error) {
+    if (error instanceof ApiError && error.status === HTTP_STATUS.forbidden) {
+      return refused(SIGN_IN_ERROR.unverifiedEmail);
+    }
+    if (error instanceof ApiError && error.status === HTTP_STATUS.notFound) {
+      return refused(SIGN_IN_ERROR.notConfigured);
+    }
+    console.warn('Cognito sign-in refused by the API', {name: error instanceof Error ? error.name : typeof error});
+    return refused(SIGN_IN_ERROR.failed);
+  }
+}
+
+/** The sign-in page with a reason it can put in words. */
+export function signInWithError(reason: SignInError): string {
+  return `${ROUTES.signIn}?${new URLSearchParams({[UI_QUERY.signInError]: reason})}`;
+}
+
+function refused(reason: SignInError): CallbackOutcome {
+  return {session: null, destination: signInWithError(reason)};
+}

@@ -1,0 +1,21 @@
+import {redirect} from 'next/navigation';
+import {publicApiClient} from '@/lib/ui/api-client';
+import {finishCognitoSignIn} from '@/lib/ui/cognito-callback';
+import {keepSession, takeCognitoFlow} from '@/lib/ui/session-cookie';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * GET /auth/callback?code=&state= ([82]): where Cognito managed login sends the browser back. The flow cookie is read
+ * once and deleted; the state must match it; the API then exchanges the code (PKCE) and verifies the ID token. The
+ * App Register session goes into its httpOnly cookie, and the browser goes on (`cognito-callback.ts`).
+ */
+export async function GET(request: Request): Promise<Response> {
+  const flow = await takeCognitoFlow();
+  const client = publicApiClient();
+  const {session, destination} = await finishCognitoSignIn(flow, new URL(request.url).searchParams, (input) => client.signInWithCognito(input));
+  if (session) {
+    await keepSession(session);
+  }
+  redirect(destination);
+}

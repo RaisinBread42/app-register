@@ -11,3 +11,12 @@ export const CurrentUserProvider = CurrentUserContext.Provider;
 export function useCurrentUser(): SignedInUser | null {
   return useContext(CurrentUserContext);
 }
+
+/** [82] Whether people sign in with a password here (local sign-in); with AWS Cognito the password is Cognito's. */
+const PasswordSignInContext = createContext(true);
+
+export const PasswordSignInProvider = PasswordSignInContext.Provider;
+
+export function useHasPasswordSignIn(): boolean {
+  return useContext(PasswordSignInContext);
+}

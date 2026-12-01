@@ -28,8 +28,19 @@ const EMPTY: NewUserInput = {name: '', email: '', password: '', role: MEMBER_ROL
 /**
  * [37] Settings › Users (Admins only): who can sign in to this workspace and their role.
  * Admins manage users, sources, API keys and notification rules; Members work on notices and apps.
+ * [82] With AWS Cognito sign-in nobody sets a password for someone else: no Add user here ([81] invites by email).
  */
-export function UsersSection({users, currentUserId, keys}: {users: WorkspaceUser[]; currentUserId: string; keys: UsersKeys}) {
+export function UsersSection({
+  users,
+  currentUserId,
+  keys,
+  canAddWithPassword,
+}: {
+  users: WorkspaceUser[];
+  currentUserId: string;
+  keys: UsersKeys;
+  canAddWithPassword: boolean;
+}) {
   const [isAdding, setAdding] = useState(false);
   const [values, setValues] = useState(EMPTY);
   const [removing, setRemoving] = useState<WorkspaceUser | null>(null);
@@ -47,7 +58,7 @@ export function UsersSection({users, currentUserId, keys}: {users: WorkspaceUser
     <VStack gap={5}>
       <HStack gap={4} vAlign="center" hAlign="between" wrap="wrap">
         <Text color="secondary">Admins manage users, sources, API keys and notification rules. Members work on notices and applications.</Text>
-        <Button label="+ Add user" variant="primary" onClick={() => setAdding(true)} />
+        {canAddWithPassword && <Button label="+ Add user" variant="primary" onClick={() => setAdding(true)} />}
       </HStack>
       <FormError error={role.error} />
       <PanelCard title="Users" subtitle={`${users.length} with access`} isFlush>

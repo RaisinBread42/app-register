@@ -163,6 +163,8 @@ export const users = pgTable(
     email: text('email').notNull().unique('users_email_unique'),
     /** scrypt, as `scrypt$N$r$p$salt$hash` (base64); never the password. */
     passwordHash: text('password_hash').notNull(),
+    /** [82] The Cognito user's `sub` once they have signed in with Cognito: who they are there, whatever their email. */
+    authSubject: text('auth_subject').unique('users_auth_subject_unique'),
     /** Failed sign-ins in a row; the account locks for a while at SIGN_IN_MAX_FAILURES. */
     failedSignIns: integer('failed_sign_ins').notNull().default(0),
     lockedUntil: timestamp('locked_until', {withTimezone: true}),

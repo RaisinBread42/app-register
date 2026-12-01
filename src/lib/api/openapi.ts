@@ -1137,10 +1137,26 @@ export const openApiSpec = {
     },
     '/api/sessions': {
       post: {
-        summary: '[37] Sign in with email and password (no token needed). A wrong email or password is a 401 that never says which; the account locks for a while after repeated failures',
+        summary: '[37] Sign in with email and password (no token needed). A wrong email or password is a 401 that never says which; the account locks for a while after repeated failures. [82] 404 while people sign in with AWS Cognito',
         security: [],
         requestBody: {required: true, content: {'application/json': {schema: input({email: text, password: text}, ['email', 'password'])}}},
-        responses: {201: json(ref('SessionStart'), 'Signed in'), 400: errors[400], 401: errors[401], 500: errors[500]},
+        responses: {201: json(ref('SessionStart'), 'Signed in'), 400: errors[400], 401: errors[401], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/sessions/cognito': {
+      post: {
+        summary:
+          '[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created; pending invitations are accepted, and someone in no workspace gets one of their own. 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified',
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({code: text, codeVerifier: text, nonce: text}, ['code', 'codeVerifier', 'nonce'])}}},
+        responses: {
+          201: json(strict({token: text, expiresAt: timestamp, workspace: strict({id, name: text})}), 'Signed in'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
       },
     },
     '/api/sessions/current': {
@@ -1155,9 +1171,9 @@ export const openApiSpec = {
     },
     '/api/sessions/current/password': {
       post: {
-        summary: "[37] Change the signed-in user's own password; their other sessions end",
+        summary: "[37] Change the signed-in user's own password; their other sessions end. [82] 404 while people sign in with AWS Cognito",
         requestBody: {required: true, content: {'application/json': {schema: input({currentPassword: text, newPassword: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['currentPassword', 'newPassword'])}}},
-        responses: {204: {description: 'Changed'}, 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+        responses: {204: {description: 'Changed'}, 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/setup': {
@@ -1167,13 +1183,13 @@ export const openApiSpec = {
         responses: {200: json(strict({isNeeded: {type: 'boolean'}}), 'Setup state'), 500: errors[500]},
       },
       post: {
-        summary: '[37] First-run setup: creates the first Admin, signed in at once. Needs the old shared UI_PASSWORD; refused once any user exists',
+        summary: '[37] First-run setup: creates the first Admin, signed in at once. Needs the old shared UI_PASSWORD; refused once any user exists. [82] 404 while people sign in with AWS Cognito',
         security: [],
         requestBody: {
           required: true,
           content: {'application/json': {schema: input({setupPassword: text, name: text, email: text, password: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['setupPassword', 'name', 'email', 'password'])}},
         },
-        responses: {201: json(ref('SessionStart'), 'Created and signed in'), 400: errors[400], 403: errors[403], 500: errors[500]},
+        responses: {201: json(ref('SessionStart'), 'Created and signed in'), 400: errors[400], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/users': {
@@ -1182,7 +1198,7 @@ export const openApiSpec = {
         responses: {200: json(strict({users: {type: 'array', items: ref('WorkspaceUser')}}), 'Users'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
       post: {
-        summary: '[37] Give someone access with a role (Admin only). A new email gets an account with the starting password; an email whose account has access elsewhere is a 400',
+        summary: '[37] Give someone access with a role (Admin only). A new email gets an account with the starting password; an email whose account has access elsewhere is a 400. [82] 404 while people sign in with AWS Cognito: members are invited by email instead ([81])',
         parameters: [idempotencyKey],
         requestBody: {
           required: true,

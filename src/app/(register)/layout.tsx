@@ -1,5 +1,6 @@
 import {redirect} from 'next/navigation';
 import {HTTP_STATUS, ROUTES} from '@/lib/constants';
+import {isCognitoSignIn} from '@/lib/auth-provider';
 import {ApiError, apiClient, type SignedInUser} from '@/lib/ui/api-client';
 import {openCount, todayQueue} from '@/lib/ui/notice-inbox';
 import {RegisterShell, type NavCounts} from './_components/RegisterShell';
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export default async function RegisterLayout({children}: {children: React.ReactNode}) {
   const user = await signedInUser();
   return (
-    <RegisterShell counts={await navCounts()} user={user} hasDemoData={await hasDemoData()}>
+    <RegisterShell counts={await navCounts()} user={user} hasDemoData={await hasDemoData()} hasPasswordSignIn={!isCognitoSignIn()}>
       {children}
     </RegisterShell>
   );

@@ -4,7 +4,9 @@ import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
+import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
 import {
   apiClient,
   type ApiKey,
@@ -257,7 +259,9 @@ export async function signOutAction(): Promise<void> {
   } finally {
     (await cookies()).delete(SESSION_COOKIE);
   }
-  redirect(ROUTES.signIn);
+  // [82] With Cognito, its own session ends too; Cognito then sends the browser back to sign-in.
+  const settings = isCognitoSignIn() ? cognitoSettingsOrLog() : null;
+  redirect(settings ? cognitoSignOutUrl(settings) : ROUTES.signIn);
 }
 
 /** [37] Admin: gives someone access with a role. */

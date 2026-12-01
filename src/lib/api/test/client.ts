@@ -43,6 +43,7 @@ import * as noticesRoute from '@/app/api/notices/route';
 import * as sessionsRoute from '@/app/api/sessions/route';
 import * as currentSession from '@/app/api/sessions/current/route';
 import * as currentPassword from '@/app/api/sessions/current/password/route';
+import * as cognitoSessions from '@/app/api/sessions/cognito/route';
 import * as setupRoute from '@/app/api/setup/route';
 import * as usersRoute from '@/app/api/users/route';
 import * as userById from '@/app/api/users/[id]/route';
@@ -171,6 +172,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sessions': sessionsRoute,
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,
+  '/api/sessions/cognito': cognitoSessions,
   '/api/setup': setupRoute,
   '/api/users': usersRoute,
   '/api/users/{id}': userById,
