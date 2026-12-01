@@ -5,13 +5,14 @@ import {DropdownMenu, DropdownMenuItem} from '@astryxdesign/core/DropdownMenu';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {PASSWORD_MIN_LENGTH} from '@/lib/constants';
 import {changePasswordAction, signOutAction} from '../actions';
-import {useCurrentUser} from './current-user';
+import {useCurrentUser, useHasPasswordSignIn} from './current-user';
 import {EditDialog} from './EditDialog';
 import {useAction} from './use-action';
 
-/** [37] The topbar's account menu: who is signed in, change password, sign out. */
+/** [37] The topbar's account menu: who is signed in, change password, sign out. [82] No password to change with Cognito. */
 export function AccountMenu() {
   const user = useCurrentUser();
+  const hasPassword = useHasPasswordSignIn();
   const [isChanging, setChanging] = useState(false);
   if (!user) {
     return null;
@@ -19,7 +20,7 @@ export function AccountMenu() {
   return (
     <>
       <DropdownMenu button={{label: user.name, variant: 'ghost', size: 'sm'}} alignment="end">
-        <DropdownMenuItem label="Change password" onClick={() => setChanging(true)} />
+        {hasPassword && <DropdownMenuItem label="Change password" onClick={() => setChanging(true)} />}
         <DropdownMenuItem label="Sign out" onClick={() => void signOutAction()} />
       </DropdownMenu>
       {isChanging && <ChangePasswordDialog onClose={() => setChanging(false)} />}

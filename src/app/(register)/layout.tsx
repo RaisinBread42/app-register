@@ -1,5 +1,6 @@
 import {redirect} from 'next/navigation';
 import {HTTP_STATUS, ROUTES} from '@/lib/constants';
+import {isCognitoSignIn} from '@/lib/auth-provider';
 import {ApiError, apiClient, type CurrentSession, type MyWorkspace, type SignedInUser} from '@/lib/ui/api-client';
 import {openCount, todayQueue} from '@/lib/ui/notice-inbox';
 import {RegisterShell, type NavCounts} from './_components/RegisterShell';
@@ -11,7 +12,7 @@ export default async function RegisterLayout({children}: {children: React.ReactN
   const {user, workspace} = await signedInSession();
   const workspaces = {current: workspace, mine: await myWorkspaces()};
   return (
-    <RegisterShell counts={await navCounts()} user={user} workspaces={workspaces} hasDemoData={await hasDemoData()}>
+    <RegisterShell counts={await navCounts()} user={user} workspaces={workspaces} hasDemoData={await hasDemoData()} hasPasswordSignIn={!isCognitoSignIn()}>
       {children}
     </RegisterShell>
   );

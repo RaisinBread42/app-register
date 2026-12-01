@@ -4,9 +4,12 @@ import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
+import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
 import {
   apiClient,
+  signOutApiClient,
   type ApiKey,
   type AppImportCounts,
   type ImportPlan,
@@ -253,12 +256,17 @@ function refreshNotices() {
  * call fails or the session had already ended (a 401 redirects): the token was only ever in that cookie.
  */
 export async function signOutAction(): Promise<void> {
+  // [82] With Cognito, sign-out always ends at Cognito's /logout, whatever the API answers: else Cognito's own session
+  // would sign the next person at this browser straight back in. App Register's session ends best-effort (an ended
+  // one answers 401, which is fine).
+  const settings = isCognitoSignIn() ? cognitoSettingsOrLog() : null;
+  const destination = settings ? cognitoSignOutUrl(settings) : ROUTES.signIn;
   try {
-    await runAction(() => apiClient().signOut());
+    await runAction(() => signOutApiClient().signOut());
   } finally {
     (await cookies()).delete(SESSION_COOKIE);
   }
-  redirect(ROUTES.signIn);
+  redirect(destination);
 }
 
 /** [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). */

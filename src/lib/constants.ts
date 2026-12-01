@@ -33,11 +33,14 @@ export const ROUTES = {
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
   setup: '/setup',
+  /** [82] Starts sign-in with AWS Cognito's managed login (`?next=`), and where Cognito sends the browser back. */
+  cognitoSignIn: '/auth/sign-in',
+  authCallback: '/auth/callback',
   /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
 } as const;
-/** [37] UI paths anyone may open without a session. */
-export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup];
+/** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
+export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
 
 /** Sections of Settings, chosen with `?section=`. Sources and People live here (ADR 0003). */
 export const SETTINGS_SECTION = {
@@ -88,6 +91,8 @@ export const UI_QUERY = {
   tab: 'tab',
   /** [37] Where sign-in returns to: a path on this site. */
   next: 'next',
+  /** [82] Why signing in with Cognito did not work: one of SIGN_IN_ERROR, shown in words on the sign-in page. */
+  signInError: 'error',
   /** [59] The code an AI agent shows its user, on the approval page. */
   code: 'code',
   /** Search text the topbar hands to the applications list. */
@@ -198,7 +203,82 @@ export const ENV = {
   emailProvider: 'EMAIL_PROVIDER',
   /** [42] 32 random bytes (base64) that encrypt source tokens at rest (D11). Without it no token can be added. */
   credentialsKey: 'CREDENTIALS_KEY',
+  /** [82] How people sign in: `local` (email and password, the default) or `cognito` (AWS Cognito managed login). */
+  authProvider: 'AUTH_PROVIDER',
+  /** [82] The Cognito user pool's region and id, the public app client's id (no secret), and the managed-login domain (a host name). */
+  cognitoRegion: 'COGNITO_REGION',
+  cognitoUserPoolId: 'COGNITO_USER_POOL_ID',
+  cognitoClientId: 'COGNITO_CLIENT_ID',
+  cognitoDomain: 'COGNITO_DOMAIN',
 } as const;
+
+/** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
+export const AUTH_PROVIDER = {local: 'local', cognito: 'cognito'} as const;
+export type AuthProvider = (typeof AUTH_PROVIDER)[keyof typeof AUTH_PROVIDER];
+
+/**
+ * [82] Signing in with AWS Cognito managed login: OAuth 2.0 authorization code with PKCE (S256), `state` and `nonce`.
+ * The verifier, state, nonce and the page to return to wait in a short-lived httpOnly cookie scoped to the callback.
+ */
+export const COGNITO_FLOW_COOKIE = 'app_register_cognito_flow';
+export const COGNITO_FLOW_MINUTES = 10;
+/** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
+export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
+export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
+export const COGNITO_SCOPES = 'openid email profile';
+export const COGNITO_RESPONSE_TYPE = 'code';
+export const COGNITO_GRANT_TYPE = 'authorization_code';
+export const COGNITO_CODE_CHALLENGE_METHOD = 'S256';
+/** Cognito's managed-login and token paths, on the domain; the JWKS path on the issuer. */
+export const COGNITO_PATH = {authorize: '/oauth2/authorize', token: '/oauth2/token', logout: '/logout', jwks: '/.well-known/jwks.json'} as const;
+/** The query parameters Cognito reads and answers with. */
+export const OAUTH_PARAM = {
+  responseType: 'response_type',
+  clientId: 'client_id',
+  redirectUri: 'redirect_uri',
+  scope: 'scope',
+  state: 'state',
+  nonce: 'nonce',
+  codeChallenge: 'code_challenge',
+  codeChallengeMethod: 'code_challenge_method',
+  grantType: 'grant_type',
+  code: 'code',
+  codeVerifier: 'code_verifier',
+  logoutUri: 'logout_uri',
+  error: 'error',
+} as const;
+/** The only signature accepted on an ID token (Cognito signs with RS256); `none` and HS* are refused. */
+export const JWT_ALGORITHM_RS256 = 'RS256';
+export const JWK_KEY_TYPE_RSA = 'RSA';
+/** A JWK's `use` for a signing key; a key marked for anything else never verifies a token. */
+export const JWK_USE_SIGNATURE = 'sig';
+export const ID_TOKEN_USE = 'id';
+/** How far a token's `exp` and `iat` may be off from this server's clock. */
+export const TOKEN_CLOCK_SKEW_SECONDS = 60;
+/** Random bytes in each of the verifier, state and nonce. */
+export const COGNITO_RANDOM_BYTES = 32;
+export const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
+/**
+ * [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page (the words are on that page), and as
+ * the API's `code` on a 403: an unverified email, an account linked to a different sign-in, an email that belongs to
+ * another account, or a person in no workspace yet (sign-up is open; access needs an invitation).
+ */
+export const SIGN_IN_ERROR = {
+  notConfigured: 'not-configured',
+  failed: 'failed',
+  expired: 'expired',
+  unverifiedEmail: 'unverified-email',
+  linkedElsewhere: 'linked-elsewhere',
+  emailTaken: 'email-taken',
+  noWorkspace: 'no-workspace',
+} as const;
+export const SIGN_IN_ERRORS = Object.values(SIGN_IN_ERROR);
+export type SignInError = (typeof SIGN_IN_ERRORS)[number];
+/**
+ * [82] Stored as the password hash of a user who signs in with Cognito: not a scrypt hash, so no password ever matches it
+ * (`verifyPassword` refuses any other scheme). The column stays NOT NULL; nothing is narrowed.
+ */
+export const EXTERNAL_SIGN_IN_PASSWORD_HASH = 'external-sign-in';
 
 /** Backends the email port can use. Start with a test sink; real providers come later. */
 export const EMAIL_PROVIDER = {
@@ -216,6 +296,8 @@ export const API_ROUTES = {
   sessions: `${API_PATH_PREFIX}/sessions`,
   /** [37] `GET` says whether the first Admin still has to be created; `POST` creates it. */
   setup: `${API_PATH_PREFIX}/setup`,
+  /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
+  cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
   /** [37] The workspace's users and their roles (Admin only). */
   users: `${API_PATH_PREFIX}/users`,
   apps: `${API_PATH_PREFIX}/apps`,
@@ -592,6 +674,12 @@ export const AUDIT_ACTION = {
   userAdded: 'user.added',
   userRoleChanged: 'user.role_changed',
   userRemoved: 'user.removed',
+  /** [82] An existing user's account was linked to their Cognito sign-in by their verified email (to: the provider). */
+  userSignInLinked: 'user.sign_in_linked',
+  /** [82] Someone new signed up through Cognito and got an account (to: the provider). */
+  userSignedUp: 'user.signed_up',
+  /** [82] A user's Cognito email changed to one another account here has, so App Register kept the old one (never an address). */
+  userEmailChangeRefused: 'user.email_change_refused',
   /** [59] A user approved an AI agent's request (to: the agent's name), or revoked its session. */
   agentApproved: 'agent.approved',
   agentRevoked: 'agent.revoked',
@@ -1120,6 +1208,7 @@ export const PASSWORD_MAX_LENGTH = 200;
 export const SIGN_IN_MAX_FAILURES = 5;
 export const SIGN_IN_LOCK_MINUTES = 15;
 export const USER_NAME_MAX_LENGTH = 100;
+
 /** [37] The `GET`/`DELETE /api/sessions/:id` segment for the caller's own session. */
 export const CURRENT_SESSION = 'current';
 

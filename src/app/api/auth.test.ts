@@ -29,7 +29,7 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
-const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token'];
+const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
 /** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */
 const SELF_ROUTES = ['/api/sessions/current', '/api/sessions/current/password'];
 

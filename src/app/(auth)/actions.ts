@@ -1,16 +1,13 @@
 'use server';
 
-import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {ROUTES, SESSION_COOKIE} from '@/lib/constants';
+import {ROUTES} from '@/lib/constants';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {publicApiClient, type FirstAdminInput, type SessionStart} from '@/lib/ui/api-client';
+import {keepSession} from '@/lib/ui/session-cookie';
 import {safeNextPath} from '@/lib/ui/ui-access';
 
-/**
- * [37] Signing in and first-run setup. The session token goes into an httpOnly cookie
- * (no script can read it), SameSite=Lax, Secure in production, ending with the session.
- */
+/** [37] Signing in and first-run setup. The session token goes into an httpOnly cookie (`session-cookie.ts`). */
 
 export async function signInAction(email: string, password: string, next: string | null): Promise<ActionResult> {
   let session: SessionStart | undefined;
@@ -34,14 +31,4 @@ export async function setUpAction(input: FirstAdminInput): Promise<ActionResult>
   }
   await keepSession(session);
   redirect(ROUTES.home);
-}
-
-async function keepSession(session: SessionStart): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, session.token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: ROUTES.home,
-    expires: new Date(session.expiresAt),
-  });
 }

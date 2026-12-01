@@ -6,7 +6,7 @@ Variable **names** only, never values.
 | --- | --- | --- |
 | URL | TBD (preview / single VM) | TBD |
 | Hosting | Single Node process (Next.js) | Same shape; human-promoted |
-| Auth | UI: each person signs in with their own email and password ([37]); roles Admin and Member per workspace; sessions in an httpOnly cookie. API: bearer API keys (hashed in `api_keys`, one workspace per key) or a session token | Same |
+| Auth | UI: each person signs in with their own email and password ([37]), or, with `AUTH_PROVIDER=cognito`, through AWS Cognito managed login ([82], [auth-cognito.md](auth-cognito.md)); roles Admin and Member per workspace; App Register's own session in an httpOnly cookie either way. API: bearer API keys (hashed in `api_keys`, one workspace per key) or a session token | Same |
 | Database | Postgres 18 via `DATABASE_URL` | Postgres 18 via `DATABASE_URL` |
 | Other services | Email sink / provider via `EMAIL_*` | Real email provider |
 | Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable` | Same |
@@ -23,6 +23,11 @@ Variable **names** only, never values.
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email and in the AI agent guide and approval links ([59]); email falls back to `APP_URL`, agent links to the address the request came in on, when unset | Host env |
 | `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
 | `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
+| `AUTH_PROVIDER` | ([82]) `local` (the default: email and password, [37]) or `cognito` (AWS Cognito managed login). With `cognito`, password sign-in, password change, first-run setup and adding a user with a starting password are off (404); API keys and agent connections are unchanged. Any other value is `local` | Host env; UAT: Bicep `authProvider` |
+| `COGNITO_REGION` | ([82]) The Cognito user pool's AWS region, e.g. `eu-west-2` | Host env; UAT: Bicep `cognitoRegion` |
+| `COGNITO_USER_POOL_ID` | ([82]) The user pool id, e.g. `eu-west-2_AbC123` (not a secret) | Host env; UAT: Bicep `cognitoUserPoolId` |
+| `COGNITO_CLIENT_ID` | ([82]) The public app client's id (PKCE, no client secret; not a secret) | Host env; UAT: Bicep `cognitoClientId` |
+| `COGNITO_DOMAIN` | ([82]) The managed-login host name, e.g. `name.auth.eu-west-2.amazoncognito.com` (no `https://`). Cognito sends people back to `${APP_PUBLIC_URL}/auth/callback`, so `APP_PUBLIC_URL` must be set too. With `cognito` and any of these missing, sign-in refuses to start and the log names what is missing | Host env; UAT: Bicep `cognitoDomain` |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.
@@ -54,6 +59,10 @@ Only Admins can list, create or revoke keys from Settings ([37]).
 5. The UI no longer uses `APP_REGISTER_API_KEY`; only the daily job and scripts do.
 
 Sessions last 7 days or until sign-out; removing someone's access ends their sessions at once; five wrong passwords in a row (signing in or changing the password) lock an account for 15 minutes. There is no rate limit on signing in yet: put one in front of `POST /api/sessions` at the ingress before a public pilot.
+
+## Moving to AWS Cognito ([82])
+
+Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces. Sign-up on Cognito is open, but only people in a workspace (invited by an Admin) can use App Register.
 
 ## Deploy flow
 

@@ -124,7 +124,9 @@ describe('[41] export, personal data and retention', () => {
         const path = join(dir, name);
         return statSync(path).isDirectory() ? files(path) : /\.(md|ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
       });
-    const offending = [...files('docs'), ...files('src'), 'README.md']
+    // ADV41 points its own run of this guard at a probe page outside docs/ (trust-claims-guard.adversarial.test.ts).
+    const probe = process.env.TRUST_PROBE_DIR ? files(process.env.TRUST_PROBE_DIR) : [];
+    const offending = [...files('docs'), ...files('src'), 'README.md', ...probe]
       .filter((path) => !allowed.some((part) => path.includes(part)))
       .flatMap((path) => readFileSync(path, 'utf8').split('\n').filter((line) => CLAIM.test(line) && !DISCLAIMER.test(line)).map((line) => `${path}: ${line.trim()}`));
     expect(offending).toEqual([]);

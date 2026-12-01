@@ -129,6 +129,7 @@ const ROLLBACK_0028 = '0028_app_access.down.sql';
 const ROLLBACK_0029 = '0029_app_icons.down.sql';
 const ROLLBACK_0030 = '0030_workspaces.down.sql';
 const ROLLBACK_0031 = '0031_workspace_review_fixes.down.sql';
+const ROLLBACK_0032 = '0032_cognito_sign_in.down.sql';
 const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
@@ -170,7 +171,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -712,6 +713,21 @@ describe('database schema', () => {
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     const restored = (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     expect(TABLES_0017.every((name) => restored.includes(name))).toBe(true);
+  });
+
+  it('[82] migration 0032 only adds the Cognito subject and issuer columns, every user kept; its rollback drops just those', async () => {
+    const userColumns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'users'`)).rows.map((row) => row.column_name);
+    const userId = newId();
+    await t.client.query(`insert into users (id, name, email, password_hash) values ($1, 'Morgan Admin', 'morgan@example.test', 'scrypt$x')`, [userId]);
+    expect((await t.client.query(`select auth_subject from users`)).rows).toEqual([{auth_subject: null}]);
+    await t.client.query(`update users set auth_subject = 'sub-1' where id = $1`, [userId]);
+    await rollBackThrough(t, ROLLBACK_0032);
+    expect(await userColumns()).not.toContain('auth_subject');
+    expect(await userColumns()).not.toContain('auth_issuer');
+    expect(await userColumns()).toContain('email_verified_at');
+    expect((await t.client.query(`select id from users`)).rows).toEqual([{id: userId}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await userColumns()).toContain('auth_subject');
   });
 
   it('migration 0031 only adds when an email was verified and who created a workspace with which key; its rollback drops just those and keeps users and workspaces', async () => {

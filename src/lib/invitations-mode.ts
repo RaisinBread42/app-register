@@ -1,10 +1,12 @@
+import {isCognitoSignIn} from '@/lib/auth-provider';
+
 /**
  * [81] Whether workspace invitations are on: only with Cognito sign-in ([82]), which checks that a person controls their
  * email. With password sign-in an email an Admin typed proves nothing, so inviting is refused and people are added in
- * Settings › Users. [82] brings `isCognitoSignIn` in `src/lib/auth-provider.ts`; this then calls it.
+ * Settings › Users. One source of truth: `isCognitoSignIn` in `src/lib/auth-provider.ts`.
  */
 export function areInvitationsOn(env: Record<string, string | undefined> = process.env): boolean {
-  return env.AUTH_PROVIDER === 'cognito';
+  return isCognitoSignIn(env);
 }
 
 /** Why inviting is refused with password sign-in, in the API's answer and on Settings › Workspace. */

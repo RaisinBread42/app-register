@@ -22,3 +22,12 @@ export const CurrentWorkspaceProvider = CurrentWorkspaceContext.Provider;
 export function useCurrentWorkspace(): CurrentWorkspace | null {
   return useContext(CurrentWorkspaceContext);
 }
+
+/** [82] Whether people sign in with a password here (local sign-in); with AWS Cognito the password is Cognito's. */
+const PasswordSignInContext = createContext(true);
+
+export const PasswordSignInProvider = PasswordSignInContext.Provider;
+
+export function useHasPasswordSignIn(): boolean {
+  return useContext(PasswordSignInContext);
+}

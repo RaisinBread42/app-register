@@ -54,11 +54,22 @@ describe('[81] workspaces: adversarial', () => {
 
   const token = async (email: string, password = PASSWORD) => (await signIn(t.db, {email, password})).token;
 
+  /**
+   * Adapted ([82] AC5): with Cognito sign-in, adding a user with a starting password is off (404), which closes these
+   * attacks at the root. The account is then made as it could have been before the switch, with local sign-in, so the
+   * invariants below are still checked.
+   */
+  const addWithPassword = async (adminToken: string, workspaceId: string, user: {name: string; email: string; password: string}) => {
+    expect((await callApi(adminToken, 'POST', '/api/users', {body: {...user, role: MEMBER_ROLE.member}})).status).toBe(404);
+    await addUser(t.db, workspaceId, {...user, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+  };
+  const fabrikamId = async () => (await t.db.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.slug, 'fabrikam')))[0].id;
+
   it('an Admin of ANOTHER workspace cannot claim an invitation to Contoso by creating an account for the invited email', async () => {
     // Contoso's Admin invites a new colleague who has no account yet, as an Admin.
     expect((await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.admin}})).status).toBe(201);
     // Quinn, Admin of Fabrikam only, makes an account with that email and a password Quinn chose.
-    expect((await callApi(tokens.quinn, 'POST', '/api/users', {body: {name: 'Sam', email: 'sam@example.test', password: ATTACKER_PASSWORD, role: MEMBER_ROLE.member}})).status).toBe(201);
+    await addWithPassword(tokens.quinn, await fabrikamId(), {name: 'Sam', email: 'sam@example.test', password: ATTACKER_PASSWORD});
     // Quinn signs in with it.
     const hijacked = await token('sam@example.test', ATTACKER_PASSWORD);
     const mine = (await callApi(hijacked, 'GET', '/api/workspaces')).body.workspaces.map((row: {name: string}) => row.name);
@@ -69,7 +80,7 @@ describe('[81] workspaces: adversarial', () => {
 
   it('an account pre-made for a predictable email by another workspace is not handed Contoso when Contoso adds that email', async () => {
     // Quinn (Fabrikam only) makes an account for an address Contoso is likely to add later, with Quinn's password.
-    expect((await callApi(tokens.quinn, 'POST', '/api/users', {body: {name: 'Sam Newcomer', email: 'sam@example.test', password: ATTACKER_PASSWORD, role: MEMBER_ROLE.member}})).status).toBe(201);
+    await addWithPassword(tokens.quinn, await fabrikamId(), {name: 'Sam Newcomer', email: 'sam@example.test', password: ATTACKER_PASSWORD});
     // Later, Contoso's Admin adds the new colleague by email, as an Admin.
     const added = await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.admin}});
     expect(added.status).toBe(201);
@@ -83,7 +94,7 @@ describe('[81] workspaces: adversarial', () => {
     // Riley (a Member here) creates a workspace, so is an Admin there, and adds the invited email with Riley's own password.
     const sideId = (await callApi(tokens.riley, 'POST', '/api/workspaces', {body: {name: 'Riley side project'}})).body.workspace.id as string;
     await callApi(tokens.riley, 'POST', `/api/workspaces/${sideId}/switch`);
-    expect((await callApi(tokens.riley, 'POST', '/api/users', {body: {name: 'Sam', email: 'sam@example.test', password: ATTACKER_PASSWORD, role: MEMBER_ROLE.member}})).status).toBe(201);
+    await addWithPassword(tokens.riley, sideId, {name: 'Sam', email: 'sam@example.test', password: ATTACKER_PASSWORD});
     const hijacked = await signIn(t.db, {email: 'sam@example.test', password: ATTACKER_PASSWORD});
     const roles = (await callApi(hijacked.token, 'GET', '/api/workspaces')).body.workspaces as {id: string; role: string}[];
     expect(roles.find((row) => row.id === contosoId)).toBeUndefined();
@@ -103,7 +114,7 @@ describe('[81] workspaces: adversarial', () => {
   it('an invitation consumed because the person was added another way leaves an audit event, and is not listed as pending meanwhile', async () => {
     await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.member}});
     // The Admin then adds Sam with a starting password (Settings › Users).
-    expect((await callApi(tokens.morgan, 'POST', '/api/users', {body: {name: 'Sam', email: 'sam@example.test', password: PASSWORD, role: MEMBER_ROLE.member}})).status).toBe(201);
+    await addWithPassword(tokens.morgan, contosoId, {name: 'Sam', email: 'sam@example.test', password: PASSWORD});
     const pendingWhileMember = (await callApi(tokens.morgan, 'GET', '/api/workspace/invitations')).body.invitations;
     await signIn(t.db, {email: 'sam@example.test', password: PASSWORD});
     const [invitation] = await t.db.select().from(workspaceInvitations).where(eq(workspaceInvitations.workspaceId, contosoId));

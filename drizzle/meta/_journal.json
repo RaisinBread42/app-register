@@ -225,6 +225,13 @@
       "when": 1796133466539,
       "tag": "0031_workspace_review_fixes",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796134665376,
+      "tag": "0032_cognito_sign_in",
+      "breakpoints": true
     }
   ]
 }

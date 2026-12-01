@@ -9,7 +9,7 @@ import {MEMBER_ROLE, PRODUCT_NAME, ROUTES, WORKSPACE_CHANNEL} from '@/lib/consta
 import type {SignedInUser} from '@/lib/ui/api-client';
 import {AppsIcon, GovernanceIcon, NoticesIcon, OverviewIcon, SettingsIcon} from '@/lib/ui/icons';
 import {BrandMark, SidebarRule, WorkspaceCard} from './Brand';
-import {CurrentUserProvider, CurrentWorkspaceProvider, type CurrentWorkspace} from './current-user';
+import {CurrentUserProvider, CurrentWorkspaceProvider, PasswordSignInProvider, type CurrentWorkspace} from './current-user';
 import {DemoState} from './DemoBanner';
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -34,12 +34,15 @@ export function RegisterShell({
   user,
   workspaces,
   hasDemoData,
+  hasPasswordSignIn,
 }: {
   children: React.ReactNode;
   counts: NavCounts;
   user: SignedInUser;
   workspaces: CurrentWorkspace;
   hasDemoData: boolean | null;
+  /** [82] False with AWS Cognito sign-in: no password to change here. */
+  hasPasswordSignIn: boolean;
 }) {
   const pathname = usePathname();
   useWorkspaceTabsInStep(workspaces.current.id);
@@ -69,9 +72,11 @@ export function RegisterShell({
       }>
       <CurrentUserProvider value={user}>
         <CurrentWorkspaceProvider value={workspaces}>
-          {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
-          <DemoState key={String(hasDemoData)} initial={hasDemoData} />
-          {children}
+          <PasswordSignInProvider value={hasPasswordSignIn}>
+            {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
+            <DemoState key={String(hasDemoData)} initial={hasDemoData} />
+            {children}
+          </PasswordSignInProvider>
         </CurrentWorkspaceProvider>
       </CurrentUserProvider>
     </AppShell>

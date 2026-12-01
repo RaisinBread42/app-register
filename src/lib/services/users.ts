@@ -178,7 +178,8 @@ async function adminCount(tx: AppDatabase, workspaceId: string): Promise<number>
   return row.count;
 }
 
-async function recordUserEvent(
+/** Appends one user event (added, role changed, removed; [82] sign-in linked or signed up) to the workspace's audit trail. */
+export async function recordUserEvent(
   tx: AppDatabase,
   workspaceId: string,
   userId: string,

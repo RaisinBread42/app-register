@@ -1,5 +1,6 @@
 import {VStack} from '@astryxdesign/core/VStack';
 import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {isCognitoSignIn} from '@/lib/auth-provider';
 import {areInvitationsOn} from '@/lib/invitations-mode';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
@@ -48,7 +49,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
   }
   if (section === SETTINGS_SECTION.users) {
     const users = await client.listUsers();
-    return <UsersSection users={users} currentUserId={currentUserId} keys={{add: crypto.randomUUID(), role: keysFor(users)}} />;
+    return <UsersSection users={users} currentUserId={currentUserId} keys={{add: crypto.randomUUID(), role: keysFor(users)}} canAddWithPassword={!isCognitoSignIn()} />;
   }
   if (section === SETTINGS_SECTION.people) {
     const [people, leavers] = await Promise.all([client.listPeople(), client.listLeavers().catch(() => [])]);
