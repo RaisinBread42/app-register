@@ -3,12 +3,12 @@ import {and, eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AUDIT_ACTION, EXTERNAL_SIGN_IN_PASSWORD_HASH, MEMBER_ROLE} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
-import {auditEvents, memberships, users, workspaces} from '@/lib/db/schema';
+import {auditEvents, memberships, users, userSessions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from './actor';
 import {signInWithCognito} from './cognito-sign-in';
 import {authenticateSession, signIn} from './sessions';
-import {FORGER_KEY, TEST_COGNITO, fakeCognito, idClaims, signedToken, unsignedToken, type Claims, type FakeCognito} from './test/fake-cognito';
+import {FORGER_KEY, TEST_COGNITO, TEST_ISSUER, fakeCognito, idClaims, signedToken, unsignedToken, type Claims, type FakeCognito} from './test/fake-cognito';
 import {addUser, createFirstAdmin} from './users';
 
 const invitations = vi.hoisted(() => ({accept: vi.fn<(...args: unknown[]) => Promise<string[]>>()}));
@@ -66,32 +66,36 @@ describe('[82] signing in with AWS Cognito', () => {
 
     const linked = await signInWith(idClaims(MORGAN, NOW));
     const bySubject = await signInWith(idClaims({...MORGAN, email: 'morgan.new@example.test'}, NOW));
-    await signInWith(idClaims(NEWCOMER, NOW));
+    const newcomer = signInWith(idClaims(NEWCOMER, NOW));
+    await expect(newcomer).rejects.toMatchObject({code: 'no-workspace'});
 
-    const after = await userByEmail(MORGAN.email);
+    // Matched by subject, the same user now has Cognito's new verified email.
+    const after = await userByEmail('morgan.new@example.test');
+    expect(after.id).toBe(before.id);
     expect(after.authSubject).toBe(MORGAN.sub);
     expect(after.passwordHash).toBe(before.passwordHash);
     expect(linked.workspace?.id).toBe(workspaceId);
     expect((await authenticateSession(t.db, bySubject.token, NOW))?.userId).toBe(after.id);
-    expect(await userByEmail('morgan.new@example.test')).toBeUndefined();
     expect((await userByEmail(NEWCOMER.email)).authSubject).toBe(NEWCOMER.sub);
     const events = await t.db.select().from(auditEvents).where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.action, AUDIT_ACTION.userSignInLinked)));
     expect(events).toEqual([expect.objectContaining({subjectId: after.id, actorUserId: after.id, toValue: 'cognito'})]);
   });
 
-  it('someone new with no invitation gets an account with no usable password and a workspace of their own, as its Admin', async () => {
-    const started = await signInWith(idClaims(NEWCOMER, NOW));
+  it('someone new with no invitation gets an account with no usable password, but no session: access needs an invitation', async () => {
+    await expect(signInWith(idClaims(NEWCOMER, NOW))).rejects.toMatchObject({
+      name: 'SignInRefusedError',
+      code: 'no-workspace',
+      email: NEWCOMER.email,
+      message: "You're signed in as quinn@example.test, but you're not in any workspace yet. Ask an Admin to invite you.",
+    });
 
     const quinn = await userByEmail(NEWCOMER.email);
-    expect(quinn).toMatchObject({authSubject: NEWCOMER.sub, passwordHash: EXTERNAL_SIGN_IN_PASSWORD_HASH, name: 'quinn'});
-    expect(invitations.accept).toHaveBeenCalledWith(expect.anything(), quinn.id, NEWCOMER.email);
-    expect(started.workspace).toEqual({id: expect.any(String), name: "quinn's workspace"});
-    expect(started.workspace.id).not.toBe(workspaceId);
-    expect(await authenticateSession(t.db, started.token, NOW)).toMatchObject({workspaceId: started.workspace.id, userId: quinn.id, role: MEMBER_ROLE.admin});
-    const events = await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.userSignedUp));
-    expect(events).toEqual([expect.objectContaining({workspaceId: started.workspace.id, subjectId: quinn.id})]);
+    expect(quinn).toMatchObject({authSubject: NEWCOMER.sub, passwordHash: EXTERNAL_SIGN_IN_PASSWORD_HASH, name: 'quinn', emailVerifiedAt: NOW});
+    expect(invitations.accept).toHaveBeenCalledWith(expect.anything(), quinn.id, NEWCOMER.email, NOW);
+    expect(await t.db.select().from(memberships).where(eq(memberships.userId, quinn.id))).toEqual([]);
+    expect(await t.db.select().from(userSessions).where(eq(userSessions.userId, quinn.id))).toEqual([]);
     // The marker is never a password: signing in with it as the password fails.
-    await expect(signIn(t.db, {email: NEWCOMER.email, password: EXTERNAL_SIGN_IN_PASSWORD_HASH}, NOW)).rejects.toThrow(/wrong/);
+    await expect(signIn(t.db, {email: NEWCOMER.email, password: EXTERNAL_SIGN_IN_PASSWORD_HASH}, NOW)).rejects.toThrow(/wrong|no access/);
   });
 
   it('someone new whose invitation became a membership lands in that workspace, and their sign-up is an audit event there', async () => {
@@ -110,23 +114,45 @@ describe('[82] signing in with AWS Cognito', () => {
     expect(await t.db.select().from(memberships).where(eq(memberships.userId, quinn.id))).toHaveLength(1);
   });
 
-  it("a new person's own workspace is named after their given name when Cognito has one", async () => {
-    const started = await signInWith(idClaims(NEWCOMER, NOW, {given_name: 'Quinn'}));
-
-    expect(started.workspace.name).toBe("Quinn's workspace");
-  });
-
   it('links only on a verified email: an unverified one is refused and links nothing', async () => {
-    await expect(signInWith(idClaims(MORGAN, NOW, {email_verified: false}))).rejects.toMatchObject({name: 'ForbiddenError'});
-    await expect(signInWith(idClaims(MORGAN, NOW, {email_verified: 'true'}))).rejects.toMatchObject({name: 'ForbiddenError'});
+    await expect(signInWith(idClaims(MORGAN, NOW, {email_verified: false}))).rejects.toMatchObject({name: 'SignInRefusedError', code: 'unverified-email'});
+    await expect(signInWith(idClaims(MORGAN, NOW, {email_verified: 'true'}))).rejects.toMatchObject({name: 'SignInRefusedError', code: 'unverified-email'});
     expect((await userByEmail(MORGAN.email)).authSubject).toBeNull();
   });
 
   it('never hands an account already linked to one Cognito user to another who now holds the same email', async () => {
     await signInWith(idClaims(MORGAN, NOW));
 
-    await expect(signInWith(idClaims({...MORGAN, sub: 'cognito-sub-someone-else'}, NOW))).rejects.toMatchObject({name: 'UnauthorizedError'});
+    await expect(signInWith(idClaims({...MORGAN, sub: 'cognito-sub-someone-else'}, NOW))).rejects.toMatchObject({
+      code: 'linked-elsewhere',
+      message: 'This account is linked to a different sign-in. Ask an Admin.',
+    });
     expect((await userByEmail(MORGAN.email)).authSubject).toBe(MORGAN.sub);
+  });
+
+  it('a verified email change follows Cognito, unless another account has that email: then it stays, refused in words, as an audit event', async () => {
+    await addUser(t.db, workspaceId, {name: 'Riley Member', email: 'riley@example.test', password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+    await signInWith(idClaims(MORGAN, NOW));
+
+    await expect(signInWith(idClaims({...MORGAN, email: 'riley@example.test'}, NOW))).rejects.toMatchObject({code: 'email-taken'});
+    expect((await userByEmail(MORGAN.email)).authSubject).toBe(MORGAN.sub);
+    const refused = await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.userEmailChangeRefused));
+    expect(refused).toEqual([expect.objectContaining({workspaceId, note: null, fromValue: null})]);
+
+    await signInWith(idClaims({...MORGAN, email: 'morgan.new@example.test'}, NOW));
+    expect(await userByEmail('morgan.new@example.test')).toMatchObject({authSubject: MORGAN.sub, emailVerifiedAt: NOW});
+  });
+
+  it('a replaced user pool re-links by verified email (an audit event); another subject of the same pool is still refused', async () => {
+    await signInWith(idClaims(MORGAN, NOW));
+    await t.db.update(users).set({authIssuer: 'https://cognito-idp.eu-west-2.amazonaws.com/eu-west-2_OldPool'}).where(eq(users.email, MORGAN.email));
+
+    await signInWith(idClaims({...MORGAN, sub: 'cognito-sub-morgan-new-pool'}, NOW));
+
+    expect(await userByEmail(MORGAN.email)).toMatchObject({authSubject: 'cognito-sub-morgan-new-pool', authIssuer: TEST_ISSUER});
+    const links = await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.userSignInLinked));
+    expect(links).toHaveLength(2);
+    await expect(signInWith(idClaims({...MORGAN, sub: 'cognito-sub-third'}, NOW))).rejects.toMatchObject({code: 'linked-elsewhere'});
   });
 
   it('a user in two workspaces gets a link event in each and lands in the first', async () => {

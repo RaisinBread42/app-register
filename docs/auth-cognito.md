@@ -4,6 +4,8 @@ App Register can send people to AWS Cognito's own sign-in pages (managed login) 
 
 It is **off until configured**: while `AUTH_PROVIDER` is `local` (the default), UAT signs in exactly as before.
 
+**Who gets in:** anyone can create an account on Cognito's pages (sign-up is open), but only people in a workspace can use App Register. Existing users keep theirs (they are linked by verified email). Someone new needs an Admin to invite their email to a workspace first; until then, after signing in they see "You're signed in as <email>, but you're not in any workspace yet. Ask an Admin to invite you." with Sign out. The same happens to someone removed from every workspace.
+
 The steps below are for the product owner, who has the AWS and Azure accounts. AWS cannot be reached from the build environment, so none of this has been run yet. UAT only; never PROD.
 
 ## What the template creates
@@ -112,12 +114,12 @@ Run the same command as in step 3 with `authProvider=cognito`.
 1. On UAT, choose **Sign in or create an account**, then **Create an account** on Cognito's page. Use a username, **the same email your App Register account has**, and a password. Enter the code Cognito emails you.
 2. **Check:** you land in your own workspace, with your applications, as the same user (Settings › Users shows you once, with your role).
 3. **Check:** Governance › History shows that you linked your AWS Cognito sign-in.
-4. Ask each colleague to do the same with the email App Register already has for them. Someone whose email App Register does not know gets a new account: with a pending invitation ([81]) they join that workspace; with none, they get a workspace of their own, "<given name or username>'s workspace", with the first-run checklist (they can rename it in Settings › Workspace).
+4. Ask each colleague to do the same with the email App Register already has for them. Someone whose email App Register does not know gets a new account: with a pending invitation ([81]) they join that workspace; with none, they see that they are not in any workspace yet and are asked to get an invitation. **Check** this once with an address that has no invitation.
 5. **Check sign-out:** account menu › Sign out returns to `/sign-in`, and **Sign in or create an account** asks for your email or username again (the Cognito session ended too).
 
 ## Rolling back
 
-Run the step 3 command again with `authProvider=local` (keep the Cognito values; they do nothing while it is `local`). For a quicker switch that the next template apply overwrites:
+Rolling back is for emergencies. Run the step 3 command again with `authProvider=local` (keep the Cognito values; they do nothing while it is `local`). For a quicker switch that the next template apply overwrites:
 
 ```bash
 az containerapp update --name appreg-uat --resource-group rg-app-register-uat --set-env-vars AUTH_PROVIDER=local
@@ -125,16 +127,16 @@ az containerapp update --name appreg-uat --resource-group rg-app-register-uat --
 
 **Check:** `/sign-in` shows the email and password form again.
 
-- People who had an App Register password before keep it: linking never changes it.
-- People whose account was created by signing up with Cognito have no App Register password. An Admin removes them in Settings › Users and adds them again with a starting password.
-- Nothing is deleted: the user pool stays (deletion protection), and the database change is additive (`users.auth_subject`).
+- People who had an App Register password before keep it: linking never changes it. (Their sessions opened with it ended when they first signed in with Cognito.)
+- People who signed up through Cognito have no App Register password, so they cannot sign in with local sign-in until Cognito is switched back on.
+- Nothing is deleted: the user pool stays (deletion protection), and the database change is additive (`users.auth_subject`, `auth_issuer`, `email_verified_at`).
 
 ## How it works (for reviewers)
 
 - `GET /auth/sign-in` makes a PKCE verifier, `state` and `nonce`, keeps them with the page to return to in a short-lived httpOnly cookie scoped to `/auth/callback`, and sends the browser to `/oauth2/authorize` (S256).
 - `GET /auth/callback` reads that cookie once (and deletes it), checks `state`, and calls `POST /api/sessions/cognito`, which exchanges the code at `/oauth2/token` and verifies the ID token with Node's crypto: RS256 only, a key from the pool's JWKS (cached; fetched again for an unknown `kid`), issuer, audience (the client id), `token_use` = `id`, expiry and issue time (60 seconds of clock skew), the nonce, and `email_verified` = true.
-- The person is matched by Cognito subject, then by verified email (an account already linked to another Cognito user is never taken over), else created; then pending invitations are accepted ([81]), someone still in no workspace gets one of their own, and the session starts in their starting workspace. Each link and sign-up is an audit event in each of the person's workspaces.
-- Sign-out ends the App Register session and sends the browser to Cognito's `/logout`, which ends Cognito's session and returns to `/sign-in`.
+- The person is matched by Cognito subject in this pool (their App Register email then follows Cognito's verified one, unless another account has it: that is refused and audited). Otherwise they are linked by verified email, plain ASCII only; an account linked to another user of the same pool is never taken over, one linked to a replaced pool is re-linked, and linking ends the account's earlier sessions. Otherwise a new user is created. Then pending invitations are accepted ([81]); with no workspace there is no session. The session starts in their starting workspace. Each link and sign-up is an audit event in each of the person's workspaces.
+- Sign-out always ends at Cognito's `/logout` (which ends Cognito's session and returns to `/sign-in`), even when App Register's session had already ended.
 
 ## Sources checked (1 December 2026)
 

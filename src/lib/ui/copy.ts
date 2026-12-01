@@ -152,6 +152,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.userRemoved]: "removed a user from",
   [AUDIT_ACTION.userSignInLinked]: "linked their AWS Cognito sign-in in",
   [AUDIT_ACTION.userSignedUp]: "signed up with AWS Cognito and joined",
+  [AUDIT_ACTION.userEmailChangeRefused]: "kept their old email (the new one belongs to another account) in",
   [AUDIT_ACTION.personDataRemoved]: "removed a person's name and email from",
   [AUDIT_ACTION.workspaceExported]: "exported every record of",
   [AUDIT_ACTION.sourceCredentialChanged]: "changed a source token of",

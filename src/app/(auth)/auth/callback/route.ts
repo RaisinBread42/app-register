@@ -1,7 +1,7 @@
 import {redirect} from 'next/navigation';
 import {publicApiClient} from '@/lib/ui/api-client';
 import {finishCognitoSignIn} from '@/lib/ui/cognito-callback';
-import {keepSession, takeCognitoFlow} from '@/lib/ui/session-cookie';
+import {keepSession, keepSignedInAs, takeCognitoFlow} from '@/lib/ui/session-cookie';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,9 +13,12 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request): Promise<Response> {
   const flow = await takeCognitoFlow();
   const client = publicApiClient();
-  const {session, destination} = await finishCognitoSignIn(flow, new URL(request.url).searchParams, (input) => client.signInWithCognito(input));
+  const {session, destination, signedInAs} = await finishCognitoSignIn(flow, new URL(request.url).searchParams, (input) => client.signInWithCognito(input));
   if (session) {
     await keepSession(session);
+  }
+  if (signedInAs) {
+    await keepSignedInAs(signedInAs);
   }
   redirect(destination);
 }

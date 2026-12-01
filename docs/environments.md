@@ -62,7 +62,7 @@ Sessions last 7 days or until sign-out; removing someone's access ends their ses
 
 ## Moving to AWS Cognito ([82])
 
-Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces.
+Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces. Sign-up on Cognito is open, but only people in a workspace (invited by an Admin) can use App Register.
 
 ## Deploy flow
 

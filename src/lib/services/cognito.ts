@@ -8,15 +8,17 @@ import {
   ID_TOKEN_USE,
   JSON_CONTENT_TYPE,
   JWK_KEY_TYPE_RSA,
+  JWK_USE_SIGNATURE,
   JWT_ALGORITHM_RS256,
   MONITORING_TIMEOUT_MS,
   MONITORING_USER_AGENT,
   OAUTH_PARAM,
+  SIGN_IN_ERROR,
   TOKEN_CLOCK_SKEW_SECONDS,
 } from '@/lib/constants';
 import {readTextUpTo} from '@/lib/capped-body';
 import type {CognitoSettings} from '@/lib/auth-provider';
-import {ForbiddenError, UnauthorizedError} from './errors';
+import {SignInRefusedError, UnauthorizedError} from './errors';
 import {isPlainObject} from './validation';
 
 /**
@@ -32,8 +34,15 @@ import {isPlainObject} from './validation';
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** What App Register keeps from the person's verified ID token. */
-/** `firstName` names a new person's own workspace: their given name, else their Cognito username. */
-export type CognitoIdentity = {subject: string; email: string; name: string; firstName: string};
+/**
+ * Who signed in. `issuer` is the user pool (its issuer URL) that `subject` belongs to. `email` is lower case;
+ * `isAsciiEmail` says whether Cognito's email was plain ASCII, the only kind ever linked to an existing account (a
+ * look-alike such as the Kelvin sign lower-cases onto an ASCII letter).
+ */
+export type CognitoIdentity = {subject: string; issuer: string; email: string; isAsciiEmail: boolean; name: string};
+
+/** Printable ASCII only. */
+const PLAIN_ASCII = /^[\x21-\x7e]+$/;
 
 const FAILED = 'Signing in with AWS Cognito did not work. Please try again.';
 const UNVERIFIED_EMAIL = 'Confirm your email address with AWS Cognito first, then sign in again.';
@@ -110,13 +119,15 @@ export async function verifyIdToken(settings: CognitoSettings, token: string, no
   }
   if (claims.email_verified !== true) {
     console.warn('Cognito sign-in refused: email not verified');
-    throw new ForbiddenError(UNVERIFIED_EMAIL);
+    throw new SignInRefusedError(UNVERIFIED_EMAIL, SIGN_IN_ERROR.unverifiedEmail);
   }
+  const email = (claims.email as string).trim();
   return {
     subject: claims.sub as string,
-    email: (claims.email as string).trim().toLowerCase(),
+    issuer: issuerOf(settings),
+    email: email.toLowerCase(),
+    isAsciiEmail: PLAIN_ASCII.test(email),
     name: firstText([claims.name, claims.preferred_username, claims['cognito:username'], claims.email]),
-    firstName: firstText([claims.given_name, claims['cognito:username'], claims.preferred_username, claims.email]),
   };
 }
 
@@ -145,7 +156,7 @@ async function signingKey(issuer: string, kid: string, send: Fetch): Promise<Key
   return keyCache.get(jwksUrl)?.get(kid) ?? null;
 }
 
-/** Only RSA signing keys meant for RS256; anything else in the set is ignored. */
+/** Only RSA signing keys meant for RS256: a key whose `alg` or `use` says otherwise is ignored. */
 function rsaKeys(keys: unknown[]): Map<string, KeyObject> {
   const byKid = new Map<string, KeyObject>();
   for (const jwk of keys) {
@@ -155,7 +166,8 @@ function rsaKeys(keys: unknown[]): Map<string, KeyObject> {
       typeof jwk.kid === 'string' &&
       typeof jwk.n === 'string' &&
       typeof jwk.e === 'string' &&
-      (jwk.alg === undefined || jwk.alg === JWT_ALGORITHM_RS256);
+      (jwk.alg === undefined || jwk.alg === JWT_ALGORITHM_RS256) &&
+      (jwk.use === undefined || jwk.use === JWK_USE_SIGNATURE);
     if (isRsaSigningKey) {
       byKid.set(jwk.kid as string, createPublicKey({key: {kty: JWK_KEY_TYPE_RSA, n: jwk.n as string, e: jwk.e as string}, format: 'jwk'}));
     }

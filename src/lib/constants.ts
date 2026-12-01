@@ -218,6 +218,9 @@ export type AuthProvider = (typeof AUTH_PROVIDER)[keyof typeof AUTH_PROVIDER];
  */
 export const COGNITO_FLOW_COOKIE = 'app_register_cognito_flow';
 export const COGNITO_FLOW_MINUTES = 10;
+/** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
+export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
+export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
 export const COGNITO_SCOPES = 'openid email profile';
 export const COGNITO_RESPONSE_TYPE = 'code';
 export const COGNITO_GRANT_TYPE = 'authorization_code';
@@ -243,14 +246,28 @@ export const OAUTH_PARAM = {
 /** The only signature accepted on an ID token (Cognito signs with RS256); `none` and HS* are refused. */
 export const JWT_ALGORITHM_RS256 = 'RS256';
 export const JWK_KEY_TYPE_RSA = 'RSA';
+/** A JWK's `use` for a signing key; a key marked for anything else never verifies a token. */
+export const JWK_USE_SIGNATURE = 'sig';
 export const ID_TOKEN_USE = 'id';
 /** How far a token's `exp` and `iat` may be off from this server's clock. */
 export const TOKEN_CLOCK_SKEW_SECONDS = 60;
 /** Random bytes in each of the verifier, state and nonce. */
 export const COGNITO_RANDOM_BYTES = 32;
 export const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
-/** [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page; the words are on that page. */
-export const SIGN_IN_ERROR = {notConfigured: 'not-configured', failed: 'failed', expired: 'expired', unverifiedEmail: 'unverified-email'} as const;
+/**
+ * [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page (the words are on that page), and as
+ * the API's `code` on a 403: an unverified email, an account linked to a different sign-in, an email that belongs to
+ * another account, or a person in no workspace yet (sign-up is open; access needs an invitation).
+ */
+export const SIGN_IN_ERROR = {
+  notConfigured: 'not-configured',
+  failed: 'failed',
+  expired: 'expired',
+  unverifiedEmail: 'unverified-email',
+  linkedElsewhere: 'linked-elsewhere',
+  emailTaken: 'email-taken',
+  noWorkspace: 'no-workspace',
+} as const;
 export const SIGN_IN_ERRORS = Object.values(SIGN_IN_ERROR);
 export type SignInError = (typeof SIGN_IN_ERRORS)[number];
 /**
@@ -649,6 +666,8 @@ export const AUDIT_ACTION = {
   userSignInLinked: 'user.sign_in_linked',
   /** [82] Someone new signed up through Cognito and got an account (to: the provider). */
   userSignedUp: 'user.signed_up',
+  /** [82] A user's Cognito email changed to one another account here has, so App Register kept the old one (never an address). */
+  userEmailChangeRefused: 'user.email_change_refused',
   /** [59] A user approved an AI agent's request (to: the agent's name), or revoked its session. */
   agentApproved: 'agent.approved',
   agentRevoked: 'agent.revoked',
@@ -1158,10 +1177,7 @@ export const PASSWORD_MAX_LENGTH = 200;
 export const SIGN_IN_MAX_FAILURES = 5;
 export const SIGN_IN_LOCK_MINUTES = 15;
 export const USER_NAME_MAX_LENGTH = 100;
-/** [81] A workspace's name, at most. */
-export const WORKSPACE_NAME_MAX_LENGTH = 80;
-/** [82] Someone new with no invitation gets a workspace of their own on their first Cognito sign-in: "<name>'s workspace". */
-export const OWN_WORKSPACE_SUFFIX = "'s workspace";
+
 /** [37] The `GET`/`DELETE /api/sessions/:id` segment for the caller's own session. */
 export const CURRENT_SESSION = 'current';
 

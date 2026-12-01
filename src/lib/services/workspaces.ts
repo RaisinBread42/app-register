@@ -1,10 +1,9 @@
 import {asc, eq} from 'drizzle-orm';
-import {DEFAULT_WORKSPACE_NAME, DEFAULT_WORKSPACE_SLUG, MEMBER_ROLE, WORKSPACE_NAME_MAX_LENGTH, type MemberRole} from '@/lib/constants';
+import {DEFAULT_WORKSPACE_NAME, DEFAULT_WORKSPACE_SLUG, type MemberRole} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {memberships, workspaces} from '@/lib/db/schema';
 import {ValidationError} from './errors';
-import {atMost, requiredText} from './validation';
 
 /** Creates the default workspace if missing and returns its id. Safe to run repeatedly. */
 export async function ensureDefaultWorkspace(db: AppDatabase): Promise<string> {
@@ -58,7 +57,7 @@ export type MyWorkspace = {id: string; name: string; role: MemberRole};
 
 /*
  * [81] Stubs on this branch, with [81]'s names and signatures ([82] calls them after a Cognito sign-in); [81] brings
- * the real ones (invitations, slugs from the name, the last-used workspace, audit events).
+ * the real ones (invitations, the last-used workspace).
  */
 
 /** [81] Turns the pending invitations for this email into memberships the first time the person signs in; the workspaces joined. */
@@ -68,16 +67,6 @@ export async function acceptPendingInvitations(db: AppDatabase, userId: string, 
   void email;
   void now;
   return [];
-}
-
-/** [81] Creates a workspace with the person as its Admin. */
-export async function createWorkspace(db: AppDatabase, userId: string, name: unknown, now = new Date()): Promise<MyWorkspace> {
-  void now;
-  const cleanName = atMost(requiredText(name, 'name'), WORKSPACE_NAME_MAX_LENGTH, 'name');
-  const id = newId();
-  await db.insert(workspaces).values({id, name: cleanName, slug: id});
-  await db.insert(memberships).values({id: newId(), workspaceId: id, userId, role: MEMBER_ROLE.admin});
-  return {id, name: cleanName, role: MEMBER_ROLE.admin};
 }
 
 /** [81] The workspace a session starts in: the one used last, else the first the person joined; null with none. */

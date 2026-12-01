@@ -20,6 +20,7 @@ import {
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
+  SignInRefusedError,
   UnauthorizedError,
   ValidationError,
 } from '@/lib/services/errors';
@@ -295,6 +296,9 @@ function errorResponse(error: unknown): Response {
       {error: error.message},
       {status: HTTP_STATUS.unauthorized, headers: {[API_HEADER.wwwAuthenticate]: 'Bearer'}},
     );
+  }
+  if (error instanceof SignInRefusedError) {
+    return Response.json({error: error.message, code: error.code, ...(error.email ? {email: error.email} : {})}, {status: HTTP_STATUS.forbidden});
   }
   if (error instanceof ForbiddenError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.forbidden});

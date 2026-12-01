@@ -501,11 +501,13 @@ export type HistoryPage = {
 /** [50] The history filters as the API takes them; empty ones are left out. */
 export type HistoryApiQuery = {period?: string; from?: string; to?: string; appId?: string; ownerId?: string; change?: string; before?: string};
 
-/** A non-2xx answer from the API; `message` is the API's `{ error }` text. */
+/** A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code` and `email`: a refused Cognito sign-in's. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code: string | null = null,
+    readonly email: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -585,7 +587,8 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       await onUnauthorized();
     }
     if (!response.ok) {
-      throw new ApiError(response.status, typeof json.error === 'string' ? json.error : response.statusText);
+      const text = (value: unknown) => (typeof value === 'string' ? value : null);
+      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.email));
     }
     return json as T;
   }
@@ -949,6 +952,18 @@ export function apiClient(): ApiClient {
 /** An ended or missing session, on any page or form: sign in again. */
 async function toSignIn(): Promise<void> {
   redirect(ROUTES.signIn);
+}
+
+/**
+ * [82] For signing out: the session token from the cookie, and no redirect when the session has already ended, so the
+ * caller still goes on (with Cognito, to its sign-out).
+ */
+export function signOutApiClient(): ApiClient {
+  const baseUrl = process.env[ENV.appUrl];
+  if (!baseUrl) {
+    throw new Error(`${ENV.appUrl} must be set for the UI to reach the API`);
+  }
+  return createApiClient({baseUrl, apiKey: sessionToken});
 }
 
 /** [37] For signing in and first-run setup, before there is a session: no token at all. */

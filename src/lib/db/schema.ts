@@ -165,6 +165,10 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     /** [82] The Cognito user's `sub` once they have signed in with Cognito: who they are there, whatever their email. */
     authSubject: text('auth_subject').unique('users_auth_subject_unique'),
+    /** [82] The Cognito user pool (its issuer URL) that `auth_subject` belongs to: a replaced pool re-links by verified email. */
+    authIssuer: text('auth_issuer'),
+    /** [81][82] When the person last proved this email (a verified Cognito sign-in); null when never. */
+    emailVerifiedAt: timestamp('email_verified_at', {withTimezone: true}),
     /** Failed sign-ins in a row; the account locks for a while at SIGN_IN_MAX_FAILURES. */
     failedSignIns: integer('failed_sign_ins').notNull().default(0),
     lockedUntil: timestamp('locked_until', {withTimezone: true}),

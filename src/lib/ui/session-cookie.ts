@@ -1,5 +1,5 @@
 import {cookies} from 'next/headers';
-import {COGNITO_FLOW_COOKIE, ROUTES, SESSION_COOKIE} from '@/lib/constants';
+import {COGNITO_FLOW_COOKIE, COGNITO_SIGNED_IN_AS_COOKIE, COGNITO_SIGNED_IN_AS_MINUTES, ROUTES, SESSION_COOKIE} from '@/lib/constants';
 import {COGNITO_FLOW_SECONDS, flowCookieValue, readFlowCookie, type CognitoFlow} from './cognito-flow';
 
 /**
@@ -35,4 +35,19 @@ export async function takeCognitoFlow(): Promise<CognitoFlow | null> {
   const flow = readFlowCookie(jar.get(COGNITO_FLOW_COOKIE)?.value);
   jar.delete({name: COGNITO_FLOW_COOKIE, path: ROUTES.authCallback});
   return flow;
+}
+
+/** [82] The email of someone Cognito signed in who is in no workspace yet: only the sign-in page reads it, for a few minutes. */
+export async function keepSignedInAs(email: string): Promise<void> {
+  (await cookies()).set(COGNITO_SIGNED_IN_AS_COOKIE, email, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure(),
+    path: ROUTES.signIn,
+    maxAge: COGNITO_SIGNED_IN_AS_MINUTES * 60,
+  });
+}
+
+export async function signedInAs(): Promise<string | null> {
+  return (await cookies()).get(COGNITO_SIGNED_IN_AS_COOKIE)?.value ?? null;
 }

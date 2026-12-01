@@ -9,6 +9,7 @@ import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
 import {
   apiClient,
+  signOutApiClient,
   type ApiKey,
   type AppImportCounts,
   type ImportPlan,
@@ -254,14 +255,17 @@ function refreshNotices() {
  * call fails or the session had already ended (a 401 redirects): the token was only ever in that cookie.
  */
 export async function signOutAction(): Promise<void> {
+  // [82] With Cognito, sign-out always ends at Cognito's /logout, whatever the API answers: else Cognito's own session
+  // would sign the next person at this browser straight back in. App Register's session ends best-effort (an ended
+  // one answers 401, which is fine).
+  const settings = isCognitoSignIn() ? cognitoSettingsOrLog() : null;
+  const destination = settings ? cognitoSignOutUrl(settings) : ROUTES.signIn;
   try {
-    await runAction(() => apiClient().signOut());
+    await runAction(() => signOutApiClient().signOut());
   } finally {
     (await cookies()).delete(SESSION_COOKIE);
   }
-  // [82] With Cognito, its own session ends too; Cognito then sends the browser back to sign-in.
-  const settings = isCognitoSignIn() ? cognitoSettingsOrLog() : null;
-  redirect(settings ? cognitoSignOutUrl(settings) : ROUTES.signIn);
+  redirect(destination);
 }
 
 /** [37] Admin: gives someone access with a role. */

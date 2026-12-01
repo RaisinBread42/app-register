@@ -92,11 +92,22 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
 
   it('an unverified email reads as such, and any other refusal as a plain failure', async () => {
     const {flow} = startCognitoSignIn(TEST_COGNITO, '/');
-    const unverified = callback(flow, {code: 'c', state: flow.state}, vi.fn(async () => Promise.reject(new ApiError(403, 'x'))));
+    const unverified = callback(flow, {code: 'c', state: flow.state}, vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'unverified-email'))));
     const refused = callback(flow, {code: 'c', state: flow.state}, vi.fn(async () => Promise.reject(new ApiError(401, 'x'))));
 
     expect((await unverified.outcome).destination).toBe(`${ROUTES.signIn}?error=unverified-email`);
     expect((await refused.outcome).destination).toBe(`${ROUTES.signIn}?error=failed`);
+  });
+
+  it('someone in no workspace yet gets no session; the sign-in page names the email they signed in with', async () => {
+    const {flow} = startCognitoSignIn(TEST_COGNITO, '/');
+    const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'quinn@example.test')));
+
+    expect(await callback(flow, {code: 'c', state: flow.state}, reject).outcome).toEqual({
+      session: null,
+      destination: `${ROUTES.signIn}?error=no-workspace`,
+      signedInAs: 'quinn@example.test',
+    });
   });
 
   it.each(['https://evil.example.test/', '//evil.example.test/x', '/\\evil.example.test', 'javascript:alert(1)'])(

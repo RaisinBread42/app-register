@@ -1,4 +1,4 @@
-import {PG_ERROR_CODE} from '@/lib/constants';
+import {PG_ERROR_CODE, type SignInError} from '@/lib/constants';
 
 /** Bad input from the caller: the API answers 400 with the message. */
 export class ValidationError extends Error {
@@ -37,6 +37,21 @@ export class ForbiddenError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ForbiddenError';
+  }
+}
+
+/**
+ * [82] A Cognito sign-in refused for a reason the person can act on: the API answers 403 with the message, a `code`
+ * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own).
+ */
+export class SignInRefusedError extends ForbiddenError {
+  constructor(
+    message: string,
+    readonly code: SignInError,
+    readonly email: string | null = null,
+  ) {
+    super(message);
+    this.name = 'SignInRefusedError';
   }
 }
 

@@ -84,6 +84,7 @@ import {
   SCORING_VERSIONS,
   SCORE_CAUSES,
   MEMBER_ROLES,
+  SIGN_IN_ERRORS,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
@@ -1030,7 +1031,10 @@ export const openApiSpec = {
         responses: {
           200: {description: 'The icon', content: Object.fromEntries(ICON_TYPES.map((type) => [type, {schema: {type: 'string', format: 'binary'}}]))},
           401: errors[401],
-          403: errors[403],
+          403: json(
+            strict({error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text}, ['email']),
+            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, or no workspace yet (email: the one they signed in with)',
+          ),
           404: errors[404],
           500: errors[500],
         },
