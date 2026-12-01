@@ -45,6 +45,7 @@ import {
   CRITICALITY_LABEL,
   CRITICALITY_NOT_SET,
   HEALTH_STATUS_VARIANT,
+  ICON_FAILURE_WORDS,
   KIND_LABEL,
   NO_BACKUP_OWNER,
   NO_SCORE_HINT,
@@ -62,7 +63,8 @@ import {isOverdue} from '@/lib/ui/overview';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import {allDeductions, coverageLine, formatDate, healthWord, scoreBasis} from '@/lib/ui/register-view';
 import {isSetupIncomplete, setupChecklist} from '@/lib/ui/setup-checklist';
-import {archiveAppAction, unarchiveAppAction} from '../../actions';
+import {iconVersion} from '@/lib/ui/app-icon';
+import {archiveAppAction, chooseInitialsAction, refreshIconAction, unarchiveAppAction} from '../../actions';
 import {AppIcon} from '../../_components/AppIdentity';
 import {FootNote, PanelCard} from '../../_components/Cards';
 import {CopyFixButton} from '../../_components/CopyFixButton';
@@ -201,7 +203,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
       <VStack gap={4}>
         <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
           <HStack gap={4} vAlign="center" style={{flex: '1 1 20rem', minWidth: 0}}>
-            <AppIcon name={app.name} size="lg" />
+            <AppIcon appId={app.id} name={app.name} version={iconVersion(app)} size="lg" />
             <VStack gap={0.5} style={{minWidth: 0}}>
               <Heading level={1}>{app.name}</Heading>
               <Text color="secondary">{identity}</Text>
@@ -244,7 +246,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
 
       <HStack gap={4} vAlign="start" wrap="wrap">
         <VStack style={{flex: '2 1 26rem', minWidth: 0}}>
-          <AboutCard app={app} />
+          <AboutCard app={app} isReadOnly={isArchived} />
         </VStack>
         <VStack style={{flex: '1 1 18rem', minWidth: 0}}>
           <HealthCard health={app.health} />
@@ -450,9 +452,10 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
 }
 
 /** [77] Who owns it, what it does and what it runs on, as label-above-value pairs in two columns. */
-function AboutCard({app}: {app: AppDetail}) {
+function AboutCard({app, isReadOnly}: {app: AppDetail; isReadOnly: boolean}) {
   const where = runsOn(app);
   const pairs: {label: string; value: React.ReactNode}[] = [
+    {label: 'Website', value: app.websiteUrl ? <WebsiteValue app={app} websiteUrl={app.websiteUrl} isReadOnly={isReadOnly} /> : NOT_SET},
     {label: 'Owner', value: app.owner.name},
     {label: 'Backup owner', value: app.backupOwner?.name ?? NO_BACKUP_OWNER},
     {label: 'Criticality', value: app.criticality ? <Badge label={CRITICALITY_LABEL[app.criticality]} variant="neutral" /> : CRITICALITY_NOT_SET},
@@ -487,6 +490,34 @@ function AboutCard({app}: {app: AppDetail}) {
         ))}
       </Grid>
     </PanelCard>
+  );
+}
+
+/**
+ * [80] The website as a safe link, whether its icon could be fetched (in words), and the icon's two actions: fetch it
+ * again, or show the initials instead.
+ */
+function WebsiteValue({app, websiteUrl, isReadOnly}: {app: AppDetail; websiteUrl: string; isReadOnly: boolean}) {
+  const refresh = useAction();
+  const initials = useAction();
+  return (
+    <VStack gap={2} hAlign="start">
+      <Link href={websiteUrl} target="_blank" rel="noopener noreferrer">
+        {websiteUrl}
+      </Link>
+      {app.iconFailure && (
+        <Text size="sm" color="secondary">
+          {ICON_FAILURE_WORDS[app.iconFailure]}
+        </Text>
+      )}
+      {!isReadOnly && (
+        <HStack gap={2} wrap="wrap">
+          <Button label="Fetch again" size="sm" variant="secondary" isLoading={refresh.isPending} onClick={() => refresh.run(() => refreshIconAction(app.id))} />
+          {app.hasIcon && <Button label="Use initials instead" size="sm" variant="ghost" isLoading={initials.isPending} onClick={() => initials.run(() => chooseInitialsAction(app.id))} />}
+        </HStack>
+      )}
+      <FormError error={refresh.error ?? initials.error} />
+    </VStack>
   );
 }
 

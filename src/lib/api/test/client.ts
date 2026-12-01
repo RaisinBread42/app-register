@@ -15,6 +15,9 @@ import * as appHostingEntry from '@/app/api/apps/[id]/hosting/[hostingId]/route'
 import * as appHostingRefresh from '@/app/api/apps/[id]/hosting/refresh/route';
 import * as appHosting from '@/app/api/apps/[id]/hosting/route';
 import * as appById from '@/app/api/apps/[id]/route';
+import * as appIcon from '@/app/api/apps/[id]/icon/route';
+import * as appIconRefresh from '@/app/api/apps/[id]/icon/refresh/route';
+import * as appIconInitials from '@/app/api/apps/[id]/icon/initials/route';
 import * as apps from '@/app/api/apps/route';
 import * as appsImport from '@/app/api/apps/import/route';
 import * as appsImportDryRun from '@/app/api/apps/import/dry-run/route';
@@ -93,6 +96,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/import': appsImport,
   '/api/apps/export': appsExport,
   '/api/apps/{id}': appById,
+  '/api/apps/{id}/icon': appIcon,
+  '/api/apps/{id}/icon/refresh': appIconRefresh,
+  '/api/apps/{id}/icon/initials': appIconInitials,
   '/api/apps/{id}/archive': appArchive,
   '/api/apps/{id}/unarchive': appUnarchive,
   '/api/apps/{id}/contract': appContract,
@@ -226,7 +232,7 @@ export async function callApi(
   });
   // [41] A ZIP answer is bytes; [39] a CSV export answers text; everything else answers JSON.
   const contentType = response.headers.get(API_HEADER.contentType) ?? '';
-  if (contentType === ZIP_CONTENT_TYPE) {
+  if (contentType === ZIP_CONTENT_TYPE || contentType.startsWith('image/')) {
     const call = {status: response.status, body: Buffer.from(await response.arrayBuffer()), headers: response.headers};
     expectMatchesSpec(template, method, call);
     return call;

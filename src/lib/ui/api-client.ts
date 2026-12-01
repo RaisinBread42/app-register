@@ -32,6 +32,7 @@ import {
   type MatchStatus,
   type NoticeCategory,
   type HistoryChange,
+  type IconFailure,
   type ImportRowAction,
   type OnDuplicate,
   type OnboardingStep,
@@ -90,6 +91,8 @@ type AppFields = {
   whatBreaksIfStopped: string | null;
   criticality: AppCriticality | null;
   repositoryUrl: string | null;
+  /** [80] The application's own website; its icon is fetched from there. */
+  websiteUrl: string | null;
 };
 
 export type Deduction = {dimension: HealthDimension; label: string; detail: string; points: number};
@@ -180,6 +183,10 @@ export type App = AppFields & {
   environments: AppEnvironment[];
   health: Health;
   contract: ContractSummary | null;
+  /** [80] A fetched icon is stored; `iconFetchedAt` versions its URL; `iconFailure` says why the last fetch stored none. */
+  hasIcon: boolean;
+  iconFetchedAt: string | null;
+  iconFailure: IconFailure | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -539,7 +546,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
   async function request<T>(
     method: string,
     path: string,
-    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean} = {},
+    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean; isRawAnswer?: boolean} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     const token = typeof apiKey === 'string' ? apiKey : await apiKey();
@@ -561,6 +568,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     }
     // [39] A CSV export answers text, not JSON.
     // [41] The workspace export answers a ZIP file.
+    // [80] An icon is passed on as it was answered, headers included.
+    if (options.isRawAnswer && response.ok) {
+      return response as T;
+    }
     if (options.isFileAnswer && response.ok) {
       return (await response.arrayBuffer()) as T;
     }
@@ -805,6 +816,17 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async unlinkRepository(appId: string): Promise<void> {
       await remove(`${appPath(appId)}/${API_SUB_ROUTE.repository}`);
+    },
+    /** [80] Fetch the icon from the website again; the outcome is on the app. */
+    async refreshIcon(appId: string): Promise<AppDetail> {
+      return (await request<{app: AppDetail}>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.icon}/${API_SUB_ROUTE.refresh}`)).app;
+    },
+    async chooseInitials(appId: string): Promise<AppDetail> {
+      return (await request<{app: AppDetail}>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.icon}/${API_SUB_ROUTE.initials}`)).app;
+    },
+    /** [80] The stored icon as the API serves it (its bytes and headers), for the UI's own icon route. */
+    async getAppIcon(appId: string): Promise<Response> {
+      return request<Response>(HTTP_METHOD.get, `${appPath(appId)}/${API_SUB_ROUTE.icon}`, {isRawAnswer: true});
     },
     async syncRepository(appId: string): Promise<{repository: Repository; sync: {isOk: boolean; error: string | null}}> {
       return request(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}/${API_SUB_ROUTE.sync}`);

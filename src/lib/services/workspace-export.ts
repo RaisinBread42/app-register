@@ -50,6 +50,7 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appRepositories,
   schema.appRelationships,
   schema.appAccess,
+  schema.appIcons,
 ];
 
 /** Columns that are secrets: never exported. */
@@ -58,6 +59,10 @@ const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash', 'secr
 function cell(value: unknown): string {
   if (value === null || value === undefined) {
     return '';
+  }
+  if (value instanceof Uint8Array) {
+    // [80] An icon's bytes, as base64 text.
+    return Buffer.from(value).toString('base64');
   }
   return value instanceof Date ? value.toISOString() : String(value);
 }
@@ -94,7 +99,7 @@ const readme = (exportedAt: Date) =>
     `${PRODUCT_NAME}: every record of this workspace, exported ${exportedAt.toISOString()}.`,
     '',
     'One CSV file per table, UTF-8, with the database column names on the first line. Ids link the files:',
-    'apps.owner_id is a people.id, app_notice_matches.app_id an apps.id, and so on.',
+    'apps.owner_id is a people.id, app_notice_matches.app_id an apps.id, and so on. app_icons.bytes is base64.',
     'A cell that starts with = + - @, a tab, a carriage return or an apostrophe has one more apostrophe in front,',
     'so a spreadsheet shows it as text.',
     '',

@@ -1,5 +1,6 @@
 import {API_KEY_SCOPE, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {handle, jsonObject, ok} from '@/lib/api/http';
+import {iconAfterSave} from '@/lib/services/app-icons';
 import {getApp, updateApp, type UpdateAppInput} from '@/lib/services/apps';
 import {syncAppNoticesSafely} from '@/lib/services/notices';
 
@@ -20,7 +21,13 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
       const app = await updateApp(db, workspaceId, id, jsonObject<UpdateAppInput>(body), undefined, actor);
       return ok({app}, {kind: RESOURCE_KIND.app, id: app.id});
     },
-    // [34] A new renewal date or notice deadline moves the deadline notice too.
-    {requiredScope: API_KEY_SCOPE.appsWrite, afterCommit: ({db, workspaceId}) => syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit)},
+    // [34] A new renewal date or notice deadline moves the deadline notice too. [80] A new or changed website fetches its icon.
+    {
+      requiredScope: API_KEY_SCOPE.appsWrite,
+      afterCommit: async ({db, workspaceId}) => {
+        await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
+        await iconAfterSave(db, workspaceId, id);
+      },
+    },
   );
 }

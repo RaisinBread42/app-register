@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   date,
   foreignKey,
   index,
@@ -60,6 +61,9 @@ import {
   EMAIL_PROVIDERS,
   HEALTH_DIMENSIONS,
   HEALTH_STATUSES,
+  ICON_FAILURES,
+  ICON_MAX_BYTES,
+  ICON_TYPES,
   SCORE_CAUSES,
   CONTRACT_DECISION_NOTE_MAX_LENGTH,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
@@ -106,6 +110,9 @@ const updatedAt = () =>
     .notNull()
     .defaultNow()
     .$onUpdate(() => new Date());
+/** [80] Raw bytes (an icon image): a binary column, never JSON or text. */
+const bytea = customType<{data: Uint8Array; driverData: Uint8Array}>({dataType: () => 'bytea'});
+
 const workspaceId = () =>
   uuid('workspace_id')
     .notNull()
@@ -287,6 +294,8 @@ export const apps = pgTable(
     criticality: text('criticality'),
     /** Where the code lives (https only). */
     repositoryUrl: text('repository_url'),
+    /** [80] The application's own website (http or https); its icon is fetched from there. */
+    websiteUrl: text('website_url'),
     archivedAt: timestamp('archived_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -319,6 +328,38 @@ export const apps = pgTable(
       .where(sql`${t.archivedAt} is null`),
     index('apps_owner_idx').on(t.ownerId),
     index('apps_backup_owner_idx').on(t.backupOwnerId),
+  ],
+);
+
+/**
+ * [80] The icon fetched from an app's website: one row per app, written by the last fetch. `website_url` is the site it
+ * was fetched for, so a changed website is fetched again. With `bytes`, the icon is shown; with `failure`, the fetch
+ * failed and the initials stay; with neither, someone chose the initials.
+ */
+export const appIcons = pgTable(
+  'app_icons',
+  {
+    appId: uuid('app_id').primaryKey(),
+    workspaceId: workspaceId(),
+    websiteUrl: text('website_url'),
+    contentType: text('content_type'),
+    bytes: bytea('bytes'),
+    /** The address the image was read from, after redirects. */
+    sourceUrl: text('source_url'),
+    fetchedAt: timestamp('fetched_at', {withTimezone: true}).notNull().defaultNow(),
+    failure: text('failure'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'app_icons_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    check('app_icons_content_type_allowed', oneOf(t.contentType, ICON_TYPES)),
+    check('app_icons_failure_allowed', oneOf(t.failure, ICON_FAILURES)),
+    check('app_icons_bytes_have_type', sql`(${t.bytes} is null) = (${t.contentType} is null)`),
+    check('app_icons_bytes_or_failure', sql`${t.bytes} is null or ${t.failure} is null`),
+    check('app_icons_size', sql`octet_length(${t.bytes}) <= ${sql.raw(String(ICON_MAX_BYTES))}`),
   ],
 );
 

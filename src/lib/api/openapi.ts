@@ -12,6 +12,11 @@ import {
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
   ZIP_CONTENT_TYPE,
+  ICON_CACHE_CONTROL,
+  ICON_FAILURES,
+  ICON_TYPES,
+  SVG_ICON_CSP,
+  WEBSITE_URL_MAX_LENGTH,
   SOURCE_PROVIDERS,
   MANIFEST_FILES,
   RELATIONSHIP_TARGETS,
@@ -177,6 +182,11 @@ const appFields = {
   whatBreaksIfStopped: nullable('string'),
   criticality: {type: ['string', 'null'], enum: [...APP_CRITICALITIES, null], description: 'Business criticality; null until set'},
   repositoryUrl: nullable('string', {format: 'uri', maxLength: REPOSITORY_URL_MAX_LENGTH, description: 'https:// only'}),
+  websiteUrl: nullable('string', {
+    format: 'uri',
+    maxLength: WEBSITE_URL_MAX_LENGTH,
+    description: "[80] The application's own website, http:// or https://. Setting or changing it fetches its icon (see /api/apps/{id}/icon)",
+  }),
 };
 
 const environments: Schema = {type: 'array', items: {type: 'string', enum: [...APP_ENVIRONMENTS]}, uniqueItems: true};
@@ -191,6 +201,13 @@ const appProperties = {
   environments,
   health: ref('Health'),
   contract: {oneOf: [ref('ContractSummary'), {type: 'null'}], description: '[34] The contract now; null until one is recorded'},
+  hasIcon: {type: 'boolean', description: '[80] An icon fetched from the website is stored: GET /api/apps/{id}/icon serves it'},
+  iconFetchedAt: {...nullable('string', {format: 'date-time'}), description: '[80] When the icon was last fetched or cleared; null when never. Add it to the icon URL as ?v= so a new icon is a new URL'},
+  iconFailure: {
+    type: ['string', 'null'],
+    enum: [...ICON_FAILURES, null],
+    description: '[80] Why the last fetch stored no icon; null when it stored one or the initials were chosen. The fetch runs after a save: read the app again to see it',
+  },
   archivedAt: nullable('string', {format: 'date-time'}),
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -1002,6 +1019,35 @@ export const openApiSpec = {
         parameters: [appId, idempotencyKey],
         requestBody: body('AppPatch'),
         responses: {200: json(strict({app: ref('AppDetail')}), 'Updated'), ...errors},
+      },
+    },
+    '/api/apps/{id}/icon': {
+      get: {
+        summary:
+          `[80] The icon fetched from the app's website (archived apps too). Served with Cache-Control: ${ICON_CACHE_CONTROL} and X-Content-Type-Options: nosniff; ` +
+          `an SVG also with Content-Security-Policy: ${SVG_ICON_CSP}. 404 when there is none`,
+        parameters: [appId],
+        responses: {
+          200: {description: 'The icon', content: Object.fromEntries(ICON_TYPES.map((type) => [type, {schema: {type: 'string', format: 'binary'}}]))},
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/apps/{id}/icon/refresh': {
+      post: {
+        summary: "[80] Fetch the icon from the app's website again now (only public http or https addresses). Default ports only. A failure is in app.iconFailure, never an error. Within a minute of the last fetch of the same website it answers that fetch. Safe to repeat",
+        parameters: [appId],
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Fetched, or why not'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/icon/initials': {
+      post: {
+        summary: '[80] Use the initials instead: forgets the fetched icon until it is fetched again or the website changes. Safe to repeat',
+        parameters: [appId],
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Initials shown'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/apps/{id}/archive': {

@@ -216,7 +216,7 @@ describe('[78] what needs a decision, by owner', () => {
     ];
     const groups = decisionsByOwner([app('Fine')], ACTIVE, [], TODAY, leavers);
     expect(groups).toEqual([
-      {owner: null, items: [{key: 'lee', label: 'Lee Leaver', href: '/settings/people/lee', appName: null, steps: [{reason: DECISION_REASON.accessToRemove, detail: 'Left, and still has access to 2 applications', date: '2026-11-20', href: '/settings/people/lee'}]}]},
+      {owner: null, items: [{key: 'lee', label: 'Lee Leaver', href: '/settings/people/lee', appName: null, app: null, steps: [{reason: DECISION_REASON.accessToRemove, detail: 'Left, and still has access to 2 applications', date: '2026-11-20', href: '/settings/people/lee'}]}]},
     ]);
     expect(decisionCounts(groups)[DECISION_REASON.accessToRemove]).toBe(1);
     expect(isDecisionLoud(groups)).toBe(true);

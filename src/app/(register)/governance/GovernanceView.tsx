@@ -53,7 +53,9 @@ import {
 } from '@/lib/ui/governance';
 import {DEFAULT_HISTORY_VIEW, HISTORY_PERIOD_LABEL, historyPageHref} from '@/lib/ui/governance-history';
 import {freshnessLine} from '@/lib/ui/overview';
+import {iconVersions} from '@/lib/ui/app-icon';
 import {formatDate} from '@/lib/ui/register-view';
+import {AppIcon} from '../_components/AppIdentity';
 import {CardLink, PanelCard} from '../_components/Cards';
 import {FreshnessMeta} from '../_components/FreshnessMeta';
 import {PageFrame} from '../_components/PageFrame';
@@ -143,7 +145,7 @@ function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {
       ) : decisions.length === 0 ? (
         <CalmHero />
       ) : (
-        <DecisionHero groups={decisions} />
+        <DecisionHero groups={decisions} icons={iconVersions(apps)} />
       )}
 
       <Card padding={5}>
@@ -224,7 +226,7 @@ function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {
  * The hero with decisions to make: the count in the display style (red when anything has no owner or has passed its
  * date), how many of each kind in words; beside it the items by owner, "No owner" first, each row with its one step.
  */
-function DecisionHero({groups}: {groups: DecisionGroup[]}) {
+function DecisionHero({groups, icons}: {groups: DecisionGroup[]; icons: Record<string, string>}) {
   const isLoud = isDecisionLoud(groups);
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
   const counts = decisionCounts(groups);
@@ -265,7 +267,7 @@ function DecisionHero({groups}: {groups: DecisionGroup[]}) {
               {index > 0 && <Divider />}
               <List header={<GroupHeader group={group} />} hasDividers density="spacious">
                 {group.items.map((item, row) => (
-                  <DecisionRow key={item.key} item={item} isPrimary={index === 0 && row === 0} />
+                  <DecisionRow key={item.key} item={item} isPrimary={index === 0 && row === 0} icons={icons} />
                 ))}
               </List>
             </VStack>
@@ -296,7 +298,7 @@ function GroupHeader({group}: {group: DecisionGroup}) {
  * application, why in words, and one step. The step is described by the row's title, so a screen reader can tell
  * the buttons apart (WCAG 2.4.4).
  */
-function DecisionRow({item, isPrimary}: {item: DecisionItem; isPrimary: boolean}) {
+function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: boolean; icons: Record<string, string>}) {
   const titleId = useId();
   const [first] = item.steps;
   const why = item.steps.map((step) => (step.date ? `${step.detail} · ${formatDate(step.date)}` : step.detail)).join(' · ');
@@ -307,10 +309,13 @@ function DecisionRow({item, isPrimary}: {item: DecisionItem; isPrimary: boolean}
       label={
         <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
-            <Text id={titleId} weight="semibold">
-              <Link href={item.href}>{item.label}</Link>
-              {item.appName && ` · ${item.appName}`}
-            </Text>
+            <HStack gap={2} vAlign="center">
+              {item.app && <AppIcon appId={item.app.id} name={item.app.name} version={icons[item.app.id] ?? null} size="xs" />}
+              <Text id={titleId} weight="semibold">
+                <Link href={item.href}>{item.label}</Link>
+                {item.appName && ` · ${item.appName}`}
+              </Text>
+            </HStack>
             <Text color="secondary">{why}</Text>
           </VStack>
           <Button label={REASON[first.reason].step} aria-describedby={titleId} variant={isPrimary ? 'primary' : 'secondary'} href={first.href} />

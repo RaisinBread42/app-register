@@ -26,6 +26,7 @@ import {affectsDetail, alsoOnThisPackage, noticePill, otherNoticeLine, panelMeta
 import {formatDate} from '@/lib/ui/register-view';
 import {assignMatchAction, changeMatchStatusAction, linkNoticeAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
+import {AppIcon} from '../_components/AppIdentity';
 import {CopyFixButton} from '../_components/CopyFixButton';
 import {FormError} from '../_components/FormError';
 import {isoDate} from '../_components/iso-date';
@@ -48,7 +49,8 @@ const PADDING = 6;
 
 /** [77] An application the page knows, with its repository for Copy fix instructions (#119). */
 /** An active app, with each package's latest known version for Copy fix instructions (#119). */
-export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
+/** `iconVersion`: [80] its stored icon's version, or null for its initials. */
+export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; iconVersion: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
 
 type Props = {
   row: InboxRow | null;
@@ -151,10 +153,13 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
         <Heading level={2} ref={titleRef} id={isPanel ? NOTICE_PANEL_TITLE_ID : undefined} tabIndex={-1}>
           {notice.title}
         </Heading>
-        <Text color="secondary">
-          Affects <Link href={appRoute(match.app.id)} type="inherit">{match.app.name}</Link>
-          {affects ? `, ${affects}.` : '.'}
-        </Text>
+        <HStack gap={2} vAlign="center">
+          <AppIcon appId={match.app.id} name={match.app.name} version={app?.iconVersion ?? null} size="xs" />
+          <Text color="secondary">
+            Affects <Link href={appRoute(match.app.id)} type="inherit">{match.app.name}</Link>
+            {affects ? `, ${affects}.` : '.'}
+          </Text>
+        </HStack>
       </VStack>
 
       {/* [70] What to do and its actions come before the evidence: the next step is the most obvious thing here. */}

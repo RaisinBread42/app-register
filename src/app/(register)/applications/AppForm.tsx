@@ -85,6 +85,13 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
         </CheckboxList>
         <TextInput label="Supplier" value={values.vendor} onChange={text('vendor')} />
         <TextInput
+          label="Website"
+          description="The application's own site, as an http:// or https:// address. Its icon is fetched from there."
+          value={values.websiteUrl}
+          onChange={text('websiteUrl')}
+          placeholder="https://www.example.com"
+        />
+        <TextInput
           label="Repository"
           description="Where the code lives, as an https:// address."
           value={values.repositoryUrl}

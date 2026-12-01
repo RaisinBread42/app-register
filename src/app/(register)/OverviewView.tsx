@@ -33,6 +33,7 @@ import type {App, AppImportCounts, AuditEvent, MonitoringSource, Notice, Onboard
 import {MATCH_STATUS_LABEL, NOTICE_SEVERITY_LABEL, NOTICE_SEVERITY_VARIANT} from '@/lib/ui/copy';
 import {deadlineTag, DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, kindSummary, todayQueue, type InboxRow} from '@/lib/ui/notice-inbox';
 import {activityLine} from '@/lib/ui/activity';
+import {iconVersions} from '@/lib/ui/app-icon';
 import {
   calmHeading,
   comingUpTag,
@@ -49,6 +50,7 @@ import {
 } from '@/lib/ui/overview';
 import {formatDate, timeAgo} from '@/lib/ui/register-view';
 import {loadDemoDataAction} from './actions';
+import {AppIcon} from './_components/AppIdentity';
 import {CardLink, PanelCard} from './_components/Cards';
 import {useCurrentUser} from './_components/current-user';
 import {FormError} from './_components/FormError';
@@ -112,6 +114,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   const numbers = keyNumbers(notices, apps, sources ?? [], today, serverNow);
   const queue = todayQueue(notices, today);
   const dates = upcomingDates(apps, today);
+  const icons = iconVersions(apps);
   const addButton = <Button label="Add application" variant="primary" onClick={() => setIsAdding(true)} />;
 
   return (
@@ -141,7 +144,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
           {queue.length === 0 ? (
             <CalmHero numbers={numbers} sources={sources} next={dates.find((row) => !row.isOverdue)} />
           ) : (
-            <TodayHero queue={queue} numbers={numbers} today={today} now={serverNow} />
+            <TodayHero queue={queue} numbers={numbers} today={today} now={serverNow} icons={icons} />
           )}
 
           {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
@@ -165,7 +168,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
             />
           )}
 
-          <Recently activity={activity} now={serverNow} />
+          <Recently activity={activity} now={serverNow} icons={icons} />
         </>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
@@ -178,7 +181,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
  * The hero with something to do today: the count in the display style (red when anything is critical or passed), what
  * kind, and a quiet foot (snoozed is counted, never hidden); beside it the queue, each row with its one action.
  */
-function TodayHero({queue, numbers, today, now}: {queue: InboxRow[]; numbers: KeyNumbers; today: string; now: Date}) {
+function TodayHero({queue, numbers, today, now, icons}: {queue: InboxRow[]; numbers: KeyNumbers; today: string; now: Date; icons: Record<string, string>}) {
   const isLoud = isHeroLoud(queue, today);
   return (
     <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
@@ -207,7 +210,7 @@ function TodayHero({queue, numbers, today, now}: {queue: InboxRow[]; numbers: Ke
         <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
           <List aria-label="Needs you today" hasDividers density="spacious">
             {queue.slice(0, OVERVIEW_QUEUE_LIMIT).map((row, index) => (
-              <TodayRow key={row.match.id} row={row} isPrimary={index === 0} today={today} now={now} />
+              <TodayRow key={row.match.id} row={row} isPrimary={index === 0} today={today} now={now} iconVersion={icons[row.match.app.id] ?? null} />
             ))}
           </List>
           <Divider />
@@ -227,7 +230,7 @@ function TodayHero({queue, numbers, today, now}: {queue: InboxRow[]; numbers: Ke
  * think so, its source and freshness, and one action. A deadline row's action records the decision on the Licences tab.
  * Each action is described by its row's title line, so a screen reader can tell them apart (WCAG 2.4.4).
  */
-function TodayRow({row, isPrimary, today, now}: {row: InboxRow; isPrimary: boolean; today: string; now: Date}) {
+function TodayRow({row, isPrimary, today, now, iconVersion}: {row: InboxRow; isPrimary: boolean; today: string; now: Date; iconVersion: string | null}) {
   const {notice, match} = row;
   const titleId = useId();
   const tag = deadlineTag(notice, today);
@@ -241,9 +244,12 @@ function TodayRow({row, isPrimary, today, now}: {row: InboxRow; isPrimary: boole
       label={
         <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
-            <Text id={titleId} weight="semibold">
-              {isDeadline ? 'Decide on renewal' : notice.title} · <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
-            </Text>
+            <HStack gap={2} vAlign="center">
+              <AppIcon appId={match.app.id} name={match.app.name} version={iconVersion} size="xs" />
+              <Text id={titleId} weight="semibold">
+                {isDeadline ? 'Decide on renewal' : notice.title} · <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
+              </Text>
+            </HStack>
             {match.matchReason && <Text color="secondary">{match.matchReason}</Text>}
             <Text type="supporting" color="secondary">
               {meta}
@@ -375,7 +381,7 @@ function Portfolio({apps, notices, sources, now}: {apps: App[]; notices: Notice[
 }
 
 /** The latest few events, quiet, each ending in how long ago. */
-function Recently({activity, now}: {activity: AuditEvent[] | null; now: Date}) {
+function Recently({activity, now, icons}: {activity: AuditEvent[] | null; now: Date; icons: Record<string, string>}) {
   return (
     <VStack gap={2}>
       <Heading level={2} color="secondary">
@@ -391,9 +397,12 @@ function Recently({activity, now}: {activity: AuditEvent[] | null; now: Date}) {
         </Text>
       ) : (
         activity.map((event) => (
-          <Text key={event.id} size="sm" color="secondary">
-            {activityLine(event, now)}
-          </Text>
+          <HStack key={event.id} gap={2} vAlign="center">
+            {event.appId && event.appName && <AppIcon appId={event.appId} name={event.appName} version={icons[event.appId] ?? null} size="xs" />}
+            <Text size="sm" color="secondary">
+              {activityLine(event, now)}
+            </Text>
+          </HStack>
         ))
       )}
     </VStack>

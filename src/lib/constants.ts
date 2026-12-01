@@ -66,6 +66,10 @@ export function appRoute(id: string): string {
 export function editAppRoute(id: string): string {
   return `${appRoute(id)}/edit`;
 }
+/** [80] The app's stored icon, through the signed-in UI; `version` (its fetch time) makes a new icon a new URL. */
+export function appIconRoute(id: string, version: string): string {
+  return `${appRoute(id)}/icon?${new URLSearchParams({[ICON_VERSION_QUERY]: version})}`;
+}
 export function appTabRoute(id: string, tab: AppTab): string {
   return `${appRoute(id)}?${new URLSearchParams({[UI_QUERY.tab]: tab})}`;
 }
@@ -319,6 +323,9 @@ export const API_SUB_ROUTE = {
   links: 'links',
   /** `POST /api/sessions/current/password` ([37]) changes the signed-in user's password. */
   password: 'password',
+  /** [80] `GET /api/apps/:id/icon` serves the stored icon; `POST .../icon/refresh` fetches it again; `POST .../icon/initials` clears it. */
+  icon: 'icon',
+  initials: 'initials',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -398,6 +405,9 @@ export const FEED_TEXT_MAX_LENGTH = 2_000;
 export const END_OF_LIFE_MAX_RELEASES = 500;
 /** The only scheme an incident link may use. */
 export const HTTPS_PROTOCOL = 'https:';
+/** [80] An application's website may also be plain http. */
+export const HTTP_PROTOCOL = 'http:';
+export const WEB_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, HTTPS_PROTOCOL];
 
 export const MS_PER_DAY = 86_400_000;
 export const MS_PER_HOUR = 3_600_000;
@@ -807,6 +817,63 @@ export const NOTICE_SUMMARY_MAX_LENGTH = 2000;
 
 /** Longest repository URL accepted. */
 export const REPOSITORY_URL_MAX_LENGTH = 500;
+/** [80] Longest application website accepted. */
+export const WEBSITE_URL_MAX_LENGTH = 500;
+
+/**
+ * [80] Fetching an application's icon from its website (a URL a user typed, so every limit is tight): the whole
+ * fetch, redirects included, gets this long; at most this many redirects per address; the page and the image are
+ * read up to these sizes.
+ */
+export const ICON_FETCH_TIMEOUT_MS = 5_000;
+export const ICON_MAX_REDIRECTS = 3;
+/** Only the page's head is read, up to `</head>` or this many bytes, whichever comes first. */
+export const ICON_HEAD_MAX_BYTES = 64 * 1024;
+export const ICON_MAX_BYTES = 256 * 1024;
+/** How long a host name may take to resolve (one try), within the fetch's own time limit. */
+export const ICON_DNS_TIMEOUT_MS = 2_000;
+/** "Fetch again" within this long of the last fetch answers that fetch, without fetching. */
+export const ICON_FETCH_AGAIN_AFTER_MS = 60_000;
+/** Browsers cache a served icon this long; its URL carries `?v=<fetchedAt>`, so a new icon is a new URL. */
+export const ICON_CACHE_CONTROL = 'private, max-age=86400';
+/** [80] Served with an SVG icon so no script or outside resource in it can run or load. */
+export const SVG_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; sandbox";
+export const NOSNIFF = 'nosniff';
+/** [80] The query parameter on an icon's URL that changes when the icon does. */
+export const ICON_VERSION_QUERY = 'v';
+/** Where browsers look for a site's icon when its page names none. */
+export const FAVICON_PATH = '/favicon.ico';
+
+/** [80] The image types an icon may be stored as: the type its first bytes show, never only what the server said. */
+export const ICON_TYPE = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+} as const;
+export const ICON_TYPES = Object.values(ICON_TYPE);
+export type IconType = (typeof ICON_TYPES)[number];
+/** Content types a server may answer an icon with; `image/vnd.microsoft.icon` is the registered name of `.ico`. */
+export const ICON_ANSWER_TYPES: readonly string[] = [...ICON_TYPES, 'image/vnd.microsoft.icon'];
+
+/** [80] Why the last icon fetch stored no icon. The words are in `ICON_FAILURE_WORDS` (UI copy). */
+export const ICON_FAILURE = {
+  /** The address, or one it redirected to, is not public (private, loopback, link-local, metadata), or not http(s). */
+  blockedAddress: 'blocked_address',
+  /** The site did not answer in time, or not at all. */
+  unreachable: 'unreachable',
+  /** The site answered, but no icon it names (nor /favicon.ico) could be read. */
+  notFound: 'not_found',
+  /** What came back was not an image of an allowed type, or was too large. */
+  notAnImage: 'not_an_image',
+  tooManyRedirects: 'too_many_redirects',
+  /** The address, or one it redirected to, names a port other than 80 (http) or 443 (https). */
+  blockedPort: 'blocked_port',
+} as const;
+export const ICON_FAILURES = Object.values(ICON_FAILURE);
+export type IconFailure = (typeof ICON_FAILURES)[number];
 
 
 /** The one workspace every request uses until sign-in exists. */
@@ -933,6 +1000,11 @@ export const API_HEADER = {
   /** [59] Where a request really came in, behind the platform's proxy: for links handed to people. */
   forwardedHost: 'x-forwarded-host',
   forwardedProto: 'x-forwarded-proto',
+  /** [80] Served with every stored icon; and where a redirect points. */
+  contentTypeOptions: 'x-content-type-options',
+  contentSecurityPolicy: 'content-security-policy',
+  location: 'location',
+  accept: 'accept',
 } as const;
 
 export const JSON_CONTENT_TYPE = 'application/json';
