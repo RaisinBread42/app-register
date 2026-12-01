@@ -289,4 +289,62 @@ describe('app domain model', () => {
       updateApp(t.db, t.workspaceId, app.id, {backupOwnerId: carl.id}, TODAY),
     ).rejects.toThrow(/active people/);
   });
+
+  // [52] Unarchive refuses inactive owners (same assertActivePeople as create).
+
+  it('[52] unarchiving an app whose owner is no longer active is refused with a clear reason, and nothing changes', async () => {
+    const app = await createApp(t.db, t.workspaceId, saas('Contoso Archive'), TODAY);
+    await archiveApp(t.db, t.workspaceId, app.id);
+    await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-05-29'}).where(eq(people.id, ownerId));
+
+    await expect(unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY)).rejects.toThrow(
+      /Owner and backup owner must be active people in this workspace/,
+    );
+    expect((await getApp(t.db, t.workspaceId, app.id)).archivedAt).not.toBeNull();
+    expect((await listActiveApps(t.db, t.workspaceId)).map((row) => row.id)).toEqual([]);
+    expect((await listAuditEvents(t.db, t.workspaceId, {appId: app.id})).map((event) => event.action)).toEqual([
+      AUDIT_ACTION.appArchived,
+    ]);
+  });
+
+  it('[52] unarchiving an app whose backup owner left is refused the same way, and nothing changes', async () => {
+    const app = await createApp(t.db, t.workspaceId, saas('Fabrikam Archive'), TODAY);
+    await archiveApp(t.db, t.workspaceId, app.id);
+    await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-05-29'}).where(eq(people.id, backupId));
+
+    await expect(unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY)).rejects.toThrow(
+      /Owner and backup owner must be active people in this workspace/,
+    );
+    expect((await getApp(t.db, t.workspaceId, app.id)).archivedAt).not.toBeNull();
+    expect((await listAuditEvents(t.db, t.workspaceId, {appId: app.id})).map((event) => event.action)).toEqual([
+      AUDIT_ACTION.appArchived,
+    ]);
+  });
+
+  it('[52] the unarchive owner check shares the person row until the transaction ends (same lock as create)', async () => {
+    // Behaviour proof without real Postgres concurrency: assertActivePeople runs inside the
+    // unarchive transaction before restore, so a left owner never yields an active app or an
+    // unarchive audit event (see also apps-unarchive.pg.adversarial.test.ts when ADV41_PG_URL is set).
+    const app = await createApp(t.db, t.workspaceId, saas('Litware Lock'), TODAY);
+    await archiveApp(t.db, t.workspaceId, app.id);
+    await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-05-29'}).where(eq(people.id, ownerId));
+
+    await expect(unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY)).rejects.toBeInstanceOf(ValidationError);
+    expect(await listActiveApps(t.db, t.workspaceId)).toEqual([]);
+  });
+
+  it('unarchiving still works when the owner and backup are active', async () => {
+    const app = await createApp(t.db, t.workspaceId, saas('Adatum Restore'), TODAY);
+    await archiveApp(t.db, t.workspaceId, app.id);
+    await unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY);
+    expect((await listActiveApps(t.db, t.workspaceId)).map((row) => row.id)).toEqual([app.id]);
+  });
+
+  it('unarchiving an app with no backup owner still requires the owner to be active', async () => {
+    const app = await createApp(t.db, t.workspaceId, {...saas('Solo Archive'), backupOwnerId: null});
+    await archiveApp(t.db, t.workspaceId, app.id);
+    await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-05-29'}).where(eq(people.id, ownerId));
+    await expect(unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY)).rejects.toThrow(/active people/);
+    expect((await getApp(t.db, t.workspaceId, app.id)).archivedAt).not.toBeNull();
+  });
 });

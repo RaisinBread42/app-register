@@ -470,7 +470,9 @@ export async function archiveApp(
 /**
  * Brings an archived app back: active again (its name must be free), notice alerts
  * scheduled again, notices checked again, and an `app.unarchived` audit event.
- * Unarchiving an active app does nothing.
+ * Unarchiving an active app does nothing. [52] The owner and backup owner must still
+ * be active (same assertActivePeople lock as createApp); otherwise refuse with a clear
+ * reason and leave the app archived.
  */
 export async function unarchiveApp(
   db: AppDatabase,
@@ -479,28 +481,51 @@ export async function unarchiveApp(
   actor: Actor = SYSTEM_ACTOR,
   today = todayIso(),
 ): Promise<void> {
-  const {archivedAt} = await getApp(db, workspaceId, id);
+  await getApp(db, workspaceId, id);
   await withNameCheck(
     () =>
       db.transaction(async (tx) => {
-        const [restored] = await tx
-          .update(apps)
-          .set({archivedAt: null})
+        const [current] = await tx
+          .select({
+            archivedAt: apps.archivedAt,
+            noticeDeadline: apps.noticeDeadline,
+            ownerId: apps.ownerId,
+            backupOwnerId: apps.backupOwnerId,
+          })
+          .from(apps)
           .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, id), isNotNull(apps.archivedAt)))
-          .returning({noticeDeadline: apps.noticeDeadline});
-        if (!restored || !archivedAt) {
+          .for('update');
+        if (!current?.archivedAt) {
           return;
         }
+        // [52] Refuse before restore so an inactive owner/backup never owns an active app.
+        await assertActivePeople(tx, workspaceId, assignedPeople(current));
+        await tx
+          .update(apps)
+          .set({archivedAt: null})
+          .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, id), isNotNull(apps.archivedAt)));
         // Notices the archive closed come back as they were (a handled one stays handled, with its
         // evidence); the check below then closes any the source no longer reports.
         await tx
           .update(appNoticeMatches)
           .set({resolvedAt: null})
-          .where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.appId, id), gte(appNoticeMatches.resolvedAt, new Date(archivedAt))));
-        if (restored.noticeDeadline) {
-          await scheduleAlerts(tx, workspaceId, id, restored.noticeDeadline, today);
+          .where(
+            and(
+              eq(appNoticeMatches.workspaceId, workspaceId),
+              eq(appNoticeMatches.appId, id),
+              gte(appNoticeMatches.resolvedAt, new Date(current.archivedAt)),
+            ),
+          );
+        if (current.noticeDeadline) {
+          await scheduleAlerts(tx, workspaceId, id, current.noticeDeadline, today);
         }
-        await recordAppEvent(tx, workspaceId, id, {action: AUDIT_ACTION.appUnarchived, actor, fromValue: null, toValue: null, note: null});
+        await recordAppEvent(tx, workspaceId, id, {
+          action: AUDIT_ACTION.appUnarchived,
+          actor,
+          fromValue: null,
+          toValue: null,
+          note: null,
+        });
       }),
     NAME_TAKEN_ON_UNARCHIVE,
   );
