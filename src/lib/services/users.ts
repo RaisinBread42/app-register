@@ -1,13 +1,13 @@
 import {timingSafeEqual, createHash} from 'node:crypto';
 import {and, asc, eq, sql} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, MEMBER_ROLE, MEMBER_ROLES, USER_NAME_MAX_LENGTH, type AuditAction, type MemberRole} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, MEMBER_ROLE, USER_NAME_MAX_LENGTH, type AuditAction, type MemberRole} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, memberships, userSessions, users} from '@/lib/db/schema';
 import {actorColumns, userActor, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {hashPassword, validatePassword} from './passwords';
-import {atMost, requiredText} from './validation';
+import {atMost, requiredText, validEmail, validRole} from './validation';
 import {ensureDefaultWorkspace} from './workspaces';
 
 /**
@@ -23,7 +23,6 @@ export type UserView = {id: string; name: string; email: string; role: MemberRol
 export type NewUserInput = {name?: unknown; email?: unknown; password?: unknown; role?: unknown};
 export type FirstAdminInput = {setupPassword?: unknown; name?: unknown; email?: unknown; password?: unknown};
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LAST_ADMIN = 'A workspace needs at least one Admin: make someone else an Admin first';
 const ALREADY_HERE = 'This person already has access to the workspace';
 const NOT_FOUND = 'User not found';
@@ -158,21 +157,6 @@ async function validateNewUser(input: NewUserInput): Promise<{name: string; emai
     email: validEmail(input.email),
     passwordHash: await hashPassword(validatePassword(input.password)),
   };
-}
-
-function validEmail(value: unknown): string {
-  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (!EMAIL_PATTERN.test(email)) {
-    throw new ValidationError('A valid email is required');
-  }
-  return email;
-}
-
-function validRole(value: unknown): MemberRole {
-  if (!(MEMBER_ROLES as readonly unknown[]).includes(value)) {
-    throw new ValidationError(`Role must be one of: ${MEMBER_ROLES.join(', ')}`);
-  }
-  return value as MemberRole;
 }
 
 /** Locks the workspace's memberships, so two Admins demoting each other at once cannot leave none. */

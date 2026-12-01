@@ -21,7 +21,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {agentConnections, auditEvents, userSessions, users} from '@/lib/db/schema';
+import {agentConnections, auditEvents, memberships, userSessions, users, workspaces} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {actorColumns, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
@@ -43,8 +43,12 @@ const CODE_SEPARATOR = '-';
 const CODE_INPUT = /^[A-Za-z0-9]{8}$/;
 
 export type AgentRequestStart = {userCode: string; pollToken: string; expiresAt: Date; pollIntervalSeconds: number};
-/** `isAnsweredByYou`: false while it waits, and when someone else answered it (they may have taken the agent). */
-export type AgentRequestView = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: Date; isAnsweredByYou: boolean};
+/**
+ * `isAnsweredByYou`: false while it waits, and when someone else answered it (they may have taken the agent).
+ * `workspaceName`: [81] the workspace you approved it for (or denied it in); null until you answered it, and always null
+ * for a request someone else answered.
+ */
+export type AgentRequestView = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: Date; isAnsweredByYou: boolean; workspaceName: string | null};
 export type AgentPickup = {status: AgentPickupStatus; token?: string; expiresAt?: Date};
 export type AgentSessionView = {id: string; agentName: string; userId: string; userName: string; startedAt: Date; expiresAt: Date};
 type Viewer = {userId: string; role: MemberRole};
@@ -84,9 +88,10 @@ function currentStatus(row: AgentConnectionRow, now: Date): AgentPickupStatus {
   return isOpen && isExpired(row, now) ? AGENT_PICKUP_STATUS.expired : row.status;
 }
 
-function requestView(row: AgentConnectionRow, viewer: {userId: string; workspaceId: string}, now: Date): AgentRequestView {
-  const isAnsweredByYou = row.userId === viewer.userId && row.workspaceId === viewer.workspaceId;
-  return {userCode: row.userCode, agentName: row.agentName, status: currentStatus(row, now), expiresAt: row.expiresAt, isAnsweredByYou};
+async function requestView(db: AppDatabase, row: AgentConnectionRow, viewer: {userId: string}, now: Date): Promise<AgentRequestView> {
+  const isAnsweredByYou = row.userId === viewer.userId;
+  const [workspace] = isAnsweredByYou && row.workspaceId ? await db.select({name: workspaces.name}).from(workspaces).where(eq(workspaces.id, row.workspaceId)) : [];
+  return {userCode: row.userCode, agentName: row.agentName, status: currentStatus(row, now), expiresAt: row.expiresAt, isAnsweredByYou, workspaceName: workspace?.name ?? null};
 }
 
 /** An agent asks to connect. No token needed: nothing happens until a signed-in user approves the code. */
@@ -109,17 +114,38 @@ async function findByCode(db: AppDatabase, code: unknown) {
 }
 
 /** What the approval page shows a signed-in user for a code, and whether they are the one who answered it. */
-export async function getAgentRequest(db: AppDatabase, code: unknown, viewer: {userId: string; workspaceId: string}, now = new Date()): Promise<AgentRequestView> {
-  return requestView(await findByCode(db, code), viewer, now);
+export async function getAgentRequest(db: AppDatabase, code: unknown, viewer: {userId: string}, now = new Date()): Promise<AgentRequestView> {
+  return requestView(db, await findByCode(db, code), viewer, now);
 }
 
-/** The signed-in user approves or denies a pending request; approving ties it to their workspace and is an audit event. */
+/**
+ * [81] The workspace an answer binds the request to: the one the user chose (`input.workspaceId`), else the session's.
+ * The user must be a member of it; any other id is a 404 that never says whether it exists.
+ */
+async function chosenWorkspace(db: AppDatabase, sessionWorkspaceId: string, userId: string, chosen: unknown): Promise<string> {
+  if (chosen === undefined || chosen === null || chosen === sessionWorkspaceId) {
+    return sessionWorkspaceId;
+  }
+  const [membership] =
+    typeof chosen === 'string' && isUuid(chosen)
+      ? await db.select({id: memberships.id}).from(memberships).where(and(eq(memberships.workspaceId, chosen), eq(memberships.userId, userId)))
+      : [];
+  if (!membership) {
+    throw new NotFoundError('Workspace not found');
+  }
+  return chosen as string;
+}
+
+/**
+ * The signed-in user approves or denies a pending request; approving binds it to one workspace of theirs (the session's,
+ * or the one they chose: [81]) and is an audit event there. The agent then works in that workspace only.
+ */
 export async function decideAgentRequest(
   db: AppDatabase,
-  workspaceId: string,
+  sessionWorkspaceId: string,
   viewer: Viewer,
   code: unknown,
-  input: {decision?: unknown},
+  input: {decision?: unknown; workspaceId?: unknown},
   actor: Actor,
   now = new Date(),
 ): Promise<AgentRequestView> {
@@ -127,6 +153,7 @@ export async function decideAgentRequest(
   if (!decision) {
     throw new ValidationError(`decision: ${AGENT_DECISIONS.join(' or ')}`);
   }
+  const workspaceId = await chosenWorkspace(db, sessionWorkspaceId, viewer.userId, input.workspaceId);
   const row = await findByCode(db, code);
   return db.transaction(async (tx) => {
     const status = decision === AGENT_DECISION.approve ? AGENT_CONNECTION_STATUS.approved : AGENT_CONNECTION_STATUS.denied;
@@ -141,7 +168,7 @@ export async function decideAgentRequest(
       const answer = current.status === AGENT_CONNECTION_STATUS.delivered ? AGENT_CONNECTION_STATUS.approved : current.status;
       // Answering again the same way (a double click, a retry) is not an error.
       if (answer === status && current.userId === viewer.userId && current.workspaceId === workspaceId) {
-        return requestView(current, {userId: viewer.userId, workspaceId}, now);
+        return requestView(tx, current, viewer, now);
       }
       throw new ValidationError(current.status === AGENT_CONNECTION_STATUS.pending ? 'This request has expired: ask the agent to start again' : 'This request was already answered');
     }
@@ -158,7 +185,7 @@ export async function decideAgentRequest(
         note: `for ${AGENT_SESSION_MINUTES} minutes`,
       });
     }
-    return requestView(decided, {userId: viewer.userId, workspaceId}, now);
+    return requestView(tx, decided, viewer, now);
   });
 }
 

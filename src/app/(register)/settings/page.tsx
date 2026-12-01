@@ -15,22 +15,35 @@ import {NoticeSummariesSection} from './NoticeSummariesSection';
 import {ScoringSection} from './ScoringSection';
 import {SettingsView} from './SettingsView';
 import {UsersSection} from './UsersSection';
+import {WorkspaceSection} from './WorkspaceSection';
 
 /** Settings loads only the open section's data. A Member sees only the sections they may use ([37]). */
 export default async function SettingsPage({searchParams}: {searchParams: Promise<SearchParams>}) {
-  const {user} = await apiClient().currentSession();
+  const {user, workspace} = await apiClient().currentSession();
   const sections = user?.role === MEMBER_ROLE.admin ? SETTINGS_SECTIONS : MEMBER_SETTINGS_SECTIONS;
   const asked = settingsSection((await searchParams)[UI_QUERY.section]);
   const section = sections.includes(asked) ? asked : sections[0];
   return (
     <SettingsView section={section} sections={sections}>
-      {await sectionContent(section, user?.id ?? '', user?.role === MEMBER_ROLE.admin)}
+      {await sectionContent(section, user?.id ?? '', user?.role === MEMBER_ROLE.admin, workspace.name)}
     </SettingsView>
   );
 }
 
-async function sectionContent(section: SettingsSection, currentUserId: string, isAdmin: boolean) {
+async function sectionContent(section: SettingsSection, currentUserId: string, isAdmin: boolean, workspaceName: string) {
   const client = apiClient();
+  if (section === SETTINGS_SECTION.workspace) {
+    const [members, invitations] = await Promise.all([client.listUsers(), client.listInvitations()]);
+    return (
+      <WorkspaceSection
+        name={workspaceName}
+        members={members}
+        invitations={invitations}
+        currentUserId={currentUserId}
+        keys={{rename: crypto.randomUUID(), invite: crypto.randomUUID(), revoke: keysFor(invitations)}}
+      />
+    );
+  }
   if (section === SETTINGS_SECTION.users) {
     const users = await client.listUsers();
     return <UsersSection users={users} currentUserId={currentUserId} keys={{add: crypto.randomUUID(), role: keysFor(users)}} />;

@@ -7,8 +7,8 @@ import {ConnectAgentView} from './ConnectAgentView';
 export default async function ConnectAgentPage({searchParams}: {searchParams: Promise<SearchParams>}) {
   const value = (await searchParams)[UI_QUERY.code];
   const code = typeof value === 'string' ? value.trim() : '';
-  const [request, {user}] = await Promise.all([code ? loadRequest(code) : null, apiClient().currentSession()]);
-  return <ConnectAgentView code={code} request={request} userName={user?.name ?? ''} />;
+  const [request, {user, workspace}, workspaces] = await Promise.all([code ? loadRequest(code) : null, apiClient().currentSession(), apiClient().listMyWorkspaces()]);
+  return <ConnectAgentView code={code} request={request} userName={user?.name ?? ''} workspaces={workspaces} currentWorkspaceId={workspace.id} />;
 }
 
 /** The request for a code, or null when no request has it. */

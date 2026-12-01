@@ -13,6 +13,7 @@ import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
+import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
 
 /**
  * The response body for a repeated POST or PATCH: the resource the first run
@@ -44,6 +45,10 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {access: await getAccess(db, workspaceId, resource.id)};
     case RESOURCE_KIND.handOver:
       return {footprint: await personFootprint(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.workspace:
+      return {workspace: await getWorkspace(db, resource.id)};
+    case RESOURCE_KIND.invitation:
+      return {invitation: await getInvitation(db, workspaceId, resource.id)};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
     case RESOURCE_KIND.accessImport:

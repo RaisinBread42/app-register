@@ -6,6 +6,7 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
@@ -20,7 +21,7 @@ import {
   settingsRoute,
   type AgentDecision,
 } from '@/lib/constants';
-import type {AgentRequest} from '@/lib/ui/api-client';
+import type {AgentRequest, MyWorkspace} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {decideAgentRequestAction} from '../actions';
 import {PanelCard} from '../_components/Cards';
@@ -32,21 +33,24 @@ import {useAction} from '../_components/use-action';
 const TITLE = 'Connect an AI agent';
 const agentsLink = <Link href={settingsRoute(SETTINGS_SECTION.agents)}>Settings › AI agents</Link>;
 
-type Props = {code: string; request: AgentRequest | null; userName: string};
+type Props = {code: string; request: AgentRequest | null; userName: string; workspaces: MyWorkspace[]; currentWorkspaceId: string};
+type RequestProps = Omit<Props, 'code' | 'request'> & {request: AgentRequest};
 
-/** [59] The approval page: the user checks the code their agent shows, then approves or denies it. */
-export function ConnectAgentView({code, request, userName}: Props) {
+/** [59] The approval page: the user checks the code their agent shows, [81] chooses the workspace it works in, then approves or denies it. */
+export function ConnectAgentView({code, request, ...rest}: Props) {
   return (
     <PageFrame crumbs={[{label: TITLE}]}>
       <PageHeader title={TITLE} description="Let an AI agent help you fill in the register, as you, without giving it a password or a key." />
-      {request ? <RequestPanel request={request} userName={userName} /> : <CodeForm code={code} />}
+      {request ? <RequestPanel request={request} {...rest} /> : <CodeForm code={code} />}
     </PageFrame>
   );
 }
 
-function RequestPanel({request, userName}: {request: AgentRequest; userName: string}) {
+function RequestPanel({request, userName, workspaces, currentWorkspaceId}: RequestProps) {
   const decide = useAction();
-  const answer = (decision: AgentDecision) => decide.run(() => decideAgentRequestAction(request.userCode, decision));
+  const [workspaceId, setWorkspaceId] = useState(currentWorkspaceId);
+  const answer = (decision: AgentDecision) => decide.run(() => decideAgentRequestAction(request.userCode, decision, workspaceId));
+  const workspaceName = workspaces.find((workspace) => workspace.id === workspaceId)?.name ?? '';
 
   const isApproved = request.status === AGENT_PICKUP_STATUS.approved || request.status === AGENT_PICKUP_STATUS.delivered;
   if (isApproved && !request.isAnsweredByYou) {
@@ -63,8 +67,13 @@ function RequestPanel({request, userName}: {request: AgentRequest; userName: str
     return (
       <Banner
         status="success"
-        title={`${request.agentName} is connected`}
-        description={<Text>Go back to your agent: it carries on by itself. It stays connected for {AGENT_SESSION_MINUTES} minutes; disconnect it sooner in {agentsLink}.</Text>}
+        title={`${request.agentName} is connected to ${request.workspaceName}`}
+        description={
+          <Text>
+            Go back to your agent: it carries on by itself, in {request.workspaceName} only. It stays connected for {AGENT_SESSION_MINUTES} minutes; disconnect it
+            sooner in {agentsLink}. To work in another workspace, ask it to connect again.
+          </Text>
+        }
         collapsible={false}
       />
     );
@@ -87,6 +96,17 @@ function RequestPanel({request, userName}: {request: AgentRequest; userName: str
         <Text>
           Approve only if you asked your AI agent to connect just now and it shows this same code. Never approve a code someone else sent you.
         </Text>
+        <VStack gap={1} hAlign="start">
+          <Text weight="bold">This agent will work in: {workspaceName}</Text>
+          <Selector
+            label="Workspace"
+            isLabelHidden
+            options={workspaces.map((workspace) => ({value: workspace.id, label: workspace.name}))}
+            value={workspaceId}
+            onChange={(value) => setWorkspaceId(value ?? currentWorkspaceId)}
+            description="It can save only in this workspace. To work in another one, connect it again."
+          />
+        </VStack>
         <Text>
           It will act as you, {userName}, for {AGENT_SESSION_MINUTES} minutes. It can add and update applications, owners, dependencies, hosting, contracts and
           relationships, and everything it saves is recorded as made by you via the agent. It cannot delete or archive anything, or change settings, users or keys. You can

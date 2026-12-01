@@ -9,8 +9,6 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DiamondIcon} from '@/lib/ui/icons';
 
-export const WORKSPACE_NAME = 'Obsidian Software';
-
 /** The prototype's purple gradient tile with the diamond mark. */
 export function BrandMark() {
   return (
@@ -31,8 +29,8 @@ export function BrandMark() {
   );
 }
 
-/** The workspace card at the foot of the sidebar: the workspace, and who is signed in with their role ([37]). */
-export function WorkspaceCard({subtitle}: {subtitle: string}) {
+/** The workspace card at the foot of the sidebar: the workspace ([81] the one this session works in), and who is signed in with their role ([37]). */
+export function WorkspaceCard({name, subtitle}: {name: string; subtitle: string}) {
   return (
     <HStack
       gap={2}
@@ -44,10 +42,10 @@ export function WorkspaceCard({subtitle}: {subtitle: string}) {
         border: 'var(--border-width) solid color-mix(in srgb, var(--color-on-dark) 18%, transparent)',
         background: 'color-mix(in srgb, var(--color-on-dark) 7%, transparent)',
       }}>
-      <Avatar name={WORKSPACE_NAME} size={32} shape="rounded" tooltip={false} />
+      <Avatar name={name} size={32} shape="rounded" tooltip={false} />
       <VStack gap={0}>
         <Text weight="bold" color="inherit">
-          {WORKSPACE_NAME}
+          {name}
         </Text>
         <Text type="supporting" color="inherit">
           {subtitle}

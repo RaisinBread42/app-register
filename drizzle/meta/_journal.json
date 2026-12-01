@@ -211,6 +211,13 @@
       "when": 1796101677096,
       "tag": "0029_app_icons",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796131835187,
+      "tag": "0030_workspaces",
+      "breakpoints": true
     }
   ]
 }

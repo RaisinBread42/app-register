@@ -9,7 +9,7 @@ import {MEMBER_ROLE, PRODUCT_NAME, ROUTES} from '@/lib/constants';
 import type {SignedInUser} from '@/lib/ui/api-client';
 import {AppsIcon, GovernanceIcon, NoticesIcon, OverviewIcon, SettingsIcon} from '@/lib/ui/icons';
 import {BrandMark, SidebarRule, WorkspaceCard} from './Brand';
-import {CurrentUserProvider} from './current-user';
+import {CurrentUserProvider, CurrentWorkspaceProvider, type CurrentWorkspace} from './current-user';
 import {DemoState} from './DemoBanner';
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -28,7 +28,19 @@ export type NavCounts = {today: number | null; apps: number | null; notices: num
 /** A count beside a nav item, as text in a badge (a count, never colour alone); what needs you today is red. */
 const navCount = (count: number | null, isUrgent = false) => (count ? <Badge label={String(count)} variant={isUrgent ? 'error' : 'neutral'} /> : undefined);
 
-export function RegisterShell({children, counts, user, hasDemoData}: {children: React.ReactNode; counts: NavCounts; user: SignedInUser; hasDemoData: boolean | null}) {
+export function RegisterShell({
+  children,
+  counts,
+  user,
+  workspaces,
+  hasDemoData,
+}: {
+  children: React.ReactNode;
+  counts: NavCounts;
+  user: SignedInUser;
+  workspaces: CurrentWorkspace;
+  hasDemoData: boolean | null;
+}) {
   const pathname = usePathname();
   const item = (label: string, route: string, icon: SvgIcon, endContent?: React.ReactNode) => (
     <SideNavItem label={label} href={route} icon={icon} isSelected={isUnder(pathname, route)} endContent={endContent} />
@@ -41,7 +53,7 @@ export function RegisterShell({children, counts, user, hasDemoData}: {children: 
         <SideNav
           header={<SideNavHeading heading={PRODUCT_NAME} subheading="by Obsidian Software" headingHref={ROUTES.home} icon={<BrandMark />} />}
           topContent={<SidebarRule />}
-          footer={<WorkspaceCard subtitle={`${user.name} · ${user.role === MEMBER_ROLE.admin ? 'Admin' : 'Member'}`} />}>
+          footer={<WorkspaceCard name={workspaces.current.name} subtitle={`${user.name} · ${user.role === MEMBER_ROLE.admin ? 'Admin' : 'Member'}`} />}>
           <SideNavSection title="Workspace" isHeaderHidden>
             {item('Overview', ROUTES.home, OverviewIcon, navCount(counts.today, true))}
             {item('Applications', ROUTES.applications, AppsIcon, navCount(counts.apps))}
@@ -55,9 +67,11 @@ export function RegisterShell({children, counts, user, hasDemoData}: {children: 
         </SideNav>
       }>
       <CurrentUserProvider value={user}>
-        {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
-        <DemoState key={String(hasDemoData)} initial={hasDemoData} />
-        {children}
+        <CurrentWorkspaceProvider value={workspaces}>
+          {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
+          <DemoState key={String(hasDemoData)} initial={hasDemoData} />
+          {children}
+        </CurrentWorkspaceProvider>
       </CurrentUserProvider>
     </AppShell>
   );

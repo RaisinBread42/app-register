@@ -116,4 +116,12 @@ describe('[59] AI agent guide', () => {
     expect(guide).toContain(`GET ${ORIGIN}/api/sessions/current`);
     expect(guide).toMatch(/If that is not them, or not their workspace, stop, save nothing/);
   });
+
+  it('[81] AC4: the agent says the workspace name from GET /api/workspace and gets a yes before saving anything; one connection is one workspace, so it connects again for another', () => {
+    const guide = agentGuide(ORIGIN);
+    expect(guide).toContain(`GET ${ORIGIN}${API_ROUTES.workspace}\``);
+    expect(guide).toMatch(/I will save into\s+the workspace <workspace\.name>\. Is that the right one\?"\* Save nothing until they say yes/);
+    expect(guide).toMatch(/One connection is one workspace\.\*\* You cannot switch workspace or create one\. To work in another workspace, ask\s+your user to connect you again/);
+    expect(guide.indexOf(API_ROUTES.workspace + '`')).toBeLessThan(guide.indexOf('## Step 4'));
+  });
 });

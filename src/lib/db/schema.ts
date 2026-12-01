@@ -186,12 +186,42 @@ export const memberships = pgTable(
       .notNull()
       .references(() => users.id, {onDelete: 'cascade'}),
     role: text('role').notNull().$type<MemberRole>(),
+    /** [81] When the user last switched to or created this workspace: a new session starts in the latest one. */
+    lastUsedAt: timestamp('last_used_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     unique('memberships_workspace_user_unique').on(t.workspaceId, t.userId),
     check('memberships_role_allowed', oneOf(t.role, MEMBER_ROLES)),
+  ],
+);
+
+/**
+ * [81] An Admin's invitation for an email that has no account yet. It becomes a membership with this role the first
+ * time someone signs in with that email; until then it can be revoked. Kept after it is accepted or revoked, as history.
+ * At most one open invitation per workspace and email.
+ */
+export const workspaceInvitations = pgTable(
+  'workspace_invitations',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    email: text('email').notNull(),
+    role: text('role').notNull().$type<MemberRole>(),
+    invitedByUserId: uuid('invited_by_user_id').references(() => users.id),
+    createdAt: createdAt(),
+    acceptedAt: timestamp('accepted_at', {withTimezone: true}),
+    revokedAt: timestamp('revoked_at', {withTimezone: true}),
+  },
+  (t) => [
+    check('workspace_invitations_email_lowercase', sql`${t.email} = lower(${t.email})`),
+    check('workspace_invitations_role_allowed', oneOf(t.role, MEMBER_ROLES)),
+    check('workspace_invitations_accepted_or_revoked', sql`${t.acceptedAt} is null or ${t.revokedAt} is null`),
+    uniqueIndex('workspace_invitations_open_unique')
+      .on(t.workspaceId, t.email)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+    index('workspace_invitations_email_idx').on(t.email),
   ],
 );
 

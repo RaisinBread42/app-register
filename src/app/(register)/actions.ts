@@ -14,6 +14,7 @@ import {
   type ContractInput,
   type EnteredNoticeInput,
   type NewUserInput,
+  type InviteInput,
   type DigestDryRun,
   type RelationshipInput,
   type AccessInput,
@@ -228,9 +229,9 @@ export async function revokeApiKeyAction(idempotencyKey: string, id: string): Pr
   return result;
 }
 
-/** [59] Approve or deny an AI agent's request; a repeat of the same answer changes nothing. */
-export async function decideAgentRequestAction(code: string, decision: AgentDecision): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().decideAgentRequest(code, decision));
+/** [59] Approve or deny an AI agent's request, [81] for the workspace chosen; a repeat of the same answer changes nothing. */
+export async function decideAgentRequestAction(code: string, decision: AgentDecision, workspaceId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().decideAgentRequest(code, decision, workspaceId));
   revalidatePath(ROUTES.connectAgent);
   return result;
 }
@@ -258,6 +259,50 @@ export async function signOutAction(): Promise<void> {
     (await cookies()).delete(SESSION_COOKIE);
   }
   redirect(ROUTES.signIn);
+}
+
+/** [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). */
+export async function createWorkspaceAction(idempotencyKey: string, name: string): Promise<ActionResult> {
+  const result = await runAction(async () => {
+    const workspace = await apiClient().createWorkspace(idempotencyKey, name);
+    await apiClient().switchWorkspace(workspace.id);
+  });
+  if (!result.ok) {
+    return result;
+  }
+  revalidatePath(ROUTES.home, 'layout');
+  redirect(ROUTES.home);
+}
+
+/** [81] Moves this session to another of the person's workspaces and opens its Overview. */
+export async function switchWorkspaceAction(id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().switchWorkspace(id));
+  if (!result.ok) {
+    return result;
+  }
+  revalidatePath(ROUTES.home, 'layout');
+  redirect(ROUTES.home);
+}
+
+/** [81] Admin: renames the workspace; the top bar shows the new name. */
+export async function renameWorkspaceAction(idempotencyKey: string, name: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().renameWorkspace(idempotencyKey, name));
+  revalidatePath(ROUTES.home, 'layout');
+  return result;
+}
+
+/** [81] Admin: adds someone with an account at once, or invites an email that has none. */
+export async function inviteMemberAction(idempotencyKey: string, input: InviteInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().inviteMember(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [81] Admin: revokes an open invitation. */
+export async function revokeInvitationAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeInvitation(idempotencyKey, id));
+  revalidatePath(ROUTES.settings);
+  return result;
 }
 
 /** [37] Admin: gives someone access with a role. */

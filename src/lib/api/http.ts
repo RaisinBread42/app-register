@@ -40,7 +40,7 @@ export type ApiContext = {
   actor: Actor;
   /** [37] The signed-in user's session (token and role), or null when an API key is calling. */
   /** `agentName`: [59] the session is an AI agent's, acting for this user with fewer rights. */
-  session: {token: string; userId: string; role: MemberRole; agentName: string | null} | null;
+  session: {id: string; token: string; userId: string; role: MemberRole; agentName: string | null} | null;
 };
 
 /** `resource`: what a POST or PATCH answered about, so a repeat with the same Idempotency-Key can read it again. */
@@ -179,6 +179,14 @@ export async function handle(
   }
 }
 
+/** [81] The session of a person signed in themselves: an API key or an AI agent's session is refused (403). */
+export function signedInPerson(session: ApiContext['session']): NonNullable<ApiContext['session']> {
+  if (!session || session.agentName) {
+    throw new ForbiddenError('Only a person signed in to App Register can do that, not an API key or an AI agent');
+  }
+  return session;
+}
+
 /** Refuses a restricted key that lacks `requiredScope`. Unrestricted keys always pass. */
 export function assertScope(
   scopes: readonly ApiKeyScope[] | null,
@@ -249,7 +257,7 @@ async function authenticate(
       scopes: null,
       // [59] An agent's changes are recorded as its user's, naming the agent: "Ada Admin via Claude".
       actor: userActor(session.agentName ? `${session.userName} via ${session.agentName}` : session.userName, session.userId),
-      session: {token, userId: session.userId, role: session.role, agentName: session.agentName},
+      session: {id: session.sessionId, token, userId: session.userId, role: session.role, agentName: session.agentName},
     };
   }
   const auth = await authenticateApiKey(db, token);
