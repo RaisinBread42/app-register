@@ -9,6 +9,6 @@ ALTER TABLE "apps" DROP COLUMN IF EXISTS "website_url";
 -- Forget the migration (hash = sha256 of 0028_app_icons.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'ba7f01eb449b007f043e6fdc50c2c936dc118219e2d57271e3b43dbb89a3e3be';
+WHERE "hash" = 'ac2e519d6283f5751f5350ce9020d7655a4363ef175e83b5173fa3ded78e59c2';
 
 COMMIT;

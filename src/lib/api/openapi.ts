@@ -985,7 +985,7 @@ export const openApiSpec = {
     },
     '/api/apps/{id}/icon/refresh': {
       post: {
-        summary: "[80] Fetch the icon from the app's website again now (only public http or https addresses). A failure is in app.iconFailure, never an error. Safe to repeat",
+        summary: "[80] Fetch the icon from the app's website again now (only public http or https addresses). Default ports only. A failure is in app.iconFailure, never an error. Within a minute of the last fetch of the same website it answers that fetch. Safe to repeat",
         parameters: [appId],
         responses: {200: json(strict({app: ref('AppDetail')}), 'Fetched, or why not'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },

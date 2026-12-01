@@ -1330,7 +1330,7 @@
         },
         "app_icons_failure_allowed": {
           "name": "app_icons_failure_allowed",
-          "value": "\"app_icons\".\"failure\" in ('blocked_address', 'unreachable', 'not_found', 'not_an_image', 'too_many_redirects')"
+          "value": "\"app_icons\".\"failure\" in ('blocked_address', 'unreachable', 'not_found', 'not_an_image', 'too_many_redirects', 'blocked_port')"
         },
         "app_icons_bytes_have_type": {
           "name": "app_icons_bytes_have_type",

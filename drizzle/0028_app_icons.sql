@@ -8,7 +8,7 @@ CREATE TABLE "app_icons" (
 	"fetched_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"failure" text,
 	CONSTRAINT "app_icons_content_type_allowed" CHECK ("app_icons"."content_type" in ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/x-icon', 'image/svg+xml')),
-	CONSTRAINT "app_icons_failure_allowed" CHECK ("app_icons"."failure" in ('blocked_address', 'unreachable', 'not_found', 'not_an_image', 'too_many_redirects')),
+	CONSTRAINT "app_icons_failure_allowed" CHECK ("app_icons"."failure" in ('blocked_address', 'unreachable', 'not_found', 'not_an_image', 'too_many_redirects', 'blocked_port')),
 	CONSTRAINT "app_icons_bytes_have_type" CHECK (("app_icons"."bytes" is null) = ("app_icons"."content_type" is null)),
 	CONSTRAINT "app_icons_bytes_or_failure" CHECK ("app_icons"."bytes" is null or "app_icons"."failure" is null),
 	CONSTRAINT "app_icons_size" CHECK (octet_length("app_icons"."bytes") <= 262144)

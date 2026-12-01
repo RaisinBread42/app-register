@@ -196,6 +196,7 @@ export const ICON_FAILURE_WORDS: Record<IconFailure, string> = {
   [ICON_FAILURE.notFound]: 'Could not get an icon from this site: it names no icon that could be read.',
   [ICON_FAILURE.notAnImage]: 'Could not get an icon from this site: its icon is not a supported image, or is too large.',
   [ICON_FAILURE.tooManyRedirects]: 'Could not get an icon from this site: it redirected too many times.',
+  [ICON_FAILURE.blockedPort]: 'Could not get an icon from this site: only the usual web ports (80 and 443) are used.',
 };
 
 

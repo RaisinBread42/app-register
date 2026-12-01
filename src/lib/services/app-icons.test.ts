@@ -1,9 +1,9 @@
 import {eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it} from 'vitest';
-import {API_HEADER, ICON_FAILURE, ICON_MAX_BYTES, ICON_PAGE_MAX_BYTES, ICON_TYPE} from '@/lib/constants';
+import {API_HEADER, ICON_FAILURE, ICON_HEAD_MAX_BYTES, ICON_MAX_BYTES, ICON_TYPE} from '@/lib/constants';
 import {appIcons} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {fetchSiteIcon, getAppIcon, iconAfterSave, isPublicAddress, refreshAppIcon, chooseInitials} from './app-icons';
+import {fetchIconAgain, fetchSiteIcon, getAppIcon, iconAfterSave, isPublicAddress, refreshAppIcon, chooseInitials} from './app-icons';
 import {createApp, getApp, updateApp} from './apps';
 import {ValidationError} from './errors';
 import {createPerson} from './people';
@@ -144,10 +144,23 @@ describe('application icons from the website [80]', () => {
       expect(Date.now() - started).toBeLessThan(2_000);
     });
 
-    it('a page over 512 KB is not read; its /favicon.ico is still tried', async () => {
-      const huge = {headers: {[API_HEADER.contentType]: 'text/html'}, body: `<link rel="icon" href="/never.png">${' '.repeat(ICON_PAGE_MAX_BYTES)}`};
-      const {result} = fetchFrom({pages: {[`${SITE}/`]: huge, [`${SITE}/favicon.ico`]: ico()}});
-      expect((await result).icon?.sourceUrl).toBe(`${SITE}/favicon.ico`);
+    it('only the head is read, up to 64 KB: an icon named after that is never fetched; /favicon.ico still is', async () => {
+      const long = {headers: {[API_HEADER.contentType]: 'text/html'}, body: `<head>${' '.repeat(ICON_HEAD_MAX_BYTES)}<link rel="icon" href="/late.png">`};
+      const afterHead = html('<title>x</title></head><body><link rel="icon" href="/body.png">');
+      for (const page of [long, afterHead]) {
+        const {result, reached} = fetchFrom({pages: {[`${SITE}/`]: page, [`${SITE}/late.png`]: png(), [`${SITE}/body.png`]: png(), [`${SITE}/favicon.ico`]: ico()}});
+        expect((await result).icon?.sourceUrl).toBe(`${SITE}/favicon.ico`);
+        expect(reached.map((hop) => hop.url)).toEqual([`${SITE}/`, `${SITE}/favicon.ico`]);
+      }
+    });
+
+    it('an address on a port other than 80 or 443, or a redirect to one, is refused with its own code', async () => {
+      const typed = fetchFrom({pages: {}}, 'https://atlas.example:8443/');
+      expect(await typed.result).toEqual({icon: null, failure: ICON_FAILURE.blockedPort});
+      expect(typed.reached).toEqual([]);
+      const redirected = fetchFrom({pages: {[`${SITE}/`]: redirect('http://atlas.example:6379/')}});
+      expect(await redirected.result).toEqual({icon: null, failure: ICON_FAILURE.blockedPort});
+      expect(await fetchFrom({pages: {[`${SITE}/`]: html(''), [`${SITE}/favicon.ico`]: ico()}}, 'https://atlas.example:443/').result).toMatchObject({failure: null});
     });
   });
 
@@ -191,7 +204,8 @@ describe('application icons from the website [80]', () => {
 
     it('AC4: "Fetch again" fetches now; "Use initials instead" clears the icon and a later edit does not bring it back', async () => {
       const app = await createApp(t.db, t.workspaceId, {name: 'Atlas', kind: 'saas', ownerId, websiteUrl: SITE});
-      expect(await refreshAppIcon(t.db, t.workspaceId, app.id, iconSite().network)).toMatchObject({hasIcon: true, iconFailure: null});
+      await refreshAppIcon(t.db, t.workspaceId, app.id, iconSite().network);
+      expect(await getApp(t.db, t.workspaceId, app.id)).toMatchObject({hasIcon: true, iconFailure: null});
       await chooseInitials(t.db, t.workspaceId, app.id);
       expect(await getApp(t.db, t.workspaceId, app.id)).toMatchObject({hasIcon: false, iconFailure: null});
       await expect(getAppIcon(t.db, t.workspaceId, app.id)).rejects.toThrow(/no icon/);
@@ -199,7 +213,20 @@ describe('application icons from the website [80]', () => {
       await updateApp(t.db, t.workspaceId, app.id, {vendor: 'Atlas Ltd'});
       await iconAfterSave(t.db, t.workspaceId, app.id, later.network);
       expect(later.reached).toEqual([]);
-      expect((await refreshAppIcon(t.db, t.workspaceId, app.id, later.network)).hasIcon).toBe(true);
+      await fetchIconAgain(t.db, t.workspaceId, app.id, later.network);
+      expect((await getApp(t.db, t.workspaceId, app.id)).hasIcon).toBe(true);
+    });
+
+    it('"Fetch again" within a minute of a fetch of the same website fetches nothing; the stored source address has no query', async () => {
+      const app = await createApp(t.db, t.workspaceId, {name: 'Atlas', kind: 'saas', ownerId, websiteUrl: SITE});
+      const first = site({[`${SITE}/`]: html('<link rel="icon" href="/i.png?token=abc#x">'), [`${SITE}/i.png?token=abc#x`]: png()});
+      await iconAfterSave(t.db, t.workspaceId, app.id, first.network);
+      expect((await t.db.select({sourceUrl: appIcons.sourceUrl}).from(appIcons).where(eq(appIcons.appId, app.id)))[0].sourceUrl).toBe(`${SITE}/i.png`);
+      const again = iconSite();
+      await fetchIconAgain(t.db, t.workspaceId, app.id, again.network);
+      expect(again.reached).toEqual([]);
+      await fetchIconAgain(t.db, t.workspaceId, app.id, again.network, new Date(Date.now() + 61_000));
+      expect(again.reached.length).toBeGreaterThan(0);
     });
 
     it('AC6: a site that is down stores the failure and the app keeps its initials; the save itself stands', async () => {

@@ -15,7 +15,8 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/db/client')>()),
   getDb: () => t.db,
 }));
-vi.mock('@/lib/services/icon-network', () => ({
+vi.mock('@/lib/services/icon-network', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/services/icon-network')>()),
   nodeIconNetwork: {resolve: (host: string, signal: AbortSignal) => sites.network.resolve(host, signal), get: (url: URL, address: string, signal: AbortSignal) => sites.network.get(url, address, signal)},
 }));
 

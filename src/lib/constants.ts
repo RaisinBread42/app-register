@@ -801,12 +801,17 @@ export const WEBSITE_URL_MAX_LENGTH = 500;
  */
 export const ICON_FETCH_TIMEOUT_MS = 5_000;
 export const ICON_MAX_REDIRECTS = 3;
-export const ICON_PAGE_MAX_BYTES = 512 * 1024;
+/** Only the page's head is read, up to `</head>` or this many bytes, whichever comes first. */
+export const ICON_HEAD_MAX_BYTES = 64 * 1024;
 export const ICON_MAX_BYTES = 256 * 1024;
+/** How long a host name may take to resolve (one try), within the fetch's own time limit. */
+export const ICON_DNS_TIMEOUT_MS = 2_000;
+/** "Fetch again" within this long of the last fetch answers that fetch, without fetching. */
+export const ICON_FETCH_AGAIN_AFTER_MS = 60_000;
 /** Browsers cache a served icon this long; its URL carries `?v=<fetchedAt>`, so a new icon is a new URL. */
 export const ICON_CACHE_CONTROL = 'private, max-age=86400';
 /** [80] Served with an SVG icon so no script or outside resource in it can run or load. */
-export const SVG_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'";
+export const SVG_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; sandbox";
 export const NOSNIFF = 'nosniff';
 /** [80] The query parameter on an icon's URL that changes when the icon does. */
 export const ICON_VERSION_QUERY = 'v';
@@ -838,6 +843,8 @@ export const ICON_FAILURE = {
   /** What came back was not an image of an allowed type, or was too large. */
   notAnImage: 'not_an_image',
   tooManyRedirects: 'too_many_redirects',
+  /** The address, or one it redirected to, names a port other than 80 (http) or 443 (https). */
+  blockedPort: 'blocked_port',
 } as const;
 export const ICON_FAILURES = Object.values(ICON_FAILURE);
 export type IconFailure = (typeof ICON_FAILURES)[number];
