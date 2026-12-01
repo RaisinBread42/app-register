@@ -1,4 +1,4 @@
-import {HTTPS_PROTOCOL} from '@/lib/constants';
+import {HTTPS_PROTOCOL, WEB_PROTOCOLS} from '@/lib/constants';
 import {isIsoDateOnly} from '@/lib/notice-alerts';
 import {ValidationError} from './errors';
 
@@ -53,6 +53,15 @@ const SECRET_PARAMETER = /token|secret|passw|signature|^sig$|key|auth|credential
  * scheme gets through, and a user name or token in it is refused rather than shown on the page.
  */
 export function optionalHttpsUrl(value: unknown, label: string, max: number): string | null {
+  return optionalUrl(value, label, max, [HTTPS_PROTOCOL], 'https://');
+}
+
+/** [80] As `optionalHttpsUrl`, for an address that may also be plain http (an application's website). */
+export function optionalWebUrl(value: unknown, label: string, max: number): string | null {
+  return optionalUrl(value, label, max, WEB_PROTOCOLS, 'http:// or https://');
+}
+
+function optionalUrl(value: unknown, label: string, max: number, protocols: readonly string[], schemes: string): string | null {
   const text = optionalText(value, label);
   if (text === null) {
     return null;
@@ -62,10 +71,10 @@ export function optionalHttpsUrl(value: unknown, label: string, max: number): st
   try {
     url = new URL(text);
   } catch {
-    throw new ValidationError(`${name} must be a full https:// address`);
+    throw new ValidationError(`${name} must be a full ${schemes} address`);
   }
-  if (url.protocol !== HTTPS_PROTOCOL || text.length > max) {
-    throw new ValidationError(`${name} must be an https:// address of at most ${max} characters`);
+  if (!protocols.includes(url.protocol) || text.length > max) {
+    throw new ValidationError(`${name} must be an ${schemes} address of at most ${max} characters`);
   }
   if (url.username || url.password || [...url.searchParams.keys()].some((key) => SECRET_PARAMETER.test(key))) {
     throw new ValidationError(`${name} must not contain a user name, password or token`);

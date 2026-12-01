@@ -14,6 +14,7 @@ export type AppFormValues = {
   criticality: string;
   environments: string[];
   repositoryUrl: string;
+  websiteUrl: string;
   category: string;
   vendor: string;
   description: string;
@@ -39,6 +40,7 @@ export function emptyAppForm(kind: string): AppFormValues {
     criticality: '',
     environments: [],
     repositoryUrl: '',
+    websiteUrl: '',
     category: '',
     vendor: '',
     description: '',
@@ -61,6 +63,7 @@ export function appToForm(app: App): AppFormValues {
     criticality: app.criticality ?? '',
     environments: app.environments,
     repositoryUrl: app.repositoryUrl ?? '',
+    websiteUrl: app.websiteUrl ?? '',
     category: app.category ?? '',
     vendor: app.vendor ?? '',
     description: app.description ?? '',
@@ -83,6 +86,7 @@ export function formToAppInput(values: AppFormValues): AppInput {
     criticality: orNull(values.criticality),
     environments: values.environments,
     repositoryUrl: orNull(values.repositoryUrl),
+    websiteUrl: orNull(values.websiteUrl),
     category: orNull(values.category),
     vendor: orNull(values.vendor),
     description: orNull(values.description),

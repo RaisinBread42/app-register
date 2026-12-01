@@ -57,9 +57,9 @@ export function text(body: string, contentType: string): ApiResult {
   return {status: HTTP_STATUS.ok, body, contentType};
 }
 
-/** [41] A file answer (a ZIP archive): the bytes as they are, with their content type. */
-export function file(body: Uint8Array, contentType: string): ApiResult {
-  return {status: HTTP_STATUS.ok, body, contentType};
+/** [41] A file answer (a ZIP archive, [80] an icon): the bytes as they are, with their content type and any extra headers. */
+export function file(body: Uint8Array, contentType: string, headers?: Record<string, string>): ApiResult {
+  return {status: HTTP_STATUS.ok, body, contentType, headers};
 }
 
 export function noContent(): ApiResult {
@@ -272,7 +272,7 @@ function toResponse(result: ApiResult): Response {
   }
   if (result.contentType) {
     const body = result.body instanceof Uint8Array ? new Uint8Array(result.body) : String(result.body);
-    return new Response(body, {status: result.status, headers: {[API_HEADER.contentType]: result.contentType}});
+    return new Response(body, {status: result.status, headers: {...result.headers, [API_HEADER.contentType]: result.contentType}});
   }
   return Response.json(result.body, {status: result.status});
 }

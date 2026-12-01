@@ -1,5 +1,6 @@
 import {API_KEY_SCOPE, API_QUERY, APP_STATE, APP_STATES, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {created, handle, jsonObject, ok} from '@/lib/api/http';
+import {iconAfterSave} from '@/lib/services/app-icons';
 import {createApp, listActiveApps, listArchivedApps, type CreateAppInput} from '@/lib/services/apps';
 import {ValidationError} from '@/lib/services/errors';
 import {syncAppNoticesSafely} from '@/lib/services/notices';
@@ -38,8 +39,12 @@ export function POST(request: Request): Promise<Response> {
     },
     {
       requiredScope: API_KEY_SCOPE.appsWrite,
-      // [34] A contract deadline typed with the app may raise a deadline notice.
-      afterCommit: ({db, workspaceId}, result) => syncAppNoticesSafely(db, workspaceId, (result.body as {app: {id: string}}).app.id, SCORE_CAUSE.appEdit),
+      // [34] A contract deadline typed with the app may raise a deadline notice. [80] A website typed with it fetches its icon.
+      afterCommit: async ({db, workspaceId}, result) => {
+        const appId = (result.body as {app: {id: string}}).app.id;
+        await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.appEdit);
+        await iconAfterSave(db, workspaceId, appId);
+      },
     },
   );
 }

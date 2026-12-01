@@ -20,6 +20,8 @@ import {
   HEALTH_ATTENTION_BELOW,
   HEALTH_DIMENSION,
   HEALTH_STATUS,
+  ICON_FAILURE,
+  type IconFailure,
   type AdvisorySeverity,
   type AppCriticality,
   type AppEnvironment,
@@ -186,6 +188,15 @@ export const NOT_MONITORED = "Not monitored";
 
 /** An app with no score because its checks failed before any answered (never "Not monitored"). */
 export const CHECK_FAILED = "Check failed";
+
+/** [80] Why the last fetch of an application's icon stored none, in words; the initials stay. */
+export const ICON_FAILURE_WORDS: Record<IconFailure, string> = {
+  [ICON_FAILURE.blockedAddress]: 'Could not get an icon from this site: its address is not a public web address.',
+  [ICON_FAILURE.unreachable]: 'Could not get an icon from this site: it could not be reached in time.',
+  [ICON_FAILURE.notFound]: 'Could not get an icon from this site: it names no icon that could be read.',
+  [ICON_FAILURE.notAnImage]: 'Could not get an icon from this site: its icon is not a supported image, or is too large.',
+  [ICON_FAILURE.tooManyRedirects]: 'Could not get an icon from this site: it redirected too many times.',
+};
 
 
 /** [70] The Notices inbox's group headings. */

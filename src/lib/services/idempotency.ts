@@ -23,7 +23,8 @@ export type WrittenResource =
 
 /** `resource` is set by every POST and PATCH that runs once per Idempotency-Key. */
 /** `contentType`: [39] a body that is not JSON (a CSV export), sent as the text it is. */
-export type ApiResult = {status: number; body: unknown; resource?: WrittenResource; contentType?: string};
+/** `headers`: [80] extra response headers (an icon's caching and content rules). */
+export type ApiResult = {status: number; body: unknown; resource?: WrittenResource; contentType?: string; headers?: Record<string, string>};
 
 /**
  * Either the write ran now (`result`), or it ran before and this is what was

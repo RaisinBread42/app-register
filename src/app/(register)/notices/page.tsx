@@ -1,6 +1,7 @@
 import {OPEN_MATCH_STATUSES} from '@/lib/constants';
 import {todayIso} from '@/lib/notice-alerts';
 import {apiClient} from '@/lib/ui/api-client';
+import {iconVersion} from '@/lib/ui/app-icon';
 import {isCodeFixable} from '@/lib/ui/fix-instructions';
 import {hasEverAnswered, staleSources} from '@/lib/ui/freshness';
 import {checkedLine} from '@/lib/ui/notice-panel';
@@ -34,7 +35,7 @@ export default async function NoticesPage() {
       checked={checkedLine(sources, now)}
       today={todayIso()}
       now={now.toISOString()}
-      activeApps={apps.map(({id, name, repositoryUrl}) => ({id, name, repositoryUrl, packages: packages.get(id) ?? []}))}
+      activeApps={apps.map((app) => ({id: app.id, name: app.name, repositoryUrl: app.repositoryUrl, iconVersion: iconVersion(app), packages: packages.get(app.id) ?? []}))}
       addKey={crypto.randomUUID()}
       linkKey={crypto.randomUUID()}
     />

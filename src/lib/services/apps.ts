@@ -10,16 +10,18 @@ import {
   NOTICE_WINDOW_MAX_DAYS,
   REPOSITORY_URL_MAX_LENGTH,
   SCORING_VERSION,
+  WEBSITE_URL_MAX_LENGTH,
   SCORE_CAUSE,
   type AppCriticality,
   type AppEnvironment,
   type AppKind,
   type HealthStatus,
+  type IconFailure,
   type ScoringVersion,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appDependencies, appEnvironments, appHosting, appNoticeMatches, apps, people} from '@/lib/db/schema';
+import {appDependencies, appEnvironments, appHosting, appIcons, appNoticeMatches, apps, people} from '@/lib/db/schema';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
@@ -44,7 +46,8 @@ import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
 import {assertNoDemoData} from './workspaces';
-import {optionalDate, optionalHttpsUrl, optionalText} from './validation';
+import {optionalDate, optionalHttpsUrl, optionalText, optionalWebUrl} from './validation';
+import {NO_ICON, type IconFacts} from './app-icons';
 
 /** Largest value the `cost_cents integer` column holds. */
 const MAX_COST_CENTS = 2_147_483_647;
@@ -57,6 +60,8 @@ export type CreateAppInput = {
   backupOwnerId?: string | null;
   criticality?: string | null;
   repositoryUrl?: string | null;
+  /** [80] The application's own website (http or https); its icon is fetched from there. */
+  websiteUrl?: string | null;
   /** The environments it runs in. On an edit, leave it out to keep them. */
   environments?: string[];
   category?: string | null;
@@ -82,7 +87,7 @@ export type AppListQuery = {
 };
 
 /** JSON shape of an app in the API. */
-export type AppView = Omit<ValidAppInput, 'ownerId' | 'backupOwnerId'> & {
+export type AppView = Omit<ValidAppInput, 'ownerId' | 'backupOwnerId'> & IconFacts & {
   id: string;
   owner: {id: string; name: string};
   backupOwner: {id: string; name: string} | null;
@@ -554,6 +559,7 @@ export function validateCreateAppInput(input: CreateAppInput) {
     whatBreaksIfStopped,
     criticality: optionalCriticality(input.criticality),
     repositoryUrl: optionalHttpsUrl(input.repositoryUrl, 'repository URL', REPOSITORY_URL_MAX_LENGTH),
+    websiteUrl: optionalWebUrl(input.websiteUrl, 'website', WEBSITE_URL_MAX_LENGTH),
   };
 }
 
@@ -586,10 +592,13 @@ function selectAppViews(db: AppDatabase) {
       app: apps,
       owner: {id: owner.id, name: owner.name},
       backupOwner: {id: backupOwner.id, name: backupOwner.name},
+      // [80] Whether there is an icon and when it was fetched; never its bytes.
+      icon: {fetchedAt: appIcons.fetchedAt, failure: appIcons.failure, hasBytes: sql<boolean>`${appIcons.bytes} is not null`},
     })
     .from(apps)
     .innerJoin(owner, eq(owner.id, apps.ownerId))
     .leftJoin(backupOwner, eq(backupOwner.id, apps.backupOwnerId))
+    .leftJoin(appIcons, eq(appIcons.appId, apps.id))
     .$dynamic();
 }
 
@@ -598,6 +607,7 @@ function toAppView(
     app: typeof apps.$inferSelect;
     owner: {id: string; name: string};
     backupOwner: {id: string; name: string} | null;
+    icon: {fetchedAt: Date | null; failure: string | null; hasBytes: boolean} | null;
   },
   facts: HealthFacts,
   version: ScoringVersion,
@@ -623,6 +633,8 @@ function toAppView(
     whatBreaksIfStopped: app.whatBreaksIfStopped,
     criticality: app.criticality as AppCriticality | null,
     repositoryUrl: app.repositoryUrl,
+    websiteUrl: app.websiteUrl,
+    ...iconFacts(row.icon),
     environments,
     health: appHealth(facts, version),
     contract,
@@ -630,6 +642,14 @@ function toAppView(
     createdAt: app.createdAt,
     updatedAt: app.updatedAt,
   };
+}
+
+/** [80] No row yet (never fetched) reads as no icon. */
+function iconFacts(icon: {fetchedAt: Date | null; failure: string | null; hasBytes: boolean} | null): IconFacts {
+  if (!icon?.fetchedAt) {
+    return NO_ICON;
+  }
+  return {hasIcon: Boolean(icon.hasBytes), iconFetchedAt: icon.fetchedAt, iconFailure: icon.failure as IconFailure | null};
 }
 
 /** Active app names are unique per workspace (case-insensitive). */

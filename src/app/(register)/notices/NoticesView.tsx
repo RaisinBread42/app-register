@@ -39,6 +39,7 @@ import {
 import {noticePill, rowMeta} from '@/lib/ui/notice-panel';
 import {changeMatchStatusAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
+import {AppIcon} from '../_components/AppIdentity';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 import {AddNoticeDialog} from './AddNoticeDialog';
@@ -131,6 +132,7 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
   const [isHelpOpen, setHelpOpen] = useState(false);
   const [isAddOpen, setAddOpen] = useState(false);
   const apps = [...new Map(allRows.map(({match}) => [match.app.id, match.app.name])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const iconOf = (appId: string) => activeApps.find((app) => app.id === appId)?.iconVersion ?? null;
   const appOptions = [{value: FILTER_ALL, label: 'All applications'}, ...apps.map(([value, label]) => ({value, label}))];
   const confirm = useConfirmWithUndo(keys);
   const showToast = useToast();
@@ -423,9 +425,12 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
                         startContent={<Badge label={pill.label} variant={pill.variant} />}
                         label={rowLink(row)}
                         description={
-                          <Text type="supporting" color="secondary">
-                            {rowMeta(row, nowDate)}
-                          </Text>
+                          <HStack gap={2} vAlign="center">
+                            <AppIcon appId={row.match.app.id} name={row.match.app.name} version={iconOf(row.match.app.id)} size="xs" />
+                            <Text type="supporting" color="secondary">
+                              {rowMeta(row, nowDate)}
+                            </Text>
+                          </HStack>
                         }
                       />
                     );

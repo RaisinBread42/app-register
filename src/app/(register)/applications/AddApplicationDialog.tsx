@@ -94,6 +94,7 @@ export function AddApplicationDialog({isOpen, onClose, idempotencyKey, people}: 
           isOptional
         />
         <TextInput label="Category" value={values.category} onChange={text('category')} placeholder="e.g. Operations" isOptional />
+        <TextInput label="Website" description="Its icon is fetched from here." value={values.websiteUrl} onChange={text('websiteUrl')} placeholder="https://www.example.com" isOptional />
       </FormLayout>
     </EditDialog>
   );

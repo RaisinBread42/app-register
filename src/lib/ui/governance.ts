@@ -186,7 +186,8 @@ export function deadlines(apps: App[], notices: Notice[], today: string): Deadli
 export type DecisionStep = {reason: DecisionReason; detail: string; date: string | null; href: string};
 
 /** [78] An application or an open notice that needs a decision, linked as on the board before; its reasons loudest first. */
-export type DecisionItem = {key: string; label: string; href: string; appName: string | null; steps: DecisionStep[]};
+/** `app`: [80] the application it is about, for its icon. `appName` is shown after a notice's title (an app's label is its name). */
+export type DecisionItem = {key: string; label: string; href: string; appName: string | null; app: {id: string; name: string}; steps: DecisionStep[]};
 
 /** [78] The items one owner answers for; `owner` is null for "No owner" (an owner no longer active, or a notice nobody is assigned to). */
 export type DecisionGroup = {owner: PersonRef | null; items: DecisionItem[]};
@@ -212,7 +213,7 @@ export function decisionsByOwner(apps: App[], activePersonIds: string[], notices
     items.set(subject.key, item);
   };
   for (const app of apps) {
-    const subject = {key: app.id, label: app.name, href: appRoute(app.id), appName: null, owner: active.has(app.owner.id) ? app.owner : null};
+    const subject = {key: app.id, label: app.name, href: appRoute(app.id), appName: null, app: {id: app.id, name: app.name}, owner: active.has(app.owner.id) ? app.owner : null};
     if (!active.has(app.owner.id)) {
       add(subject, {reason: DECISION_REASON.ownerLeft, detail: `${app.owner.name} is no longer active`, date: null, href: appRoute(app.id)});
     }
@@ -228,7 +229,7 @@ export function decisionsByOwner(apps: App[], activePersonIds: string[], notices
     const href = noticesHref({notice: match.id});
     // An assignee no longer active answers for nothing: the notice is under "No owner", like an app whose owner left.
     const owner = match.assignee && active.has(match.assignee.id) ? match.assignee : null;
-    const subject = {key: match.id, label: notice.title, href, appName: match.app.name, owner};
+    const subject = {key: match.id, label: notice.title, href, appName: match.app.name, app: match.app, owner};
     if (match.assignee === null) {
       add(subject, {reason: DECISION_REASON.unassigned, detail: 'Open notice with no owner', date: null, href});
     }

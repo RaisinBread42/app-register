@@ -448,6 +448,20 @@ export async function unlinkRepositoryAction(appId: string): Promise<ActionResul
 }
 
 /** [42] Read the linked repository now; a failure is shown on the panel, not as an error. */
+/** [80] Fetch the app's icon from its website again; how it went shows on the page. */
+export async function refreshIconAction(appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().refreshIcon(appId));
+  refreshApps();
+  return result;
+}
+
+/** [80] Show the app's initials instead of its fetched icon. */
+export async function chooseInitialsAction(appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().chooseInitials(appId));
+  refreshApps();
+  return result;
+}
+
 export async function syncRepositoryAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().syncRepository(appId));
   refreshApps();

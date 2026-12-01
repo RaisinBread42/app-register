@@ -250,7 +250,7 @@ The type of application:
       \`{"name", "email"}\`, and use their \`id\`.
    2. **The application:** \`POST ${origin}/api/apps\` with \`{"name", "kind", "ownerId", "backupOwnerId", "vendor" (the
       supplier), "category", "description", "criticality", "environments": [${list(APP_ENVIRONMENTS)}],
-      "repositoryUrl", "runtimeLocation", "dataAndKeys", "whatBreaksIfStopped", "billingCycle", "costCents"}\`. Leave out
+      "repositoryUrl", "websiteUrl" (its own site; its icon is fetched from there), "runtimeLocation", "dataAndKeys", "whatBreaksIfStopped", "billingCycle", "costCents"}\`. Leave out
       what is not known. \`costCents\` is whole cents: 1200.50 is \`120050\`. If it is already registered, send
       \`PATCH ${origin}/api/apps/<appId>\` with only what changes.
    3. **Dependencies:** send the package file as it is, as the body of \`POST ${origin}/api/apps/<appId>/dependencies/import\`
