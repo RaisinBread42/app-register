@@ -8,6 +8,7 @@ import {
   APP_SORTS,
   AUDIT_ACTION,
   NOTICE_WINDOW_MAX_DAYS,
+  PERSON_STATUS,
   REPOSITORY_URL_MAX_LENGTH,
   SCORING_VERSION,
   WEBSITE_URL_MAX_LENGTH,
@@ -470,9 +471,9 @@ export async function archiveApp(
 /**
  * Brings an archived app back: active again (its name must be free), notice alerts
  * scheduled again, notices checked again, and an `app.unarchived` audit event.
- * Unarchiving an active app does nothing. [52] The owner and backup owner must still
- * be active (same assertActivePeople lock as createApp); otherwise refuse with a clear
- * reason and leave the app archived.
+ * Unarchiving an active app does nothing. [52] The owner must still be active (same
+ * assertActivePeople lock as createApp); otherwise refuse with a clear reason and leave
+ * the app archived. An inactive backup is cleared so restore does not need a new screen.
  */
 export async function unarchiveApp(
   db: AppDatabase,
@@ -498,12 +499,30 @@ export async function unarchiveApp(
         if (!current?.archivedAt) {
           return;
         }
-        // [52] Refuse before restore so an inactive owner/backup never owns an active app.
-        await assertActivePeople(tx, workspaceId, assignedPeople(current));
+        // [52] Owner must be active; refuse before restore. Inactive backup is cleared (same lock).
+        await assertActivePeople(tx, workspaceId, [current.ownerId]);
+        let backupOwnerId = current.backupOwnerId;
+        if (backupOwnerId) {
+          const [activeBackup] = await tx
+            .select({id: people.id})
+            .from(people)
+            .where(
+              and(
+                eq(people.workspaceId, workspaceId),
+                eq(people.status, PERSON_STATUS.active),
+                eq(people.id, backupOwnerId),
+              ),
+            )
+            .for('share');
+          if (!activeBackup) {
+            backupOwnerId = null;
+          }
+        }
         await tx
           .update(apps)
-          .set({archivedAt: null})
+          .set({archivedAt: null, backupOwnerId})
           .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, id), isNotNull(apps.archivedAt)));
+        await recordOwnerChanges(tx, workspaceId, id, current, {ownerId: current.ownerId, backupOwnerId}, actor);
         // Notices the archive closed come back as they were (a handled one stays handled, with its
         // evidence); the check below then closes any the source no longer reports.
         await tx

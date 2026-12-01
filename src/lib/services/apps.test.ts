@@ -307,16 +307,19 @@ describe('app domain model', () => {
     ]);
   });
 
-  it('[52] unarchiving an app whose backup owner left is refused the same way, and nothing changes', async () => {
+  it('[52] unarchiving an app whose backup owner left clears the backup and restores the app', async () => {
     const app = await createApp(t.db, t.workspaceId, saas('Fabrikam Archive'), TODAY);
     await archiveApp(t.db, t.workspaceId, app.id);
     await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-05-29'}).where(eq(people.id, backupId));
 
-    await expect(unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY)).rejects.toThrow(
-      /Owner and backup owner must be active people in this workspace/,
-    );
-    expect((await getApp(t.db, t.workspaceId, app.id)).archivedAt).not.toBeNull();
+    await unarchiveApp(t.db, t.workspaceId, app.id, undefined, TODAY);
+    const restored = await getApp(t.db, t.workspaceId, app.id);
+    expect(restored.archivedAt).toBeNull();
+    expect(restored.backupOwner).toBeNull();
+    expect(restored.owner.id).toBe(ownerId);
     expect((await listAuditEvents(t.db, t.workspaceId, {appId: app.id})).map((event) => event.action)).toEqual([
+      AUDIT_ACTION.appUnarchived,
+      AUDIT_ACTION.appBackupOwnerChanged,
       AUDIT_ACTION.appArchived,
     ]);
   });
