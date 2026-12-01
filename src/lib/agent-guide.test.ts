@@ -19,6 +19,22 @@ function fieldsIn(guide: string, label: string): string[] {
 }
 
 describe('[59] AI agent guide', () => {
+  it('[79] AC7: explains how to record access found in Azure or Cloudflare, read only, with fields the API accepts, and what only an Admin can do in App Register', () => {
+    const guide = agentGuide(ORIGIN);
+    const section = guide.slice(guide.indexOf('## Recording who has access (for example in Azure or Cloudflare)'), guide.indexOf('## Worked example'));
+    expect(section).toMatch(/In Azure: the role\s+assignments/);
+    expect(section).toMatch(/In Cloudflare: the account's\s+members/);
+    expect(section).toMatch(/Never grant,\s+change or remove access there yourself/);
+    expect(section).toContain(`POST ${ORIGIN}/api/apps/<appId>/access`);
+    const accessBody = openApiSpec.paths['/api/apps/{id}/access'].post.requestBody.content['application/json'].schema as unknown as ObjectSchema;
+    const fields = [...new Set([...section.matchAll(/(?<!:\s?)"([a-zA-Z]+)"/g)].map((match) => match[1]))];
+    expect(fields).toEqual(expect.arrayContaining(['email', 'name', 'note', 'personId']));
+    expect(fields.filter((field) => !(field in accessBody.properties))).toEqual([]);
+    expect(section).toMatch(/Show your user one summary\*\* and save only after a yes/);
+    expect(section).toMatch(/marks their access removed and hands their applications over/);
+  });
+
+
   it('AC5: tells the agent never to ask for secrets in the chat, to interview its user, and to save only after a yes; the API-key fallback lives in an environment variable', () => {
     const guide = agentGuide(ORIGIN);
     expect(guide).toMatch(/Never ask your user for a password, an API key, a session token or any other secret/);

@@ -208,4 +208,17 @@ describe('[78] what needs a decision, by owner', () => {
   it('an empty register has nothing to decide', () => {
     expect(decisionsByOwner([], ACTIVE, [], TODAY)).toEqual([]);
   });
+
+  it('[79] AC6: a person who left with access still to remove is an item needing a decision, under "No owner", linked to their leaver checklist', () => {
+    const leavers = [
+      {id: 'lee', name: 'Lee Leaver', leftOn: '2026-11-20', owns: 0, backs: 0, activeAccess: 2, openNotices: 0},
+      {id: 'kim', name: 'Kim Done', leftOn: '2026-11-01', owns: 1, backs: 0, activeAccess: 0, openNotices: 0},
+    ];
+    const groups = decisionsByOwner([app('Fine')], ACTIVE, [], TODAY, leavers);
+    expect(groups).toEqual([
+      {owner: null, items: [{key: 'lee', label: 'Lee Leaver', href: '/settings/people/lee', appName: null, steps: [{reason: DECISION_REASON.accessToRemove, detail: 'Left, and still has access to 2 applications', date: '2026-11-20', href: '/settings/people/lee'}]}]},
+    ]);
+    expect(decisionCounts(groups)[DECISION_REASON.accessToRemove]).toBe(1);
+    expect(isDecisionLoud(groups)).toBe(true);
+  });
 });

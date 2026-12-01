@@ -38,6 +38,8 @@ import {
   type SourceProvider,
   type RelationshipTarget,
   type RelationshipVerification,
+  type AccessSource,
+  type HandOverItem,
   type HistoryPeriod,
   type NoticeOrigin,
   type ScoringVersion,
@@ -413,6 +415,40 @@ export type Relationship = {
 export type RelationshipsOfApp = {dependsOn: Relationship[]; usedBy: Relationship[]};
 export type RelationshipInput = {targetKind: RelationshipTarget; targetAppId?: string; targetName?: string; description?: string; verification: RelationshipVerification};
 
+/** [79] Someone's access to an application (OpenAPI `Access`): active while `removedAt` is null. */
+export type Access = {
+  id: string;
+  appId: string;
+  appName: string;
+  isAppArchived: boolean;
+  personId: string;
+  personName: string;
+  personStatus: PersonStatus;
+  note: string | null;
+  source: AccessSource;
+  addedAt: string;
+  addedBy: string;
+  removedAt: string | null;
+  removedBy: string | null;
+  removalReason: string | null;
+};
+/** [79] Someone in People by id, or by email and name (added to People when new). */
+export type AccessInput = {personId?: string; email?: string; name?: string; note?: string};
+export type AppRef = {id: string; name: string};
+/** [79] What a person owns, backs up and has access to, their open notices, and the leaver checklist's progress. */
+export type Footprint = {
+  person: {id: string; name: string; status: PersonStatus; leftOn: string | null};
+  owns: AppRef[];
+  backs: AppRef[];
+  access: Access[];
+  notices: {matchId: string; noticeId: string; title: string; appId: string; appName: string}[];
+  progress: {done: number; total: number};
+};
+/** [79] Hand over the items named, or everything when `items` is left out. */
+export type HandOverInput = {toPersonId: string; items?: {kind: HandOverItem; id: string}[]};
+/** [79] Someone who left with something still to hand over or remove (OpenAPI `Leaver`). */
+export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number};
+
 export type AuditEvent = {
   id: string;
   occurredAt: string;
@@ -734,6 +770,25 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeRelationship(appId: string, relationshipId: string): Promise<void> {
       await remove(`${appPath(appId)}/${API_SUB_ROUTE.relationships}/${segment(relationshipId)}`);
+    },
+    /** [79] Active access first, then the access marked removed. */
+    async listAccess(appId: string): Promise<Access[]> {
+      return (await get<{access: Access[]}>(`${appPath(appId)}/${API_SUB_ROUTE.access}`)).access;
+    },
+    async addAccess(idempotencyKey: string, appId: string, input: AccessInput): Promise<Access> {
+      return (await post<{access: Access}>(`${appPath(appId)}/${API_SUB_ROUTE.access}`, idempotencyKey, input)).access;
+    },
+    async markAccessRemoved(idempotencyKey: string, appId: string, accessId: string, reason: string): Promise<Access> {
+      return (await post<{access: Access}>(`${appPath(appId)}/${API_SUB_ROUTE.access}/${segment(accessId)}/${API_SUB_ROUTE.remove}`, idempotencyKey, {reason})).access;
+    },
+    async getFootprint(personId: string): Promise<Footprint> {
+      return (await get<{footprint: Footprint}>(`${API_ROUTES.people}/${segment(personId)}/${API_SUB_ROUTE.footprint}`)).footprint;
+    },
+    async handOver(idempotencyKey: string, personId: string, input: HandOverInput): Promise<Footprint> {
+      return (await post<{footprint: Footprint}>(`${API_ROUTES.people}/${segment(personId)}/${API_SUB_ROUTE.handOver}`, idempotencyKey, input)).footprint;
+    },
+    async listLeavers(): Promise<Leaver[]> {
+      return (await get<{leavers: Leaver[]}>(API_ROUTES.leavers)).leavers;
     },
     /** [45] Oldest first, as the API answers. */
     async getScoreHistory(appId: string): Promise<ScoreSnapshot[]> {

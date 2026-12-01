@@ -330,7 +330,7 @@ export const isOfRemainingRecords = sql`(${auditEvents.appId} is null or exists 
 const fromPerson = alias(people, 'from_person');
 const toPerson = alias(people, 'to_person');
 /** [50] Actions whose from and to values are person ids. */
-const PERSON_ACTIONS = [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged, AUDIT_ACTION.noticeAssigned, AUDIT_ACTION.noticeAssignmentUndone];
+const PERSON_ACTIONS = [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged, AUDIT_ACTION.noticeAssigned, AUDIT_ACTION.noticeAssignmentUndone, AUDIT_ACTION.accessAdded, AUDIT_ACTION.accessRemoved];
 
 /** [50] The person such an event names in `value` (a person id), in the event's own workspace. */
 function personNamed(personId: AnyPgColumn, personWorkspaceId: AnyPgColumn, value: AnyPgColumn) {

@@ -8,6 +8,7 @@ vi.mock('@/lib/ui/api-client', () => ({
     listApps,
     listPeople: async () => [],
     listNotices: async () => [],
+    listLeavers: async () => [],
     listMonitoringSources: async () => [],
     getOnboarding: async () => null,
   }),

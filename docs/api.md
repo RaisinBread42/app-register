@@ -232,6 +232,19 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
 - **Nothing is sent anywhere:** no AI or other service is called. It reads only the notice's own text, which the API already answers, so nothing leaves App Register: no personal data and no contract contents.
 - **Sentence ends:** a period after an abbreviation ("Ltd.", "No.", "e.g.", "U.S."), an initial, a list number or an ordinal ("1."), or an ellipsis does not end a sentence. Neither does one followed by a lower-case word. When in doubt, the summary is cut with "…" rather than offered as a whole sentence.
 
+## Access and the leaver hand-over ([79])
+
+App Register **tracks** who has access to an application; it never grants or revokes access anywhere.
+
+- `GET /api/apps/:id/access` → `{access}`: who has access (active first), then the access marked removed (the history). It names people, so it needs a signed-in user or a full-access key.
+- `POST /api/apps/:id/access {personId | email + name, note}` → 201 `{access}`: one row per app and person, in some role (no role levels; the role goes in the note). Someone new by email is added to People. Admins only; an Admin's AI agent may record access it found (in Azure or Cloudflare, see the agent guide), and so may a full-access key. `source` says how: `manual`, `csv` or `api`.
+- `POST /api/apps/:id/access/:accessId/remove {reason}` → `{access}`: marks it removed with who, when and why. The row leaves the active list and stays in the history; a repeat changes nothing. Admins only, signed in themselves.
+- `POST /api/access/import/dry-run` and `POST /api/access/import?planHash=`: a CSV file (`app_name`, `person_email`, `person_name`, `note`), dry run first, then the commit, exactly like the applications import ([39]). Access already recorded is skipped. Admins only.
+- `GET /api/people/:id/footprint` → `{footprint}`: the active apps the person owns or backs up, their active access, their open notices, and the leaver checklist's progress (`done` since they left, out of `total`). Names, never emails.
+- `POST /api/people/:id/hand-over {toPersonId, items?}` → `{footprint}`: hands the items named (`{kind: owner | backup_owner | notice, id}`), or everything, to one active person. An app never loses its owner; a new owner who was the backup leaves the backup empty. Each change writes an ownership change (reason `leaver`) and an audit event. Admins only, signed in themselves.
+- `GET /api/leavers` → `{leavers}`: people who left with something still to hand over or remove (counts only). Governance shows each one with access still to remove as an item needing a decision.
+- Every change is an audit event (`app.access_added`, `app.access_removed`, `app.owner_changed`, `app.backup_owner_changed`, `notice.assigned`) naming people by id.
+
 ## Relationships ([44])
 
 - `GET /api/apps/:id/relationships` → `{relationships: {dependsOn, usedBy}}`: what the app depends on, and which apps depend on it. This works for active and archived apps.

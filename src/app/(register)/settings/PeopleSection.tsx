@@ -6,11 +6,13 @@ import {Button} from '@astryxdesign/core/Button';
 import {DateInput} from '@astryxdesign/core/DateInput';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Link} from '@astryxdesign/core/Link';
 import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import type {Person, PersonInput} from '@/lib/ui/api-client';
+import {personRoute} from '@/lib/constants';
+import type {Leaver, Person, PersonInput} from '@/lib/ui/api-client';
 import {markPersonActiveAction, markPersonLeftAction, savePersonAction} from '../actions';
 import {EditDialog} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
@@ -30,8 +32,19 @@ const todayIso = () => {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 };
 
-/** Settings › People: everyone who can own applications. */
-export function PeopleSection({people, keys}: {people: Person[]; keys: PeopleKeys}) {
+/** [79] What a leaver still holds, in words: "owns 1, has access to 2". */
+function stillHolds(leaver: Leaver): string {
+  const parts = [
+    leaver.owns > 0 && `owns ${leaver.owns}`,
+    leaver.backs > 0 && `backs up ${leaver.backs}`,
+    leaver.activeAccess > 0 && `has access to ${leaver.activeAccess}`,
+    leaver.openNotices > 0 && `${leaver.openNotices} open ${leaver.openNotices === 1 ? 'notice' : 'notices'}`,
+  ].filter(Boolean);
+  return parts.join(', ');
+}
+
+/** Settings › People: everyone who can own applications, each with their own page ([79]), and the leavers still to hand over. */
+export function PeopleSection({people, leavers = [], keys}: {people: Person[]; leavers?: Leaver[]; keys: PeopleKeys}) {
   const [editing, setEditing] = useState<Editing>(undefined);
   const [values, setValues] = useState<PersonInput>({name: '', email: ''});
   const [leaving, setLeaving] = useState<Person | null>(null);
@@ -81,20 +94,37 @@ export function PeopleSection({people, keys}: {people: Person[]; keys: PeopleKey
         <Banner
           status="success"
           title={`${justLeft.name} is marked as left`}
-          description="They no longer show here and cannot be picked as a new owner."
+          description="They no longer show here and cannot be picked as a new owner. Hand over what they hold and mark their access removed on their checklist."
           collapsible={false}
           endContent={
-            <Button
-              label="Back to active"
-              variant="secondary"
-              size="sm"
-              isLoading={reactivate.isPending}
-              onClick={() => reactivate.run(() => markPersonActiveAction(keys.reactivate, justLeft.id), () => setJustLeft(null))}
-            />
+            <HStack gap={2}>
+              <Button label="Open leaver checklist" variant="secondary" size="sm" href={personRoute(justLeft.id)} />
+              <Button
+                label="Back to active"
+                variant="ghost"
+                size="sm"
+                isLoading={reactivate.isPending}
+                onClick={() => reactivate.run(() => markPersonActiveAction(keys.reactivate, justLeft.id), () => setJustLeft(null))}
+              />
+            </HStack>
           }
         />
       )}
       <FormError error={reactivate.error} />
+      {leavers.length > 0 && (
+        <PanelCard title="Leavers to hand over" subtitle="People who left and still own, back up or have access to an application, or have open notices." isFlush>
+          <Table
+            aria-label="Leavers to hand over"
+            data={leavers}
+            idKey="id"
+            columns={[
+              {key: 'name', header: 'Name', renderCell: (leaver: Leaver) => <Link href={personRoute(leaver.id)}>{leaver.name}</Link>},
+              {key: 'holds', header: 'Still holds', renderCell: stillHolds},
+              {key: 'actions', header: '', renderCell: (leaver: Leaver) => <Button label="Open checklist" variant="secondary" size="sm" href={personRoute(leaver.id)} />},
+            ]}
+          />
+        </PanelCard>
+      )}
       <PanelCard title="Owners and backup owners" subtitle={`${people.length} active ${people.length === 1 ? 'person' : 'people'}`} isFlush>
       <Table
         data={people}
@@ -102,7 +132,7 @@ export function PeopleSection({people, keys}: {people: Person[]; keys: PeopleKey
         hasHover
         emptyState={<EmptyState title="No people yet" description="Add the people who own and back up your apps." isCompact />}
         columns={[
-          {key: 'name', header: 'Name'},
+          {key: 'name', header: 'Name', renderCell: (person: Person) => <Link href={personRoute(person.id)}>{person.name}</Link>},
           {key: 'email', header: 'Email'},
           {
             key: 'actions',

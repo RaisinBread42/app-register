@@ -92,6 +92,11 @@ import {
   PERSON_STATUS,
   PERSON_STATUSES,
   REPOSITORY_URL_MAX_LENGTH,
+  ACCESS_CSV_COLUMNS,
+  ACCESS_CSV_REQUIRED,
+  ACCESS_NOTE_MAX_LENGTH,
+  ACCESS_SOURCES,
+  HAND_OVER_ITEMS,
 } from '@/lib/constants';
 
 /**
@@ -760,6 +765,54 @@ const schemas = {
     note: nullable('string'),
     fromName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it was (fromValue is their id); null for nobody or someone no longer in People'},
     toName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it is now (toValue is their id)'},
+  }),
+  Access: strict({
+    id,
+    appId: id,
+    appName: text,
+    isAppArchived: {type: 'boolean'},
+    personId: id,
+    personName: text,
+    personStatus: {type: 'string', enum: [...PERSON_STATUSES]},
+    note: nullable('string'),
+    source: {type: 'string', enum: [...ACCESS_SOURCES], description: 'How it was recorded: by hand, from a CSV import, or through the API (a script or an AI agent)'},
+    addedAt: timestamp,
+    addedBy: {...text, description: 'Who recorded it, as the audit trail names them'},
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it was marked removed; null while it is active'},
+    removedBy: nullable('string'),
+    removalReason: nullable('string'),
+  }),
+  Footprint: strict({
+    person: strict({id, name: text, status: {type: 'string', enum: [...PERSON_STATUSES]}, leftOn: nullable('string', {format: 'date'})}),
+    owns: {type: 'array', items: strict({id, name: text}), description: 'Active applications they own'},
+    backs: {type: 'array', items: strict({id, name: text}), description: 'Active applications they back up'},
+    access: {type: 'array', items: ref('Access'), description: 'Their access not yet marked removed'},
+    notices: {type: 'array', items: strict({matchId: id, noticeId: id, title: text, appId: id, appName: text}), description: 'Open notices on active applications assigned to them'},
+    progress: strict({done: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
+  }),
+  Leaver: strict({
+    id,
+    name: text,
+    leftOn: day,
+    owns: {type: 'integer', minimum: 0},
+    backs: {type: 'integer', minimum: 0},
+    activeAccess: {type: 'integer', minimum: 0},
+    openNotices: {type: 'integer', minimum: 0},
+  }),
+  AccessImportPlan: strict({
+    rows: {
+      type: 'array',
+      items: strict({
+        line: {type: 'integer', description: 'The line in the file (the header is line 1)'},
+        appName: text,
+        personName: text,
+        action: {type: 'string', enum: [...IMPORT_ROW_ACTIONS], description: 'create adds the access; skip: it is already recorded; error: see errors'},
+        errors: {type: 'array', items: text},
+      }),
+    },
+    counts: strict(Object.fromEntries(IMPORT_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
+    newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
+    planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
   }),
   ImportPlan: strict({
     rows: {
@@ -1527,6 +1580,80 @@ export const openApiSpec = {
         description: '400 while the app it points at is archived: an archived app\'s relationships stay as they are until it is unarchived.',
         parameters: [pathId('id', 'App id'), pathId('relationshipId', 'Relationship id')],
         responses: {204: {description: 'Removed'}, 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/access': {
+      get: {
+        summary: '[79] Who has access to the app (active first), then the access marked removed. Needs a signed-in user or a full-access key',
+        parameters: [pathId('id', 'App id')],
+        responses: {200: json(strict({access: {type: 'array', items: ref('Access')}}), 'Access'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[79] Record that a person has access to an active app, in some role (no role levels), with an audit event',
+        description:
+          'Send personId, or the email (and name, when they are not in People yet: they are added). A person who left can be recorded too. ' +
+          `note: at most ${ACCESS_NOTE_MAX_LENGTH} characters. 400 when they already have active access. Admins only (403 for a Member); an Admin's AI agent may record access it found, and a full-access key may too.`,
+        parameters: [pathId('id', 'App id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({personId: id, email: text, name: text, note: text})}}},
+        responses: {201: json(strict({access: ref('Access')}), 'Recorded'), ...errors},
+      },
+    },
+    '/api/apps/{id}/access/{accessId}/remove': {
+      post: {
+        summary: '[79] Mark access removed, with who, when and why. App Register does not revoke it: remove it in the system first',
+        description: 'The row leaves the active list and stays in the history. A repeat changes nothing (the first who, when and why are kept). Admins only, signed in themselves, or a full-access key.',
+        parameters: [pathId('id', 'App id'), pathId('accessId', 'Access id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({reason: text}, ['reason'])}}},
+        responses: {200: json(strict({access: ref('Access')}), 'Marked removed'), ...errors},
+      },
+    },
+    '/api/access/import/dry-run': {
+      post: {
+        summary: '[79] Dry run of a CSV import of access: what each row would do, writing nothing',
+        description:
+          `The body is the CSV file (UTF-8, at most ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB and ${CSV_IMPORT_MAX_ROWS} rows). Columns: ${ACCESS_CSV_COLUMNS.join(', ')} ` +
+          `(${ACCESS_CSV_REQUIRED.join(', ')} required). Applications are matched by name, people by email; someone not in People yet is added with person_name. ` +
+          'Access already recorded is skipped. Admins only. Safe to repeat.',
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({plan: ref('AccessImportPlan')}), 'The plan'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/access/import': {
+      post: {
+        summary: "[79] Import access from CSV: applies the dry run's plan in one transaction",
+        description:
+          'Send the same file as the dry run and its planHash. 400 and nothing changes when the file or the register changed since, or any row has an error. `added` is the access recorded, `unchanged` the rows skipped. Admins only. A repeat with the same Idempotency-Key answers the same counts.',
+        parameters: [idempotencyKey, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errors},
+      },
+    },
+    '/api/people/{id}/footprint': {
+      get: {
+        summary: "[79] What the person owns, backs up and has access to, their open notices, and the leaver checklist's progress (names, never emails)",
+        parameters: [pathId('id', 'Person id')],
+        responses: {200: json(strict({footprint: ref('Footprint')}), 'Footprint'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/people/{id}/hand-over': {
+      post: {
+        summary: "[79] Hand the person's applications (as owner or backup) and open notices to one active person: the items named, or all",
+        description:
+          `items: a list of {kind, id} (kind ${HAND_OVER_ITEMS.join(', ')}; id an app id, or a notice match id), or left out for everything. ` +
+          'An app is never left without an owner; a new owner who was the backup leaves the backup empty. 400 when toPersonId has left, is the same person, or an item is no longer theirs. ' +
+          'Records ownership changes and audit events. Admins only, signed in themselves, or a full-access key.',
+        parameters: [pathId('id', 'Person id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({toPersonId: id, items: {type: 'array', items: input({kind: {type: 'string', enum: [...HAND_OVER_ITEMS]}, id}, ['kind', 'id'])}}, ['toPersonId'])}},
+        },
+        responses: {200: json(strict({footprint: ref('Footprint')}), 'Handed over'), ...errors},
+      },
+    },
+    '/api/leavers': {
+      get: {
+        summary: '[79] People who left with applications, access or notices still to hand over or remove: names and counts, no emails',
+        responses: {200: json(strict({leavers: {type: 'array', items: ref('Leaver')}}), 'Leavers'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/apps/{id}/repository/sync': {

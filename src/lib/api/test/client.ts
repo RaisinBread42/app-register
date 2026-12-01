@@ -65,6 +65,13 @@ import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/rou
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
+import * as appAccessRoute from '@/app/api/apps/[id]/access/route';
+import * as appAccessRemoveRoute from '@/app/api/apps/[id]/access/[accessId]/remove/route';
+import * as accessImportRoute from '@/app/api/access/import/route';
+import * as accessImportDryRunRoute from '@/app/api/access/import/dry-run/route';
+import * as personFootprintRoute from '@/app/api/people/[id]/footprint/route';
+import * as personHandOverRoute from '@/app/api/people/[id]/hand-over/route';
+import * as leaversRoute from '@/app/api/leavers/route';
 import * as portfolioReport from '@/app/api/reports/portfolio/route';
 import * as noticeSummarySettings from '@/app/api/settings/notice-summaries/route';
 import * as agentConnections from '@/app/api/agent-connections/route';
@@ -141,6 +148,13 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sources/sync': sourcesSyncRoute,
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
+  '/api/apps/{id}/access': appAccessRoute,
+  '/api/apps/{id}/access/{accessId}/remove': appAccessRemoveRoute,
+  '/api/access/import/dry-run': accessImportDryRunRoute,
+  '/api/access/import': accessImportRoute,
+  '/api/people/{id}/footprint': personFootprintRoute,
+  '/api/people/{id}/hand-over': personHandOverRoute,
+  '/api/leavers': leaversRoute,
   '/api/reports/portfolio': portfolioReport,
   '/api/settings/notice-summaries': noticeSummarySettings,
   '/api/agent-connections': agentConnections,
