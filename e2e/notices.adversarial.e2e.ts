@@ -95,8 +95,12 @@ test('D: closing the drawer with Escape returns focus to the row that opened it 
   await page.setViewportSize(NARROW);
   await page.goto('/notices');
   await expect(rows(page).first()).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(rows(page).first()).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await page.keyboard.press('j');
   await expect(rows(page).nth(1)).toBeFocused();
   await page.keyboard.press('Enter');
