@@ -10,7 +10,8 @@ import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, WORKSPACE_NAME_MAX_LENGTH, type MemberRole} from '@/lib/constants';
+import {INVITATION_DAYS, MEMBER_ROLE, WORKSPACE_NAME_MAX_LENGTH, type MemberRole} from '@/lib/constants';
+import {INVITATIONS_NEED_COGNITO} from '@/lib/invitations-mode';
 import type {Invitation, InviteInput, WorkspaceUser} from '@/lib/ui/api-client';
 import {formatDate} from '@/lib/ui/register-view';
 import {inviteMemberAction, renameWorkspaceAction, revokeInvitationAction} from '../actions';
@@ -22,16 +23,20 @@ import {ROLE_LABEL, ROLE_OPTIONS} from './UsersSection';
 
 export type WorkspaceKeys = {rename: string; invite: string; revoke: Record<string, string>};
 
-type Props = {name: string; members: WorkspaceUser[]; invitations: Invitation[]; currentUserId: string; keys: WorkspaceKeys};
+type Props = {name: string; members: WorkspaceUser[]; invitations: Invitation[]; currentUserId: string; canInvite: boolean; keys: WorkspaceKeys};
 
 const EMPTY_INVITE: InviteInput = {email: '', role: MEMBER_ROLE.member};
 const day = (timestamp: string) => formatDate(timestamp.slice(0, 10));
 
+/** An invitation past its expiry can no longer be accepted. */
+const isExpired = (invitation: Invitation) => new Date(invitation.expiresAt).getTime() <= Date.now();
+
 /**
- * [81] Settings › Workspace (Admins only): the workspace's name, its members, and the invitations still open. Inviting
- * an email adds someone who has an account at once; anyone else joins the first time they sign in with that email.
+ * [81] Settings › Workspace (Admins only): the workspace's name, its members, and the invitations not yet accepted.
+ * An invitation becomes a membership when someone signs in with that email through Cognito, which checks it, within
+ * INVITATION_DAYS; with password sign-in there are no invitations, and people are added in Settings › Users.
  */
-export function WorkspaceSection({name, members, invitations, currentUserId, keys}: Props) {
+export function WorkspaceSection({name, members, invitations, currentUserId, canInvite, keys}: Props) {
   const [isInviting, setInviting] = useState(false);
   const [invite, setInvite] = useState(EMPTY_INVITE);
   const send = useAction();
@@ -46,8 +51,12 @@ export function WorkspaceSection({name, members, invitations, currentUserId, key
     <VStack gap={5}>
       <RenamePanel name={name} saveKey={keys.rename} />
       <HStack gap={4} vAlign="center" hAlign="between" wrap="wrap">
-        <Text color="secondary">Add someone by email. Someone with an account joins at once; anyone else joins the first time they sign in with that email.</Text>
-        <Button label="+ Invite" variant="primary" onClick={() => setInviting(true)} />
+        <Text color="secondary">
+          {canInvite
+            ? `Invite someone by email. They join when they sign in with that email, within ${INVITATION_DAYS} days.`
+            : INVITATIONS_NEED_COGNITO}
+        </Text>
+        {canInvite && <Button label="+ Invite" variant="primary" onClick={() => setInviting(true)} />}
       </HStack>
       <PanelCard title="Members" subtitle={`${members.length} with access`} isFlush>
         <Table
@@ -63,7 +72,7 @@ export function WorkspaceSection({name, members, invitations, currentUserId, key
         />
       </PanelCard>
       <FormError error={revoke.error} />
-      <PanelCard title="Pending invitations" subtitle={`${invitations.length} waiting for a first sign-in`} isFlush>
+      <PanelCard title="Pending invitations" subtitle={`${invitations.length} not yet accepted`} isFlush>
         <Table
           aria-label="Pending invitations"
           data={invitations}
@@ -72,6 +81,11 @@ export function WorkspaceSection({name, members, invitations, currentUserId, key
           columns={[
             {key: 'email', header: 'Email'},
             {key: 'role', header: 'Role', renderCell: (invitation: Invitation) => <Badge label={ROLE_LABEL[invitation.role]} variant="neutral" />},
+            {
+              key: 'expiresAt',
+              header: 'Expires',
+              renderCell: (invitation: Invitation) => (isExpired(invitation) ? <Text color="secondary">Expired</Text> : day(invitation.expiresAt)),
+            },
             {key: 'invitedBy', header: 'Invited by', renderCell: (invitation: Invitation) => invitation.invitedBy ?? ''},
             {key: 'createdAt', header: 'Invited', renderCell: (invitation: Invitation) => day(invitation.createdAt)},
             {

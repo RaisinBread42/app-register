@@ -1,5 +1,5 @@
 import {and, eq} from 'drizzle-orm';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {APP_KIND, AUDIT_ACTION, MEMBER_ROLE} from '@/lib/constants';
 import {callApi as callApiOnce, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
@@ -10,6 +10,7 @@ import {createApiKey} from '@/lib/services/api-keys';
 import {hashPassword} from '@/lib/services/passwords';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {acceptPendingInvitations} from '@/lib/services/workspaces';
 
 let t: TestDb;
 
@@ -41,6 +42,10 @@ describe('[81] workspaces API', () => {
     await t.db.insert(workspaces).values({id: fabrikam, name: 'Fabrikam', slug: 'fabrikam'});
     await addUser(t.db, fabrikam, {name: 'Quinn Admin', email: 'quinn@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
     tokens = {morgan: await token('morgan@example.test'), riley: await token('riley@example.test'), quinn: await token('quinn@example.test')};
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   const token = async (email: string) => (await signIn(t.db, {email, password: PASSWORD})).token;
@@ -95,27 +100,34 @@ describe('[81] workspaces API', () => {
     expect((await callApi(tokens.morgan, 'POST', `/api/workspaces/${contosoId}/switch`)).body.workspace.name).toBe('Contoso');
   });
 
-  it('AC3: an Admin renames the workspace and adds members by email: an account is added at once, any other email waits as an invitation until its first sign-in', async () => {
+  it('AC3: an Admin renames the workspace and invites by email; the invitation becomes a membership when that email, verified by Cognito, signs in', async () => {
+    vi.stubEnv('AUTH_PROVIDER', 'cognito');
     const renamed = await callApi(tokens.morgan, 'PATCH', '/api/workspace', {body: {name: 'Contoso Ltd'}});
     expect(renamed.body.workspace).toEqual({id: contosoId, name: 'Contoso Ltd'});
-    // Quinn has an account (in Fabrikam): a member here at once, with the role chosen.
-    const added = await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'Quinn@Example.test', role: MEMBER_ROLE.admin}});
-    expect(added.status).toBe(201);
-    expect(added.body.user).toMatchObject({name: 'Quinn Admin', role: MEMBER_ROLE.admin});
-    expect((await callApi(tokens.quinn, 'GET', '/api/workspaces')).body.workspaces.map((row: {name: string}) => row.name)).toEqual(['Contoso Ltd', 'Fabrikam']);
-    // Sam has no account yet: an open invitation.
-    const invited = await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.member}});
-    expect(invited.body.invitation).toMatchObject({email: 'sam@example.test', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin', acceptedAt: null, revokedAt: null});
-    expect((await callApi(tokens.morgan, 'GET', '/api/workspace/invitations')).body.invitations).toHaveLength(1);
+    // Quinn has an account (in Fabrikam), Sam has none: both get an invitation, and the answers look alike.
+    const quinnInvited = await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'Quinn@Example.test', role: MEMBER_ROLE.admin}});
+    const samInvited = await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.member}});
+    expect([quinnInvited.status, samInvited.status]).toEqual([201, 201]);
+    expect(Object.keys(quinnInvited.body.invitation)).toEqual(Object.keys(samInvited.body.invitation));
+    expect(JSON.stringify(quinnInvited.body)).not.toContain('Quinn Admin');
+    expect(samInvited.body.invitation).toMatchObject({email: 'sam@example.test', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin', acceptedAt: null, revokedAt: null});
+    expect((await callApi(tokens.morgan, 'GET', '/api/workspace/invitations')).body.invitations).toHaveLength(2);
     expect((await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.admin}})).status).toBe(400);
-    // Sam's account appears (as Cognito, #82, will make it) and Sam signs in: the invitation becomes a membership.
-    await t.db.insert(users).values({id: newId(), name: 'Sam Newcomer', email: 'sam@example.test', passwordHash: await hashPassword(PASSWORD)});
+    // Quinn's password account is not proof of the email: nothing yet.
+    expect((await callApi(tokens.quinn, 'GET', '/api/workspaces')).body.workspaces.map((row: {name: string}) => row.name)).toEqual(['Fabrikam']);
+    // Sam signs up through Cognito, which verified the email ([82] links the account, then accepts): Sam is a member.
+    const samId = newId();
+    await t.db.insert(users).values({id: samId, name: 'Sam Newcomer', email: 'sam@example.test', passwordHash: await hashPassword(PASSWORD), emailVerifiedAt: new Date()});
+    expect(await acceptPendingInvitations(t.db, samId, 'sam@example.test')).toEqual([contosoId]);
     const sam = await signIn(t.db, {email: 'sam@example.test', password: PASSWORD});
     expect(sam.workspace).toEqual({id: contosoId, name: 'Contoso Ltd'});
     expect(sam.user.role).toBe(MEMBER_ROLE.member);
-    expect((await callApi(tokens.morgan, 'GET', '/api/workspace/invitations')).body.invitations).toEqual([]);
+    expect((await callApi(tokens.morgan, 'GET', '/api/workspace/invitations')).body.invitations.map((row: {email: string}) => row.email)).toEqual(['quinn@example.test']);
     const actions = (await t.db.select({action: auditEvents.action}).from(auditEvents).where(eq(auditEvents.workspaceId, contosoId))).map((row) => row.action);
-    expect(actions).toEqual(expect.arrayContaining([AUDIT_ACTION.workspaceRenamed, AUDIT_ACTION.userAdded, AUDIT_ACTION.invitationCreated, AUDIT_ACTION.invitationAccepted]));
+    expect(actions).toEqual(expect.arrayContaining([AUDIT_ACTION.workspaceRenamed, AUDIT_ACTION.invitationCreated, AUDIT_ACTION.invitationAccepted]));
+    // With password sign-in, inviting is refused.
+    vi.stubEnv('AUTH_PROVIDER', 'local');
+    expect((await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'kai@example.test', role: MEMBER_ROLE.member}})).body.error).toMatch(/Invitations need Cognito sign-in/);
   });
 
   it('AC4: the approval binds an agent to one workspace the person chose; the API tells it the name; it can never switch or create a workspace', async () => {

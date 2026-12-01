@@ -532,7 +532,7 @@ export type NewUserInput = {name: string; email: string; password: string; role:
 /** [81] A workspace, one the signed-in person belongs to (with their role there), and an invitation to join one. */
 export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
-export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; acceptedAt: string | null; revokedAt: string | null};
+export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
 export type FirstAdminInput = {setupPassword: string; name: string; email: string; password: string};
 
@@ -760,9 +760,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listInvitations(): Promise<Invitation[]> {
       return (await get<{invitations: Invitation[]}>(API_ROUTES.workspaceInvitations)).invitations;
     },
-    /** [81] Adds someone with an account at once, or leaves an invitation for an email that has none. */
-    async inviteMember(idempotencyKey: string, input: InviteInput): Promise<{user?: WorkspaceUser; invitation?: Invitation}> {
-      return post<{user?: WorkspaceUser; invitation?: Invitation}>(API_ROUTES.workspaceInvitations, idempotencyKey, input);
+    /** [81] Leaves an invitation for the email; it becomes a membership when a verified account with that email signs in. */
+    async inviteMember(idempotencyKey: string, input: InviteInput): Promise<Invitation> {
+      return (await post<{invitation: Invitation}>(API_ROUTES.workspaceInvitations, idempotencyKey, input)).invitation;
     },
     async revokeInvitation(idempotencyKey: string, id: string): Promise<Invitation> {
       return (await post<{invitation: Invitation}>(`${API_ROUTES.workspaceInvitations}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).invitation;

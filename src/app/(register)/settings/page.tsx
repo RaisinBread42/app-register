@@ -1,5 +1,6 @@
 import {VStack} from '@astryxdesign/core/VStack';
 import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {areInvitationsOn} from '@/lib/invitations-mode';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
@@ -40,6 +41,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
         members={members}
         invitations={invitations}
         currentUserId={currentUserId}
+        canInvite={areInvitationsOn()}
         keys={{rename: crypto.randomUUID(), invite: crypto.randomUUID(), revoke: keysFor(invitations)}}
       />
     );

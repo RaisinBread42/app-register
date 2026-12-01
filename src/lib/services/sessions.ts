@@ -6,7 +6,7 @@ import {newId} from '@/lib/db/ids';
 import {memberships, userSessions, users, workspaces} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {UnauthorizedError, ValidationError} from './errors';
-import {acceptPendingInvitations, startingWorkspace} from './workspaces';
+import {startingWorkspace} from './workspaces';
 import {UNKNOWN_USER_HASH, hashPassword, validatePassword, verifyPassword} from './passwords';
 
 /**
@@ -40,8 +40,7 @@ export async function signIn(db: AppDatabase, input: {email?: unknown; password?
   if (!(await isPasswordAccepted(db, user, password, now))) {
     throw new UnauthorizedError(WRONG);
   }
-  // [81] Invitations to this email become memberships now; the session starts in the workspace used last.
-  await acceptPendingInvitations(db, user.id, user.email, now);
+  // [81] The session starts in the workspace used last. Invitations are never accepted here: a password proves no email.
   const workspace = await startingWorkspace(db, user.id);
   if (!workspace) {
     throw new UnauthorizedError('This account has no access to any workspace: ask an Admin to add you');

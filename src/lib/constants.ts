@@ -33,7 +33,7 @@ export const ROUTES = {
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
   setup: '/setup',
-  /** [81] Create a workspace: from the top bar's switcher, and where sign-in sends someone with no workspace yet. */
+  /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
 } as const;
 /** [37] UI paths anyone may open without a session. */
@@ -904,6 +904,10 @@ export const DEFAULT_WORKSPACE_SLUG = 'default';
 export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
 /** [81] The longest workspace name. */
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
+/** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
+export const INVITATION_DAYS = 14;
+/** [81] The browser channel the register's tabs share: a tab that lands in another workspace tells the others to reload. */
+export const WORKSPACE_CHANNEL = 'app-register-workspace';
 /** [81] The slug of a workspace whose name has no letters or digits to make one from. */
 export const WORKSPACE_SLUG_FALLBACK = 'workspace';
 

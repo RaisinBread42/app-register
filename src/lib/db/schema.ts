@@ -144,10 +144,19 @@ export const workspaces = pgTable(
     noticeSummariesEnabled: boolean('notice_summaries_enabled').notNull().default(false),
     /** [40] The IANA time zone whose Monday-to-Sunday weeks the digest covers. */
     digestTimeZone: text('digest_time_zone').notNull().default(DEFAULT_DIGEST_TIME_ZONE),
+    /**
+     * [81] Who created the workspace in the app, and the Idempotency-Key of that request: a repeat of it by the same
+     * person answers with this workspace, even after their session moved into it. Null for workspaces made before.
+     */
+    createdByUserId: uuid('created_by_user_id').references((): AnyPgColumn => users.id),
+    creationKey: text('creation_key'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS))],
+  (t) => [
+    check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS)),
+    uniqueIndex('workspaces_creator_key_unique').on(t.createdByUserId, t.creationKey),
+  ],
 );
 
 /**
@@ -166,6 +175,11 @@ export const users = pgTable(
     /** Failed sign-ins in a row; the account locks for a while at SIGN_IN_MAX_FAILURES. */
     failedSignIns: integer('failed_sign_ins').notNull().default(0),
     lockedUntil: timestamp('locked_until', {withTimezone: true}),
+    /**
+     * [81] When an identity provider last confirmed that this person controls the email ([82]: Cognito with
+     * email_verified). Null for password accounts: an email an Admin typed is not proof, so invitations wait for this.
+     */
+    emailVerifiedAt: timestamp('email_verified_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

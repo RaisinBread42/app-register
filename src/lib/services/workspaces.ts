@@ -1,9 +1,10 @@
-import {and, asc, desc, eq, isNull, sql} from 'drizzle-orm';
+import {and, asc, desc, eq, gt, isNull, lte, sql} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
   DEFAULT_WORKSPACE_NAME,
   DEFAULT_WORKSPACE_SLUG,
+  INVITATION_DAYS,
   MEMBER_ROLE,
   WORKSPACE_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_FALLBACK,
@@ -17,6 +18,7 @@ import {auditEvents, memberships, userSessions, users, workspaceInvitations, wor
 import {actorColumns, userActor, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {atMost, requiredText, validEmail, validRole} from './validation';
+import {INVITATIONS_NEED_COGNITO, areInvitationsOn} from '@/lib/invitations-mode';
 
 /** Creates the default workspace if missing and returns its id. Safe to run repeatedly. */
 export async function ensureDefaultWorkspace(db: AppDatabase): Promise<string> {
@@ -68,21 +70,32 @@ export async function hasDemoData(db: AppDatabase, workspaceId: string): Promise
 /*
  * [81] Workspaces: one per client the IT team looks after. Anyone signed in can create one and becomes its Admin. A
  * session works in one workspace at a time and can switch only to a workspace where its person has a membership. An
- * Admin renames the workspace and adds members by email: someone with an account at once, anyone else through an
- * invitation that becomes a membership the first time they sign in with that email. Every change is an audit event.
+ * Admin renames the workspace and invites people by email. An email an Admin types is not proof of who owns it, so an
+ * invitation becomes a membership only for an account whose email an identity provider verified ([82]: Cognito), never
+ * at a password sign-in, and inviting needs Cognito sign-in. Invitations expire after INVITATION_DAYS. Every change is
+ * an audit event.
  */
 
 /** A workspace as its member sees it in the switcher. */
 export type MyWorkspace = {id: string; name: string; role: MemberRole};
-/** An invitation, as Settings › Workspace lists it (Admins only: it holds an email). */
-export type InvitationView = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: Date; acceptedAt: Date | null; revokedAt: Date | null};
-/** What inviting an email did: added someone who has an account, or left an invitation for them. */
-export type InviteResult = {userId: string; invitationId: null} | {userId: null; invitationId: string};
+/** An invitation, as Settings › Workspace lists it (Admins only: it holds an email). It expires at `expiresAt`. */
+export type InvitationView = {
+  id: string;
+  email: string;
+  role: MemberRole;
+  invitedBy: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  acceptedAt: Date | null;
+  revokedAt: Date | null;
+};
 
 const ALREADY_MEMBER = 'This person is already a member of the workspace';
 const ALREADY_INVITED = 'This email already has an open invitation to the workspace';
 const NOT_A_MEMBER = 'Workspace not found';
 const INVITATION_NOT_FOUND = 'Invitation not found';
+const DAY_MS = 86_400_000;
+const INVITATION_MS = INVITATION_DAYS * DAY_MS;
 /** Anything but a-z and 0-9 becomes one dash in a slug. */
 const SLUG_SEPARATORS = /[^a-z0-9]+/g;
 const SLUG_EDGE_DASHES = /^-+|-+$/g;
@@ -98,20 +111,37 @@ function slugFor(name: string): string {
   return slug === '' ? WORKSPACE_SLUG_FALLBACK : slug;
 }
 
-/** Creates a workspace with the person as its Admin, and makes it their last-used one, so they land in it. */
-export async function createWorkspace(db: AppDatabase, userId: string, name: unknown, now = new Date()): Promise<MyWorkspace> {
+/**
+ * Creates a workspace with the person as its Admin, and makes it their last-used one, so they land in it. With a
+ * `creationKey` (the request's Idempotency-Key) it runs at most once per person and key: a repeat answers with the
+ * workspace the first run made, wherever the person's session is now.
+ */
+export async function createWorkspace(db: AppDatabase, userId: string, name: unknown, creationKey: string | null = null, now = new Date()): Promise<MyWorkspace> {
   const cleanName = workspaceName(name);
   return db.transaction(async (tx) => {
     const [user] = await tx.select({name: users.name}).from(users).where(eq(users.id, userId));
     if (!user) {
       throw new ForbiddenError('Sign in to create a workspace');
     }
+    if (creationKey !== null) {
+      // Two runs with the same key at the same moment: the second waits here, then finds the first one's workspace.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`workspace-create:${userId}:${creationKey}`}))`);
+      const [earlier] = await tx
+        .select({id: workspaces.id, name: workspaces.name, role: memberships.role})
+        .from(workspaces)
+        .innerJoin(memberships, and(eq(memberships.workspaceId, workspaces.id), eq(memberships.userId, userId)))
+        .where(and(eq(workspaces.createdByUserId, userId), eq(workspaces.creationKey, creationKey)));
+      if (earlier) {
+        return earlier;
+      }
+    }
     const id = newId();
     const base = slugFor(cleanName);
-    const [inserted] = await tx.insert(workspaces).values({id, name: cleanName, slug: base}).onConflictDoNothing({target: workspaces.slug}).returning({id: workspaces.id});
+    const row = {id, name: cleanName, createdByUserId: userId, creationKey};
+    const [inserted] = await tx.insert(workspaces).values({...row, slug: base}).onConflictDoNothing({target: workspaces.slug}).returning({id: workspaces.id});
     if (!inserted) {
       // The slug is taken: a short random part keeps it unique without asking the person for another name.
-      await tx.insert(workspaces).values({id, name: cleanName, slug: `${base}-${newId().slice(0, SLUG_SUFFIX_LENGTH)}`});
+      await tx.insert(workspaces).values({...row, slug: `${base}-${newId().slice(0, SLUG_SUFFIX_LENGTH)}`});
     }
     await tx.insert(memberships).values({id: newId(), workspaceId: id, userId, role: MEMBER_ROLE.admin, lastUsedAt: now});
     await recordWorkspaceEvent(tx, id, AUDIT_ACTION.workspaceCreated, userActor(user.name, userId), AUDIT_SUBJECT.workspace, id, null, cleanName, now);
@@ -189,28 +219,41 @@ export async function renameWorkspace(db: AppDatabase, workspaceId: string, name
   });
 }
 
+/** When an invitation made at `createdAt` expires. */
+const expiryOf = (createdAt: Date) => new Date(createdAt.getTime() + INVITATION_MS);
+/** The time before which an invitation made then has expired. */
+const expiredBefore = (now: Date) => new Date(now.getTime() - INVITATION_MS);
+const isOpen = () => and(isNull(workspaceInvitations.acceptedAt), isNull(workspaceInvitations.revokedAt));
+
 /**
- * An Admin adds someone by email with a role. Someone who already has an account becomes a member at once; anyone
- * else gets an open invitation, which becomes a membership the first time they sign in with that email.
+ * An Admin invites an email with a role. It always leaves an invitation, whether or not the email has an account, and
+ * the answer is the same either way and names no one, so it tells nothing about who has an account. The invitation
+ * becomes a membership only when an account with that email, verified by the identity provider, signs in. An expired
+ * invitation to the same email is closed first, as a revoke.
  */
-export async function inviteMember(
-  db: AppDatabase,
-  workspaceId: string,
-  input: {email?: unknown; role?: unknown},
-  actor: Actor,
-  now = new Date(),
-): Promise<InviteResult> {
+export async function inviteMember(db: AppDatabase, workspaceId: string, input: {email?: unknown; role?: unknown}, actor: Actor, now = new Date()): Promise<string> {
+  if (!areInvitationsOn()) {
+    throw new ValidationError(INVITATIONS_NEED_COGNITO);
+  }
   const email = validEmail(input.email);
   const role = validRole(input.role);
   return db.transaction(async (tx) => {
-    const [user] = await tx.select({id: users.id}).from(users).where(eq(users.email, email));
-    if (user) {
-      const [added] = await tx.insert(memberships).values({id: newId(), workspaceId, userId: user.id, role}).onConflictDoNothing().returning({id: memberships.id});
-      if (!added) {
-        throw new ValidationError(ALREADY_MEMBER);
-      }
-      await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.userAdded, actor, AUDIT_SUBJECT.user, user.id, null, role, now);
-      return {userId: user.id, invitationId: null};
+    const [member] = await tx
+      .select({id: memberships.id})
+      .from(memberships)
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(and(eq(memberships.workspaceId, workspaceId), eq(users.email, email)));
+    if (member) {
+      // Only someone the Admin already sees in this workspace's members.
+      throw new ValidationError(ALREADY_MEMBER);
+    }
+    const expired = await tx
+      .update(workspaceInvitations)
+      .set({revokedAt: now})
+      .where(and(eq(workspaceInvitations.workspaceId, workspaceId), eq(workspaceInvitations.email, email), isOpen(), lte(workspaceInvitations.createdAt, expiredBefore(now))))
+      .returning({id: workspaceInvitations.id, role: workspaceInvitations.role});
+    for (const old of expired) {
+      await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.invitationRevoked, actor, AUDIT_SUBJECT.invitation, old.id, old.role, null, now);
     }
     const invitationId = newId();
     try {
@@ -219,7 +262,7 @@ export async function inviteMember(
       throw isUniqueViolation(error) ? new ValidationError(ALREADY_INVITED) : error;
     }
     await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.invitationCreated, actor, AUDIT_SUBJECT.invitation, invitationId, null, role, now);
-    return {userId: null, invitationId};
+    return invitationId;
   });
 }
 
@@ -233,17 +276,18 @@ const invitationColumns = {
   revokedAt: workspaceInvitations.revokedAt,
 };
 
-/** The workspace's open invitations, newest first. */
+/** The workspace's invitations neither accepted nor revoked, newest first; an expired one is listed with its expiry. */
 export async function listInvitations(db: AppDatabase, workspaceId: string): Promise<InvitationView[]> {
-  return db
+  const rows = await db
     .select(invitationColumns)
     .from(workspaceInvitations)
     .leftJoin(users, eq(users.id, workspaceInvitations.invitedByUserId))
-    .where(and(eq(workspaceInvitations.workspaceId, workspaceId), isNull(workspaceInvitations.acceptedAt), isNull(workspaceInvitations.revokedAt)))
+    .where(and(eq(workspaceInvitations.workspaceId, workspaceId), isOpen()))
     .orderBy(desc(workspaceInvitations.createdAt), asc(workspaceInvitations.id));
+  return rows.map((row) => ({...row, expiresAt: expiryOf(row.createdAt)}));
 }
 
-/** One invitation of the workspace, open or not, with when it was accepted or revoked. */
+/** One invitation of the workspace, open or not, with when it expires and when it was accepted or revoked. */
 export async function getInvitation(db: AppDatabase, workspaceId: string, invitationId: string): Promise<InvitationView> {
   const [row] = isUuid(invitationId)
     ? await db
@@ -255,10 +299,10 @@ export async function getInvitation(db: AppDatabase, workspaceId: string, invita
   if (!row) {
     throw new NotFoundError(INVITATION_NOT_FOUND);
   }
-  return row;
+  return {...row, expiresAt: expiryOf(row.createdAt)};
 }
 
-/** An Admin revokes an open invitation: it can never be accepted. Revoking it again changes nothing; an accepted one cannot be. */
+/** An Admin revokes an invitation: it can never be accepted. Revoking it again changes nothing; an accepted one cannot be. */
 export async function revokeInvitation(db: AppDatabase, workspaceId: string, invitationId: string, actor: Actor, now = new Date()): Promise<void> {
   await db.transaction(async (tx) => {
     const invitation = await getInvitation(tx, workspaceId, invitationId);
@@ -268,7 +312,7 @@ export async function revokeInvitation(db: AppDatabase, workspaceId: string, inv
     const [revoked] = await tx
       .update(workspaceInvitations)
       .set({revokedAt: now})
-      .where(and(eq(workspaceInvitations.id, invitationId), isNull(workspaceInvitations.acceptedAt), isNull(workspaceInvitations.revokedAt)))
+      .where(and(eq(workspaceInvitations.id, invitationId), isOpen()))
       .returning({id: workspaceInvitations.id});
     if (revoked) {
       await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.invitationRevoked, actor, AUDIT_SUBJECT.invitation, invitationId, invitation.role, null, now);
@@ -277,23 +321,25 @@ export async function revokeInvitation(db: AppDatabase, workspaceId: string, inv
 }
 
 /**
- * Turns every open invitation for this email into a membership, after someone signs in with it (sign-in calls it; #82
- * calls it with the email the identity provider verified). Only the account whose own email it is can accept: any
- * other pair accepts nothing. A revoked invitation never becomes a membership. Returns the workspaces joined.
+ * Turns the open, unexpired invitations for this email into memberships. [82]'s sign-in callback calls it with the
+ * email Cognito verified, after setting the account's `email_verified_at`; password sign-in never calls it. Only the
+ * account whose own email it is, with that email verified, can accept; any other pair accepts nothing. A revoked or
+ * expired invitation never becomes a membership. Every accepted invitation is an audit event. Returns the workspaces joined.
  */
 export async function acceptPendingInvitations(db: AppDatabase, userId: string, email: string, now = new Date()): Promise<string[]> {
   const address = email.trim().toLowerCase();
   return db.transaction(async (tx) => {
-    const [user] = await tx.select({name: users.name, email: users.email}).from(users).where(eq(users.id, userId));
-    if (!user || user.email !== address) {
+    const [user] = await tx.select({name: users.name, email: users.email, emailVerifiedAt: users.emailVerifiedAt}).from(users).where(eq(users.id, userId));
+    if (!user || user.email !== address || !user.emailVerifiedAt) {
       return [];
     }
     const open = await tx
       .select({id: workspaceInvitations.id, workspaceId: workspaceInvitations.workspaceId, role: workspaceInvitations.role})
       .from(workspaceInvitations)
-      .where(and(eq(workspaceInvitations.email, address), isNull(workspaceInvitations.acceptedAt), isNull(workspaceInvitations.revokedAt)))
+      .where(and(eq(workspaceInvitations.email, address), isOpen(), gt(workspaceInvitations.createdAt, expiredBefore(now))))
       .orderBy(asc(workspaceInvitations.createdAt))
       .for('update');
+    const actor = userActor(user.name, userId);
     const joined: string[] = [];
     for (const invitation of open) {
       await tx.update(workspaceInvitations).set({acceptedAt: now}).where(eq(workspaceInvitations.id, invitation.id));
@@ -302,14 +348,28 @@ export async function acceptPendingInvitations(db: AppDatabase, userId: string, 
         .values({id: newId(), workspaceId: invitation.workspaceId, userId, role: invitation.role})
         .onConflictDoNothing()
         .returning({id: memberships.id});
+      await recordWorkspaceEvent(tx, invitation.workspaceId, AUDIT_ACTION.invitationAccepted, actor, AUDIT_SUBJECT.invitation, invitation.id, null, invitation.role, now);
       if (added) {
-        const actor = userActor(user.name, userId);
-        await recordWorkspaceEvent(tx, invitation.workspaceId, AUDIT_ACTION.invitationAccepted, actor, AUDIT_SUBJECT.invitation, invitation.id, null, invitation.role, now);
         joined.push(invitation.workspaceId);
       }
     }
     return joined;
   });
+}
+
+/**
+ * When a membership is made another way (an Admin adds the person in Settings › Users), the open invitations for that
+ * email in that workspace are done: each is marked accepted, with its audit event, so none stays pending.
+ */
+export async function closeInvitationsFor(tx: AppDatabase, workspaceId: string, email: string, actor: Actor, now = new Date()): Promise<void> {
+  const closed = await tx
+    .update(workspaceInvitations)
+    .set({acceptedAt: now})
+    .where(and(eq(workspaceInvitations.workspaceId, workspaceId), eq(workspaceInvitations.email, email), isOpen()))
+    .returning({id: workspaceInvitations.id, role: workspaceInvitations.role});
+  for (const invitation of closed) {
+    await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.invitationAccepted, actor, AUDIT_SUBJECT.invitation, invitation.id, null, invitation.role, now);
+  }
 }
 
 async function recordWorkspaceEvent(

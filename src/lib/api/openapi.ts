@@ -12,6 +12,7 @@ import {
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
   WORKSPACE_NAME_MAX_LENGTH,
+  INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
   ICON_CACHE_CONTROL,
   ICON_FAILURES,
@@ -477,6 +478,7 @@ const schemas = {
     role: {type: 'string', enum: [...MEMBER_ROLES]},
     invitedBy: {...nullable('string'), description: 'Who invited them, by name'},
     createdAt: timestamp,
+    expiresAt: {...timestamp, description: `${INVITATION_DAYS} days after it was made; after that it is never accepted`},
     acceptedAt: nullable('string', {format: 'date-time'}),
     revokedAt: nullable('string', {format: 'date-time'}),
   }),
@@ -1755,15 +1757,15 @@ export const openApiSpec = {
     },
     '/api/workspace/invitations': {
       get: {
-        summary: '[81] The open invitations to this workspace (Admin only)',
+        summary: '[81] The invitations to this workspace not yet accepted or revoked, each with its expiry (Admin only)',
         responses: {200: json(strict({invitations: {type: 'array', items: ref('Invitation')}}), 'Invitations'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
       post: {
         summary:
-          '[81] Add someone by email with a role (Admin only). Someone who already has an account becomes a member at once (`user`); anyone else gets an open invitation (`invitation`), which becomes a membership the first time they sign in with that email',
+          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when an account with that email, verified by Cognito, signs in, within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({email: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['email', 'role'])}}},
-        responses: {201: json({oneOf: [strict({user: ref('WorkspaceUser')}), strict({invitation: ref('Invitation')})]}, 'Added or invited'), ...errors},
+        responses: {201: json(strict({invitation: ref('Invitation')}), 'Invited'), ...errors},
       },
     },
     '/api/workspace/invitations/{id}/revoke': {

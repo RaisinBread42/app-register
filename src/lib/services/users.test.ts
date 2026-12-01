@@ -53,7 +53,7 @@ describe('users and roles', () => {
     await expect(removeUser(t.db, workspaceId, adminId, actor)).rejects.toThrow(/at least one Admin/);
   });
 
-  it('an email whose account has access elsewhere is refused without naming anyone; someone removed earlier comes back as entered now; the same person twice, a bad role or a short password is a 400', async () => {
+  it('an email that already has an account is refused without naming anyone, even one removed from everywhere, whose name and password stay; the same person twice, a bad role or a short password is a 400', async () => {
     const {workspaceId, userId: adminId} = await createFirstAdmin(t.db, {setupPassword: SETUP, ...ADMIN}, SETUP);
     const actor = userActor(ADMIN.name, adminId);
     await expect(addUser(t.db, workspaceId, {name: 'Morgan Again', email: 'MORGAN.ADMIN@example.test', password: 'whatever password', role: MEMBER_ROLE.member}, actor)).rejects.toThrow(/already has access/);
@@ -68,10 +68,13 @@ describe('users and roles', () => {
     await expect(refused).rejects.not.toThrow(/Quinn/);
     expect((await listUsers(t.db, workspaceId)).map((user) => user.name)).toEqual([ADMIN.name]);
 
+    // [81] Removed from everywhere, the account still is someone's: it is refused too, and its name and password stay.
     await removeUser(t.db, otherWorkspace, elsewhere, actor);
-    await addUser(t.db, workspaceId, {name: 'Quinn Back', email: 'quinn@example.test', password: 'a password I chose', role: MEMBER_ROLE.member}, actor);
+    await expect(addUser(t.db, workspaceId, {name: 'Quinn Back', email: 'quinn@example.test', password: 'a password I chose', role: MEMBER_ROLE.member}, actor)).rejects.toThrow(
+      /account elsewhere/,
+    );
     const [quinn] = await t.db.select().from(users).where(eq(users.id, elsewhere));
-    expect(quinn.name).toBe('Quinn Back');
-    expect(await verifyPassword('quinn own password', quinn.passwordHash)).toBe(false);
+    expect(quinn.name).toBe('Quinn Elsewhere');
+    expect(await verifyPassword('quinn own password', quinn.passwordHash)).toBe(true);
   });
 });
