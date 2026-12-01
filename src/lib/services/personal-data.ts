@@ -2,7 +2,7 @@ import {and, count, eq, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {alertDeliveries, alertRecipients, apps, auditEvents, digestDeliveries, digestRecipients, people} from '@/lib/db/schema';
+import {alertDeliveries, alertRecipients, appAccess, apps, auditEvents, digestDeliveries, digestRecipients, people} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -46,6 +46,14 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
       .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), or(eq(apps.ownerId, personId), eq(apps.backupOwnerId, personId))));
     if (n > 0) {
       throw new ValidationError(`They still own or back up ${n} active ${n === 1 ? 'application' : 'applications'}: give ${n === 1 ? 'it' : 'them'} another owner first`);
+    }
+    // [79] Their access must be marked removed first, or the leaver list would show access no one can put a name to.
+    const [{n: access}] = await tx
+      .select({n: count()})
+      .from(appAccess)
+      .where(and(eq(appAccess.workspaceId, workspaceId), eq(appAccess.personId, personId), isNull(appAccess.removedAt)));
+    if (access > 0) {
+      throw new ValidationError(`They still have access to ${access} ${access === 1 ? 'application' : 'applications'}: Mark their access removed first`);
     }
     await tx
       .update(people)

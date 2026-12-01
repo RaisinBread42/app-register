@@ -36,10 +36,11 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return <UsersSection users={users} currentUserId={currentUserId} keys={{add: crypto.randomUUID(), role: keysFor(users)}} />;
   }
   if (section === SETTINGS_SECTION.people) {
-    const people = await client.listPeople();
+    const [people, leavers] = await Promise.all([client.listPeople(), client.listLeavers().catch(() => [])]);
     return (
       <PeopleSection
         people={people}
+        leavers={leavers}
         keys={{add: crypto.randomUUID(), reactivate: crypto.randomUUID(), edit: keysFor(people), markLeft: keysFor(people)}}
       />
     );

@@ -28,6 +28,8 @@ export const ROUTES = {
   /** [38] Whether the workspace holds demo data, read by the Demo banner on each page change. */
   demoState: '/demo-state',
   settings: '/settings',
+  /** [79] A person's page in Settings › People: what they own, back up and have access to, and the leaver checklist (`/settings/people/:id`). */
+  settingsPeople: '/settings/people',
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
   setup: '/setup',
@@ -70,6 +72,11 @@ export function appIconRoute(id: string, version: string): string {
 }
 export function appTabRoute(id: string, tab: AppTab): string {
   return `${appRoute(id)}?${new URLSearchParams({[UI_QUERY.tab]: tab})}`;
+}
+
+/** [79] `/settings/people/:id`; the id is encoded so it can never leave its path segment. */
+export function personRoute(id: string): string {
+  return `${ROUTES.settingsPeople}/${encodeURIComponent(id)}`;
 }
 
 /** Query parameters the UI pages read. */
@@ -120,6 +127,8 @@ export const APP_TAB = {
   licence: 'licence',
   /** [44] What the app depends on, and what depends on it. */
   relationships: 'relationships',
+  /** [79] The people who have access to the app, and the access removed. */
+  access: 'access',
   activity: 'activity',
 } as const;
 export const APP_TABS = Object.values(APP_TAB);
@@ -248,6 +257,11 @@ export const API_ROUTES = {
   sourceCredentials: `${API_PATH_PREFIX}/settings/source-credentials`,
   /** [42] The daily job syncs every linked repository (Admin only). */
   sourcesSync: `${API_PATH_PREFIX}/sources/sync`,
+  /** [79] CSV import of who has access to which application (a dry run, then the commit). */
+  accessImportDryRun: `${API_PATH_PREFIX}/access/import/dry-run`,
+  accessImport: `${API_PATH_PREFIX}/access/import`,
+  /** [79] People who left with something still to hand over or remove (no emails). */
+  leavers: `${API_PATH_PREFIX}/leavers`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -279,6 +293,11 @@ export const API_SUB_ROUTE = {
   rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
   removePersonalData: 'remove-personal-data',
+  /** [79] `/api/apps/:id/access` (and `/:accessId/remove`), `GET /api/people/:id/footprint`, `POST /api/people/:id/hand-over`. */
+  access: 'access',
+  remove: 'remove',
+  footprint: 'footprint',
+  handOver: 'hand-over',
   status: 'status',
   assign: 'assign',
   undo: 'undo',
@@ -587,6 +606,9 @@ export const AUDIT_ACTION = {
   /** [44] A verified relationship from the app to another app, an API, a data store or a service was recorded or removed (the note says which). */
   relationshipAdded: 'app.relationship_added',
   relationshipRemoved: 'app.relationship_removed',
+  /** [79] A person was recorded as having access to the app, or their access was marked removed. From and to hold the person id, never an email; the note says how (source) or why (reason). */
+  accessAdded: 'app.access_added',
+  accessRemoved: 'app.access_removed',
   /**
    * [50] A source reported a notice for the app (first time, or again after it stopped). `toValue` is the
    * severity and `note` the reason it matched, as they were then: history keeps them when a later check changes them.
@@ -709,6 +731,8 @@ export const HISTORY_CHANGE = {
   workspace: 'workspace',
   /** [44] A relationship recorded or removed. */
   relationship: 'relationship',
+  /** [79] Someone's access to an application recorded or marked removed. */
+  access: 'access',
 } as const;
 export const HISTORY_CHANGES = Object.values(HISTORY_CHANGE);
 export type HistoryChange = (typeof HISTORY_CHANGES)[number];
@@ -723,6 +747,8 @@ export const GOVERNANCE_UPCOMING_DAYS = [30, 60, 90] as const;
  */
 export const DECISION_REASON = {
   ownerLeft: 'owner_left',
+  /** [79] Someone who left still has access to an application: remove it and mark it removed. */
+  accessToRemove: 'access_to_remove',
   unassigned: 'unassigned',
   deadlinePassed: 'deadline_passed',
   datePassed: 'date_passed',
@@ -904,6 +930,23 @@ export const OWNERSHIP_CHANGE_REASON = {
   manual: 'manual',
 } as const;
 export const OWNERSHIP_CHANGE_REASONS = Object.values(OWNERSHIP_CHANGE_REASON);
+
+/** [79] How access to an application was recorded: by hand in App Register, from a CSV file, or through the API (a script or an AI agent). */
+export const ACCESS_SOURCE = {manual: 'manual', csv: 'csv', api: 'api'} as const;
+export const ACCESS_SOURCES = Object.values(ACCESS_SOURCE);
+export type AccessSource = (typeof ACCESS_SOURCES)[number];
+/** [79] The longest note on someone's access, and the longest reason for its removal. */
+export const ACCESS_NOTE_MAX_LENGTH = 500;
+/** [79] The reason the leaver checklist gives when it marks access removed. */
+export const ACCESS_REMOVAL_REASON_LEAVING = 'Leaving';
+/** [79] What a leaver hand-over moves to someone else: an app they own or back up, or an open notice assigned to them. */
+export const HAND_OVER_ITEM = {owner: 'owner', backupOwner: 'backup_owner', notice: 'notice'} as const;
+export const HAND_OVER_ITEMS = Object.values(HAND_OVER_ITEM);
+export type HandOverItem = (typeof HAND_OVER_ITEMS)[number];
+/** [79] The access CSV: these headers in any order (app_name and person_email are required). People are matched by email. */
+export const ACCESS_CSV_COLUMN = {appName: 'app_name', personEmail: 'person_email', personName: 'person_name', note: 'note'} as const;
+export const ACCESS_CSV_COLUMNS = Object.values(ACCESS_CSV_COLUMN);
+export const ACCESS_CSV_REQUIRED = [ACCESS_CSV_COLUMN.appName, ACCESS_CSV_COLUMN.personEmail] as const;
 
 /** Sort orders accepted by `GET /api/apps?sort=`. */
 export const APP_SORT = {
@@ -1128,11 +1171,17 @@ export const RESOURCE_KIND = {
   user: 'user',
   /** [44] A recorded relationship. */
   relationship: 'relationship',
+  /** [79] Someone's access to an application (recorded, or marked removed). */
+  access: 'app_access',
+  /** [79] A CSV import of access; replayed from its counts. */
+  accessImport: 'access_import',
+  /** [79] A leaver hand-over: replayed as the person's footprint as it is now. */
+  handOver: 'hand_over',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 /** Resource kinds whose replay is the counts stored with the key, not a row read again. */
-export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport] as const;
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport] as const;
 export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
 export function isCounted(kind: string): kind is CountedResourceKind {
   return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);

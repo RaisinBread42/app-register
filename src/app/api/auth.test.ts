@@ -68,6 +68,10 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/apps/{id}/repository'],
   ['DELETE', '/api/apps/{id}/repository'],
   ['POST', '/api/sources/sync'],
+  ['POST', '/api/apps/{id}/access/{accessId}/remove'],
+  ['POST', '/api/access/import/dry-run'],
+  ['POST', '/api/access/import'],
+  ['POST', '/api/people/{id}/hand-over'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

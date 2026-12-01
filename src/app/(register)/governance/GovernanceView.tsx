@@ -29,7 +29,7 @@ import {
   type DecisionReason,
   type HistoryPeriod,
 } from '@/lib/constants';
-import type {App, MonitoringSource, Notice} from '@/lib/ui/api-client';
+import type {App, Leaver, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
 import {staleSources} from '@/lib/ui/freshness';
 import {
@@ -69,6 +69,8 @@ type Props = {
   apps: App[] | null;
   activePersonIds: string[] | null;
   notices: Notice[] | null;
+  /** [79] People who left with something still to hand over or remove; their access to remove needs a decision. */
+  leavers?: Leaver[] | null;
   sources: MonitoringSource[] | null;
   today: string;
   now: string;
@@ -87,6 +89,7 @@ const NO_OWNER = 'No owner';
 /** [78] Each reason's word (never colour alone), how loud it reads, and the next step it asks for. */
 const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning' | 'info'; step: string}> = {
   [DECISION_REASON.ownerLeft]: {label: 'Owner left', variant: 'error', step: 'Choose an owner'},
+  [DECISION_REASON.accessToRemove]: {label: 'Left with access', variant: 'error', step: 'Open leaver checklist'},
   [DECISION_REASON.unassigned]: {label: 'Unassigned', variant: 'error', step: 'Assign an owner'},
   [DECISION_REASON.deadlinePassed]: {label: 'Passed', variant: 'error', step: 'Record decision'},
   [DECISION_REASON.datePassed]: {label: 'Passed', variant: 'error', step: 'Review notice'},
@@ -101,11 +104,11 @@ const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning
  * that shows it ([49]). Last and quiet, the reports and exports. A light oversight layer: no new monitoring, no
  * data entry, no decorative charts (spec §7).
  */
-export function GovernanceView({apps, activePersonIds, notices, sources, today, now, hasDemoData = false}: Props) {
+export function GovernanceView({apps, activePersonIds, notices, leavers = [], sources, today, now, hasDemoData = false}: Props) {
   return (
     <PageFrame crumbs={[{label: 'Governance'}]}>
       <PageHeader title="Governance" description={<FreshnessMeta line={freshnessLine(sources, new Date(now))} />} />
-      {apps === null || activePersonIds === null || notices === null ? (
+      {apps === null || activePersonIds === null || notices === null || leavers === null ? (
         <Banner
           status="error"
           title="The board could not be loaded"
@@ -113,21 +116,21 @@ export function GovernanceView({apps, activePersonIds, notices, sources, today, 
           collapsible={false}
         />
       ) : (
-        <Board apps={apps} activePersonIds={activePersonIds} notices={notices} sources={sources} today={today} now={now} />
+        <Board apps={apps} activePersonIds={activePersonIds} notices={notices} leavers={leavers} sources={sources} today={today} now={now} />
       )}
       <Reports hasDemoData={hasDemoData} />
     </PageFrame>
   );
 }
 
-function Board({apps, activePersonIds, notices, sources, today, now}: {apps: App[]; activePersonIds: string[]; notices: Notice[]; sources: MonitoringSource[] | null; today: string; now: string}) {
+function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {apps: App[]; activePersonIds: string[]; notices: Notice[]; leavers: Leaver[]; sources: MonitoringSource[] | null; today: string; now: string}) {
   const health = portfolioHealth(apps);
   const risk = outstandingRisk(notices, today);
   const severities = openBySeverity(notices, today);
   const owners = accountability(apps, activePersonIds, notices, today);
   const dates = deadlines(apps, notices, today);
   const summary = executiveSummary(health, risk, owners, dates, {staleSources: sources ? staleSources(sources, new Date(now)).length : 0});
-  const decisions = decisionsByOwner(apps, activePersonIds, notices, today);
+  const decisions = decisionsByOwner(apps, activePersonIds, notices, today, leavers);
 
   return (
     <>
@@ -234,6 +237,7 @@ function DecisionHero({groups, icons}: {groups: DecisionGroup[]; icons: Record<s
     `${passed} passed and still open`,
     `${counts[DECISION_REASON.noBackup]} without an active backup owner`,
     `${counts[DECISION_REASON.reopened]} back in the queue`,
+    `${counts[DECISION_REASON.accessToRemove]} ${counts[DECISION_REASON.accessToRemove] === 1 ? 'person' : 'people'} who left with access to remove`,
   ];
   return (
     <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
@@ -306,7 +310,7 @@ function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: b
         <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
             <HStack gap={2} vAlign="center">
-              <AppIcon appId={item.app.id} name={item.app.name} version={icons[item.app.id] ?? null} size="xs" />
+              {item.app && <AppIcon appId={item.app.id} name={item.app.name} version={icons[item.app.id] ?? null} size="xs" />}
               <Text id={titleId} weight="semibold">
                 <Link href={item.href}>{item.label}</Link>
                 {item.appName && ` · ${item.appName}`}

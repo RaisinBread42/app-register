@@ -10,6 +10,8 @@ const USER_ACTIONS: readonly string[] = [AUDIT_ACTION.userAdded, AUDIT_ACTION.us
 const OWNER_ACTIONS: readonly string[] = [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged];
 const ASSIGN_ACTIONS: readonly string[] = [AUDIT_ACTION.noticeAssigned, AUDIT_ACTION.noticeAssignmentUndone];
 const SOURCE_ACTIONS: readonly string[] = [AUDIT_ACTION.noticeOpened, AUDIT_ACTION.noticeResolved];
+/** [79] Access events name the person by id: in toValue when recorded, in fromValue when marked removed. */
+const ACCESS_ACTIONS: readonly string[] = [AUDIT_ACTION.accessAdded, AUDIT_ACTION.accessRemoved];
 /** A person an event names by id: their name now, "nobody" for none, or a note that they are gone. */
 const who = (id: string | null, name: string | null) => (id ? (name ?? 'someone no longer in People') : 'nobody');
 /** Actions whose summary already ends with the note. */
@@ -68,6 +70,10 @@ export function activitySummary(event: AuditEvent): string {
       return `${notice} ${happened} ${event.appName ?? 'an application'}${severity}, from what a person entered${reason}`;
     }
     return `${event.noticeSource ?? 'A source'} ${AUDIT_ACTION_LABEL[event.action]} ${notice === 'A notice' ? 'a notice' : notice} for ${event.appName ?? 'an application'}${severity}${reason}`;
+  }
+  if (ACCESS_ACTIONS.includes(event.action)) {
+    // [79] "Ada recorded access to Portal: Lee Leaver" (the note, how or why, is on the detail line)
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${who(event.toValue ?? event.fromValue, event.toName ?? event.fromName)}`;
   }
   if (OWNER_ACTIONS.includes(event.action)) {
     // [50] "Ada changed the owner of Portal: Ben Backup → Cara New"

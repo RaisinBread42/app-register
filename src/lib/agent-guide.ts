@@ -138,8 +138,9 @@ Then tell your user which of these is true:
 2. **Save nothing until your user has seen exactly what you will save and said yes.** Show one summary, ask, then save.
    If they change something, show the summary again.
 3. You act as your user, with fewer rights. You can add and update applications, owners, dependencies, hosting,
-   contracts and relationships. You **cannot delete or archive anything**, or change settings, users or keys; App
-   Register refuses those (403). Tell your user to do them themselves.
+   contracts and relationships, and, when your user is an Admin, record who has access to an application. You **cannot
+   delete or archive anything**, mark access removed, hand a leaver's applications over, or change settings, users or
+   keys; App Register refuses those (403). Tell your user to do them themselves.
 4. **One project is one application.** Read the next section before you add anything.
 5. Never invent a value. Leave out what nobody knows; it can be added later.
 
@@ -269,6 +270,27 @@ The type of application:
    by mistake, tell your user: you cannot archive it, they can.
 6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
    missing, then ask whether there is another application to add.
+
+## Recording who has access (for example in Azure or Cloudflare)
+
+When your user asks you to record who has access to an application, so that IT knows what to remove when someone
+leaves:
+
+1. **Find it where the access is managed, reading only,** with your user's own tools and sign-in. In Azure: the role
+   assignments on the application's subscription or resource group (\`az role assignment list --scope <scope>
+   --include-inherited\`), and its Microsoft Entra app's assigned users and groups. In Cloudflare: the account's
+   members (Manage Account › Members, or the Cloudflare API's \`GET /accounts/<account_id>/members\`). **Never grant,
+   change or remove access there yourself:** App Register only keeps track of it.
+2. **Show your user one summary** and save only after a yes: for each application, each person with their name and
+   work email, and a short note saying where you found them and their role there (for example "Contributor on the
+   rg-portal resource group in Azure"). App Register has no role levels: the role goes in the note.
+3. **Save each one:** \`POST ${origin}/api/apps/<appId>/access\` with \`{"email", "name", "note"}\`, or \`{"personId",
+   "note"}\` for someone already in \`GET ${origin}/api/people\`. Someone not in People yet is added with that name.
+   A **400** saying they already have access means it is recorded: skip them. A **403** means your user is not an
+   Admin: tell them an Admin has to record access.
+4. **Check what you saved:** \`GET ${origin}/api/apps/<appId>/access\` lists who has access.
+5. Tell your user that when someone leaves, an Admin marks their access removed and hands their applications over
+   on that person's page in App Register (Settings › People); you cannot do that for them.
 
 ## Worked example (fictional): a correct save
 

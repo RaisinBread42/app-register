@@ -24,6 +24,7 @@ import {
   APP_TABS,
   COMING_UP_TONE,
   HEALTH_MAX_SCORE,
+  MEMBER_ROLE,
   NOTICE_CATEGORY,
   NOTICE_SEVERITY,
   ROUTES,
@@ -37,7 +38,7 @@ import {
   type NoticeSeverity,
   type SetupItemKey,
 } from '@/lib/constants';
-import type {AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
+import type {Access, AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {attentionMeta, checkedAgo, checkedCoverageLine, contractLine, deductionTone, environmentsLine, firstToFix, isPackageAtRisk, repositoryLabel, runsOn} from '@/lib/ui/app-detail';
 import {
   CHECK_FAILED,
@@ -73,6 +74,8 @@ import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
 import {RelationshipsTab} from './RelationshipsTab';
+import {AccessTab} from './AccessTab';
+import {useCurrentUser} from '../../_components/current-user';
 import {RepositoryPanel} from './RepositoryPanel';
 import {ScoreHistoryPanel} from './ScoreHistoryPanel';
 import {HostingTab} from './HostingTab';
@@ -85,6 +88,8 @@ export type AppDetailKeys = {
   importDependencies: string;
   addHosting: string;
   addRelationship: string;
+  addAccess: string;
+  removeAccess: Record<string, string>;
   saveContract: string;
   recordDecision: string;
   dependencies: Record<string, string>;
@@ -109,6 +114,9 @@ type Props = {
   /** [44] Both directions of the app's verified relationships (null when they could not be read), and the apps it can point at. */
   relationships?: RelationshipsOfApp | null;
   otherApps?: {id: string; name: string}[];
+  /** [79] Who has or had access (null when it could not be read), and the people access can be recorded for. */
+  access?: Access[] | null;
+  people?: {id: string; name: string}[];
 };
 
 const TAB_PANEL_ID = 'app-tab-panel';
@@ -117,10 +125,11 @@ const TAB_NAME: Record<AppTab, string> = {
   [APP_TAB.hosting]: 'Hosting',
   [APP_TAB.licence]: 'Licences',
   [APP_TAB.relationships]: 'Relationships',
+  [APP_TAB.access]: 'People with access',
   [APP_TAB.activity]: 'Activity',
 };
 /** [71] Tabs with a primary action of their own; on the others the hero's first next step is the page's one primary. */
-const TABS_WITH_OWN_PRIMARY: readonly AppTab[] = [APP_TAB.hosting, APP_TAB.licence, APP_TAB.relationships];
+const TABS_WITH_OWN_PRIMARY: readonly AppTab[] = [APP_TAB.hosting, APP_TAB.licence, APP_TAB.relationships, APP_TAB.access];
 /** "What lowers it" shows the biggest deductions; "How the score works" shows every one (spec §8). */
 const TOP_DEDUCTIONS = 3;
 /** [77] A deadline's tag in place of a severity pill: passed is the loudest state, soon is amber, later quiet. */
@@ -133,7 +142,7 @@ const dateOrDash = (iso: string | null) => (iso ? formatDate(iso) : NOT_SET);
 /** Tab text with its count, "Hosting · 2"; the plain name when there is nothing to count. */
 const withCount = (name: string, count: number | null) => (count ? `${name} · ${count}` : name);
 
-export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, now: nowIso, repository = null, credentials = [], relationships = null, otherApps = [], scoreHistory = null}: Props) {
+export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, now: nowIso, repository = null, credentials = [], relationships = null, otherApps = [], scoreHistory = null, access = null, people = []}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /** The open tab lives in the URL, so a link or Back opens the same tab; the server's choice covers the first render. */
@@ -156,7 +165,9 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
     ...TAB_NAME,
     [APP_TAB.hosting]: withCount(TAB_NAME[APP_TAB.hosting], app.hosting.length),
     [APP_TAB.relationships]: withCount(TAB_NAME[APP_TAB.relationships], relationshipCount),
+    [APP_TAB.access]: withCount(TAB_NAME[APP_TAB.access], access ? access.filter((row) => row.removedAt === null).length : null),
   };
+  const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
 
   /** Undo from the list after archiving; the toast says why when it cannot (for example, the name was reused). */
   async function undoArchive() {
@@ -281,6 +292,9 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
             )}
             {tab === APP_TAB.licence && <LicenceTab app={app} keys={{saveContract: keys.saveContract, recordDecision: keys.recordDecision}} isReadOnly={isArchived} />}
             {tab === APP_TAB.relationships && <RelationshipsTab appId={app.id} addKey={keys.addRelationship} relationships={relationships} otherApps={otherApps} isReadOnly={isArchived} />}
+            {tab === APP_TAB.access && (
+              <AccessTab appId={app.id} access={access} people={people} keys={{add: keys.addAccess, remove: keys.removeAccess}} canChange={isAdmin && !isArchived} />
+            )}
             {tab === APP_TAB.activity && <ScoreHistoryPanel snapshots={scoreHistory} />}
             {tab === APP_TAB.activity && <ActivityTab events={activity} />}
           </VStack>

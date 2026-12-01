@@ -16,6 +16,8 @@ import {
   type NewUserInput,
   type DigestDryRun,
   type RelationshipInput,
+  type AccessInput,
+  type HandOverInput,
   type DigestSettings,
   type NotificationSettings,
   type PlannedEmail,
@@ -193,7 +195,8 @@ export async function markPersonLeftAction(idempotencyKey: string, personId: str
   const result = await runAction(() =>
     apiClient().updatePerson(idempotencyKey, personId, {status: PERSON_STATUS.left, leftOn}),
   );
-  revalidatePath(ROUTES.settings);
+  // [79] The person's page, the applications they own and the Governance Board all change: refresh every page.
+  refreshApps();
   return result;
 }
 
@@ -477,6 +480,27 @@ export async function addRelationshipAction(idempotencyKey: string, appId: strin
 
 export async function removeRelationshipAction(appId: string, relationshipId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().removeRelationship(appId, relationshipId));
+  refreshApps();
+  return result;
+}
+
+/** [79] Records that a person has access to the application (someone new by email is added to People). */
+export async function addAccessAction(idempotencyKey: string, appId: string, input: AccessInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addAccess(idempotencyKey, appId, input));
+  refreshApps();
+  return result;
+}
+
+/** [79] Marks access removed with the reason; App Register does not revoke it anywhere. */
+export async function markAccessRemovedAction(idempotencyKey: string, appId: string, accessId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markAccessRemoved(idempotencyKey, appId, accessId, reason));
+  refreshApps();
+  return result;
+}
+
+/** [79] Hands a leaver's applications and notices to one person: the items named, or all of them. */
+export async function handOverAction(idempotencyKey: string, personId: string, input: HandOverInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().handOver(idempotencyKey, personId, input));
   refreshApps();
   return result;
 }

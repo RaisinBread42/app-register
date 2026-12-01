@@ -118,7 +118,7 @@ test('the Health score: "/ 100" with its word and coverage, what lowers it, and 
 test('the tabs: Dependencies (with its at-risk count) opens first, no Overview tab, and ?tab=overview falls back to Dependencies', async ({page, request}) => {
   await openPortal(page, request);
   const names = await page.getByRole('tab').allInnerTexts();
-  expect(names.map((name) => name.replace(/\s+/g, ' ').trim())).toEqual(['Dependencies 1 at risk', 'Hosting · 1', 'Licences', expect.stringMatching(/^Relationships( · \d+)?$/), 'Activity']);
+  expect(names.map((name) => name.replace(/\s+/g, ' ').trim())).toEqual(['Dependencies 1 at risk', 'Hosting · 1', 'Licences', expect.stringMatching(/^Relationships( · \d+)?$/), expect.stringMatching(/^People with access( · \d+)?$/), 'Activity']);
   await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
   await openPortal(page, request, '?tab=overview');
   await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();

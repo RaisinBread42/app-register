@@ -201,8 +201,15 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1796099268916,
-      "tag": "0028_app_icons",
+      "when": 1796099268907,
+      "tag": "0028_app_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796101677096,
+      "tag": "0029_app_icons",
       "breakpoints": true
     }
   ]
