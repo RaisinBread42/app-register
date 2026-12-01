@@ -167,6 +167,11 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.appBackupOwnerChanged]: "changed the backup owner of",
   [AUDIT_ACTION.noticeOpened]: "reported",
   [AUDIT_ACTION.noticeResolved]: "stopped reporting",
+  [AUDIT_ACTION.workspaceCreated]: "created",
+  [AUDIT_ACTION.workspaceRenamed]: "renamed",
+  [AUDIT_ACTION.invitationCreated]: "invited someone to",
+  [AUDIT_ACTION.invitationRevoked]: "revoked an invitation to",
+  [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",
 };
 
 /** [34] What was decided at a cancellation deadline. */

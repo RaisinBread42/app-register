@@ -83,6 +83,11 @@ import * as agentConnectionToken from '@/app/api/agent-connections/token/route';
 import * as agentConnection from '@/app/api/agent-connections/[id]/route';
 import * as agentRequest from '@/app/api/agent-connections/requests/[code]/route';
 import * as agentRequestDecision from '@/app/api/agent-connections/requests/[code]/decision/route';
+import * as workspacesRoute from '@/app/api/workspaces/route';
+import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
+import * as workspaceRoute from '@/app/api/workspace/route';
+import * as workspaceInvitationsRoute from '@/app/api/workspace/invitations/route';
+import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations/[id]/revoke/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -145,6 +150,11 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/digests/dry-run': digestsDryRunRoute,
   '/api/digests/send': digestsSendRoute,
   '/api/workspace/export': workspaceExportRoute,
+  '/api/workspace': workspaceRoute,
+  '/api/workspace/invitations': workspaceInvitationsRoute,
+  '/api/workspace/invitations/{id}/revoke': workspaceInvitationRevokeRoute,
+  '/api/workspaces': workspacesRoute,
+  '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/retention/apply': retentionRoute,
   '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
   '/api/settings/source-credentials': sourceCredentialsRoute,

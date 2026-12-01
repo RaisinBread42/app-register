@@ -11,6 +11,8 @@ import {
   API_QUERY,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
+  WORKSPACE_NAME_MAX_LENGTH,
+  INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
   ICON_CACHE_CONTROL,
   ICON_FAILURES,
@@ -413,6 +415,7 @@ const schemas = {
     status: {type: 'string', enum: [...AGENT_PICKUP_STATUSES]},
     expiresAt: timestamp,
     isAnsweredByYou: {type: 'boolean', description: 'False while it waits, and when someone else answered it'},
+    workspaceName: {...nullable('string'), description: '[81] The workspace you bound it to when you answered it; null until then, and for a request someone else answered'},
   }),
   AgentSession: strict({id, agentName: text, userId: id, userName: text, startedAt: timestamp, expiresAt: timestamp}),
   PersonPatch: input({
@@ -467,6 +470,18 @@ const schemas = {
     expiresAt: timestamp,
     user: ref('SignedInUser'),
     workspace: strict({id, name: text}),
+  }),
+  Workspace: strict({id, name: text}),
+  MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
+  Invitation: strict({
+    id,
+    email: {type: 'string', format: 'email'},
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+    invitedBy: {...nullable('string'), description: 'Who invited them, by name'},
+    createdAt: timestamp,
+    expiresAt: {...timestamp, description: `${INVITATION_DAYS} days after it was made; after that it is never accepted`},
+    acceptedAt: nullable('string', {format: 'date-time'}),
+    revokedAt: nullable('string', {format: 'date-time'}),
   }),
   WorkspaceUser: strict({
     id,
@@ -1135,7 +1150,20 @@ export const openApiSpec = {
       post: {
         summary: `[59] Approve or deny an AI agent's request. Approving lets it act as you, with fewer rights (no deletes, nothing Admin only), for ${AGENT_SESSION_MINUTES} minutes; an audit event. The same answer again changes nothing, so no Idempotency-Key is needed`,
         parameters: [pathId('code', 'The code the agent shows')],
-        requestBody: {required: true, content: {'application/json': {schema: input({decision: {type: 'string', enum: [...AGENT_DECISIONS]}}, ['decision'])}}},
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  decision: {type: 'string', enum: [...AGENT_DECISIONS]},
+                  workspaceId: {...id, description: '[81] The workspace the agent will work in, one of yours; the session\'s own when left out'},
+                },
+                ['decision'],
+              ),
+            },
+          },
+        },
         responses: {200: json(strict({request: ref('AgentRequest')}), 'Answered'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
@@ -1733,6 +1761,59 @@ export const openApiSpec = {
       post: {
         summary: '[42] The daily job reads every linked repository of an active application (Admin only). Safe to repeat',
         responses: {200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}})}), 'Synced'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/workspace': {
+      get: {
+        summary: "[81] The workspace this session or key works in. An AI agent says its name to its person and gets their confirmation before saving anything",
+        responses: {200: json(strict({workspace: ref('Workspace')}), 'Workspace'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      patch: {
+        summary: '[81] Rename the workspace (Admin only); an audit event',
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
+        responses: {200: json(strict({workspace: ref('Workspace')}), 'Renamed'), ...errors},
+      },
+    },
+    '/api/workspace/invitations': {
+      get: {
+        summary: '[81] The invitations to this workspace not yet accepted or revoked, each with its expiry (Admin only)',
+        responses: {200: json(strict({invitations: {type: 'array', items: ref('Invitation')}}), 'Invitations'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary:
+          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when an account with that email, verified by Cognito, signs in, within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email`,
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({email: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['email', 'role'])}}},
+        responses: {201: json(strict({invitation: ref('Invitation')}), 'Invited'), ...errors},
+      },
+    },
+    '/api/workspace/invitations/{id}/revoke': {
+      post: {
+        summary: '[81] Revoke an open invitation (Admin only): it can never be accepted; an audit event. A repeat changes nothing; an accepted invitation is a 400',
+        parameters: [pathId('id', 'Invitation id'), idempotencyKey],
+        responses: {200: json(strict({invitation: ref('Invitation')}), 'Revoked'), ...errors},
+      },
+    },
+    '/api/workspaces': {
+      get: {
+        summary: '[81] Every workspace the signed-in person belongs to, with their role in each. A person signed in themselves only (not an AI agent, not an API key)',
+        responses: {200: json(strict({workspaces: {type: 'array', items: ref('MyWorkspace')}}), 'Workspaces'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary:
+          '[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key',
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
+        responses: {201: json(strict({workspace: ref('Workspace')}), 'Created'), ...errors},
+      },
+    },
+    '/api/workspaces/{id}/switch': {
+      post: {
+        summary:
+          "[81] Move this session to another of the signed-in person's workspaces; one they are not a member of is a 404. Never an AI agent (it is bound to the workspace it was approved for) or an API key. Safe to repeat",
+        parameters: [pathId('id', 'Workspace id')],
+        responses: {200: json(strict({workspace: ref('Workspace')}), 'Switched'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/workspace/export': {

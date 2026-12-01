@@ -1,5 +1,5 @@
 {
-  "id": "5425dd32-15ad-4c49-b05a-d9d6e196f595",
+  "id": "1f8e9de6-b175-4d81-a711-0dffa6217b51",
   "prevId": "e976770f-aad8-457a-917c-6896700a849e",
   "version": "7",
   "dialect": "postgresql",
@@ -2831,11 +2831,11 @@
       "checkConstraints": {
         "audit_events_action_allowed": {
           "name": "audit_events_action_allowed",
-          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'workspace.notice_summaries_changed', 'contract.decided', 'app.score_changed', 'workspace.notifications_changed', 'notice.entered', 'notice.linked', 'user.added', 'user.role_changed', 'user.removed', 'user.sign_in_linked', 'user.signed_up', 'user.email_change_refused', 'agent.approved', 'agent.revoked', 'agent.changed', 'person.data_removed', 'workspace.exported', 'source.credential_changed', 'notice_alert.acknowledged', 'notice_alert.retried', 'workspace.alerts_dry_run', 'app.owner_changed', 'app.backup_owner_changed', 'app.relationship_added', 'app.relationship_removed', 'app.access_added', 'app.access_removed', 'notice.opened', 'notice.resolved')"
+          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'workspace.notice_summaries_changed', 'contract.decided', 'app.score_changed', 'workspace.notifications_changed', 'notice.entered', 'notice.linked', 'user.added', 'user.role_changed', 'user.removed', 'agent.approved', 'agent.revoked', 'agent.changed', 'person.data_removed', 'workspace.exported', 'source.credential_changed', 'notice_alert.acknowledged', 'notice_alert.retried', 'workspace.alerts_dry_run', 'app.owner_changed', 'app.backup_owner_changed', 'app.relationship_added', 'app.relationship_removed', 'app.access_added', 'app.access_removed', 'notice.opened', 'notice.resolved', 'workspace.created', 'workspace.renamed', 'workspace.invitation_created', 'workspace.invitation_revoked', 'workspace.invitation_accepted')"
         },
         "audit_events_subject_kind_allowed": {
           "name": "audit_events_subject_kind_allowed",
-          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app', 'workspace', 'user', 'person')"
+          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app', 'workspace', 'user', 'person', 'workspace_invitation')"
         }
       },
       "isRLSEnabled": false
@@ -3699,7 +3699,7 @@
       "checkConstraints": {
         "idempotency_keys_resource_kind_allowed": {
           "name": "idempotency_keys_resource_kind_allowed",
-          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over')"
+          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over', 'workspace', 'workspace_invitation')"
         },
         "idempotency_keys_resource_kind_with_id": {
           "name": "idempotency_keys_resource_kind_with_id",
@@ -3739,6 +3739,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -5335,24 +5341,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "auth_subject": {
-          "name": "auth_subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "auth_issuer": {
-          "name": "auth_issuer",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "email_verified_at": {
-          "name": "email_verified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "failed_sign_ins": {
           "name": "failed_sign_ins",
           "type": "integer",
@@ -5391,13 +5379,6 @@
           "columns": [
             "email"
           ]
-        },
-        "users_auth_subject_unique": {
-          "name": "users_auth_subject_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "auth_subject"
-          ]
         }
       },
       "policies": {},
@@ -5413,6 +5394,146 @@
         "users_failed_sign_ins_not_negative": {
           "name": "users_failed_sign_ins_not_negative",
           "value": "\"users\".\"failed_sign_ins\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.workspace_invitations": {
+      "name": "workspace_invitations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "invited_by_user_id": {
+          "name": "invited_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "workspace_invitations_open_unique": {
+          "name": "workspace_invitations_open_unique",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"workspace_invitations\".\"accepted_at\" is null and \"workspace_invitations\".\"revoked_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "workspace_invitations_email_idx": {
+          "name": "workspace_invitations_email_idx",
+          "columns": [
+            {
+              "expression": "email",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "workspace_invitations_workspace_id_workspaces_id_fk": {
+          "name": "workspace_invitations_workspace_id_workspaces_id_fk",
+          "tableFrom": "workspace_invitations",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "workspace_invitations_invited_by_user_id_users_id_fk": {
+          "name": "workspace_invitations_invited_by_user_id_users_id_fk",
+          "tableFrom": "workspace_invitations",
+          "tableTo": "users",
+          "columnsFrom": [
+            "invited_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "workspace_invitations_email_lowercase": {
+          "name": "workspace_invitations_email_lowercase",
+          "value": "\"workspace_invitations\".\"email\" = lower(\"workspace_invitations\".\"email\")"
+        },
+        "workspace_invitations_role_allowed": {
+          "name": "workspace_invitations_role_allowed",
+          "value": "\"workspace_invitations\".\"role\" in ('admin', 'member')"
+        },
+        "workspace_invitations_accepted_or_revoked": {
+          "name": "workspace_invitations_accepted_or_revoked",
+          "value": "\"workspace_invitations\".\"accepted_at\" is null or \"workspace_invitations\".\"revoked_at\" is null"
         }
       },
       "isRLSEnabled": false

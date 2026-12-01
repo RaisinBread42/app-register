@@ -1,15 +1,15 @@
 'use client';
 
-import type {ComponentType, SVGProps} from 'react';
+import {useEffect, type ComponentType, type SVGProps} from 'react';
 import {usePathname} from 'next/navigation';
 import {AppShell} from '@astryxdesign/core/AppShell';
 import {Badge} from '@astryxdesign/core/Badge';
 import {SideNav, SideNavHeading, SideNavItem, SideNavSection} from '@astryxdesign/core/SideNav';
-import {MEMBER_ROLE, PRODUCT_NAME, ROUTES} from '@/lib/constants';
+import {MEMBER_ROLE, PRODUCT_NAME, ROUTES, WORKSPACE_CHANNEL} from '@/lib/constants';
 import type {SignedInUser} from '@/lib/ui/api-client';
 import {AppsIcon, GovernanceIcon, NoticesIcon, OverviewIcon, SettingsIcon} from '@/lib/ui/icons';
 import {BrandMark, SidebarRule, WorkspaceCard} from './Brand';
-import {CurrentUserProvider, PasswordSignInProvider} from './current-user';
+import {CurrentUserProvider, CurrentWorkspaceProvider, PasswordSignInProvider, type CurrentWorkspace} from './current-user';
 import {DemoState} from './DemoBanner';
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -32,17 +32,20 @@ export function RegisterShell({
   children,
   counts,
   user,
+  workspaces,
   hasDemoData,
   hasPasswordSignIn,
 }: {
   children: React.ReactNode;
   counts: NavCounts;
   user: SignedInUser;
+  workspaces: CurrentWorkspace;
   hasDemoData: boolean | null;
   /** [82] False with AWS Cognito sign-in: no password to change here. */
   hasPasswordSignIn: boolean;
 }) {
   const pathname = usePathname();
+  useWorkspaceTabsInStep(workspaces.current.id);
   const item = (label: string, route: string, icon: SvgIcon, endContent?: React.ReactNode) => (
     <SideNavItem label={label} href={route} icon={icon} isSelected={isUnder(pathname, route)} endContent={endContent} />
   );
@@ -54,7 +57,7 @@ export function RegisterShell({
         <SideNav
           header={<SideNavHeading heading={PRODUCT_NAME} subheading="by Obsidian Software" headingHref={ROUTES.home} icon={<BrandMark />} />}
           topContent={<SidebarRule />}
-          footer={<WorkspaceCard subtitle={`${user.name} · ${user.role === MEMBER_ROLE.admin ? 'Admin' : 'Member'}`} />}>
+          footer={<WorkspaceCard name={workspaces.current.name} subtitle={`${user.name} · ${user.role === MEMBER_ROLE.admin ? 'Admin' : 'Member'}`} />}>
           <SideNavSection title="Workspace" isHeaderHidden>
             {item('Overview', ROUTES.home, OverviewIcon, navCount(counts.today, true))}
             {item('Applications', ROUTES.applications, AppsIcon, navCount(counts.apps))}
@@ -68,12 +71,35 @@ export function RegisterShell({
         </SideNav>
       }>
       <CurrentUserProvider value={user}>
-        <PasswordSignInProvider value={hasPasswordSignIn}>
-          {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
-          <DemoState key={String(hasDemoData)} initial={hasDemoData} />
-          {children}
-        </PasswordSignInProvider>
+        <CurrentWorkspaceProvider value={workspaces}>
+          <PasswordSignInProvider value={hasPasswordSignIn}>
+            {/* A new answer from the layout (after demo data is loaded or removed here) starts the banner afresh. */}
+            <DemoState key={String(hasDemoData)} initial={hasDemoData} />
+            {children}
+          </PasswordSignInProvider>
+        </CurrentWorkspaceProvider>
       </CurrentUserProvider>
     </AppShell>
   );
+}
+
+/**
+ * [81] Every tab of the register shares one session, so one workspace. A tab that shows a workspace tells the others;
+ * one still showing another workspace (switched in another tab) reloads, so it shows the new name and never saves into
+ * a workspace its person no longer sees.
+ */
+function useWorkspaceTabsInStep(workspaceId: string) {
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') {
+      return;
+    }
+    const channel = new BroadcastChannel(WORKSPACE_CHANNEL);
+    channel.onmessage = (event: MessageEvent<string>) => {
+      if (event.data !== workspaceId) {
+        window.location.reload();
+      }
+    };
+    channel.postMessage(workspaceId);
+    return () => channel.close();
+  }, [workspaceId]);
 }

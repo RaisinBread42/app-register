@@ -21,8 +21,8 @@ import {useAction} from '../_components/use-action';
 
 export type UsersKeys = {add: string; role: Record<string, string>};
 
-const ROLE_LABEL: Record<MemberRole, string> = {[MEMBER_ROLE.admin]: 'Admin', [MEMBER_ROLE.member]: 'Member'};
-const ROLE_OPTIONS = MEMBER_ROLES.map((value) => ({value, label: ROLE_LABEL[value]}));
+export const ROLE_LABEL: Record<MemberRole, string> = {[MEMBER_ROLE.admin]: 'Admin', [MEMBER_ROLE.member]: 'Member'};
+export const ROLE_OPTIONS = MEMBER_ROLES.map((value) => ({value, label: ROLE_LABEL[value]}));
 const EMPTY: NewUserInput = {name: '', email: '', password: '', role: MEMBER_ROLE.member};
 
 /**

@@ -193,7 +193,12 @@ Then tell your user which of these is true:
 4. Check who approved you: \`GET ${origin}/api/sessions/current\` answers \`user.name\` and \`workspace.name\`. Tell your user
    *"I am connected as <user.name> in <workspace.name>"*. If that is not them, or not their workspace, stop, save nothing,
    and ask them to start again.
-5. The connection lasts ${AGENT_SESSION_MINUTES} minutes. When a call answers **401**, connect again. Your user can
+5. **Say which workspace you will save into, and get a yes.** Your user may have several workspaces, one per client.
+   Read \`GET ${origin}/api/workspace\`: it answers \`{"workspace": {"id", "name"}}\`. Tell your user *"I will save into
+   the workspace <workspace.name>. Is that the right one?"* Save nothing until they say yes.
+6. **One connection is one workspace.** You cannot switch workspace or create one. To work in another workspace, ask
+   your user to connect you again (Step 1) and choose that workspace on the approval page.
+7. The connection lasts ${AGENT_SESSION_MINUTES} minutes. When a call answers **401**, connect again. Your user can
    disconnect you any time in Settings › AI agents.
 
 **Only if you cannot make HTTP calls without the token passing through the chat**, use an API key instead: ask your user
@@ -242,7 +247,8 @@ The type of application:
      application? Only a supplier your user asked for by name may be an application.
    - Does each application that is already registered get an update, not a second copy?
    - Does every owner have a work email, and is every value something you found or your user told you?
-2. Show one short summary of everything you will save: the application and its fields, its owners, how many
+2. Show one short summary of everything you will save, starting with the workspace it goes into (its name from
+   \`GET /api/workspace\`): the application and its fields, its owners, how many
    dependencies the package file holds, each hosting entry, the contract, and each relationship.
 3. Ask: *"Shall I save this?"* Save only after a clear yes.
 4. Save in this order. **Every POST and PATCH needs an \`Idempotency-Key\` header**: a new random UUID for each change. Send

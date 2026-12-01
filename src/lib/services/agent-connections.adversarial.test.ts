@@ -39,7 +39,7 @@ describe('[59] adversarial: AI agent requests', () => {
     await decideAgentRequest(t.db, workspaceId, admin, request.userCode, {decision: AGENT_DECISION.approve}, actor, minutes(1));
     const late = minutes(AGENT_REQUEST_MINUTES + 1);
     const agentIsTold = (await pickUpAgentSession(t.db, {pollToken: request.pollToken}, late)).status;
-    const pageShows = (await getAgentRequest(t.db, request.userCode, {userId: admin.userId, workspaceId}, late)).status;
+    const pageShows = (await getAgentRequest(t.db, request.userCode, {userId: admin.userId}, late)).status;
     // The page renders "Claude is connected ... It stays connected for 60 minutes" for `approved`.
     expect({agentIsTold, pageShows}).toEqual({agentIsTold: AGENT_PICKUP_STATUS.expired, pageShows: AGENT_PICKUP_STATUS.expired});
   });
@@ -68,7 +68,7 @@ describe('[59] adversarial: AI agent requests', () => {
     const request = await startAgentRequest(t.db, {agentName: 'Claude'}, NOW);
     // Quinn (who saw the code) approves first, in Fabrikam; Morgan, whose agent it is, then opens the link.
     await decideAgentRequest(t.db, other, {userId: quinnId, role: MEMBER_ROLE.admin}, request.userCode, {decision: AGENT_DECISION.approve}, userActor('Quinn Admin', quinnId), minutes(1));
-    const seenByMorgan = await getAgentRequest(t.db, request.userCode, {userId: admin.userId, workspaceId}, minutes(2));
+    const seenByMorgan = await getAgentRequest(t.db, request.userCode, {userId: admin.userId}, minutes(2));
     // Morgan's page warns that someone else answered, instead of "Claude is connected".
     expect(seenByMorgan).toMatchObject({status: AGENT_PICKUP_STATUS.approved, isAnsweredByYou: false});
     expect(await listAgentSessions(t.db, workspaceId, admin, minutes(2))).toEqual([]);
