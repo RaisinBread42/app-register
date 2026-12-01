@@ -1,4 +1,4 @@
-import {and, asc, count, countDistinct, eq, gte, inArray, isNull, ne, or, sql} from 'drizzle-orm';
+import {and, asc, count, countDistinct, eq, inArray, isNotNull, isNull, ne, or, sql} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   HAND_OVER_ITEM,
@@ -23,8 +23,8 @@ import {recordAppEvent, recordMatchEvent} from './notice-actions';
  * [79] The leaver hand-over. A person's footprint is every active application they own or back up, their active access
  * and the open notices assigned to them. The checklist hands owner, backup and notices over (per item, or all at once
  * to one person) and tracks access marked removed; it never leaves an app without an owner and never hands anything to
- * someone who has left. Its progress is counted from what happened since the person left (audit events and access rows),
- * so nothing extra is stored. Every change is an audit event that names people by id.
+ * someone who has left. Its progress counts the hand-overs it recorded and the access marked removed (audit events and
+ * access rows), so nothing extra is stored. Every change is an audit event that names people by id.
  */
 
 export type AppRef = {id: string; name: string};
@@ -36,7 +36,7 @@ export type PersonFootprint = {
   backs: AppRef[];
   access: AccessView[];
   notices: NoticeRef[];
-  /** Since they left: items handed over or marked removed (`done`) out of those plus what is still open (`total`). */
+  /** Items handed over by the leaver hand-over or marked removed (`done`), out of those plus what is still open (`total`). */
   progress: {done: number; total: number};
 };
 
@@ -46,6 +46,9 @@ export type LeaverSummary = {id: string; name: string; leftOn: string; owns: num
 export type HandOverInput = {toPersonId?: unknown; items?: unknown};
 
 const HAND_OVER_NOTE = 'Leaver hand-over';
+
+/** The refusal for an item that is not the leaver's any more (another Admin handed it over, or it was closed). */
+const noLongerTheirs = (kind: string) => new ValidationError(`That ${kind.replace('_', ' ')} is no longer theirs to hand over: reload the checklist`);
 
 async function findPerson(db: AppDatabase, workspaceId: string, personId: string) {
   const [person] = isUuid(personId)
@@ -81,12 +84,11 @@ async function openNotices(db: AppDatabase, workspaceId: string, personId: strin
     .orderBy(asc(apps.name), asc(notices.title));
 }
 
-/** How many items were handed over or marked removed since the person left (0 while they have not left). */
-async function doneSinceLeaving(db: AppDatabase, workspaceId: string, personId: string, leftOn: string | null): Promise<number> {
-  if (!leftOn) {
-    return 0;
-  }
-  const since = new Date(`${leftOn}T00:00:00Z`);
+/**
+ * How many items are done: the person's roles and notices handed over by the leaver hand-over (its note says so), and
+ * their access marked removed, whenever that happened. An owner change made some other way does not count.
+ */
+async function doneItems(db: AppDatabase, workspaceId: string, personId: string): Promise<number> {
   const [moved] = await db
     .select({n: countDistinct(sql`(${auditEvents.action}, ${auditEvents.subjectId})`)})
     .from(auditEvents)
@@ -95,13 +97,13 @@ async function doneSinceLeaving(db: AppDatabase, workspaceId: string, personId: 
         eq(auditEvents.workspaceId, workspaceId),
         inArray(auditEvents.action, [AUDIT_ACTION.appOwnerChanged, AUDIT_ACTION.appBackupOwnerChanged, AUDIT_ACTION.noticeAssigned]),
         eq(auditEvents.fromValue, personId),
-        gte(auditEvents.occurredAt, since),
+        eq(auditEvents.note, HAND_OVER_NOTE),
       ),
     );
   const [removed] = await db
     .select({n: count()})
     .from(appAccess)
-    .where(and(eq(appAccess.workspaceId, workspaceId), eq(appAccess.personId, personId), gte(appAccess.removedAt, since)));
+    .where(and(eq(appAccess.workspaceId, workspaceId), eq(appAccess.personId, personId), isNotNull(appAccess.removedAt)));
   return moved.n + removed.n;
 }
 
@@ -118,7 +120,7 @@ export async function personFootprint(db: AppDatabase, workspaceId: string, pers
   const access = await activeAccessOf(db, workspaceId, person.id);
   const assigned = await openNotices(db, workspaceId, person.id);
   const open = owns.length + backs.length + access.length + assigned.length;
-  const done = await doneSinceLeaving(db, workspaceId, person.id, person.leftOn);
+  const done = await doneItems(db, workspaceId, person.id);
   return {person, owns, backs, access, notices: assigned, progress: {done, total: done + open}};
 }
 
@@ -179,7 +181,7 @@ function chosenItems(input: unknown, footprint: PersonFootprint): {kind: HandOve
     }
     const found = all.find((candidate) => candidate.kind === item.kind && candidate.id === item.id);
     if (!found) {
-      throw new ValidationError(`That ${String(item.kind).replace('_', ' ')} is no longer theirs to hand over: reload the checklist`);
+      throw noLongerTheirs(String(item.kind));
     }
     return found;
   });
@@ -205,8 +207,19 @@ async function activeRecipient(tx: AppDatabase, workspaceId: string, fromId: str
 
 /** Moves the owner or backup role on one app from the leaver to `toId`; the owner can never also be the backup. */
 async function handOverRole(tx: AppDatabase, workspaceId: string, appId: string, role: HandOverItem, fromId: string, toId: string, actor: Actor) {
-  const [app] = await tx.select({ownerId: apps.ownerId, backupOwnerId: apps.backupOwnerId}).from(apps).where(and(activeAppsIn(workspaceId), eq(apps.id, appId))).for('update');
+  const [app] = await tx
+    .select({ownerId: apps.ownerId, backupOwnerId: apps.backupOwnerId, archivedAt: apps.archivedAt})
+    .from(apps)
+    .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)))
+    .for('update');
+  if (app.archivedAt) {
+    throw new ValidationError('This application was archived: reload the checklist');
+  }
   const isOwner = role === HAND_OVER_ITEM.owner;
+  // Checked again under the lock: another Admin may have handed it over since the footprint was read.
+  if ((isOwner ? app.ownerId : app.backupOwnerId) !== fromId) {
+    throw noLongerTheirs(role);
+  }
   // The new owner who was the backup leaves the backup empty; a backup handed to the owner leaves it empty too.
   const next = isOwner
     ? {ownerId: toId, backupOwnerId: app.backupOwnerId === toId ? null : app.backupOwnerId}
@@ -226,8 +239,12 @@ async function handOverRole(tx: AppDatabase, workspaceId: string, appId: string,
 
 async function handOverNotice(tx: AppDatabase, workspaceId: string, matchId: string, fromId: string, toId: string, actor: Actor) {
   const [match] = await tx.select().from(appNoticeMatches).where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.id, matchId))).for('update');
+  // Checked again under the lock: still assigned to the leaver, and still open.
+  if (match.assigneeId !== fromId || match.resolvedAt !== null || match.status === MATCH_STATUS.handled) {
+    throw noLongerTheirs(HAND_OVER_ITEM.notice);
+  }
   await tx.update(appNoticeMatches).set({assigneeId: toId}).where(eq(appNoticeMatches.id, match.id));
-  await recordMatchEvent(tx, workspaceId, match, {action: AUDIT_ACTION.noticeAssigned, actor, fromValue: fromId, toValue: toId, snoozedUntil: null, note: HAND_OVER_NOTE, now: new Date()});
+  await recordMatchEvent(tx, workspaceId, match, {action: AUDIT_ACTION.noticeAssigned, actor, fromValue: match.assigneeId, toValue: toId, snoozedUntil: null, note: HAND_OVER_NOTE, now: new Date()});
 }
 
 /**

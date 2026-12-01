@@ -85,7 +85,8 @@ async function plan(db: AppDatabase, workspaceId: string, text: string): Promise
     const email = normalised(values[ACCESS_CSV_COLUMN.personEmail]);
     const app = appByName.get(normalised(appName));
     const known = personByEmail.get(email);
-    const personName = known?.name ?? values[ACCESS_CSV_COLUMN.personName] ?? '';
+    // A new person named twice is added once, with the first name the file gives them.
+    const personName = known?.name ?? newPeople.get(email) ?? values[ACCESS_CSV_COLUMN.personName] ?? '';
     const note = values[ACCESS_CSV_COLUMN.note] || null;
     if (!app) {
       errors.push(`No active application is named ${appName || '(blank)'}: check the name on Applications`);
@@ -94,7 +95,7 @@ async function plan(db: AppDatabase, workspaceId: string, text: string): Promise
       errors.push(`${ACCESS_CSV_COLUMN.personEmail} is not a valid email`);
     } else if (!known && personName === '') {
       errors.push(`No one in People has this email: add ${ACCESS_CSV_COLUMN.personName} so they can be added`);
-    } else if (!known) {
+    } else if (!known && !newPeople.has(email)) {
       newPeople.set(email, personName);
     }
     if (note && note.length > ACCESS_NOTE_MAX_LENGTH) {
