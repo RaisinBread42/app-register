@@ -76,6 +76,8 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         listSourceCredentials: async () => ({credentials: [], isKeySet: false}),
         listRelationships: async () => ({dependsOn: [], usedBy: []}),
         getScoreHistory: async () => [],
+        listAccess: async () => [],
+        listPeople: async () => [],
         listApps: async () => [],
       }),
     }));
@@ -106,6 +108,8 @@ describe('[29] adversarial: page.tsx loading and errors', () => {
         listSourceCredentials: async () => (order.push('credentials:start'), {credentials: [], isKeySet: false}),
         listRelationships: async () => (order.push('relationships:start'), {dependsOn: [], usedBy: []}),
         getScoreHistory: async () => (order.push('score-history:start'), []),
+        listAccess: async () => (order.push('access:start'), []),
+        listPeople: async () => (order.push('people:start'), []),
         listApps: async () => (order.push('apps:start'), []),
       }),
     }));

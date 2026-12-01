@@ -95,6 +95,11 @@ export type HandleOptions = {
    */
   isAdminOnly?: boolean;
   /**
+   * [79] A change only an Admin may make, which an Admin's AI agent may also make on their behalf (recording access it
+   * found). A signed-in Member, and a Member's agent, get 403. Restricted keys are refused by the missing scope.
+   */
+  isAdminRole?: boolean;
+  /**
    * [59] Never for an AI agent's session, whatever its user may do: the user's own password, and answering or ending
    * agent connections (an agent could otherwise keep itself connected). Agents are also refused every Admin-only
    * route and every DELETE.
@@ -119,7 +124,7 @@ export async function handle(
     const db = getDb();
     const auth = await authenticate(db, request);
     assertScope(auth.scopes, options.requiredScope);
-    if (options.isAdminOnly && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
+    if ((options.isAdminOnly || options.isAdminRole) && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
       throw new ForbiddenError('Only an Admin can do that');
     }
     if (auth.session?.agentName && (options.isAdminOnly || options.isRefusedToAgents || request.method === HTTP_METHOD.delete)) {

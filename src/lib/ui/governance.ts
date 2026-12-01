@@ -12,12 +12,13 @@ import {
   ROUTES,
   appRoute,
   appTabRoute,
+  personRoute,
   type DecisionReason,
   type NoticeCategory,
   type NoticeSeverity,
 } from '@/lib/constants';
 import {addDaysIso} from '@/lib/notice-alerts';
-import type {App, Notice, NoticeMatch, PersonRef} from './api-client';
+import type {App, Leaver, Notice, NoticeMatch, PersonRef} from './api-client';
 import {DEFAULT_APP_LIST_VIEW, matchesHealth} from './catalog';
 import {appListQuery} from './list-filters';
 import {DEFAULT_INBOX_VIEW, INBOX_STATUS, inboxQuery, inboxRows, type InboxView} from './notice-inbox';
@@ -201,8 +202,9 @@ const loudestRank = (group: DecisionGroup) => reasonRank(group.items[0].steps[0]
  * a notice to its assignee while that person is active. "No owner" comes first, then the owner with the loudest item
  * (so the page's one primary is its loudest step), then the most; within a group, the loudest first.
  * Each reason is counted on the same rule as the board's lists (accountability, deadlines), so no number changes.
+ * [79] Each person who left with access still to remove is an item under "No owner", linked to their leaver checklist.
  */
-export function decisionsByOwner(apps: App[], activePersonIds: string[], notices: Notice[], today: string): DecisionGroup[] {
+export function decisionsByOwner(apps: App[], activePersonIds: string[], notices: Notice[], today: string, leavers: Leaver[] = []): DecisionGroup[] {
   const active = new Set(activePersonIds);
   const open = inboxRows(notices, DEFAULT_INBOX_VIEW, today);
   const items = new Map<string, DecisionItem & {owner: PersonRef | null}>();
@@ -238,6 +240,12 @@ export function decisionsByOwner(apps: App[], activePersonIds: string[], notices
     if (match.status === MATCH_STATUS.new && match.statusChangedAt !== null) {
       add(subject, {reason: DECISION_REASON.reopened, detail: 'Back in the queue: a snooze ended, or the source reported it again', date: null, href});
     }
+  }
+  for (const leaver of leavers.filter((person) => person.activeAccess > 0)) {
+    const href = personRoute(leaver.id);
+    const subject = {key: leaver.id, label: leaver.name, href, appName: null, owner: null};
+    const detail = `Left, and still has access to ${leaver.activeAccess} ${leaver.activeAccess === 1 ? 'application' : 'applications'}`;
+    add(subject, {reason: DECISION_REASON.accessToRemove, detail, date: leaver.leftOn, href});
   }
   const groups = new Map<string, DecisionGroup>();
   for (const {owner, ...item} of items.values()) {

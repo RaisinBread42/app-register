@@ -17,6 +17,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
+  ACCESS_SOURCES,
   ADVISORY_SEVERITIES,
   ADVISORY_SOURCES,
   API_KEY_SCOPES,
@@ -69,6 +70,7 @@ import {
   RELATIONSHIP_TARGET,
   RELATIONSHIP_TARGETS,
   RELATIONSHIP_VERIFICATIONS,
+  type AccessSource,
   type RelationshipTarget,
   type RelationshipVerification,
   SCORING_VERSIONS,
@@ -704,6 +706,42 @@ export const appRelationships = pgTable(
 );
 
 /**
+ * [79] Who has access to an application, in some role (no role levels): a person in People, how it was recorded and by
+ * whom. App Register tracks access, it never grants or revokes it: marking it removed sets removed_at with who and why,
+ * so the row stays as history. At most one active row per application and person.
+ */
+export const appAccess = pgTable(
+  'app_access',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    personId: uuid('person_id').notNull(),
+    note: text('note'),
+    source: text('source').$type<AccessSource>().notNull(),
+    addedAt: timestamp('added_at', {withTimezone: true}).notNull().defaultNow(),
+    /** Who recorded it, by name as the audit trail shows them (a user, an API key, or a user via their AI agent). */
+    addedBy: text('added_by').notNull(),
+    addedByUserId: uuid('added_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    removedAt: timestamp('removed_at', {withTimezone: true}),
+    removedBy: text('removed_by'),
+    removedByUserId: uuid('removed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    removalReason: text('removal_reason'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'app_access_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'app_access_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('restrict'),
+    check('app_access_source_allowed', oneOf(t.source, ACCESS_SOURCES)),
+    // Removed means who, when and why are all known; active means none of them is.
+    check('app_access_removal_complete', sql`(${t.removedAt} is null) = (${t.removedBy} is null and ${t.removalReason} is null)`),
+    uniqueIndex('app_access_one_active_per_person').on(t.workspaceId, t.appId, t.personId).where(sql`${t.removedAt} is null`),
+    index('app_access_person_idx').on(t.workspaceId, t.personId),
+  ],
+);
+
+/**
  * [42] A token for a code host (decision D11): a fine-grained, read-only token, stored only encrypted (AES-256-GCM under
  * CREDENTIALS_KEY) as three base64 columns, with its last four characters so a person can tell tokens apart. Revoked
  * tokens stay for the history but are never used again.
@@ -1259,6 +1297,7 @@ export const idempotencyKeys = pgTable(
 
 export type WorkspaceRow = typeof workspaces.$inferSelect;
 export type PersonRow = typeof people.$inferSelect;
+export type AppAccessRow = typeof appAccess.$inferSelect;
 export type AppRow = typeof apps.$inferSelect;
 export type NoticeAlertRow = typeof noticeAlerts.$inferSelect;
 export type AppDependencyRow = typeof appDependencies.$inferSelect;

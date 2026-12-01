@@ -18,10 +18,11 @@ function orNull(error: unknown): null {
  */
 export default async function GovernancePage() {
   const client = apiClient();
-  const [apps, people, notices, sources, onboarding] = await Promise.all([
+  const [apps, people, notices, leavers, sources, onboarding] = await Promise.all([
     client.listApps().catch(orNull),
     client.listPeople().catch(orNull),
     client.listNotices().catch(orNull),
+    client.listLeavers().catch(orNull),
     client.listMonitoringSources().catch(() => null),
     client.getOnboarding().catch(() => null),
   ]);
@@ -30,6 +31,7 @@ export default async function GovernancePage() {
       apps={apps}
       activePersonIds={people && people.map((person) => person.id)}
       notices={notices}
+      leavers={leavers}
       sources={sources}
       today={todayIso()}
       now={new Date().toISOString()}

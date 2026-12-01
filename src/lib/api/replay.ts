@@ -11,6 +11,8 @@ import {getMatch, getNotice} from '@/lib/services/notices';
 import {getUser} from '@/lib/services/users';
 import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
+import {getAccess} from '@/lib/services/app-access';
+import {personFootprint} from '@/lib/services/leavers';
 
 /**
  * The response body for a repeated POST or PATCH: the resource the first run
@@ -38,8 +40,13 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {user: await getUser(db, workspaceId, resource.id)};
     case RESOURCE_KIND.relationship:
       return {relationship: await getRelationship(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.access:
+      return {access: await getAccess(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.handOver:
+      return {footprint: await personFootprint(db, workspaceId, resource.id)};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
+    case RESOURCE_KIND.accessImport:
       return {import: resource.counts};
     case RESOURCE_KIND.apiKey: {
       const apiKey = (await listApiKeys(db, workspaceId)).find((row) => row.id === resource.id);
