@@ -72,6 +72,10 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/access/import/dry-run'],
   ['POST', '/api/access/import'],
   ['POST', '/api/people/{id}/hand-over'],
+  ['PATCH', '/api/workspace'],
+  ['GET', '/api/workspace/invitations'],
+  ['POST', '/api/workspace/invitations'],
+  ['POST', '/api/workspace/invitations/{id}/revoke'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');
@@ -123,13 +127,14 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 
-  it('AC3: on every route, a signed-in Admin of workspace B can neither read nor change workspace A', async () => {
+  /** Calls every route as `token` with workspace A's ids: what answered with A's data, or a 2xx on one of A's ids. */
+  async function leaksOfA(token: string): Promise<{leaks: string[]; calls: number}> {
     const leaks: string[] = [];
     let calls = 0;
     for (const template of Object.keys(ROUTES).filter((route) => !PUBLIC_ROUTES.includes(route) && !SELF_ROUTES.includes(route))) {
       for (const method of handlers(template)) {
         const url = pathFor(template);
-        const call = await callApi(tokens.adminB, method, url, {body: method === 'GET' || method === 'DELETE' ? undefined : {}});
+        const call = await callApi(token, method, url, {body: method === 'GET' || method === 'DELETE' ? undefined : {}});
         calls += 1;
         expect(call.status, `${method} ${template} must be answered as B, not refused as signed out`).not.toBe(401);
         const text = JSON.stringify(call.body ?? '');
@@ -139,6 +144,11 @@ describe('sign-in, roles and tenant isolation through the API', () => {
         }
       }
     }
+    return {leaks, calls};
+  }
+
+  it('AC3: on every route, a signed-in Admin of workspace B can neither read nor change workspace A', async () => {
+    const {leaks, calls} = await leaksOfA(tokens.adminB);
     expect(leaks).toEqual([]);
     expect(calls).toBeGreaterThan(50);
     // Nothing of A's changed.
@@ -190,5 +200,13 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     expect((await callApi(token, 'GET', '/api/apps')).status).toBe(401);
     const wrong = await callApi('', 'POST', '/api/sessions', {key: null, body: {email: 'riley@example.test', password: 'not the password'}});
     expect(wrong.status).toBe(401);
+  });
+
+  it('[81] AC5: a person who creates a second workspace and switches to it still reaches nothing of workspace A, on any route, and cannot switch into A', async () => {
+    const second = await callApi(tokens.adminB, 'POST', '/api/workspaces', {body: {name: 'Fabrikam North'}});
+    expect((await callApi(tokens.adminB, 'POST', `/api/workspaces/${second.body.workspace.id}/switch`)).status).toBe(200);
+    const contoso = (await callApi(tokens.adminA, 'GET', '/api/workspace')).body.workspace.id;
+    expect((await callApi(tokens.adminB, 'POST', `/api/workspaces/${contoso}/switch`)).status).toBe(404);
+    expect((await leaksOfA(tokens.adminB)).leaks).toEqual([]);
   });
 });

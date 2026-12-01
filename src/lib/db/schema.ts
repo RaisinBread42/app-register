@@ -144,10 +144,19 @@ export const workspaces = pgTable(
     noticeSummariesEnabled: boolean('notice_summaries_enabled').notNull().default(false),
     /** [40] The IANA time zone whose Monday-to-Sunday weeks the digest covers. */
     digestTimeZone: text('digest_time_zone').notNull().default(DEFAULT_DIGEST_TIME_ZONE),
+    /**
+     * [81] Who created the workspace in the app, and the Idempotency-Key of that request: a repeat of it by the same
+     * person answers with this workspace, even after their session moved into it. Null for workspaces made before.
+     */
+    createdByUserId: uuid('created_by_user_id').references((): AnyPgColumn => users.id),
+    creationKey: text('creation_key'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS))],
+  (t) => [
+    check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS)),
+    uniqueIndex('workspaces_creator_key_unique').on(t.createdByUserId, t.creationKey),
+  ],
 );
 
 /**
@@ -166,6 +175,11 @@ export const users = pgTable(
     /** Failed sign-ins in a row; the account locks for a while at SIGN_IN_MAX_FAILURES. */
     failedSignIns: integer('failed_sign_ins').notNull().default(0),
     lockedUntil: timestamp('locked_until', {withTimezone: true}),
+    /**
+     * [81] When an identity provider last confirmed that this person controls the email ([82]: Cognito with
+     * email_verified). Null for password accounts: an email an Admin typed is not proof, so invitations wait for this.
+     */
+    emailVerifiedAt: timestamp('email_verified_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -186,12 +200,42 @@ export const memberships = pgTable(
       .notNull()
       .references(() => users.id, {onDelete: 'cascade'}),
     role: text('role').notNull().$type<MemberRole>(),
+    /** [81] When the user last switched to or created this workspace: a new session starts in the latest one. */
+    lastUsedAt: timestamp('last_used_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     unique('memberships_workspace_user_unique').on(t.workspaceId, t.userId),
     check('memberships_role_allowed', oneOf(t.role, MEMBER_ROLES)),
+  ],
+);
+
+/**
+ * [81] An Admin's invitation for an email that has no account yet. It becomes a membership with this role the first
+ * time someone signs in with that email; until then it can be revoked. Kept after it is accepted or revoked, as history.
+ * At most one open invitation per workspace and email.
+ */
+export const workspaceInvitations = pgTable(
+  'workspace_invitations',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    email: text('email').notNull(),
+    role: text('role').notNull().$type<MemberRole>(),
+    invitedByUserId: uuid('invited_by_user_id').references(() => users.id),
+    createdAt: createdAt(),
+    acceptedAt: timestamp('accepted_at', {withTimezone: true}),
+    revokedAt: timestamp('revoked_at', {withTimezone: true}),
+  },
+  (t) => [
+    check('workspace_invitations_email_lowercase', sql`${t.email} = lower(${t.email})`),
+    check('workspace_invitations_role_allowed', oneOf(t.role, MEMBER_ROLES)),
+    check('workspace_invitations_accepted_or_revoked', sql`${t.acceptedAt} is null or ${t.revokedAt} is null`),
+    uniqueIndex('workspace_invitations_open_unique')
+      .on(t.workspaceId, t.email)
+      .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
+    index('workspace_invitations_email_idx').on(t.email),
   ],
 );
 

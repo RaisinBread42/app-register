@@ -51,6 +51,7 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appRelationships,
   schema.appAccess,
   schema.appIcons,
+  schema.workspaceInvitations,
 ];
 
 /** Columns that are secrets: never exported. */

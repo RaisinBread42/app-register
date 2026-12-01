@@ -15,6 +15,7 @@ const SECTION_LABEL: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.notifications]: 'Notifications',
   [SETTINGS_SECTION.users]: 'Users',
   [SETTINGS_SECTION.data]: 'Data',
+  [SETTINGS_SECTION.workspace]: 'Workspace',
 };
 
 const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
@@ -26,6 +27,7 @@ const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
   [SETTINGS_SECTION.notifications]: 'Who gets the 90, 60 and 30-day deadline reminders and the weekly digest, whether they are sent, and what was sent.',
   [SETTINGS_SECTION.users]: 'Who can sign in to this workspace, and whether they are an Admin or a Member.',
   [SETTINGS_SECTION.data]: 'Export every record of this workspace, and how long records are kept.',
+  [SETTINGS_SECTION.workspace]: 'This workspace’s name, who is a member, and who is invited to join.',
 };
 
 /** Settings frame: one tab per section the user may open ([37]: Members see fewer); the section in the URL, so it can be linked to and survives Back. */

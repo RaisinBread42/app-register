@@ -1,4 +1,4 @@
-import {HTTPS_PROTOCOL, WEB_PROTOCOLS} from '@/lib/constants';
+import {HTTPS_PROTOCOL, MEMBER_ROLES, WEB_PROTOCOLS, type MemberRole} from '@/lib/constants';
 import {isIsoDateOnly} from '@/lib/notice-alerts';
 import {ValidationError} from './errors';
 
@@ -80,4 +80,23 @@ function optionalUrl(value: unknown, label: string, max: number, protocols: read
     throw new ValidationError(`${name} must not contain a user name, password or token`);
   }
   return text;
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** [37] An email as stored: trimmed and lower-cased; anything that is not one is a 400. */
+export function validEmail(value: unknown): string {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!EMAIL_PATTERN.test(email)) {
+    throw new ValidationError('A valid email is required');
+  }
+  return email;
+}
+
+/** [37] A role in a workspace: Admin or Member. */
+export function validRole(value: unknown): MemberRole {
+  if (!(MEMBER_ROLES as readonly unknown[]).includes(value)) {
+    throw new ValidationError(`Role must be one of: ${MEMBER_ROLES.join(', ')}`);
+  }
+  return value as MemberRole;
 }

@@ -328,7 +328,7 @@ export type ApiKey = {
 export type ApiKeyInput = {name: string; expiresOn?: string | null};
 
 /** [59] An AI agent's request to connect, as the approval page shows it. */
-export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean};
+export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean; workspaceName: string | null};
 /** [59] An AI agent's running session, and whose account it acts for. */
 export type AgentSession = {id: string; agentName: string; userId: string; userName: string; startedAt: string; expiresAt: string};
 
@@ -529,6 +529,11 @@ export type CurrentSession = {user: SignedInUser | null; workspace: {id: string;
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
 export type WorkspaceUser = {id: string; name: string; email: string; role: MemberRole; createdAt: string};
 export type NewUserInput = {name: string; email: string; password: string; role: MemberRole};
+/** [81] A workspace, one the signed-in person belongs to (with their role there), and an invitation to join one. */
+export type Workspace = {id: string; name: string};
+export type MyWorkspace = Workspace & {role: MemberRole};
+export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
+export type InviteInput = {email: string; role: MemberRole};
 export type FirstAdminInput = {setupPassword: string; name: string; email: string; password: string};
 
 /** Ids are UUIDs. Anything else (a slash, `..`) could step into another API path, so it is a 404 here. */
@@ -733,10 +738,34 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async getAgentRequest(code: string): Promise<AgentRequest> {
       return (await get<{request: AgentRequest}>(`${API_ROUTES.agentConnections}/${API_SUB_ROUTE.requests}/${segment(code)}`)).request;
     },
-    /** [59] Approve or deny it; the same answer again changes nothing, so no Idempotency-Key. */
-    async decideAgentRequest(code: string, decision: AgentDecision): Promise<AgentRequest> {
+    /** [59] Approve or deny it, [81] for the workspace chosen; the same answer again changes nothing, so no Idempotency-Key. */
+    async decideAgentRequest(code: string, decision: AgentDecision, workspaceId: string): Promise<AgentRequest> {
       const path = `${API_ROUTES.agentConnections}/${API_SUB_ROUTE.requests}/${segment(code)}/${API_SUB_ROUTE.decision}`;
-      return (await request<{request: AgentRequest}>(HTTP_METHOD.post, path, {body: {decision}})).request;
+      return (await request<{request: AgentRequest}>(HTTP_METHOD.post, path, {body: {decision, workspaceId}})).request;
+    },
+    /** [81] The signed-in person's workspaces, for the switcher. */
+    async listMyWorkspaces(): Promise<MyWorkspace[]> {
+      return (await get<{workspaces: MyWorkspace[]}>(API_ROUTES.workspaces)).workspaces;
+    },
+    async createWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
+      return (await post<{workspace: Workspace}>(API_ROUTES.workspaces, idempotencyKey, {name})).workspace;
+    },
+    /** [81] Moves this session to another of the person's workspaces; safe to repeat, so no Idempotency-Key. */
+    async switchWorkspace(id: string): Promise<Workspace> {
+      return (await request<{workspace: Workspace}>(HTTP_METHOD.post, `${API_ROUTES.workspaces}/${segment(id)}/${API_SUB_ROUTE.switch}`)).workspace;
+    },
+    async renameWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
+      return (await patch<{workspace: Workspace}>(API_ROUTES.workspace, idempotencyKey, {name})).workspace;
+    },
+    async listInvitations(): Promise<Invitation[]> {
+      return (await get<{invitations: Invitation[]}>(API_ROUTES.workspaceInvitations)).invitations;
+    },
+    /** [81] Leaves an invitation for the email; it becomes a membership when a verified account with that email signs in. */
+    async inviteMember(idempotencyKey: string, input: InviteInput): Promise<Invitation> {
+      return (await post<{invitation: Invitation}>(API_ROUTES.workspaceInvitations, idempotencyKey, input)).invitation;
+    },
+    async revokeInvitation(idempotencyKey: string, id: string): Promise<Invitation> {
+      return (await post<{invitation: Invitation}>(`${API_ROUTES.workspaceInvitations}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).invitation;
     },
     /** [59] Running agent sessions: an Admin sees everyone's, a Member their own. */
     async listAgentSessions(): Promise<AgentSession[]> {

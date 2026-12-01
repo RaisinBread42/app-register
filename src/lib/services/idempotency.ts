@@ -57,11 +57,7 @@ export async function runOnce(
   request: {method: string; path: string; body: string},
   write: (tx: AppDatabase) => Promise<ApiResult>,
 ): Promise<RunOnceResult> {
-  if (!key || key.length > IDEMPOTENCY_KEY_MAX_LENGTH) {
-    throw new ValidationError(
-      `An Idempotency-Key header (1 to ${IDEMPOTENCY_KEY_MAX_LENGTH} characters) is required`,
-    );
-  }
+  requiredIdempotencyKey(key);
   const requestHash = hashRequest(request);
 
   return db.transaction(async (tx) => {
@@ -92,6 +88,13 @@ export async function runOnce(
     }
     throw new Error('Could not claim the Idempotency-Key');
   });
+}
+
+/** The Idempotency-Key a write must send: 1 to IDEMPOTENCY_KEY_MAX_LENGTH characters, or a 400. */
+export function requiredIdempotencyKey(key: string | null): asserts key is string {
+  if (!key || key.length > IDEMPOTENCY_KEY_MAX_LENGTH) {
+    throw new ValidationError(`An Idempotency-Key header (1 to ${IDEMPOTENCY_KEY_MAX_LENGTH} characters) is required`);
+  }
 }
 
 async function runAndRecord(

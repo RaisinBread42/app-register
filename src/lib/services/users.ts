@@ -1,14 +1,14 @@
 import {timingSafeEqual, createHash} from 'node:crypto';
 import {and, asc, eq, sql} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, MEMBER_ROLE, MEMBER_ROLES, USER_NAME_MAX_LENGTH, type AuditAction, type MemberRole} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, MEMBER_ROLE, USER_NAME_MAX_LENGTH, type AuditAction, type MemberRole} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, memberships, userSessions, users} from '@/lib/db/schema';
 import {actorColumns, userActor, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {hashPassword, validatePassword} from './passwords';
-import {atMost, requiredText} from './validation';
-import {ensureDefaultWorkspace} from './workspaces';
+import {atMost, requiredText, validEmail, validRole} from './validation';
+import {closeInvitationsFor, ensureDefaultWorkspace} from './workspaces';
 
 /**
  * [37] Users and their roles in a workspace (spec §9, D8). The first Admin is created by
@@ -23,10 +23,10 @@ export type UserView = {id: string; name: string; email: string; role: MemberRol
 export type NewUserInput = {name?: unknown; email?: unknown; password?: unknown; role?: unknown};
 export type FirstAdminInput = {setupPassword?: unknown; name?: unknown; email?: unknown; password?: unknown};
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LAST_ADMIN = 'A workspace needs at least one Admin: make someone else an Admin first';
 const ALREADY_HERE = 'This person already has access to the workspace';
 const NOT_FOUND = 'User not found';
+const USED_ELSEWHERE = 'This email is used by an account elsewhere: add them with another email';
 
 /** True until the first user exists: then sign-in replaces setup for good. */
 export async function isSetupNeeded(db: AppDatabase): Promise<boolean> {
@@ -79,45 +79,40 @@ export async function getUser(db: AppDatabase, workspaceId: string, userId: stri
 }
 
 /**
- * Gives someone access with a role. A new email gets a user with the starting password the
- * Admin chose; they change it after signing in. An email whose account has access to another
- * workspace is refused; one removed from everywhere comes back as the Admin enters it now.
+ * Gives someone access with a role. A new email gets a user with the starting password the Admin chose; they change it
+ * after signing in. [81] An email that already has an account is refused, whatever access it has, and its name and
+ * password are never changed: otherwise an Admin could take over an account by typing its email. The answer names no
+ * one. Open invitations for the email in this workspace are done once they are a member ([81]).
  */
 export async function addUser(db: AppDatabase, workspaceId: string, input: NewUserInput, actor: Actor): Promise<string> {
   const role = validRole(input.role);
   const fields = await validateNewUser(input);
   return db.transaction(async (tx) => {
-    const [existing] = await tx.select({id: users.id}).from(users).where(eq(users.email, fields.email)).for('update');
-    const userId = existing?.id ?? newId();
+    const [existing] = await tx.select({id: users.id}).from(users).where(eq(users.email, fields.email));
     if (existing) {
-      await refuseIfMember(tx, workspaceId, existing.id);
-      // Removed from everywhere earlier: back as the Admin enters them now, never with an old password.
-      await tx.update(users).set({name: fields.name, passwordHash: fields.passwordHash, failedSignIns: 0, lockedUntil: null}).where(eq(users.id, userId));
-    } else {
-      await tx.insert(users).values({id: userId, name: fields.name, email: fields.email, passwordHash: fields.passwordHash});
+      await refuseExisting(tx, workspaceId, existing.id);
     }
+    const userId = newId();
     try {
-      await tx.insert(memberships).values({id: newId(), workspaceId, userId, role});
+      await tx.insert(users).values({id: userId, name: fields.name, email: fields.email, passwordHash: fields.passwordHash});
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ValidationError(ALREADY_HERE);
-      }
-      throw error;
+      // Someone made the same account at the same moment.
+      throw isUniqueViolation(error) ? new ValidationError(USED_ELSEWHERE) : error;
     }
+    await tx.insert(memberships).values({id: newId(), workspaceId, userId, role});
     await recordUserEvent(tx, workspaceId, userId, AUDIT_ACTION.userAdded, actor, null, role);
+    await closeInvitationsFor(tx, workspaceId, fields.email, actor);
     return userId;
   });
 }
 
-/**
- * An account that already has access somewhere is never handed to another workspace: its
- * Admin would see that person's name and could not set their password. The answer names nothing.
- */
-async function refuseIfMember(tx: AppDatabase, workspaceId: string, userId: string): Promise<void> {
-  const [membership] = await tx.select({workspaceId: memberships.workspaceId}).from(memberships).where(eq(memberships.userId, userId)).limit(1);
-  if (membership) {
-    throw new ValidationError(membership.workspaceId === workspaceId ? ALREADY_HERE : 'This email is used by an account elsewhere: add them with another email');
-  }
+/** An existing account is never added or changed here; the answer says only whether it is already in this workspace. */
+async function refuseExisting(tx: AppDatabase, workspaceId: string, userId: string): Promise<never> {
+  const [here] = await tx
+    .select({id: memberships.id})
+    .from(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)));
+  throw new ValidationError(here ? ALREADY_HERE : USED_ELSEWHERE);
 }
 
 /** Changes a user's role; the last Admin cannot stop being one. */
@@ -158,21 +153,6 @@ async function validateNewUser(input: NewUserInput): Promise<{name: string; emai
     email: validEmail(input.email),
     passwordHash: await hashPassword(validatePassword(input.password)),
   };
-}
-
-function validEmail(value: unknown): string {
-  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (!EMAIL_PATTERN.test(email)) {
-    throw new ValidationError('A valid email is required');
-  }
-  return email;
-}
-
-function validRole(value: unknown): MemberRole {
-  if (!(MEMBER_ROLES as readonly unknown[]).includes(value)) {
-    throw new ValidationError(`Role must be one of: ${MEMBER_ROLES.join(', ')}`);
-  }
-  return value as MemberRole;
 }
 
 /** Locks the workspace's memberships, so two Admins demoting each other at once cannot leave none. */

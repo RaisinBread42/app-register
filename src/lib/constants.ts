@@ -33,6 +33,8 @@ export const ROUTES = {
   /** [37] Signing in, and the first-run setup that creates the first Admin. Outside the signed-in shell. */
   signIn: '/sign-in',
   setup: '/setup',
+  /** [81] Create a workspace, from the top bar's switcher. */
+  workspaceNew: '/workspaces/new',
 } as const;
 /** [37] UI paths anyone may open without a session. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup];
@@ -49,6 +51,8 @@ export const SETTINGS_SECTION = {
   users: 'users',
   /** [41] Export everything, and the retention policy (Admin only). */
   data: 'data',
+  /** [81] The workspace's name, its members and pending invitations (Admin only). */
+  workspace: 'workspace',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 /** [37] The Settings sections a Member sees; Admins see them all. */
@@ -262,6 +266,12 @@ export const API_ROUTES = {
   accessImport: `${API_PATH_PREFIX}/access/import`,
   /** [79] People who left with something still to hand over or remove (no emails). */
   leavers: `${API_PATH_PREFIX}/leavers`,
+  /** [81] `GET` the signed-in person's workspaces, `POST` creates one; `POST …/:id/switch` moves the session there. */
+  workspaces: `${API_PATH_PREFIX}/workspaces`,
+  /** [81] `GET` the current workspace's name (agents read it too); `PATCH` renames it (Admin only). */
+  workspace: `${API_PATH_PREFIX}/workspace`,
+  /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
+  workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -313,8 +323,10 @@ export const API_SUB_ROUTE = {
   decision: 'decision',
   /** `POST /api/apps/:id/dependencies/refresh` */
   refresh: 'refresh',
-  /** `POST /api/api-keys/:id/revoke` */
+  /** `POST /api/api-keys/:id/revoke`, [81] `POST /api/workspace/invitations/:id/revoke` */
   revoke: 'revoke',
+  /** [81] `POST /api/workspaces/:id/switch` */
+  switch: 'switch',
   /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
   dryRun: 'dry-run',
   deliveries: 'deliveries',
@@ -616,6 +628,15 @@ export const AUDIT_ACTION = {
   noticeOpened: 'notice.opened',
   /** [50] The source stopped reporting the notice for the app; `toValue` and `note` as last reported. */
   noticeResolved: 'notice.resolved',
+  /** [81] Someone created the workspace (to: its name) and became its Admin. */
+  workspaceCreated: 'workspace.created',
+  /** [81] An Admin renamed the workspace (from and to: the names). */
+  workspaceRenamed: 'workspace.renamed',
+  /** [81] An Admin invited an email that has no account yet (to: the role), or revoked the invitation; never the email itself. */
+  invitationCreated: 'workspace.invitation_created',
+  invitationRevoked: 'workspace.invitation_revoked',
+  /** [81] Someone signed in with an invited email and became a member (to: the role). */
+  invitationAccepted: 'workspace.invitation_accepted',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -627,6 +648,8 @@ export const AUDIT_SUBJECT = {
   user: 'user',
   /** [41] A person in People (an application's owner or backup). */
   person: 'person',
+  /** [81] An invitation to join the workspace. */
+  invitation: 'workspace_invitation',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -879,6 +902,14 @@ export type IconFailure = (typeof ICON_FAILURES)[number];
 /** The one workspace every request uses until sign-in exists. */
 export const DEFAULT_WORKSPACE_SLUG = 'default';
 export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
+/** [81] The longest workspace name. */
+export const WORKSPACE_NAME_MAX_LENGTH = 80;
+/** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
+export const INVITATION_DAYS = 14;
+/** [81] The browser channel the register's tabs share: a tab that lands in another workspace tells the others to reload. */
+export const WORKSPACE_CHANNEL = 'app-register-workspace';
+/** [81] The slug of a workspace whose name has no letters or digits to make one from. */
+export const WORKSPACE_SLUG_FALLBACK = 'workspace';
 
 export const PERSON_STATUS = {
   active: 'active',
@@ -1177,6 +1208,9 @@ export const RESOURCE_KIND = {
   accessImport: 'access_import',
   /** [79] A leaver hand-over: replayed as the person's footprint as it is now. */
   handOver: 'hand_over',
+  /** [81] A workspace created or renamed, and an invitation sent or revoked. */
+  workspace: 'workspace',
+  invitation: 'workspace_invitation',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];

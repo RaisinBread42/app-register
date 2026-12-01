@@ -1,11 +1,12 @@
 import {randomBytes} from 'node:crypto';
-import {and, asc, eq, gt, isNull, lte, or, sql} from 'drizzle-orm';
+import {and, eq, gt, isNull, lte, or, sql} from 'drizzle-orm';
 import {SESSION_DAYS, SESSION_TOKEN_PREFIX, SIGN_IN_LOCK_MINUTES, SIGN_IN_MAX_FAILURES, type MemberRole} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {memberships, userSessions, users, workspaces} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {UnauthorizedError, ValidationError} from './errors';
+import {startingWorkspace} from './workspaces';
 import {UNKNOWN_USER_HASH, hashPassword, validatePassword, verifyPassword} from './passwords';
 
 /**
@@ -19,7 +20,7 @@ import {UNKNOWN_USER_HASH, hashPassword, validatePassword, verifyPassword} from 
 export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
 export type SessionStart = {token: string; expiresAt: Date; user: SignedInUser; workspace: {id: string; name: string}};
 /** What the API knows about a request made with a session token. */
-export type SessionAuth = {workspaceId: string; userId: string; userName: string; role: MemberRole; agentName: string | null};
+export type SessionAuth = {sessionId: string; workspaceId: string; userId: string; userName: string; role: MemberRole; agentName: string | null};
 
 const WRONG = 'Email or password is wrong, or the account is locked for a while after too many tries';
 const MINUTE_MS = 60_000;
@@ -39,21 +40,16 @@ export async function signIn(db: AppDatabase, input: {email?: unknown; password?
   if (!(await isPasswordAccepted(db, user, password, now))) {
     throw new UnauthorizedError(WRONG);
   }
-  const [membership] = await db
-    .select({workspaceId: memberships.workspaceId, role: memberships.role, workspaceName: workspaces.name})
-    .from(memberships)
-    .innerJoin(workspaces, eq(workspaces.id, memberships.workspaceId))
-    .where(eq(memberships.userId, user.id))
-    .orderBy(asc(memberships.createdAt))
-    .limit(1);
-  if (!membership) {
+  // [81] The session starts in the workspace used last. Invitations are never accepted here: a password proves no email.
+  const workspace = await startingWorkspace(db, user.id);
+  if (!workspace) {
     throw new UnauthorizedError('This account has no access to any workspace: ask an Admin to add you');
   }
-  const session = await startSession(db, user.id, membership.workspaceId, now);
+  const session = await startSession(db, user.id, workspace.id, now);
   return {
     ...session,
-    user: {id: user.id, name: user.name, email: user.email, role: membership.role},
-    workspace: {id: membership.workspaceId, name: membership.workspaceName},
+    user: {id: user.id, name: user.name, email: user.email, role: workspace.role},
+    workspace: {id: workspace.id, name: workspace.name},
   };
 }
 
@@ -71,7 +67,7 @@ export async function authenticateSession(db: AppDatabase, token: string, now = 
     return null;
   }
   const [row] = await db
-    .select({workspaceId: userSessions.workspaceId, userId: users.id, userName: users.name, role: memberships.role, agentName: userSessions.agentName})
+    .select({sessionId: userSessions.id, workspaceId: userSessions.workspaceId, userId: users.id, userName: users.name, role: memberships.role, agentName: userSessions.agentName})
     .from(userSessions)
     .innerJoin(users, eq(users.id, userSessions.userId))
     .innerJoin(memberships, and(eq(memberships.userId, userSessions.userId), eq(memberships.workspaceId, userSessions.workspaceId)))

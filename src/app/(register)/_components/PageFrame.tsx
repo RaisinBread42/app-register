@@ -11,14 +11,14 @@ import {ROUTES, UI_QUERY} from '@/lib/constants';
 import {LIVE_DATA_NOTE} from '@/lib/ui/copy';
 import {InfoIcon} from '@/lib/ui/icons';
 import {AccountMenu} from './AccountMenu';
+import {WorkspaceSwitcher} from './WorkspaceSwitcher';
 
 export type Crumb = {label: string; href?: string};
 
-const WORKSPACE_CRUMB = 'Workspace';
 /** The prototype's 36px page gutter. */
 const GUTTER = 'calc(var(--spacing-8) + var(--spacing-1))';
 
-/** The prototype's topbar (breadcrumb, search, help, avatar) above a page's content column. */
+/** The prototype's topbar ([81] the workspace and its switcher, breadcrumb, search, help, avatar) above a page's content column. */
 export function PageFrame({crumbs, children}: {crumbs: Crumb[]; children: React.ReactNode}) {
   return (
     <VStack gap={0} minHeight="100%">
@@ -49,13 +49,16 @@ function Topbar({crumbs}: {crumbs: Crumb[]}) {
         background: 'var(--color-background-surface)',
         borderBottom: 'var(--border-width) solid var(--color-border)',
       }}>
-      <Breadcrumbs variant="supporting">
-        {[{label: WORKSPACE_CRUMB}, ...crumbs].map((crumb, index) => (
-          <BreadcrumbItem key={`${index}-${crumb.label}`} href={crumb.href}>
-            {crumb.label}
-          </BreadcrumbItem>
-        ))}
-      </Breadcrumbs>
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        <WorkspaceSwitcher />
+        <Breadcrumbs variant="supporting">
+          {crumbs.map((crumb, index) => (
+            <BreadcrumbItem key={`${index}-${crumb.label}`} href={crumb.href}>
+              {crumb.label}
+            </BreadcrumbItem>
+          ))}
+        </Breadcrumbs>
+      </HStack>
       <HStack gap={3} vAlign="center" hAlign="end" style={{flex: '1 1 calc(var(--spacing-10) * 6)', minWidth: 0}}>
         <HStack maxWidth={350} style={{flex: 1, minWidth: 0}}>
           <TextInput
