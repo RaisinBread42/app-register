@@ -1602,24 +1602,27 @@ export const openApiSpec = {
         responses: {200: json(strict({credentials: {type: 'array', items: ref('SourceCredential')}, isKeySet: {type: 'boolean', description: 'Whether CREDENTIALS_KEY is set, so a token can be added'}}), 'Tokens'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
       post: {
-        summary: '[42] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. No Idempotency-Key',
+        summary:
+          '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
+        parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
-        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: errors[403], 422: errors[422], 500: errors[500]},
       },
     },
     '/api/settings/source-credentials/{id}/rotate': {
       post: {
-        summary: '[42] Replace a token (Admin only); linked repositories keep using it. Refused once revoked',
-        parameters: [pathId('id', 'Token id')],
+        summary: '[42][53] Replace a token (Admin only); linked repositories keep using it. Refused once revoked. Needs an Idempotency-Key',
+        parameters: [pathId('id', 'Token id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: strict({token: text}, ['token'])}}},
-        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Rotated'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Rotated'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
       },
     },
     '/api/settings/source-credentials/{id}/revoke': {
       post: {
-        summary: '[42] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. A repeat changes nothing',
-        parameters: [pathId('id', 'Token id')],
-        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+        summary:
+          '[42][53] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. Needs an Idempotency-Key; a service-level repeat changes nothing',
+        parameters: [pathId('id', 'Token id'), idempotencyKey],
+        responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
       },
     },
     '/api/apps/{id}/repository': {

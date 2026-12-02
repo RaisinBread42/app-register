@@ -163,11 +163,11 @@ function hashRequest(request: {method: string; path: string; body: string}): str
 }
 
 /**
- * [37] Body fields that hold a password. The request hash is a fast SHA-256 kept for a day, so a password in
- * it could be guessed offline at SHA-256 speed: it is left out. A repeat that differs only in the password
- * is then the same request, and answers what the first one did.
+ * [37][53] Body fields that hold a secret (password or code-host token). The request hash is a fast SHA-256
+ * kept for a day, so a secret in it could be guessed offline at SHA-256 speed: it is left out. A repeat that
+ * differs only in that secret is then the same request, and answers what the first one did.
  */
-const SECRET_FIELDS = ['password', 'currentPassword', 'newPassword', 'setupPassword'];
+const SECRET_FIELDS = ['password', 'currentPassword', 'newPassword', 'setupPassword', 'token'];
 const SECRET_LEFT_OUT = '';
 
 function withoutSecrets(body: string): string {

@@ -40,7 +40,17 @@ const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: str
  * [42][43] Settings › Monitoring sources, one card per code host (Admins only): exactly what is read before anything is
  * connected, and the read-only tokens, shown by label and last four characters, which can be rotated or revoked.
  */
-export function SourceTokensSection({provider, credentials, isKeySet}: {provider: SourceProvider; credentials: SourceCredential[]; isKeySet: boolean}) {
+type Props = {
+  provider: SourceProvider;
+  credentials: SourceCredential[];
+  isKeySet: boolean;
+  /** Fresh key for each open of the add dialog (like ApiKeysSection createKey). */
+  addKey: string;
+  rotateKeys: Record<string, string>;
+  revokeKeys: Record<string, string>;
+};
+
+export function SourceTokensSection({provider, credentials, isKeySet, addKey, rotateKeys, revokeKeys}: Props) {
   const copy = HOST_COPY[provider];
   const [isAdding, setIsAdding] = useState(false);
   const [label, setLabel] = useState('');
@@ -107,7 +117,13 @@ export function SourceTokensSection({provider, credentials, isKeySet}: {provider
         isOpen={isAdding || rotating !== null}
         onClose={close}
         onSave={() =>
-          save.run(() => (rotating ? rotateSourceCredentialAction(rotating.id, token) : addSourceCredentialAction({provider, label, token})), close)
+          save.run(
+            () =>
+              rotating
+                ? rotateSourceCredentialAction(rotateKeys[rotating.id], rotating.id, token)
+                : addSourceCredentialAction(addKey, {provider, label, token}),
+            close,
+          )
         }
         isSaving={save.isPending}
         error={save.error}
@@ -123,7 +139,9 @@ export function SourceTokensSection({provider, credentials, isKeySet}: {provider
         description={`Its secret is wiped for good. Repositories linked with it stop syncing until they are linked with another token. Revoke it on ${copy.title} too.`}
         actionLabel="Revoke"
         isActionLoading={revoke.isPending}
-        onAction={() => revoking && revoke.run(() => revokeSourceCredentialAction(revoking.id), () => setRevoking(null))}
+        onAction={() =>
+          revoking && revoke.run(() => revokeSourceCredentialAction(revokeKeys[revoking.id], revoking.id), () => setRevoking(null))
+        }
       />
     </PanelCard>
   );

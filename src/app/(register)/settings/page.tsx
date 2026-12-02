@@ -100,7 +100,15 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     <VStack gap={6}>
       {sources}
       {SOURCE_PROVIDERS.map((provider) => (
-        <SourceTokensSection key={provider} provider={provider} credentials={credentials.filter((credential) => credential.provider === provider)} isKeySet={isKeySet} />
+        <SourceTokensSection
+          key={provider}
+          provider={provider}
+          credentials={credentials.filter((credential) => credential.provider === provider)}
+          isKeySet={isKeySet}
+          addKey={crypto.randomUUID()}
+          rotateKeys={keysFor(credentials)}
+          revokeKeys={keysFor(credentials)}
+        />
       ))}
     </VStack>
   );
