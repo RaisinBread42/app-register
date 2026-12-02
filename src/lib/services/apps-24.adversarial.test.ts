@@ -112,13 +112,14 @@ describe('adversarial [24] archive / unarchive', () => {
     expect((await callApi(full, 'GET', '/api/apps?state=archived&kind=spaceship&sort=bogus')).status).toBe(200);
   });
 
-  it('ADV-U6 unarchiving an app whose owner left meanwhile brings it back owned by a leaver, silently', async () => {
+  it('ADV-U6 [52] unarchiving an app whose owner left meanwhile is refused; the app stays archived', async () => {
     await archiveApp(t.db, t.workspaceId, appId, ACTOR);
     await updatePerson(t.db, t.workspaceId, ownerId, {status: PERSON_STATUS.left, leftOn: TODAY});
-    await unarchiveApp(t.db, t.workspaceId, appId, ACTOR, TODAY);
-    const active = await listActiveApps(t.db, t.workspaceId);
-    console.log('ADV-U6 active after unarchive:', active.map((app) => [app.name, app.owner.name]));
-    expect(active.map((app) => app.id)).toEqual([appId]);
+    await expect(unarchiveApp(t.db, t.workspaceId, appId, ACTOR, TODAY)).rejects.toThrow(
+      /Owner and backup owner must be active people in this workspace/,
+    );
+    expect((await getApp(t.db, t.workspaceId, appId)).archivedAt).not.toBeNull();
+    expect(await listActiveApps(t.db, t.workspaceId)).toEqual([]);
   });
 });
 
