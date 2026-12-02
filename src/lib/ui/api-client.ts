@@ -801,15 +801,15 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listSourceCredentials(): Promise<{credentials: SourceCredential[]; isKeySet: boolean}> {
       return get(API_ROUTES.sourceCredentials);
     },
-    /** [42] No Idempotency-Key: a repeat adds a second token, which can be revoked. */
-    async addSourceCredential(input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
-      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, API_ROUTES.sourceCredentials, {body: input})).credential;
+    /** [42][53] Needs an Idempotency-Key: a repeat answers with the first credential (never the secret). */
+    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
+      return (await post<{credential: SourceCredential}>(API_ROUTES.sourceCredentials, idempotencyKey, input)).credential;
     },
-    async rotateSourceCredential(id: string, token: string): Promise<SourceCredential> {
-      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, `${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.rotate}`, {body: {token}})).credential;
+    async rotateSourceCredential(idempotencyKey: string, id: string, token: string): Promise<SourceCredential> {
+      return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.rotate}`, idempotencyKey, {token})).credential;
     },
-    async revokeSourceCredential(id: string): Promise<SourceCredential> {
-      return (await request<{credential: SourceCredential}>(HTTP_METHOD.post, `${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`)).credential;
+    async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
+      return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
     },
     async listRelationships(appId: string): Promise<RelationshipsOfApp> {
       return (await get<{relationships: RelationshipsOfApp}>(`${appPath(appId)}/${API_SUB_ROUTE.relationships}`)).relationships;

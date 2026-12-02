@@ -471,21 +471,24 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
   return result;
 }
 
-/** [42] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
-export async function addSourceCredentialAction(input: {provider: SourceProvider; label: string; token: string}): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().addSourceCredential(input));
+/** [42][53] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
+export async function addSourceCredentialAction(
+  idempotencyKey: string,
+  input: {provider: SourceProvider; label: string; token: string},
+): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addSourceCredential(idempotencyKey, input));
   revalidatePath(ROUTES.settings);
   return result;
 }
 
-export async function rotateSourceCredentialAction(id: string, token: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().rotateSourceCredential(id, token));
+export async function rotateSourceCredentialAction(idempotencyKey: string, id: string, token: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().rotateSourceCredential(idempotencyKey, id, token));
   revalidatePath(ROUTES.settings);
   return result;
 }
 
-export async function revokeSourceCredentialAction(id: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().revokeSourceCredential(id));
+export async function revokeSourceCredentialAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeSourceCredential(idempotencyKey, id));
   revalidatePath(ROUTES.settings);
   return result;
 }

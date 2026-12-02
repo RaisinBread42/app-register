@@ -13,6 +13,7 @@ import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
+import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
 
 /**
@@ -59,6 +60,13 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
         throw new NotFoundError('API key not found');
       }
       return {apiKey: {...apiKey, key: null}};
+    }
+    case RESOURCE_KIND.sourceCredential: {
+      const credential = (await listCredentials(db, workspaceId)).find((row) => row.id === resource.id);
+      if (!credential) {
+        throw new NotFoundError('Token not found');
+      }
+      return {credential};
     }
   }
 }

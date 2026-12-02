@@ -1300,6 +1300,8 @@ export const RESOURCE_KIND = {
   /** [81] A workspace created or renamed, and an invitation sent or revoked. */
   workspace: 'workspace',
   invitation: 'workspace_invitation',
+  /** [53] A code-host token (add, rotate, or revoke). */
+  sourceCredential: 'source_credential',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];

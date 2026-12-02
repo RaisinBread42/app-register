@@ -1,4 +1,5 @@
 import {created, handle, jsonObject, ok} from '@/lib/api/http';
+import {RESOURCE_KIND} from '@/lib/constants';
 import {hasCredentialsKey} from '@/lib/secret-box';
 import {addCredential, listCredentials} from '@/lib/services/source-sync';
 
@@ -8,10 +9,17 @@ export function GET(request: Request): Promise<Response> {
 }
 
 /**
- * POST /api/settings/source-credentials `{ provider, label, token }` → 201 `{ credential }` ([42], Admin only). The token is
- * encrypted before it is stored and never answered again. 400 when CREDENTIALS_KEY is not set. No Idempotency-Key: a
- * repeat adds a second token, which can be revoked.
+ * POST /api/settings/source-credentials `{ provider, label, token }` → 201 `{ credential }` ([42][53], Admin only). The token is
+ * encrypted before it is stored and never answered again. 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a
+ * repeat answers with the credential it recorded the first time (never the secret).
  */
 export function POST(request: Request): Promise<Response> {
-  return handle(request, async ({db, workspaceId, body, actor}) => created({credential: await addCredential(db, workspaceId, jsonObject(body), actor)}), {isAdminOnly: true, isSafeToRepeat: true});
+  return handle(
+    request,
+    async ({db, workspaceId, body, actor}) => {
+      const credential = await addCredential(db, workspaceId, jsonObject(body), actor);
+      return created({credential}, {kind: RESOURCE_KIND.sourceCredential, id: credential.id});
+    },
+    {isAdminOnly: true},
+  );
 }

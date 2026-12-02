@@ -212,6 +212,7 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
   - Use a fine-grained token with read-only Metadata and Contents access to the linked repositories only. A classic token that carries any OAuth scope can change repositories, so a sync with it is refused with that reason.
   - A token must be printable ASCII, and a label has no control characters; both are checked when they are added.
   - It is encrypted before it is stored (AES-256-GCM under `CREDENTIALS_KEY`, D11), never answered again (only its last four characters) and never logged. Without the key, adding one is a 400 and the list says `isKeySet: false`.
+  - Add, rotate and revoke need an `Idempotency-Key`: a repeat with the same key answers the first credential (never the secret) and stores nothing new.
   - Revoking wipes the secret. Each add, rotation and revocation is an audit event (`source.credential_changed`, naming the label only).
 - **Linking:**
   - `POST /api/apps/:id/repository {owner, name, credentialId}` (Admin only) links one repository per application and reads it at once. `DELETE` unlinks it; the dependencies it brought stay. `GET` shows what was last read.
