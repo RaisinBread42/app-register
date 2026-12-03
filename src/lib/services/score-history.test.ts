@@ -101,4 +101,39 @@ describe('score history', () => {
     await syncAppNoticesSafely(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyEdit, NOW);
     expect((await scoreHistory(t.db, t.workspaceId, appId)).map((row) => row.cause).at(-1)).toBe(SCORE_CAUSE.dependencyEdit);
   });
+
+  it('[54] AC1/AC2: history and reasons follow write order under the lock, not created_at', async () => {
+    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyEdit, NOW)).toBe(true);
+    await advisories([flaw]);
+    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dependencyCheck, LATER)).toBe(true);
+    await advisories([]);
+    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.hostingEdit, LATER)).toBe(true);
+
+    const rows = await t.db
+      .select({id: scoreSnapshots.id, score: scoreSnapshots.score})
+      .from(scoreSnapshots)
+      .where(eq(scoreSnapshots.appId, appId))
+      .orderBy(scoreSnapshots.createdAt);
+    expect(rows.map((row) => row.score)).toEqual([null, 100, 90, 100]);
+    // A waiter that began earlier can land with an earlier created_at than the snapshot it compared against.
+    await t.db.update(scoreSnapshots).set({createdAt: new Date('2026-11-28T11:00:00Z')}).where(eq(scoreSnapshots.id, rows[2].id));
+    await t.db.update(scoreSnapshots).set({createdAt: new Date('2026-11-28T08:00:00Z')}).where(eq(scoreSnapshots.id, rows[3].id));
+
+    const history = await scoreHistory(t.db, t.workspaceId, appId);
+    expect(history.map((row) => [row.score, row.cause])).toEqual([
+      [null, SCORE_CAUSE.timePassed],
+      [100, SCORE_CAUSE.dependencyEdit],
+      [90, SCORE_CAUSE.dependencyCheck],
+      [100, SCORE_CAUSE.hostingEdit],
+    ]);
+    expect(history[2].reason).toBe('Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)');
+    expect(history[3].reason).toBe('Hosting edited: gone: Critical advisory in left-pad 1.0.0 (+10)');
+
+    // latestSnapshot must also use seq: the next write compares against 100, not the row with the later created_at (90).
+    await advisories([flaw]);
+    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dailyCheck, LATER)).toBe(true);
+    const again = await scoreHistory(t.db, t.workspaceId, appId);
+    expect(again.map((row) => row.score)).toEqual([null, 100, 90, 100, 90]);
+    expect(again.at(-1)?.reason).toBe('Daily check: new: Critical advisory in left-pad 1.0.0 (−10)');
+  });
 });

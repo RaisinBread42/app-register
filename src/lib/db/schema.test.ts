@@ -131,6 +131,7 @@ const ROLLBACK_0030 = '0030_workspaces.down.sql';
 const ROLLBACK_0031 = '0031_workspace_review_fixes.down.sql';
 const ROLLBACK_0032 = '0032_cognito_sign_in.down.sql';
 const ROLLBACK_0033 = '0033_source_credential_idempotency.down.sql';
+const ROLLBACK_0034 = '0034_score_snapshot_seq.down.sql';
 const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
@@ -172,7 +173,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -834,6 +835,46 @@ describe('database schema', () => {
     expect(await resourceKinds()).not.toContain("'source_credential'");
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await resourceKinds()).toContain("'source_credential'");
+  });
+
+  it('migration 0034 adds score_snapshots.seq filled from current order; its rollback drops only seq', async () => {
+    const columns = async () =>
+      (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'score_snapshots'`)).rows.map((row) => row.column_name);
+    expect(await columns()).toContain('seq');
+    await rollBackThrough(t, ROLLBACK_0034);
+    expect(await columns()).not.toContain('seq');
+    // Two snapshots with created_at inverted vs write intent: backfill must follow created_at, computed_at, id.
+    const appId = newId();
+    const ownerId = newId();
+    await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Casey Owner', 'casey@example.test')`, [ownerId, t.workspaceId]);
+    await t.client.query(
+      `insert into apps (id, workspace_id, name, kind, owner_id, criticality) values ($1, $2, 'Portal', 'in_house', $3, 'medium')`,
+      [appId, t.workspaceId, ownerId],
+    );
+    const firstId = newId();
+    const secondId = newId();
+    await t.client.query(
+      `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
+       values ($1, $2, $3, 100, 'ok', 1, 1, 'v1', 'dependency_edit', '2026-11-28T10:00:00Z', '2026-11-28T09:00:00Z')`,
+      [firstId, t.workspaceId, appId],
+    );
+    await t.client.query(
+      `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
+       values ($1, $2, $3, 90, 'attention', 1, 1, 'v1', 'dependency_check', '2026-11-28T11:00:00Z', '2026-11-28T08:00:00Z')`,
+      [secondId, t.workspaceId, appId],
+    );
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toContain('seq');
+    const ordered = await t.client.query<{id: string; seq: number; score: number}>(
+      `select id, seq, score from score_snapshots where app_id = $1 order by seq`,
+      [appId],
+    );
+    // Earlier created_at (secondId / 90) gets the lower seq — the previous order, left as-is.
+    expect(ordered.rows.map((row) => [row.id, row.score])).toEqual([
+      [secondId, 90],
+      [firstId, 100],
+    ]);
+    expect(ordered.rows[0].seq).toBeLessThan(ordered.rows[1].seq);
   });
 
   it('migration 0025 adds the relationships table, its audit actions and its idempotency resource; its rollback drops only that table and keeps the events', async () => {
