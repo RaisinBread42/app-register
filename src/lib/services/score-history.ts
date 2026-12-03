@@ -111,8 +111,8 @@ async function latestSnapshot(db: AppDatabase, workspaceId: string, appId: strin
     .select()
     .from(scoreSnapshots)
     .where(and(eq(scoreSnapshots.workspaceId, workspaceId), eq(scoreSnapshots.appId, appId)))
-    // Insert order: the transaction time, then the time recorded within one transaction (never a time a caller passed alone).
-    .orderBy(desc(scoreSnapshots.createdAt), desc(scoreSnapshots.computedAt))
+    // [54] Write order under the lock (seq), not created_at: a waiter can begin earlier than the snapshot it compared against.
+    .orderBy(desc(scoreSnapshots.seq))
     .limit(1);
   return row;
 }
@@ -248,7 +248,7 @@ export async function scoreHistory(db: AppDatabase, workspaceId: string, appId: 
     .select()
     .from(scoreSnapshots)
     .where(and(eq(scoreSnapshots.workspaceId, workspaceId), eq(scoreSnapshots.appId, appId)))
-    .orderBy(asc(scoreSnapshots.createdAt), asc(scoreSnapshots.computedAt));
+    .orderBy(asc(scoreSnapshots.seq));
   const ids = snapshots.map((row) => row.id);
   const deductions = ids.length
     ? await db
