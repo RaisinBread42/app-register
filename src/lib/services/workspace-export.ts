@@ -71,11 +71,20 @@ function cell(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+/**
+ * ORDER BY for OFFSET batches: prefer `id` when the table has one; otherwise every exported column.
+ * Ordering only by workspace_id ties every row of the workspace, so LIMIT/OFFSET can skip or duplicate.
+ */
+function batchOrderBy(columns: [string, Parameters<typeof asc>[0]][]) {
+  const id = columns.find(([, column]) => 'name' in column && column.name === 'id');
+  const keys = id ? [id[1]] : columns.map(([, column]) => column);
+  return keys.map((column) => asc(column));
+}
+
 /** One table's rows of this workspace as CSV chunks (BOM + header, then batches of rows), secrets left out. */
 async function* tableCsvBody(db: AppDatabase, table: PgTable, workspaceId: string): AsyncGenerator<Uint8Array> {
   const columns = Object.entries(getTableColumns(table)).filter(([, column]) => !SECRET_COLUMNS.has(column.name));
   const scope = getTableColumns(table) as Record<string, Parameters<typeof eq>[0]>;
-  const orderBy = columns[0][1];
   yield Buffer.from(csvBom() + toCsvRow(columns.map(([, column]) => column.name)), 'utf8');
   let offset = 0;
   for (;;) {
@@ -83,7 +92,7 @@ async function* tableCsvBody(db: AppDatabase, table: PgTable, workspaceId: strin
       .select()
       .from(table)
       .where(eq(scope.workspaceId, workspaceId))
-      .orderBy(asc(orderBy))
+      .orderBy(...batchOrderBy(columns))
       .limit(WORKSPACE_EXPORT_BATCH_SIZE)
       .offset(offset)) as Record<string, unknown>[];
     if (rows.length === 0) {
