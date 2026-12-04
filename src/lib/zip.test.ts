@@ -3,7 +3,7 @@ import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {readStoredZip, zipStored} from './zip';
+import {bufferFromZipStream, readStoredZip, zipStored, zipStoredStream} from './zip';
 
 /** [41] The archive the workspace export downloads: stored files, UTF-8 names, readable by standard tools. */
 
@@ -36,5 +36,37 @@ describe('zip', () => {
     const archive = zipStored([{name: 'a.csv', content: 'abc'}]);
     archive[archive.indexOf('abc')] = 'x'.charCodeAt(0);
     expect(() => readStoredZip(archive)).toThrow(/Damaged/);
+  });
+
+  it('[55] a streamed archive with chunked bodies round-trips and opens in Python', async () => {
+    async function* entries() {
+      yield {
+        name: 'big.csv',
+        body: (async function* () {
+          yield 'name\r\n';
+          yield 'Avery\r\n';
+          yield 'Blake\r\n';
+        })(),
+      };
+      yield {name: 'README.txt', body: 'hello'};
+    }
+    const archive = await bufferFromZipStream(zipStoredStream(entries()));
+    expect(readStoredZip(archive).map((file) => [file.name, Buffer.from(file.content).toString('utf8')])).toEqual([
+      ['big.csv', 'name\r\nAvery\r\nBlake\r\n'],
+      ['README.txt', 'hello'],
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), 'zip-stream-'));
+    const path = join(dir, 'bundle.zip');
+    writeFileSync(path, archive);
+    try {
+      const listing = execFileSync('python3', ['-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(z.testzip(), z.namelist(), z.read("big.csv").decode())', path], {encoding: 'utf8'});
+      expect(listing).toContain("None ['big.csv', 'README.txt']");
+      expect(listing).toContain('Avery');
+    } catch (error) {
+      if ((error as {code?: string}).code === 'ENOENT') {
+        return;
+      }
+      throw error;
+    }
   });
 });

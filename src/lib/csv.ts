@@ -95,6 +95,19 @@ function quote(value: string): string {
 }
 
 /**
+ * One CSV record with a trailing CRLF; every cell escaped against formulas, then quoted when it needs to be.
+ * [55] Used when streaming rows into a file a batch at a time (no BOM — call `csvBom` once at the start).
+ */
+export function toCsvRow(cells: string[]): string {
+  return cells.map((cell) => quote(escapeFormula(cell))).join(SEPARATOR) + '\r\n';
+}
+
+/** UTF-8 byte order mark so a spreadsheet opens a streamed CSV as UTF-8 (parseCsv drops it again). */
+export function csvBom(): string {
+  return BYTE_ORDER_MARK;
+}
+
+/**
  * Rows as CSV text with CRLF line ends; every cell escaped against formulas, then quoted when it needs to be. It
  * starts with a byte order mark, so a spreadsheet opens it as UTF-8 (parseCsv drops it again).
  */
