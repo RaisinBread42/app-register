@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {and, count, eq, getTableName} from 'drizzle-orm';
 import {beforeEach, describe, expect, it} from 'vitest';
-import {APP_KIND, DELIVERY_STATUS, NOTICE_CATEGORY, NOTICE_SEVERITY, PERSON_STATUS, REMOVED_PERSON_NAME} from '@/lib/constants';
+import {APP_KIND, DELIVERY_STATUS, NOTICE_CATEGORY, NOTICE_SEVERITY, PERSON_STATUS, REMOVED_PERSON_NAME, WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES} from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
 import * as schema from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -14,7 +14,7 @@ import {archiveApp, createApp, getApp, unarchiveApp} from './apps';
 import {enterNotice} from './entered-notices';
 import {applyRetention, removePersonalData} from './personal-data';
 import {createPerson, getPerson, listPeopleWhoLeft, updatePerson} from './people';
-import {exportWorkspace} from './workspace-export';
+import {exportWorkspace, exportWorkspaceStream} from './workspace-export';
 
 /**
  * ADV41 (adversarial, [41]): retention boundaries, removal keyed on the address alone, removal and unarchive,
@@ -129,7 +129,7 @@ describe('ADV41 personal data, retention and export', () => {
     expect(after).toBe(before + 1);
   }, 60_000);
 
-  it('ADV41-8 the export buffers everything in memory several times over (measured: bytes held per byte of ZIP)', async () => {
+  it('ADV41-8 [55] peak JS heap while streaming 60,000 audit events stays under the stated budget', async () => {
     // 60,000 audit events: a workspace a couple of years old with a few hundred applications reaches this.
     await t.client.exec(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, from_value, to_value, note)
       select gen_random_uuid(), '${t.workspaceId}', now(), 'System', 'app.score_changed', 'app', '${portal.id}', '${portal.id}', '80', '75', 'Dependencies: 2 known advisories (lodash, minimist); hosting: end of support in 60 days'
@@ -137,17 +137,26 @@ describe('ADV41 personal data, retention and export', () => {
     globalThis.gc?.();
     const start = process.memoryUsage();
     let peak = 0;
-    const timer = setInterval(() => {
-      const now = process.memoryUsage();
-      peak = Math.max(peak, now.heapUsed + now.arrayBuffers - start.heapUsed - start.arrayBuffers);
-    }, 5);
-    const zip = await exportWorkspace(t.db, t.workspaceId, ACTOR);
+    let bytes = 0;
+    const sample = () => {
+      // JS heap only: PGlite's WASM arrayBuffers grow with the audit trail and are not the export's buffers.
+      peak = Math.max(peak, process.memoryUsage().heapUsed - start.heapUsed);
+    };
+    const timer = setInterval(sample, 5);
+    const reader = exportWorkspaceStream(t.db, t.workspaceId, ACTOR).getReader();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) {
+        break;
+      }
+      bytes += value.byteLength;
+      sample();
+    }
     clearInterval(timer);
-    const now = process.memoryUsage();
-    peak = Math.max(peak, now.heapUsed + now.arrayBuffers - start.heapUsed - start.arrayBuffers);
-    console.info(`ADV41-8 zip ${(zip.length / 1e6).toFixed(1)} MB, extra memory held at peak about ${(peak / 1e6).toFixed(0)} MB (${(peak / zip.length).toFixed(1)}x), in the API alone`);
-    // Not an assertion about a limit the change promised: the number is evidence for a reasoned finding.
-    expect(zip.length).toBeGreaterThan(0);
+    sample();
+    console.info(`ADV41-8 streamed ${(bytes / 1e6).toFixed(1)} MB; peak JS heap ${(peak / 1e6).toFixed(0)} MB (budget ${(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES / 1e6).toFixed(0)} MB)`);
+    expect(bytes).toBeGreaterThan(0);
+    expect(peak).toBeLessThan(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES);
   }, 120_000);
 
   it('ADV41-9 retention in one workspace never touches another workspace in the same database (control)', async () => {
