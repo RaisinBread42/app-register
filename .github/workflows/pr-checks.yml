@@ -1,5 +1,5 @@
-# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 3 shards, e2e in 3 shards)
-# so the whole run takes about 5 minutes instead of 12.
+# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 4 shards, e2e in 6 shards)
+# so the whole run stays within the 4-minute CI budget (CLAUDE.md; docs/quality/build-speed.md).
 name: PR checks
 
 on:
@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -119,15 +119,15 @@ jobs:
 
       - run: npm ci
 
-      - name: Unit tests (shard ${{ matrix.shard }} of 3)
-        run: npx vitest run --shard=${{ matrix.shard }}/3
+      - name: Unit tests (shard ${{ matrix.shard }} of 4)
+        run: npx vitest run --shard=${{ matrix.shard }}/4
 
   e2e:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:18
@@ -152,7 +152,33 @@ jobs:
 
       - run: npm ci
 
-      - run: npx playwright install --with-deps chromium
+      # [108] The browser is cached between runs, keyed on the exact Playwright version in package-lock.json.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/@playwright/test"].version')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: browser-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # [108] Ubuntu's package server sometimes fails: try up to 3 times. With a cached browser only its system packages
+      # are installed.
+      - name: Install the browser and its system packages (retried)
+        env:
+          IS_BROWSER_CACHED: ${{ steps.browser-cache.outputs.cache-hit }}
+        run: |
+          for attempt in 1 2 3; do
+            if [ "$IS_BROWSER_CACHED" = "true" ]; then
+              npx playwright install-deps chromium && exit 0
+            else
+              npx playwright install --with-deps chromium && exit 0
+            fi
+            echo "::warning::Browser install failed (attempt $attempt of 3); retrying in 15 s."
+            sleep 15
+          done
+          exit 1
 
       # Next.js reuses its compile cache between runs, so the build in each shard is quicker.
       - uses: actions/cache@v4
@@ -162,10 +188,10 @@ jobs:
           restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
       # Each shard has its own database and seed; files keep their order within a shard (playwright.config.ts).
-      - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 3)
+      - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 6)
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
-        run: npm run e2e -- --shard=${{ matrix.shard }}/3
+        run: npm run e2e -- --shard=${{ matrix.shard }}/6
 
       - name: Summarise e2e in the job summary
         if: always()
