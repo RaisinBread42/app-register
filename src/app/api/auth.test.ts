@@ -88,13 +88,17 @@ const ADMIN_ONLY: [string, string][] = [
   ['GET', '/api/share-links'],
   ['POST', '/api/share-links'],
   ['POST', '/api/share-links/{id}/revoke'],
+  ['POST', '/api/cima/entities'],
+  ['POST', '/api/cima/entities/{id}/archive'],
+  ['POST', '/api/cima/entities/{id}/roles'],
+  ['POST', '/api/cima/entities/{id}/roles/{roleId}/remove'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -118,7 +122,10 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     const notice = (await api('POST', '/api/notices', {category: 'pricing', severity: 'high', title: 'Price rises 8%', summary: 'From £10 to £10.80.', appIds: [app.id]})).body.notice;
     const alert = (await api('GET', `/api/apps/${app.id}`)).body.app.alerts[0];
     const apiKey = (await api('POST', '/api/api-keys', {name: 'A agent'})).body.apiKey;
-    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId};
+    // [93] A CIMA legal entity, its compliance owner being A's Admin.
+    const entity = (await api('POST', '/api/cima/entities', {legalName: 'Contoso Trust Ltd', licenceType: 'corporate_services', reportingContactIds: [person.id], complianceOwnerUserId: first.userId})).body.entity;
+    const entityRole = (await api('GET', `/api/cima/entities/${entity.id}/roles`)).body.roles[0];
+    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId, entity: entity.id, entityRole: entityRole.id};
   });
 
   /** A real path for a route template, filled with workspace A's ids. */
@@ -132,10 +139,12 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       '/api/notice-alerts/': a.alert,
       '/api/api-keys/': a.apiKey,
       '/api/users/': a.admin,
+      '/api/cima/entities/': a.entity,
     };
     return template
       .replace('{dependencyId}', a.dependency)
       .replace('{hostingId}', a.hosting)
+      .replace('{roleId}', a.entityRole)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 
@@ -150,7 +159,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
         calls += 1;
         expect(call.status, `${method} ${template} must be answered as B, not refused as signed out`).not.toBe(401);
         const text = JSON.stringify(call.body ?? '');
-        const isLeak = Object.values(a).some((id) => text.includes(id)) || text.includes('Contoso CRM') || text.includes('avery@example.test');
+        const isLeak = Object.values(a).some((id) => text.includes(id)) || text.includes('Contoso CRM') || text.includes('Contoso Trust') || text.includes('avery@example.test');
         if (isLeak || (call.status < 300 && template.includes('{'))) {
           leaks.push(`${method} ${template} → ${call.status}`);
         }

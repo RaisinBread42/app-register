@@ -113,8 +113,8 @@ describe('[41] export, personal data and retention', () => {
     expect(await applyRetention(t.db, t.workspaceId, new Date('2026-11-29T05:00:00Z'))).toMatchObject({alertDeliveries: 0, digestDeliveries: 0});
   }, 60_000);
 
-  it('AC4: neither the product nor its docs claim a compliance certification', () => {
-    const CLAIM = /\b(SOC[- ]?[12]|ISO\/?(IEC )?[\s-]?27001|HIPAA|PCI[- ]?DSS|FedRAMP|Cyber Essentials)\b|\b(certified|certification|accredited|accreditation|audited)\b/i;
+  it('AC4: neither the product nor its docs claim a compliance certification ([93]: nor call an entity compliant or CIMA-approved)', () => {
+    const CLAIM = /\b(SOC[- ]?[12]|ISO\/?(IEC )?[\s-]?27001|HIPAA|PCI[- ]?DSS|FedRAMP|Cyber Essentials)\b|\b(certified|certification|accredited|accreditation|audited|compliant|endorsed|endorsement|CIMA[- ]approved)\b/i;
     // Saying that no certification is claimed is the point, not a claim: "does not claim", "never promise".
     const DISCLAIMER = /\b(?:does not|do not|never|not) (?:claim|promise)\b/i;
     // The spec is where the rule is written ("do not promise compliance certification"); research notes are sources.
