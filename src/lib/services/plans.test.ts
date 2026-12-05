@@ -74,8 +74,10 @@ describe('[83] plans and limits', () => {
       await cp(MIGRATIONS_FOLDER, folder, {recursive: true});
       const journalPath = join(folder, 'meta', '_journal.json');
       const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {entries: {tag: string}[]};
-      const before = {...journal, entries: journal.entries.filter((entry) => !entry.tag.endsWith('free_plan_limits'))};
-      expect(before.entries.length).toBe(journal.entries.length - 1);
+      // Cut the journal before this migration: the migrator skips any migration older than the newest one applied.
+      const plansAt = journal.entries.findIndex((entry) => entry.tag.endsWith('free_plan_limits'));
+      expect(plansAt).toBeGreaterThan(0);
+      const before = {...journal, entries: journal.entries.slice(0, plansAt)};
       await writeFile(journalPath, JSON.stringify(before));
       const client = new PGlite();
       const db = drizzle(client, {schema});
