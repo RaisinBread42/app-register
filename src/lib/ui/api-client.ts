@@ -59,6 +59,8 @@ import {
   type IncidentImpact,
   type IncidentScope,
   type MonitoringSourceStatus,
+  type ConnectedSourceKind,
+  type SourceSyncStatus,
   type NoticeAlertStatus,
   type PersonStatus,
   type MemberRole,
@@ -386,6 +388,24 @@ export type MonitoringSource = {
   lastError: string | null;
   appNames: string[];
   url: string;
+};
+
+/** [88] A connected source on Settings › Sources and syncing, as `GET /api/settings/connected-sources` answers it. */
+export type ConnectedSource = {
+  id: string;
+  kind: ConnectedSourceKind;
+  scope: string | null;
+  status: SourceSyncStatus;
+  lastSyncAt: string | null;
+  lastFailedAt: string | null;
+  error: string | null;
+  nextRunAt: string | null;
+  appsFed: number | null;
+  appsNotUpdated: number;
+  connectedNow: number | null;
+  repositories: number | null;
+  repositoriesNotRead: number | null;
+  isRevoked: boolean;
 };
 
 export type NoticeMatch = {
@@ -945,6 +965,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async listMonitoringSources(): Promise<MonitoringSource[]> {
       return (await get<{sources: MonitoringSource[]}>(API_ROUTES.monitoringSources)).sources;
+    },
+    /** [88] Every connected source, failing ones first (Admin only). */
+    async listConnectedSources(): Promise<ConnectedSource[]> {
+      return (await get<{sources: ConnectedSource[]}>(API_ROUTES.connectedSources)).sources;
     },
     /** [41] People who left and still have their name and email. */
     async listPeopleWhoLeft(): Promise<Person[]> {

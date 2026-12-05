@@ -44,6 +44,11 @@ const NO_MANIFEST = 'No package-lock.json or package.json at the repository root
 const ARCHIVED_REPOSITORY = 'The repository is disabled: its files cannot be read, so the dependencies read before are kept';
 const LINK_CHANGED = 'The repository link changed while it was being read: nothing was written';
 
+/** [88] Whether a repository's stored `syncError` says its last read failed; no manifest or a disabled repository is a read that answered. */
+export function isReadFailure(syncError: string | null): boolean {
+  return syncError !== null && syncError !== NO_MANIFEST && syncError !== ARCHIVED_REPOSITORY;
+}
+
 function validText(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
   // No control characters (a NUL cannot even be stored).

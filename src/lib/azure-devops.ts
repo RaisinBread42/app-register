@@ -32,7 +32,7 @@ export function isAzureRepositoryName(organization: string, project: string, nam
 
 function failure(status: number): SourceReadError {
   if (status === HTTP_STATUS.unauthorized || status === NON_AUTHORITATIVE || (status >= 300 && status < 400)) {
-    return new SourceReadError('Azure DevOps refused the token: rotate it in Settings › Monitoring sources');
+    return new SourceReadError('Azure DevOps refused the token: rotate it in Settings › Sources and syncing');
   }
   if (status === HTTP_STATUS.forbidden) {
     return new SourceReadError('Azure DevOps refused the request: the token lacks Code (Read) access to this repository');
