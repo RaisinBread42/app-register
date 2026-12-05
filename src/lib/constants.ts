@@ -40,6 +40,12 @@ export const ROUTES = {
   workspaceNew: '/workspaces/new',
   /** [85] New this week: proposals to decide, facts recorded automatically, notices resolved by a deploy. */
   changes: '/changes',
+  /** [91] The free public stack check (no sign-in), a stored result (`/check/r/:token`), and keeping one (`?result=`, signed in). */
+  check: '/check',
+  checkResult: '/check/r',
+  checkKeep: '/check/keep',
+  /** [83] What the free and the paid plan include, and how to upgrade. */
+  pricing: '/pricing',
   /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
   share: '/share',
 } as const;
@@ -103,6 +109,8 @@ export const UI_QUERY = {
   code: 'code',
   /** Search text the topbar hands to the applications list. */
   search: 'q',
+  /** [91] The stack check result to keep watching (its token). */
+  result: 'result',
   /** `?add=1` opens the add-application dialog on the applications list. */
   add: 'add',
   /** Applications list filters and sort, kept in the URL so Back and shared links restore them. */
@@ -218,6 +226,8 @@ export const ENV = {
   cognitoUserPoolId: 'COGNITO_USER_POOL_ID',
   cognitoClientId: 'COGNITO_CLIENT_ID',
   cognitoDomain: 'COGNITO_DOMAIN',
+  /** [83] Where "Contact us to upgrade" on the pricing page writes to: a team mailbox, never a person's own email. */
+  upgradeContactEmail: 'UPGRADE_CONTACT_EMAIL',
 } as const;
 
 /** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
@@ -304,6 +314,8 @@ export const API_ROUTES = {
   sessions: `${API_PATH_PREFIX}/sessions`,
   /** [37] `GET` says whether the first Admin still has to be created; `POST` creates it. */
   setup: `${API_PATH_PREFIX}/setup`,
+  /** [91] `POST` (no token) runs the free stack check; `GET /:token` reads a result; `POST /:token/application` keeps watching it. */
+  stackChecks: `${API_PATH_PREFIX}/stack-checks`,
   /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
   cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
   /** [37] The workspace's users and their roles (Admin only). */
@@ -368,6 +380,8 @@ export const API_ROUTES = {
   changes: `${API_PATH_PREFIX}/changes`,
   /** [85] `POST …/:id/decision` accepts or ignores a proposal. */
   proposals: `${API_PATH_PREFIX}/proposals`,
+  /** [83] `GET` the workspace's plan and how much of its limits is used. */
+  workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
@@ -421,6 +435,8 @@ export const API_SUB_ROUTE = {
   acknowledge: 'acknowledge',
   /** `POST /api/apps/:id/dependencies/import` */
   import: 'import',
+  /** [91] `POST /api/stack-checks/:token/application` */
+  application: 'application',
   /** `POST /api/apps/:id/contract` and `POST /api/apps/:id/contract/decision` ([34]) */
   contract: 'contract',
   decision: 'decision',
@@ -749,6 +765,8 @@ export const AUDIT_ACTION = {
   invitationRevoked: 'workspace.invitation_revoked',
   /** [81] Someone signed in with an invited email and became a member (to: the role). */
   invitationAccepted: 'workspace.invitation_accepted',
+  /** [83] An operator switched the workspace's plan (from and to: free or paid; from is empty for a workspace from before plans). */
+  workspacePlanChanged: 'workspace.plan_changed',
   /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
   shareLinkCreated: 'share_link.created',
   shareLinkRevoked: 'share_link.revoked',
@@ -773,6 +791,12 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 
 /** Who did it, when no person or key did: a scheduled job or a check. Until sign-in ([37]) people act through an API key. */
 export const ACTOR_SYSTEM_NAME = 'System';
+/** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
+export const ACTOR_OPERATOR_NAME = 'Operator';
+/** [83] The longest `--by` label set-plan records with the operator (who asked, or the ticket). */
+export const OPERATOR_LABEL_MAX_LENGTH = 100;
+/** [83] set-plan's required argument naming who switched the plan. */
+export const SET_PLAN_BY_FLAG = '--by';
 /** The session setting a retention job sets to delete expired audit events ([41]); nothing else may delete them. */
 export const AUDIT_RETENTION_SETTING = 'app.audit_retention';
 export const ACTION_NOTE_MAX_LENGTH = 1000;
@@ -1157,6 +1181,8 @@ export const API_HEADER = {
   /** [59] Where a request really came in, behind the platform's proxy: for links handed to people. */
   forwardedHost: 'x-forwarded-host',
   forwardedProto: 'x-forwarded-proto',
+  /** [91] The host a page request was sent to, for a share link when APP_PUBLIC_URL is not set. */
+  host: 'host',
   /** [90] The visitor's address, for rate-limiting the public share page; the UI server passes it on. */
   forwardedFor: 'x-forwarded-for',
   retryAfter: 'retry-after',
@@ -1403,7 +1429,8 @@ export const DEPENDENCY_SOURCE = {
 export const DEPENDENCY_SOURCES = Object.values(DEPENDENCY_SOURCE);
 export type DependencySource = (typeof DEPENDENCY_SOURCES)[number];
 
-export const BYTES_PER_MB = 1024 * 1024;
+export const BYTES_PER_KB = 1024;
+export const BYTES_PER_MB = 1024 * BYTES_PER_KB;
 
 /** Largest package.json / package-lock.json the import accepts (5 MB of text). */
 export const DEPENDENCY_IMPORT_MAX_BYTES = 5 * BYTES_PER_MB;
@@ -1702,6 +1729,81 @@ export const DEPLOYS_ARE_TRUTH_DAYS = 30;
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */
 export const CHANGES_WINDOW_DAYS = 7;
+// [91] The free public stack check
+/** Largest pasted package.json, or one read from a public GitHub repository. */
+export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;
+/** Most packages one check looks up: a bigger file is refused with words. */
+export const STACK_CHECK_MAX_PACKAGES = 300;
+/** Longest one check may take, outside calls included; past it the check answers "took too long". */
+export const STACK_CHECK_BUDGET_MS = 20_000;
+/** How long a result (and its share link) is kept. */
+export const STACK_CHECK_RESULT_DAYS = 30;
+/** Checks one visitor's address may run per day (UTC), and checks everyone together may run per day. */
+export const STACK_CHECK_DAILY_LIMIT_PER_ADDRESS = 20;
+export const STACK_CHECK_DAILY_LIMIT_TOTAL = 2000;
+/**
+ * Repository-URL checks everyone together may run per UTC hour: the check reads GitHub without an account, which
+ * GitHub allows 60 times an hour per server address; the rest is left for retries and other reads. Past it, pasting
+ * the package.json still works.
+ */
+export const STACK_CHECK_GITHUB_HOURLY_LIMIT = 40;
+/** An IPv6 visitor is counted by their /64 network (what one home or server is usually given), not each address in it. */
+export const STACK_CHECK_IPV6_PREFIX_GROUPS = 4;
+/** The rate-limit row that counts every visitor's checks of the day; a visitor's row holds a 64-character hash. */
+export const STACK_CHECK_ALL_VISITORS = 'all';
+/** The rate-limit row that counts the day's repository-URL checks in one UTC hour: this prefix and the hour (`github-07`). */
+export const STACK_CHECK_GITHUB_HOUR_PREFIX = 'github-';
+/**
+ * What a dependency that is not a registry version (a local path, a git or tarball URL, a workspace link) is stored and
+ * shown as: never its text, which can hold a home folder's name or a token. It is not looked up anywhere.
+ */
+export const STACK_CHECK_SPEC_KIND = {localPath: 'local path', gitUrl: 'git URL', tarballUrl: 'tarball URL', other: 'not a registry version'} as const;
+export const STACK_CHECK_SPEC_KINDS: readonly string[] = Object.values(STACK_CHECK_SPEC_KIND);
+/** What a request's address is counted as when it cannot be read. */
+export const STACK_CHECK_UNKNOWN_ADDRESS = 'unknown';
+/** Longest project name kept from a package.json. */
+export const STACK_CHECK_PROJECT_NAME_MAX_LENGTH = 100;
+/** What one finding of the check is about. */
+export const STACK_CHECK_FINDING = {advisory: 'advisory', endOfSupport: 'end_of_support', outdated: 'outdated'} as const;
+export const STACK_CHECK_FINDINGS = Object.values(STACK_CHECK_FINDING);
+export type StackCheckFinding = (typeof STACK_CHECK_FINDINGS)[number];
+/** Where a runtime's version is read from in a package.json; shown as the finding's place. */
+export const STACK_CHECK_NODE_ENGINE = 'engines.node';
+/** endoflife.date's product for Node.js, and the npm packages whose releases endoflife.date tracks, with the name people know them by. */
+export const STACK_CHECK_NODE_PRODUCT = {product: 'nodejs', label: 'Node.js'} as const;
+export const STACK_CHECK_EOL_PACKAGES: Readonly<Record<string, {product: string; label: string}>> = {
+  '@angular/core': {product: 'angular', label: 'Angular'},
+  react: {product: 'react', label: 'React'},
+  vue: {product: 'vue', label: 'Vue'},
+  next: {product: 'nextjs', label: 'Next.js'},
+  nuxt: {product: 'nuxt', label: 'Nuxt'},
+  electron: {product: 'electron', label: 'Electron'},
+  jquery: {product: 'jquery', label: 'jQuery'},
+  '@nestjs/core': {product: 'nestjs', label: 'NestJS'},
+  'ember-source': {product: 'emberjs', label: 'Ember'},
+};
+/** Public pages a finding links to as its source. */
+export const END_OF_LIFE_PAGE_URL = 'https://endoflife.date';
+export const NPM_PACKAGE_PAGE_URL = 'https://www.npmjs.com/package';
+/** The only web hosts a repository URL may name; it is never fetched, only read for its owner and name. */
+export const GITHUB_WEB_HOSTS: readonly string[] = ['github.com', 'www.github.com'];
+
+/**
+ * [83] A workspace's plan. New workspaces start free; a workspace from before plans has no plan stored (null) and is
+ * never limited: it counts as paid. Only an operator changes it (`scripts/set-plan.ts`); there are no payments yet.
+ */
+export const PLAN = {free: 'free', paid: 'paid'} as const;
+export const PLANS = Object.values(PLAN);
+export type Plan = (typeof PLANS)[number];
+/** [83] What the free plan holds per workspace: active applications, and connected sources (code hosts, Azure, Entra). Monitoring, notices, digests and share links are never limited. */
+export const FREE_PLAN_LIMIT = {apps: 10, sources: 1} as const;
+/** [83] What a plan limits, as the plan usage names it: active applications or connected sources. */
+export const PLAN_ALLOWANCE = {apps: 'apps', sources: 'sources'} as const;
+export type PlanAllowance = (typeof PLAN_ALLOWANCE)[keyof typeof PLAN_ALLOWANCE];
+/** [83] The API's `code` on a 403 when a free workspace is at its limit, so the UI, scripts and agents can tell it apart. */
+export const PLAN_LIMIT_ERROR = {apps: 'plan-limit-apps', sources: 'plan-limit-sources'} as const;
+export const PLAN_LIMIT_ERRORS = Object.values(PLAN_LIMIT_ERROR);
+export type PlanLimitErrorCode = (typeof PLAN_LIMIT_ERRORS)[number];
 
 // [86] Azure connector (Resource Graph)
 /** The only Azure hosts called: Microsoft sign-in for a token, and Azure Resource Manager for Resource Graph. Read-only. */

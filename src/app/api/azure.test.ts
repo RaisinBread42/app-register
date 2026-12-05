@@ -1,10 +1,13 @@
 import {randomBytes} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {PLAN, PLAN_LIMIT_ERROR} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {OPERATOR_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
+import {setWorkspacePlan} from '@/lib/services/plans';
 import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_TENANT, siteRow} from '@/lib/services/test/fake-azure';
 
 let t: TestDb;
@@ -17,6 +20,7 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 /** [86] The Azure connection through the handlers (PGlite), against the OpenAPI spec, with a fake Azure. Fictional data only. */
 
 const CONNECTION = {tenantId: FAKE_TENANT, clientId: FAKE_CLIENT, clientSecret: FAKE_SECRET};
+const GITHUB_TOKEN = {label: 'Read-only', token: 'github_pat_11FICTIONAL0000000000_abcdefghijklmnop'};
 
 describe('[86] Azure connection API', () => {
   let key: string;
@@ -60,5 +64,32 @@ describe('[86] Azure connection API', () => {
     const refused = await api('POST', '/api/settings/azure', {...CONNECTION, tenantId: 'contoso.onmicrosoft.com/../x'});
     expect(refused.status).toBe(400);
     expect((await api('GET', '/api/settings/azure')).body.azure).toBeNull();
+  }, 60_000);
+
+  it('[83] AC2: on the free plan a GitHub token is the one connected source, so Azure is refused with plan-limit-sources', async () => {
+    await setWorkspacePlan(t.db, t.workspaceId, PLAN.free, OPERATOR_ACTOR);
+    expect((await api('POST', '/api/settings/source-credentials', GITHUB_TOKEN)).status).toBe(201);
+    const refused = await api('POST', '/api/settings/azure', CONNECTION);
+    expect([refused.status, refused.body.code]).toEqual([403, PLAN_LIMIT_ERROR.sources]);
+    expect((await api('GET', '/api/settings/azure')).body.azure).toBeNull();
+  }, 60_000);
+
+  it('[83] AC2: on the free plan Azure is the one connected source, so a GitHub token is refused', async () => {
+    await setWorkspacePlan(t.db, t.workspaceId, PLAN.free, OPERATOR_ACTOR);
+    expect((await api('POST', '/api/settings/azure', CONNECTION)).status).toBe(200);
+    const refused = await api('POST', '/api/settings/source-credentials', GITHUB_TOKEN);
+    expect([refused.status, refused.body.code]).toEqual([403, PLAN_LIMIT_ERROR.sources]);
+  }, 60_000);
+
+  it('[83] at the free limit, replacing the Azure secret still works: it adds no source', async () => {
+    await setWorkspacePlan(t.db, t.workspaceId, PLAN.free, OPERATOR_ACTOR);
+    expect((await api('POST', '/api/settings/azure', CONNECTION)).status).toBe(200);
+    const replaced = await api('POST', '/api/settings/azure', {...CONNECTION, clientSecret: `${FAKE_SECRET}NEW1`});
+    expect([replaced.status, replaced.body.azure.hint]).toEqual([200, 'NEW1']);
+  }, 60_000);
+
+  it('[83] a workspace with no plan stored is never limited: a token and Azure both connect', async () => {
+    expect((await api('POST', '/api/settings/source-credentials', GITHUB_TOKEN)).status).toBe(201);
+    expect((await api('POST', '/api/settings/azure', CONNECTION)).status).toBe(200);
   }, 60_000);
 });

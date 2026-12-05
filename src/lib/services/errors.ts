@@ -1,4 +1,4 @@
-import {PG_ERROR_CODE, type SignInError} from '@/lib/constants';
+import {PG_ERROR_CODE, type PlanLimitErrorCode, type SignInError} from '@/lib/constants';
 
 /** Bad input from the caller: the API answers 400 with the message. */
 export class ValidationError extends Error {
@@ -40,6 +40,14 @@ export class ForbiddenError extends Error {
   }
 }
 
+/** [91] An outside source gave no usable answer in time: the API answers 503 with the message. */
+export class SourceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SourceUnavailableError';
+  }
+}
+
 /** [90] Too many requests from one visitor in a short time: the API answers 429 with a Retry-After. */
 export class RateLimitedError extends Error {
   constructor(
@@ -63,6 +71,17 @@ export class SignInRefusedError extends ForbiddenError {
   ) {
     super(message);
     this.name = 'SignInRefusedError';
+  }
+}
+
+/** [83] A free workspace is at its plan's limit: the API answers 403 with the message and a `code` (one of PLAN_LIMIT_ERROR). */
+export class PlanLimitError extends ForbiddenError {
+  constructor(
+    message: string,
+    readonly code: PlanLimitErrorCode,
+  ) {
+    super(message);
+    this.name = 'PlanLimitError';
   }
 }
 

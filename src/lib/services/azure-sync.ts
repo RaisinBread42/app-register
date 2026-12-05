@@ -20,6 +20,7 @@ import {SourceReadError} from '@/lib/source-read';
 import {actorColumns, type Actor} from './actor';
 import {propose, recordFacts, type FactInput} from './change-log';
 import {errorCode, NotFoundError, ValidationError} from './errors';
+import {assertRoomForSource} from './plans';
 
 /**
  * [86] Azure connector, read-only (spec §3 P1, plan Pillar 1: where each app runs, kept current without typing). An
@@ -138,6 +139,10 @@ export async function connectAzure(db: AppDatabase, workspaceId: string, input: 
   const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastAttemptAt: null, lastError: null};
   await db.transaction(async (tx) => {
     const [existing] = await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
+    // [83] A new connection is a connected source; replacing the secret of this one adds nothing.
+    if (!existing) {
+      await assertRoomForSource(tx, workspaceId);
+    }
     if (existing) {
       await tx.update(azureConnections).set(values).where(eq(azureConnections.id, existing.id));
     } else {

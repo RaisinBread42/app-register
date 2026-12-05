@@ -11,7 +11,7 @@ import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {AZURE_APP_TAG, AZURE_RESOURCE_KIND_LABEL} from '@/lib/constants';
+import {AZURE_APP_TAG, AZURE_RESOURCE_KIND_LABEL, FREE_PLAN_LIMIT} from '@/lib/constants';
 import type {AzureConnection} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {connectAzureAction, disconnectAzureAction, syncAzureAction} from '../actions';
@@ -21,7 +21,13 @@ import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
 
 type Unlinked = AzureConnection['unlinked'][number];
-type Props = {azure: AzureConnection | null; isKeySet: boolean; connectKey: string};
+type Props = {
+  azure: AzureConnection | null;
+  isKeySet: boolean;
+  /** [83] The free plan's connected sources are all used: Connect waits for the paid plan (the upgrade card says so). Replacing the secret still works. */
+  isFull?: boolean;
+  connectKey: string;
+};
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
@@ -38,7 +44,7 @@ function readLine(azure: AzureConnection): string {
  * service principal by its ids and the last four characters of its secret, the last read, and the resources no app is
  * linked to yet. A failed read is a red banner with how to fix it, never an empty list.
  */
-export function AzureSection({azure, isKeySet, connectKey}: Props) {
+export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Props) {
   const [isEditing, setIsEditing] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [tenantId, setTenantId] = useState(azure?.tenantId ?? '');
@@ -62,7 +68,14 @@ export function AzureSection({azure, isKeySet, connectKey}: Props) {
       subtitle="Read-only. Where each application runs, kept current every night: new resources wait for your OK in New this week."
       action={
         !isKeySet ? undefined : !azure ? (
-          <Button label="Connect Azure" variant="primary" size="sm" onClick={() => setIsEditing(true)} />
+          <Button
+            label="Connect Azure"
+            variant={isFull ? 'secondary' : 'primary'}
+            size="sm"
+            isDisabled={isFull}
+            tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
+            onClick={() => setIsEditing(true)}
+          />
         ) : (
           <Button label="Read now" variant="secondary" size="sm" isLoading={read.isPending} onClick={() => read.run(() => syncAzureAction())} />
         )

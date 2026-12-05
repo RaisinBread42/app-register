@@ -21,7 +21,8 @@ export async function signInAction(email: string, password: string, next: string
   redirect(safeNextPath(next, ROUTES.home));
 }
 
-export async function setUpAction(input: FirstAdminInput): Promise<ActionResult> {
+/** [91] `next`: where to go once set up (only a path on this site), such as keeping a stack check. */
+export async function setUpAction(input: FirstAdminInput, next: string | null = null): Promise<ActionResult> {
   let session: SessionStart | undefined;
   const result = await runAction(async () => {
     session = await publicApiClient().setUp(input);
@@ -30,5 +31,5 @@ export async function setUpAction(input: FirstAdminInput): Promise<ActionResult>
     return result;
   }
   await keepSession(session);
-  redirect(ROUTES.home);
+  redirect(safeNextPath(next, ROUTES.home));
 }

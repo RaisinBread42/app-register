@@ -119,9 +119,12 @@ test('ADV70-E4 j and k walk across the group tables in order, and r marks a row 
   await page.goto('/notices');
   await expect(urgencyHeading(page, 'Act now')).toBeVisible();
   await expect(urgencyHeading(page, 'To look at')).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
-  await expect(rows(page).nth(0)).toBeFocused();
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(rows(page).nth(0)).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await expect(rows(page).nth(0)).toHaveText('Licence fee doubles from January');
   await page.keyboard.press('j');
   await expect(rows(page).nth(1)).toBeFocused();

@@ -10,6 +10,7 @@ import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
+import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 
 /**
@@ -110,7 +111,7 @@ export async function listCredentials(db: AppDatabase, workspaceId: string): Pro
   }));
 }
 
-/** Stores a token, encrypted; only its last four characters are ever shown again. */
+/** Stores a token, encrypted; only its last four characters are ever shown again. [83] Refused past the free plan's connected sources. */
 export async function addCredential(db: AppDatabase, workspaceId: string, input: {provider?: unknown; label?: unknown; token?: unknown}, actor: Actor): Promise<CredentialView> {
   const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
   const label = validText(input.label, 'label');
@@ -118,6 +119,7 @@ export async function addCredential(db: AppDatabase, workspaceId: string, input:
   const sealed = sealToken(token);
   const id = newId();
   await db.transaction(async (tx) => {
+    await assertRoomForSource(tx, workspaceId);
     await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
     await recordCredentialEvent(tx, workspaceId, id, 'added', label, actor);
   });

@@ -30,7 +30,9 @@ function messageFor(error: unknown): string {
     return ACTION_MESSAGE.unexpected;
   }
   // [37] A wrong password, an ended session or a Member trying an Admin action: the API's message says what to do.
-  if (error.status === HTTP_STATUS.badRequest || error.status === HTTP_STATUS.unauthorized || error.status === HTTP_STATUS.forbidden) {
+  // [91] A rate limit or a public source not answering: the message says when to try again.
+  const sayAsItIs: readonly number[] = [HTTP_STATUS.badRequest, HTTP_STATUS.unauthorized, HTTP_STATUS.forbidden, HTTP_STATUS.tooManyRequests, HTTP_STATUS.serviceUnavailable];
+  if (sayAsItIs.includes(error.status)) {
     return error.message;
   }
   if (error.status === HTTP_STATUS.unprocessable) {
