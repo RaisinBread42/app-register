@@ -1,6 +1,6 @@
 import {headers} from 'next/headers';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDER, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
 import {publicOriginOfPage} from '@/lib/public-origin';
 import {areInvitationsOn} from '@/lib/invitations-mode';
@@ -128,6 +128,13 @@ async function adminSources(client: ReturnType<typeof apiClient>) {
       fullSources={fullAllowance(plan, PLAN_ALLOWANCE.sources)}
       origin={publicOriginOfPage(await headers())}
       now={new Date().toISOString()}
+      keys={{
+        add: {[SOURCE_PROVIDER.github]: crypto.randomUUID(), [SOURCE_PROVIDER.azureDevOps]: crypto.randomUUID()},
+        rotate: keysFor(credentials),
+        revoke: keysFor(credentials),
+        connect: {azure: crypto.randomUUID(), entra: crypto.randomUUID()},
+        disconnectEntra: crypto.randomUUID(),
+      }}
     />
   );
 }

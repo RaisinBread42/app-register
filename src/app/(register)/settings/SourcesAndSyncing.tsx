@@ -1,10 +1,11 @@
+'use client';
+
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CONNECT_A_SOURCE_ANCHOR, CONNECTED_SOURCE_KIND, PLAN_ALLOWANCE, SOURCE_PROVIDERS, SOURCE_SYNC_STATUS, type ConnectedSourceKind} from '@/lib/constants';
+import {CONNECT_A_SOURCE_ANCHOR, CONNECTED_SOURCE_KIND, PLAN_ALLOWANCE, SOURCE_PROVIDERS, SOURCE_SYNC_STATUS, type ConnectedSourceKind, type SourceProvider} from '@/lib/constants';
 import type {AzureConnection, ConnectedSource, EntraConnection, MonitoringSource, SourceCredential} from '@/lib/ui/api-client';
-import {keysFor} from '../_components/idempotency-keys';
 import {UpgradeCard} from '../_components/UpgradeCard';
 import {AssistantsCard} from './AssistantsCard';
 import {AzureSection} from './AzureSection';
@@ -29,27 +30,39 @@ type Props = {
   /** This App Register's own address, for the deploy step and the MCP server. */
   origin: string;
   now: string;
+  /**
+   * Idempotency-Keys, made by the page on the server for each render, so a retry sends the same key. A source's fix in
+   * the failing banner and its card share one key: both send the same rotate or connect.
+   */
+  keys: SourcesKeys;
+};
+
+export type SourcesKeys = {
+  add: Record<SourceProvider, string>;
+  rotate: Record<string, string>;
+  revoke: Record<string, string>;
+  connect: {azure: string; entra: string};
+  disconnectEntra: string;
 };
 
 /**
- * [88] Settings › Sources and syncing for an Admin, made fresh on each render (its Idempotency-Keys too): a failing
- * source first with its fix, then every connected source, how to sync on every deploy and how to connect an AI
- * assistant, then the connector cards ([42], [43], [86], [87]) and the public sources. One primary action: the first
- * failing source's fix, else the upgrade card's ([83]), else Connect a source.
+ * [88] Settings › Sources and syncing for an Admin: a failing source first with its fix, then every connected source,
+ * how to sync on every deploy and how to connect an AI assistant, then the connector cards ([42], [43], [86], [87]) and
+ * the public sources. One primary action: the first failing source's fix, else the upgrade card's ([83]), else Connect
+ * a source.
  */
-export function SourcesAndSyncing({connected, credentials, isKeySet, azure, entra, apps, publicSources, fullSources, origin, now}: Props) {
+export function SourcesAndSyncing({connected, credentials, isKeySet, azure, entra, apps, publicSources, fullSources, origin, now, keys}: Props) {
   const isFailing = connected.some((source) => source.status === SOURCE_SYNC_STATUS.failing);
   const ofKind = (kind: ConnectedSourceKind) => connected.find((source) => source.kind === kind);
-  const connectKeys = {azure: crypto.randomUUID(), entra: crypto.randomUUID()};
   return (
     <VStack gap={6}>
       <FailingSources
         sources={connected}
         isKeySet={isKeySet}
-        rotateKeys={keysFor(credentials)}
+        rotateKeys={keys.rotate}
         azure={azure}
         entra={entra.connection?.isConnected ? entra.connection : null}
-        connectKeys={connectKeys}
+        connectKeys={keys.connect}
       />
       {fullSources && <UpgradeCard kind={PLAN_ALLOWANCE.sources} used={fullSources.used} limit={fullSources.limit} isPrimary={!isFailing} />}
       <ConnectedSourcesSection sources={connected} now={now} isConnectPrimary={!isFailing && !fullSources} />
@@ -74,13 +87,13 @@ export function SourcesAndSyncing({connected, credentials, isKeySet, azure, entr
           credentials={credentials.filter((credential) => credential.provider === provider)}
           isKeySet={isKeySet}
           isFull={fullSources !== null}
-          addKey={crypto.randomUUID()}
-          rotateKeys={keysFor(credentials)}
-          revokeKeys={keysFor(credentials)}
+          addKey={keys.add[provider]}
+          rotateKeys={keys.rotate}
+          revokeKeys={keys.revoke}
         />
       ))}
-      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={connectKeys.azure} apps={apps} />
-      <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} isFull={fullSources !== null} keys={{connect: connectKeys.entra, disconnect: crypto.randomUUID()}} />
+      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={keys.connect.azure} apps={apps} />
+      <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} isFull={fullSources !== null} keys={{connect: keys.connect.entra, disconnect: keys.disconnectEntra}} />
       <VStack gap={1}>
         <Heading level={2}>Public sources</Heading>
         <Text color="secondary">The public feeds every workspace is checked against. Nothing to connect: they need no token.</Text>

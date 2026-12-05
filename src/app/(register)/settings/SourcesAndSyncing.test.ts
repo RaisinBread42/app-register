@@ -69,6 +69,13 @@ function page(connected: ConnectedSource[], fullSources: {used: number; limit: n
       fullSources,
       origin: ORIGIN,
       now: NOW,
+      keys: {
+        add: {[SOURCE_PROVIDER.github]: 'key-add-github', [SOURCE_PROVIDER.azureDevOps]: 'key-add-devops'},
+        rotate: {[DEVOPS_TOKEN.id]: 'key-rotate'},
+        revoke: {[DEVOPS_TOKEN.id]: 'key-revoke'},
+        connect: {azure: 'key-azure', entra: 'key-entra'},
+        disconnectEntra: 'key-disconnect',
+      },
     }),
   );
 }
