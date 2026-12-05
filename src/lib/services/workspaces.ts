@@ -2,6 +2,7 @@ import {and, asc, count, desc, eq, gt, isNotNull, isNull, lte, min, sql, type SQ
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
+  AUTH_PROVIDER,
   DEFAULT_WORKSPACE_NAME,
   DEFAULT_WORKSPACE_SLUG,
   INVITATION_DAYS,
@@ -175,7 +176,7 @@ function slugFor(name: string): string {
  * Creates a workspace with the person as its Admin, and makes it their last-used one, so they land in it. With a
  * `creationKey` (the request's Idempotency-Key) it runs at most once per person and key: a repeat answers with the
  * workspace the first run made, wherever the person's session is now. [111] Within the rate limit, for the person and
- * for `visitor` (their address, when known), with every auth provider.
+ * for `visitor` (their address, when known), with every auth provider. Someone's first workspace records their sign-up.
  */
 export async function createWorkspace(
   db: AppDatabase,
@@ -187,7 +188,7 @@ export async function createWorkspace(
 ): Promise<MyWorkspace> {
   const cleanName = workspaceName(name);
   return db.transaction(async (tx) => {
-    const [user] = await tx.select({name: users.name}).from(users).where(eq(users.id, userId));
+    const user = await lockedPerson(tx, userId);
     if (!user) {
       throw new ForbiddenError('Sign in to create a workspace');
     }
@@ -213,8 +214,12 @@ export async function createWorkspace(
       // The slug is taken: a short random part keeps it unique without asking the person for another name.
       await tx.insert(workspaces).values({...row, slug: `${base}-${newId().slice(0, SLUG_SUFFIX_LENGTH)}`});
     }
+    const isFirstWorkspace = await isInNoWorkspace(tx, userId);
     await tx.insert(memberships).values({id: newId(), workspaceId: id, userId, role: MEMBER_ROLE.admin, lastUsedAt: now});
     await recordWorkspaceEvent(tx, id, AUDIT_ACTION.workspaceCreated, userActor(user.name, userId), AUDIT_SUBJECT.workspace, id, null, cleanName, now);
+    if (isFirstWorkspace) {
+      await recordSignUp(tx, id, userId, user.name, now);
+    }
     return {id, name: cleanName, role: MEMBER_ROLE.admin};
   });
 }
@@ -413,14 +418,15 @@ export async function listMyInvitations(db: AppDatabase, userId: string, now = n
  * [111] The invitee joins one workspace by choosing its invitation (never on sign-in alone: anyone can sign up and invite
  * any email). Only an open, unexpired invitation to this account's own email, once an identity provider verified that
  * email, with invitations on; anything else (someone else's, used, revoked, expired or made up) is the same 404, so the
- * answer tells nothing. The membership becomes their last-used one, so they land in it; accepting is an audit event.
+ * answer tells nothing. The membership becomes their last-used one, so they land in it; accepting is an audit event,
+ * and so is their sign-up when it is their first workspace.
  */
 export async function acceptInvitation(db: AppDatabase, userId: string, invitationId: string, now = new Date()): Promise<MyWorkspace> {
   if (!areInvitationsOn()) {
     throw new ValidationError(INVITATIONS_NEED_COGNITO);
   }
   return db.transaction(async (tx) => {
-    const [user] = await tx.select({name: users.name, email: users.email, emailVerifiedAt: users.emailVerifiedAt}).from(users).where(eq(users.id, userId));
+    const user = await lockedPerson(tx, userId);
     const [invitation] =
       user?.emailVerifiedAt && isUuid(invitationId)
         ? await tx
@@ -433,6 +439,7 @@ export async function acceptInvitation(db: AppDatabase, userId: string, invitati
       throw new NotFoundError(INVITATION_NOT_FOUND);
     }
     await tx.update(workspaceInvitations).set({acceptedAt: now}).where(eq(workspaceInvitations.id, invitationId));
+    const isFirstWorkspace = await isInNoWorkspace(tx, userId);
     await tx.insert(memberships).values({id: newId(), workspaceId: invitation.workspaceId, userId, role: invitation.role}).onConflictDoNothing();
     const [joined] = await tx
       .update(memberships)
@@ -440,6 +447,9 @@ export async function acceptInvitation(db: AppDatabase, userId: string, invitati
       .where(and(eq(memberships.workspaceId, invitation.workspaceId), eq(memberships.userId, userId)))
       .returning({role: memberships.role});
     await recordWorkspaceEvent(tx, invitation.workspaceId, AUDIT_ACTION.invitationAccepted, userActor(user.name, userId), AUDIT_SUBJECT.invitation, invitationId, null, invitation.role, now);
+    if (isFirstWorkspace) {
+      await recordSignUp(tx, invitation.workspaceId, userId, user.name, now);
+    }
     const {name} = await getWorkspace(tx, invitation.workspaceId);
     return {id: invitation.workspaceId, name, role: joined.role};
   });
@@ -458,6 +468,33 @@ export async function closeInvitationsFor(tx: AppDatabase, workspaceId: string, 
   for (const invitation of closed) {
     await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.invitationAccepted, actor, AUDIT_SUBJECT.invitation, invitation.id, null, invitation.role, now);
   }
+}
+
+/**
+ * [111] The person, with their row locked until the transaction ends, so two first workspaces entered at once (Join in
+ * one tab, Create in another) wait for each other and record one sign-up.
+ */
+async function lockedPerson(tx: AppDatabase, userId: string) {
+  const [person] = await tx
+    .select({name: users.name, email: users.email, emailVerifiedAt: users.emailVerifiedAt})
+    .from(users)
+    .where(eq(users.id, userId))
+    .for('no key update');
+  return person;
+}
+
+async function isInNoWorkspace(tx: AppDatabase, userId: string): Promise<boolean> {
+  const [membership] = await tx.select({id: memberships.id}).from(memberships).where(eq(memberships.userId, userId)).limit(1);
+  return !membership;
+}
+
+/**
+ * [111] A sign-up is recorded in the first workspace the person enters themselves (Join, or Create during sign-in),
+ * whether or not that came in the same sign-in as their account: the `user.signed_up` event [82] records, with the same
+ * fields. Only Cognito sign-in lets someone with no workspace in (with password sign-in an Admin adds people).
+ */
+async function recordSignUp(tx: AppDatabase, workspaceId: string, userId: string, name: string, now: Date): Promise<void> {
+  await recordWorkspaceEvent(tx, workspaceId, AUDIT_ACTION.userSignedUp, userActor(name, userId), AUDIT_SUBJECT.user, userId, null, AUTH_PROVIDER.cognito, now);
 }
 
 async function recordWorkspaceEvent(

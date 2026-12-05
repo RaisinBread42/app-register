@@ -26,8 +26,9 @@ import {acceptInvitation, createWorkspace, listMyInvitations, startingWorkspace,
  * carrying the invitation (`invitationId`) or the name (`workspaceName`). Only then, with the person proved again, is
  * that one invitation accepted (it must still be open and theirs), or, while they are still in no workspace, their own
  * workspace made, with them as its Admin on the free plan, within the rate limit.
- * The session starts in their starting workspace ([81]), as password sign-in does. Every link and sign-up is an audit
- * event in each of the person's workspaces. Logs name users by id only, never by email.
+ * The session starts in their starting workspace ([81]), as password sign-in does. Every link is an audit event in each
+ * of the person's workspaces; a sign-up is one in the first workspace they enter. Logs name users by id only, never by
+ * email.
  */
 
 export type CognitoSessionStart = {token: string; expiresAt: Date; workspace: {id: string; name: string}};
@@ -173,7 +174,8 @@ async function findOrCreateUser(tx: AppDatabase, identity: CognitoIdentity, now:
     emailVerifiedAt: now,
   });
   console.info('Cognito sign-in created a user', {userId});
-  return {userId, name, change: AUDIT_ACTION.userSignedUp};
+  // Their sign-up is recorded in the first workspace they enter (createWorkspace, acceptInvitation), in this sign-in or a later one.
+  return {userId, name, change: null};
 }
 
 /** A known person's email follows Cognito's verified one, unless another account has it: then it stays, in words and in the audit trail. */
