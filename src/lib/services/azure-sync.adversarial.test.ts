@@ -60,7 +60,7 @@ describe('[86] adversarial: Azure connector', () => {
 
   it('ADV86-02 a resource its tag links to one app keeps no open name-match proposal to another app (tag first)', async () => {
     await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [siteRow('harbour-bookings-staging')]}).send);
-    expect((await listChanges(t.db, t.workspaceId)).proposals.map((row) => [row.kind, row.app.id])).toEqual([[PROPOSAL_KIND.azureEnvironment, app.bookings]]);
+    expect((await listChanges(t.db, t.workspaceId)).proposals.map((row) => [row.kind, row.app?.id])).toEqual([[PROPOSAL_KIND.azureEnvironment, app.bookings]]);
     // Someone tags it in Azure for Crew Rota: the tag wins.
     await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [siteRow('harbour-bookings-staging', {appTag: 'Crew Rota'})]}).send);
     const [resource] = await t.db.select().from(azureResources);

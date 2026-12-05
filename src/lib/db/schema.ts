@@ -1604,13 +1604,15 @@ export const changeLogEntries = pgTable(
  * ignores it, with who decided and when. One per application, kind and subject, ever: an ignored one is not proposed
  * again. `subject_key` is the stable key (a vendor's), `subject_name` and `subject_detail` what is shown, and `evidence`
  * what the source saw (a package name).
+ * [87] A new SaaS app is about no application yet: its `app_id` is null until it is accepted (then the app it became),
+ * and it is one per kind and subject in the workspace, ever.
  */
 export const proposals = pgTable(
   'proposals',
   {
     id: id(),
     workspaceId: workspaceId(),
-    appId: uuid('app_id').notNull(),
+    appId: uuid('app_id'),
     source: text('source').$type<SyncSource>().notNull(),
     kind: text('kind').$type<ProposalKind>().notNull(),
     subjectKey: text('subject_key').notNull(),
@@ -1629,6 +1631,7 @@ export const proposals = pgTable(
   },
   (t) => [
     unique('proposals_app_subject_unique').on(t.workspaceId, t.appId, t.kind, t.subjectKey),
+    uniqueIndex('proposals_workspace_subject_unique').on(t.workspaceId, t.kind, t.subjectKey).where(sql`${t.appId} is null`),
     foreignKey({name: 'proposals_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
     check('proposals_source_allowed', oneOf(t.source, SYNC_SOURCES)),
     check('proposals_kind_allowed', oneOf(t.kind, PROPOSAL_KINDS)),
@@ -1702,6 +1705,65 @@ export const azureResources = pgTable(
     check('azure_resources_environment_allowed', oneOf(t.environment, APP_ENVIRONMENTS)),
     check('azure_resources_linked_by_allowed', oneOf(t.linkedBy, AZURE_LINKS)),
     check('azure_resources_link_shape', sql`(${t.appId} is null) = (${t.linkedBy} is null)`),
+  ],
+);
+
+/**
+ * [87] The workspace's Microsoft Entra ID connection: an app registration's tenant and client ids, and its client secret
+ * encrypted like a source token (never logged or answered; only its last four characters are shown). One per workspace;
+ * disconnecting wipes the secret. It also keeps the last read's outcome, so a failure shows as stale, never as "nothing
+ * found": `last_success_at` is the last read that answered, `last_error` why the latest one failed, and
+ * `sign_ins_counted_at` / `sign_ins_error` the same for the sign-in counts (which need a licence and their own permission).
+ */
+export const entraConnections = pgTable(
+  'entra_connections',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    tenantId: text('tenant_id').notNull(),
+    clientId: text('client_id').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    secretIv: text('secret_iv').notNull(),
+    secretTag: text('secret_tag').notNull(),
+    secretHint: text('secret_hint').notNull(),
+    lastAttemptAt: timestamp('last_attempt_at', {withTimezone: true}),
+    lastSuccessAt: timestamp('last_success_at', {withTimezone: true}),
+    lastError: text('last_error'),
+    signInsCountedAt: timestamp('sign_ins_counted_at', {withTimezone: true}),
+    signInsError: text('sign_ins_error'),
+    disconnectedAt: timestamp('disconnected_at', {withTimezone: true}),
+    /** When the credentials were last set; cleared by the first good read with them (until then, not checked). */
+    credentialsChangedAt: timestamp('credentials_changed_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [unique('entra_connections_workspace_unique').on(t.workspaceId)],
+);
+
+/**
+ * [87] A SaaS app Microsoft Entra ID lists for the workspace (an enterprise application, by its application id), and the
+ * register app it is, once a person accepted it or it matched one by name. Counts only (AC4): how many people signed in
+ * to it in the last 30 days, never who; null until counted.
+ */
+export const entraApps = pgTable(
+  'entra_apps',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entraAppId: text('entra_app_id').notNull(),
+    name: text('name').notNull(),
+    appId: uuid('app_id'),
+    signedInPeople: integer('signed_in_people'),
+    countedAt: timestamp('counted_at', {withTimezone: true}),
+    firstSeenAt: timestamp('first_seen_at', {withTimezone: true}).notNull(),
+    lastSeenAt: timestamp('last_seen_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('entra_apps_workspace_entra_app_unique').on(t.workspaceId, t.entraAppId),
+    foreignKey({name: 'entra_apps_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    check('entra_apps_signed_in_people_not_negative', sql`${t.signedInPeople} >= 0`),
   ],
 );
 

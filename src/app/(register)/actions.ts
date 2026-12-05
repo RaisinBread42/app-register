@@ -228,8 +228,8 @@ export async function createApiKeyAction(
 }
 
 /** [85] Accepts or ignores a proposal from New this week; accepting records it on the application. */
-export async function decideProposalAction(idempotencyKey: string, id: string, decision: ProposalDecision): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().decideProposal(idempotencyKey, id, decision));
+export async function decideProposalAction(idempotencyKey: string, id: string, decision: ProposalDecision, ownerId?: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().decideProposal(idempotencyKey, id, decision, ownerId));
   refreshApps();
   return result;
 }
@@ -520,6 +520,13 @@ export async function revokeSourceCredentialAction(idempotencyKey: string, id: s
   return result;
 }
 
+/** [87] Connect Microsoft Entra ID (or replace its credentials), disconnect it, or read it now (Admin only). */
+export async function connectEntraAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectEntra(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
 /** [86] Connect Azure, or replace its service principal (Admin only); Azure is read once it is saved. */
 export async function connectAzureAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().connectAzure(idempotencyKey, input));
@@ -527,9 +534,22 @@ export async function connectAzureAction(idempotencyKey: string, input: {tenantI
   return result;
 }
 
+export async function disconnectEntraAction(idempotencyKey: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectEntra(idempotencyKey));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
 export async function disconnectAzureAction(): Promise<ActionResult> {
   const result = await runAction(() => apiClient().disconnectAzure());
   revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function syncEntraAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncEntra());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
   return result;
 }
 

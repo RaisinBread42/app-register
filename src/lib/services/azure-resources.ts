@@ -17,17 +17,19 @@ export async function acceptAzureProposal(tx: AppDatabase, workspaceId: string, 
     .from(azureResources)
     .where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.resourceId, proposal.subjectKey)))
     .for('no key update');
-  if (!resource) {
+  // [87] Proposals may be about no app yet; an Azure one is always about an app.
+  const appId = proposal.appId;
+  if (!resource || appId === null) {
     return;
   }
-  if (resource.appId !== null && resource.appId !== proposal.appId) {
+  if (resource.appId !== null && resource.appId !== appId) {
     throw new ConflictError(`${resource.name} is linked to another application now: this proposal no longer applies`);
   }
   if (resource.appId === null) {
-    await tx.update(azureResources).set({appId: proposal.appId, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
+    await tx.update(azureResources).set({appId, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
   }
   if (isEnvironment && resource.environment) {
-    await tx.insert(appEnvironments).values({workspaceId, appId: proposal.appId, environment: resource.environment}).onConflictDoNothing();
+    await tx.insert(appEnvironments).values({workspaceId, appId, environment: resource.environment}).onConflictDoNothing();
   }
 }
 

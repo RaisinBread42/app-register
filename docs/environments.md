@@ -22,7 +22,7 @@ Variable **names** only, never values.
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email and in the AI agent guide and approval links ([59]); email falls back to `APP_URL`, agent links to the address the request came in on, when unset | Host env |
 | `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
-| `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) and the Azure client secret ([86]) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
+| `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) and the Azure client secret ([86]) and [87] the Microsoft Entra ID client secret at rest (D11). Without it no token or secret can be added. Changing it makes stored tokens and secrets unreadable: add them again | Host secrets |
 | `AUTH_PROVIDER` | ([82]) `local` (the default: email and password, [37]) or `cognito` (AWS Cognito managed login). With `cognito`, password sign-in, password change, first-run setup and adding a user with a starting password are off (404); API keys and agent connections are unchanged. Any other value is `local` | Host env; UAT: Bicep `authProvider` |
 | `COGNITO_REGION` | ([82]) The Cognito user pool's AWS region, e.g. `eu-west-2` | Host env; UAT: Bicep `cognitoRegion` |
 | `COGNITO_USER_POOL_ID` | ([82]) The user pool id, e.g. `eu-west-2_AbC123` (not a secret) | Host env; UAT: Bicep `cognitoUserPoolId` |
@@ -60,6 +60,24 @@ Only Admins can list, create or revoke keys from Settings ([37]).
 5. The UI no longer uses `APP_REGISTER_API_KEY`; only the daily job and scripts do.
 
 Sessions last 7 days or until sign-out; removing someone's access ends their sessions at once; five wrong passwords in a row (signing in or changing the password) lock an account for 15 minutes. There is no rate limit on signing in yet: put one in front of `POST /api/sessions` at the ingress before a public pilot.
+
+## Connecting Microsoft Entra ID ([87])
+
+No new environment variable: the app registration's credentials are entered by an Admin in Settings › Monitoring sources › Microsoft Entra ID and stored in the database, the client secret encrypted under `CREDENTIALS_KEY` (which must be set). The app calls only `login.microsoftonline.com` (the token) and `graph.microsoft.com` (read-only), so outbound HTTPS must reach both. Not connected in UAT yet: it needs the product owner's tenant and an admin's consent.
+
+1. **App registration.** In the Microsoft Entra admin centre › App registrations › New registration: name it `App Register`, single tenant, no redirect URI (it signs in as itself, with client credentials).
+2. **Permissions.** API permissions › Add › Microsoft Graph › **Application permissions** (not delegated):
+   - `Application.Read.All`: lists the enterprise applications (service principals) to find the SaaS apps. Needed.
+   - `AuditLog.Read.All`: reads the sign-ins of the last 30 days to count the people per app. Optional: without it (or without an Entra ID P1 or P2 licence, which the sign-in log needs) the apps are still listed and Settings says the sign-ins could not be counted.
+   Then **Grant admin consent** for the tenant (a Global Administrator or Privileged Role Administrator). Both are read-only; nothing App Register does can change the tenant. Nothing else is needed.
+3. **Client secret.** Certificates & secrets › New client secret; choose an expiry (12 months is suggested) and copy its **Value** (not the Secret ID) at once.
+4. **Connect.** In Settings › Monitoring sources › Microsoft Entra ID › Connect, paste the Directory (tenant) ID and Application (client) ID from the registration's Overview page, and the secret's value. Then Check now (or wait for the daily job).
+5. **Before the secret expires,** create a new one and use Replace secret; then delete the old one in Entra ID. An expired secret shows as Failing, with the apps read before kept. Until a read works with the new secret, Settings says "Not checked since the secret was replaced": use Check now.
+6. **Another tenant.** Connecting with a different tenant id starts afresh: the old tenant's apps and last read are removed and its open "add to the register?" proposals are ignored by the system. Apps already in the register stay.
+
+What is stored: each SaaS app's name and application id and the number of people who signed in to it in the last 30 days. The sign-in log names people; App Register counts them and keeps only the counts, never a user id, name or email.
+
+**Personal data (record it).** The nightly read (and Check now) loads the tenant's successful sign-ins of the last 30 days into memory, only to count the distinct people per app; of each sign-in only its app id and user id are kept while counting, and they are dropped when the read ends. Nothing about a person is stored or logged. Record this processing in your DPA / records of processing (purpose: counting the users of each SaaS app; data: sign-in events of the last 30 days, held in memory for the length of one read).
 
 ## Moving to AWS Cognito ([82])
 

@@ -1,6 +1,7 @@
 'use client';
 
 import {Badge} from '@astryxdesign/core/Badge';
+import {useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Code} from '@astryxdesign/core/Code';
@@ -8,26 +9,29 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {List, ListItem} from '@astryxdesign/core/List';
+import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, ROUTES, UI_QUERY, UI_QUERY_ON, appRoute, type ProposalDecision} from '@/lib/constants';
+import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, PROPOSAL_KIND, ROUTES, UI_QUERY, UI_QUERY_ON, appRoute, type ProposalDecision} from '@/lib/constants';
 import type {Changes, Proposal} from '@/lib/ui/api-client';
 import {FACT_GROUPS_SHOWN, factWords, groupFacts, groupHeadline, groupMeta, proposalMeta, proposalWords, resolvedMeta, resolvedWords, sourcesLine, type FactGroup} from '@/lib/ui/changes';
 import {timeAgo} from '@/lib/ui/register-view';
 import {decideProposalAction} from '../actions';
+import type {PersonOption} from '../applications/AppForm';
 import {AppIcon} from '../_components/AppIdentity';
 import {PanelCard} from '../_components/Cards';
+import {EditDialog} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 import {useAction} from '../_components/use-action';
 
-type Props = {changes: Changes; isAll: boolean; now: string; keys: {accept: Record<string, string>; ignore: Record<string, string>}};
+type Props = {changes: Changes; isAll: boolean; now: string; people: PersonOption[]; keys: {accept: Record<string, string>; ignore: Record<string, string>}};
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 /** [85] New this week (mockup 3): the proposals that need an OK first, then what was recorded, then what a deploy closed. */
-export function ChangesView({changes, isAll, now, keys}: Props) {
+export function ChangesView({changes, isAll, now, people, keys}: Props) {
   const at = new Date(now);
   const ago = (iso: string) => timeAgo(iso, at);
   const labels = [...changes.proposals.map((row) => row.sourceLabel), ...changes.facts.map((row) => row.sourceLabel)];
@@ -62,7 +66,7 @@ export function ChangesView({changes, isAll, now, keys}: Props) {
             ) : (
               <List aria-label="Needs your OK" hasDividers density="spacious">
                 {changes.proposals.map((proposal, index) => (
-                  <ProposalRow key={proposal.id} proposal={proposal} isFirst={index === 0} meta={proposalMeta(proposal, ago(proposal.proposedAt))} keys={{accept: keys.accept[proposal.id], ignore: keys.ignore[proposal.id]}} />
+                  <ProposalRow key={proposal.id} proposal={proposal} people={people} isFirst={index === 0} meta={proposalMeta(proposal, ago(proposal.proposedAt))} keys={{accept: keys.accept[proposal.id], ignore: keys.ignore[proposal.id]}} />
                 ))}
               </List>
             )}
@@ -125,10 +129,19 @@ export function ChangesView({changes, isAll, now, keys}: Props) {
   );
 }
 
-function ProposalRow({proposal, isFirst, meta, keys}: {proposal: Proposal; isFirst: boolean; meta: string; keys: {accept: string; ignore: string}}) {
+function ProposalRow({proposal, people, isFirst, meta, keys}: {proposal: Proposal; people: PersonOption[]; isFirst: boolean; meta: string; keys: {accept: string; ignore: string}}) {
   const decide = useAction();
   const words = proposalWords(proposal);
-  const answer = (decision: ProposalDecision) => decide.run(() => decideProposalAction(decision === PROPOSAL_DECISION.accept ? keys.accept : keys.ignore, proposal.id, decision));
+  // [87] A new SaaS app needs an owner before it joins the register: Add asks who, with the Add application picker.
+  const isNewApp = proposal.kind === PROPOSAL_KIND.saasApp;
+  const [isChoosingOwner, setIsChoosingOwner] = useState(false);
+  const [ownerId, setOwnerId] = useState('');
+  const answer = (decision: ProposalDecision, owner?: string) =>
+    decide.run(() => decideProposalAction(decision === PROPOSAL_DECISION.accept ? keys.accept : keys.ignore, proposal.id, decision, owner));
+  const closeOwner = () => {
+    setIsChoosingOwner(false);
+    decide.clearError();
+  };
   return (
     <ListItem
       align="start"
@@ -137,7 +150,13 @@ function ProposalRow({proposal, isFirst, meta, keys}: {proposal: Proposal; isFir
         <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
             <Text weight="semibold">
-              {words.question} <Link href={appRoute(proposal.app.id)}>{proposal.app.name}</Link>?
+              {proposal.app && proposal.kind === PROPOSAL_KIND.thirdPartyService ? (
+                <>
+                  {words.question} <Link href={appRoute(proposal.app.id)}>{proposal.app.name}</Link>?
+                </>
+              ) : (
+                words.question
+              )}
             </Text>
             <Text color="secondary">{words.why}</Text>
             <Text type="supporting" color="secondary">
@@ -147,8 +166,21 @@ function ProposalRow({proposal, isFirst, meta, keys}: {proposal: Proposal; isFir
           </VStack>
           <HStack gap={2}>
             <Button label="Ignore" variant="ghost" isDisabled={decide.isPending} onClick={() => answer(PROPOSAL_DECISION.ignore)} />
-            <Button label={words.addLabel} variant={isFirst ? 'primary' : 'secondary'} isLoading={decide.isPending} onClick={() => answer(PROPOSAL_DECISION.accept)} />
+            <Button label={words.addLabel} variant={isFirst ? 'primary' : 'secondary'} isLoading={decide.isPending} onClick={() => (isNewApp ? setIsChoosingOwner(true) : answer(PROPOSAL_DECISION.accept))} />
           </HStack>
+          {isNewApp && (
+            <EditDialog
+              title={`Add ${proposal.subjectName} to the register`}
+              isOpen={isChoosingOwner}
+              onClose={closeOwner}
+              onSave={() => answer(PROPOSAL_DECISION.accept, ownerId)}
+              isSaving={decide.isPending}
+              error={decide.error}
+              saveLabel={words.addLabel}
+              isSaveDisabled={ownerId === ''}>
+              <Selector label="Owner" options={people} value={ownerId || undefined} onChange={(value) => setOwnerId(value ?? '')} hasSearch placeholder="Choose a person" />
+            </EditDialog>
+          )}
         </HStack>
       }
     />

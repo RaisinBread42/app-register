@@ -24,6 +24,8 @@ import {
   SVG_ICON_CSP,
   WEBSITE_URL_MAX_LENGTH,
   SOURCE_PROVIDERS,
+  ENTRA_SECRET_MAX_LENGTH,
+  ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
   RELATIONSHIP_TARGETS,
   RELATIONSHIP_VERIFICATIONS,
@@ -772,7 +774,7 @@ const schemas = {
   }),
   Proposal: strict({
     id,
-    app: strict({id, name: text}),
+    app: {oneOf: [strict({id, name: text}), {type: 'null'}], description: '[87] Null for a new SaaS app not accepted yet; once accepted, the app it became'},
     source: {type: 'string', enum: [...SYNC_SOURCES]},
     sourceLabel: text,
     kind: {type: 'string', enum: [...PROPOSAL_KINDS]},
@@ -842,6 +844,31 @@ const schemas = {
     provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
   }),
   DigestWeek: strict({start: {type: 'string', format: 'date'}, end: {type: 'string', format: 'date'}}),
+  EntraConnection: strict({
+    id,
+    tenantId: {...id, description: 'The directory (tenant) id of the app registration'},
+    clientId: {...id, description: 'The application (client) id of the app registration'},
+    hint: {...text, description: 'The last four characters of the client secret; the secret itself is never answered'},
+    isConnected: {type: 'boolean', description: 'False once disconnected: the secret is wiped and the reads stop'},
+    lastAttemptAt: nullable('string', {format: 'date-time'}),
+    lastSuccessAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that answered; older than lastAttemptAt means the apps shown are stale'},
+    lastError: {...nullable('string'), description: 'Why the latest read failed (never the secret)'},
+    signInsCountedAt: {...nullable('string', {format: 'date-time'}), description: `When the people who signed in (last ${ENTRA_SIGN_IN_WINDOW_DAYS} days) were last counted`},
+    signInsError: {...nullable('string'), description: 'Why the latest read could not count sign-ins (a permission or licence missing): the counts are then the earlier ones, never zero'},
+    credentialsChangedAt: {...nullable('string', {format: 'date-time'}), description: 'When the credentials were set, while no read has worked with them yet (not checked); null once one has'},
+    apps: {type: 'integer', description: 'SaaS apps the reads listed (Microsoft first-party apps excluded)'},
+    appsInRegister: {type: 'integer', description: 'How many of them are active applications in the register'},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  EntraSync: strict({
+    isOk: {type: 'boolean', description: 'False: nothing was written, and the connection says why (stale, never "nothing found")'},
+    apps: {...nullable('integer'), description: 'SaaS apps listed; null when the read failed (nothing was listed, which is not zero apps)'},
+    proposed: {type: 'integer', description: 'New SaaS apps proposed for the register'},
+    facts: {type: 'integer', description: 'Changes in how many people signed in to an app in the register'},
+    isCounted: {type: 'boolean', description: 'Whether sign-ins were counted this time'},
+    error: {...nullable('string'), description: 'Why the read failed, or why sign-ins could not be counted'},
+  }),
   SourceCredential: strict({
     id,
     provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
@@ -1981,7 +2008,10 @@ export const openApiSpec = {
         summary: '[85] Accept or ignore a proposal: accepting records it (a third-party service becomes a relationship of the app); who decided and when are kept',
         description: 'Answering the same again changes nothing; the other answer to a decided proposal is a 400.',
         parameters: [pathId('id', 'Proposal id'), idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({decision: {type: 'string', enum: [...PROPOSAL_DECISIONS]}}, ['decision'])}}},
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({decision: {type: 'string', enum: [...PROPOSAL_DECISIONS]}, ownerId: {...id, description: '[87] Who owns a new SaaS app when it is accepted; defaults to the person with your email'}}, ['decision'])}},
+        },
         responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors, 409: conflict},
       },
     },
@@ -2068,13 +2098,46 @@ export const openApiSpec = {
     },
     '/api/sources/sync': {
       post: {
-        summary: '[42] The daily job reads every linked repository of an active application (Admin only). Safe to repeat',
+        summary: '[42] The daily job reads every linked repository of an active application, then [86] Azure and [87] Microsoft Entra ID (Admin only). Safe to repeat',
         responses: {
-          200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}), azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'}}), 'Synced'),
+          200: json(
+            strict({
+              sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}),
+              azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
+              entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
+            }),
+            'Synced',
+          ),
           401: errors[401],
           403: errors[403],
           500: errors[500],
         },
+      },
+    },
+    '/api/sources/entra/sync': {
+      post: {
+        summary: '[87] Read Microsoft Entra ID now: its SaaS apps and, where permitted, how many people signed in to each (Admin only). Safe to repeat',
+        responses: {200: json(strict({entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: 'Null when Entra ID is not connected'}}), 'Read'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/settings/entra': {
+      get: {
+        summary: '[87] The Microsoft Entra ID connection and its last read, or null; the client secret by its last four characters only (Admin only)',
+        responses: {200: json(strict({connection: {oneOf: [ref('EntraConnection'), {type: 'null'}]}, isKeySet: {type: 'boolean', description: 'Whether CREDENTIALS_KEY is set, so a secret can be stored'}}), 'Connection'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary:
+          '[87] Connect an app registration with client credentials (or replace them); the secret is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set; [83] 403 `plan-limit-sources` when a new connection is past the free plan (replacing the secret is not). Needs an Idempotency-Key',
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: strict({tenantId: id, clientId: id, clientSecret: {type: 'string', maxLength: ENTRA_SECRET_MAX_LENGTH}}, ['tenantId', 'clientId', 'clientSecret'])}}},
+        responses: {201: json(strict({connection: ref('EntraConnection')}), 'Connected'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
+      },
+    },
+    '/api/settings/entra/disconnect': {
+      post: {
+        summary: '[87] Disconnect Microsoft Entra ID (Admin only): the secret is wiped for good and the reads stop; what was read stays. Needs an Idempotency-Key',
+        parameters: [idempotencyKey],
+        responses: {200: json(strict({connection: ref('EntraConnection')}), 'Disconnected'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
       },
     },
     '/api/sources/azure/sync': {

@@ -1,4 +1,4 @@
-import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, PROPOSAL_KIND, SYNC_SOURCE} from '@/lib/constants';
+import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, ENTRA_SIGN_IN_WINDOW_DAYS, PROPOSAL_KIND, SYNC_SOURCE} from '@/lib/constants';
 import type {ChangeFact, Proposal, ResolvedChange} from './api-client';
 import {NOTICE_SEVERITY_LABEL} from './copy';
 
@@ -27,6 +27,9 @@ export function groupFacts(facts: ChangeFact[]): FactGroup[] {
  * differently from production; it changed nothing) or "repository re-read:".
  */
 export function groupHeadline(group: FactGroup): string {
+  if (group.source === SYNC_SOURCE.entraId) {
+    return `people who signed in, last ${ENTRA_SIGN_IN_WINDOW_DAYS} days:`;
+  }
   if (group.source === SYNC_SOURCE.azure) {
     return 'runtime changed:';
   }
@@ -43,6 +46,8 @@ export function factWords(fact: ChangeFact): {verb: string | null; code: string}
       return {verb: 'added', code: `${fact.subject} ${fact.toValue}`};
     case CHANGE_KIND.packageRemoved:
       return {verb: 'removed', code: fact.subject};
+    case CHANGE_KIND.signInPeopleChanged:
+      return {verb: null, code: `${fact.fromValue} → ${fact.toValue}`};
     case CHANGE_KIND.runtimeChanged:
       return {verb: fact.subject, code: `${fact.fromValue} → ${fact.toValue}`};
     default:
@@ -52,12 +57,22 @@ export function factWords(fact: ChangeFact): {verb: string | null; code: string}
 
 /** The meta line under a fact row: the source, where or how, and when. */
 export function groupMeta(group: FactGroup, ago: string): string {
-  const how = group.source === SYNC_SOURCE.deployReport ? group.environment : group.source === SYNC_SOURCE.azure ? 'nightly read' : 'nightly re-read';
+  const how = group.source === SYNC_SOURCE.deployReport ? group.environment : group.source === SYNC_SOURCE.entraId ? null : group.source === SYNC_SOURCE.azure ? 'nightly read' : 'nightly re-read';
   return [group.sourceLabel, how, ago].filter(Boolean).join(' · ');
 }
 
-/** The proposal's question, its reason and its button. */
+/**
+ * The proposal's question, its reason and its button. The question of a third-party service ends with the app it is
+ * about (linked by the page); [87] a new SaaS app's question is about no app yet.
+ */
 export function proposalWords(proposal: Proposal): {question: string; why: string; addLabel: string} {
+  if (proposal.kind === PROPOSAL_KIND.saasApp || !proposal.app) {
+    return {
+      question: `New Entra app: ${proposal.subjectName}. Add it to the register?`,
+      why: `${proposal.subjectDetail ?? 'Microsoft Entra ID lists it as an enterprise application; who uses it could not be counted'}. Nobody has recorded an owner or a contract for it yet.`,
+      addLabel: `Add ${proposal.subjectName}`,
+    };
+  }
   // [86] An Azure resource: its evidence already says where it runs and why it points at the app.
   if (proposal.kind === PROPOSAL_KIND.azureEnvironment) {
     return {question: `Azure: new ${proposal.subjectDetail} ${proposal.subjectName}. Add it as an environment of`, why: proposal.evidence, addLabel: 'Add environment'};

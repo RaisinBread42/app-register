@@ -2,7 +2,7 @@ import {and, count, eq, isNull} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, FREE_PLAN_LIMIT, PLAN, PLAN_LIMIT_ERROR, PLANS, type Plan} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, auditEvents, azureConnections, sourceCredentials, workspaces} from '@/lib/db/schema';
+import {apps, auditEvents, azureConnections, entraConnections, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {NotFoundError, PlanLimitError, ValidationError} from './errors';
@@ -48,7 +48,9 @@ async function countActiveApps(db: AppDatabase, workspaceId: string): Promise<nu
 async function countConnectedSources(db: AppDatabase, workspaceId: string): Promise<number> {
   const [tokens] = await db.select({n: count()}).from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), isNull(sourceCredentials.revokedAt)));
   const [azure] = await db.select({n: count()}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId));
-  return tokens.n + azure.n;
+  // [87] A connected Microsoft Entra ID counts too; a disconnected one (its secret wiped) does not.
+  const [entra] = await db.select({n: count()}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)));
+  return tokens.n + azure.n + entra.n;
 }
 
 function limitOf(plan: Plan, freeLimit: number): number | null {

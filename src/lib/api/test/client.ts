@@ -70,6 +70,9 @@ import * as sourceCredentialRevokeRoute from '@/app/api/settings/source-credenti
 import * as appRepositoryRoute from '@/app/api/apps/[id]/repository/route';
 import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/route';
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
+import * as entraSyncRoute from '@/app/api/sources/entra/sync/route';
+import * as entraConnectionRoute from '@/app/api/settings/entra/route';
+import * as entraDisconnectRoute from '@/app/api/settings/entra/disconnect/route';
 import * as azureSettingsRoute from '@/app/api/settings/azure/route';
 import * as azureSyncRoute from '@/app/api/sources/azure/sync/route';
 import * as azureResourceLinkRoute from '@/app/api/settings/azure/resources/[id]/link/route';
@@ -182,6 +185,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/repository': appRepositoryRoute,
   '/api/apps/{id}/repository/sync': appRepositorySyncRoute,
   '/api/sources/sync': sourcesSyncRoute,
+  '/api/sources/entra/sync': entraSyncRoute,
+  '/api/settings/entra': entraConnectionRoute,
+  '/api/settings/entra/disconnect': entraDisconnectRoute,
   '/api/settings/azure': azureSettingsRoute,
   '/api/sources/azure/sync': azureSyncRoute,
   '/api/settings/azure/resources/{id}/link': azureResourceLinkRoute,

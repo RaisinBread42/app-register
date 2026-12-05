@@ -341,7 +341,8 @@ export type ApiKeyInput = {name: string; expiresOn?: string | null; purpose?: Ap
 /** [85] New this week, as `GET /api/changes` answers it. */
 export type Proposal = {
   id: string;
-  app: AppRef;
+  /** [87] Null for a new SaaS app not accepted yet. */
+  app: AppRef | null;
   source: SyncSource;
   sourceLabel: string;
   kind: ProposalKind;
@@ -443,6 +444,26 @@ export type StatusChangeInput = {status: string; note?: string | null; snoozedUn
 export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDismissed: boolean; demoLoadedAt: string | null};
 
 /** [42] A code-host token as Settings shows it (never the token), and a linked repository with what was last read of it. */
+/** [87] The Microsoft Entra ID connection, as `GET /api/settings/entra` answers it (never the secret). */
+export type EntraConnection = {
+  id: string;
+  tenantId: string;
+  clientId: string;
+  hint: string;
+  isConnected: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  signInsCountedAt: string | null;
+  signInsError: string | null;
+  /** Set while no read has worked with the current credentials (always answered; optional for older answers). */
+  credentialsChangedAt?: string | null;
+  apps: number;
+  appsInRegister: number;
+  createdAt: string;
+  updatedAt: string;
+};
+export type EntraSync = {isOk: boolean; apps: number | null; proposed: number; facts: number; isCounted: boolean; error: string | null};
 /** [86] The workspace's Azure connection and what its reads found; never the secret. */
 export type AzureConnection = {
   tenantId: string;
@@ -852,8 +873,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listChanges(): Promise<Changes> {
       return (await get<{changes: Changes}>(API_ROUTES.changes)).changes;
     },
-    async decideProposal(idempotencyKey: string, id: string, decision: ProposalDecision): Promise<Proposal> {
-      return (await post<{proposal: Proposal}>(`${API_ROUTES.proposals}/${segment(id)}/${API_SUB_ROUTE.decision}`, idempotencyKey, {decision})).proposal;
+    /** [87] `ownerId`: who owns a new SaaS app being accepted. */
+    async decideProposal(idempotencyKey: string, id: string, decision: ProposalDecision, ownerId?: string): Promise<Proposal> {
+      return (await post<{proposal: Proposal}>(`${API_ROUTES.proposals}/${segment(id)}/${API_SUB_ROUTE.decision}`, idempotencyKey, {decision, ...(ownerId ? {ownerId} : {})})).proposal;
     },
     async revokeApiKey(idempotencyKey: string, id: string): Promise<ApiKey> {
       return (await post<{apiKey: ApiKey}>(`${API_ROUTES.apiKeys}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).apiKey;
@@ -964,6 +986,20 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
+    },
+    async getEntraConnection(): Promise<{connection: EntraConnection | null; isKeySet: boolean}> {
+      return get(API_ROUTES.entraConnection);
+    },
+    /** [87] Needs an Idempotency-Key; the secret is never answered. */
+    async connectEntra(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<EntraConnection> {
+      return (await post<{connection: EntraConnection}>(API_ROUTES.entraConnection, idempotencyKey, input)).connection;
+    },
+    async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
+      return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [87] Safe to repeat, so no Idempotency-Key. */
+    async syncEntra(): Promise<EntraSync | null> {
+      return (await request<{entra: EntraSync | null}>(HTTP_METHOD.post, API_ROUTES.entraSync)).entra;
     },
     async listRelationships(appId: string): Promise<RelationshipsOfApp> {
       return (await get<{relationships: RelationshipsOfApp}>(`${appPath(appId)}/${API_SUB_ROUTE.relationships}`)).relationships;

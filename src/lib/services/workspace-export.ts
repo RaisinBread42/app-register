@@ -57,6 +57,9 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.proposals,
   // [90] Share links: their token_hash is a secret (SECRET_COLUMNS), so only who made each, when, and its expiry go out.
   schema.shareLinks,
+  // [87] The Entra ID connection (its secret_* columns are secrets, so never exported) and the SaaS apps it listed, counts only.
+  schema.entraConnections,
+  schema.entraApps,
   // [86] The Azure connection: its secret columns are secrets (SECRET_COLUMNS), so only the tenant, client and last read go out.
   schema.azureConnections,
   schema.azureResources,
