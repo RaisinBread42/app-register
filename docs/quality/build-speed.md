@@ -8,7 +8,7 @@ was measured, what was changed, and what is still over budget.
 | Step | Budget | Measured 30 Nov 2026 | Status |
 | --- | --- | --- | --- |
 | Local gate (`bash scripts/gate.sh`) | 3 min | 5.8 min (peak memory 4.2 GB of 16) | Over |
-| CI on a PR, wall clock | 4 min | 4.0 min (5–6 min by 5 Dec; 3.7 min after [108]) | Within |
+| CI on a PR, wall clock | 4 min | 4.0 min (5–6 min by 5 Dec; 3.7 min after [108]; 4.1–4.7 min late on 5 Dec) | Over until [114] is measured |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
 
@@ -45,6 +45,48 @@ the next feature.
 - **Result:** CI 3.7 min (slowest jobs: e2e 3.6 min, unit 3.3 min). The cost is runner minutes: about 6 more per run,
   because each extra shard repeats the setup.
 
+## What was changed (5 Dec 2026, [114])
+
+- **Why:** CI took 4.1–4.7 min (first job start to last job end) on the five runs before this fix, and unit shard 1
+  was the long pole on every one: 215–270 s, while the other unit shards took 122–223 s. Vitest's `--shard` splits by
+  file count (a hash of each path), so the slow PGlite suites clustered: on run 47566458575 shard 1 held 628 s of test
+  time and the other three 315–353 s. Playwright's `--shard` splits by test count, so the e2e shards held 71–120 s of
+  tests each.
+- **Shards of equal recorded run time:** `scripts/test-shards.mjs` lists each shard's files. It keeps the files in
+  order and cuts the list where each shard's share of the recorded run time ends (`scripts/test-durations.json`,
+  seconds per file). Each e2e shard is still a run of neighbouring files with its own database and seed, as with
+  Playwright's split. A file not recorded yet counts as the average.
+- **Every test file runs exactly once:** a step in the checks job asks Vitest (`vitest list`) and Playwright
+  (`playwright test --list`) which files each shard's list picks, and fails unless together they are every test file,
+  each exactly once. It names any file left out or run twice.
+- **Estimates** (seconds of recorded run time per shard):
+
+  | Suite | Recorded on | Before (`--shard`) | After |
+  | --- | --- | --- | --- |
+  | Unit, 4 shards | a local run, 5 Dec (4 CPUs) | 599, 451, 513, 431 | 494, 509, 486, 506 |
+  | e2e, 6 shards | CI run 47566458575 | 106, 110, 96, 105, 120, 71 | 100, 104, 108, 100, 104, 94 |
+
+  Scored with CI's own per-file times (run 47566458575) instead, the unit shards go from 628, 325, 353, 315 to 415, 423,
+  368, 416 s. A unit job takes about 30 s of setup plus 0.4 s per second of tests (three workers), and an e2e job about
+  80 s of setup plus its tests, so both should take about 3–3.3 min.
+- **Local gate:** unchanged. It runs every unit test in one `vitest run`, without shards.
+- **Result:** to be measured on this PR's first two CI runs. Expected about 3.3 min, plus any wait for a free runner
+  (one e2e shard waited 72 s while four PRs ran CI at once). The new check adds about 15 s to the checks job, which is
+  not the long pole.
+
+### Refreshing the recorded run times
+
+When one shard runs about 30 s longer than the others, or after adding several slow test files, record the run
+times again and commit `scripts/test-durations.json`:
+
+- Unit, on a machine with nothing else running:
+  `npx vitest run --reporter=default --reporter=./scripts/unit-durations-reporter.mjs --outputFile=/tmp/unit.json`,
+  then `node scripts/test-shards.mjs record unit /tmp/unit.json`. The reporter counts the whole time a worker spends
+  on each file (import, hooks and tests). Vitest's JSON report leaves out the import and the hooks, where each file
+  migrates its PGlite database: about 40% of the unit suite's time.
+- e2e: download the six `e2e-artifacts-N` artifacts of a recent CI run, then
+  `node scripts/test-shards.mjs record e2e e2e-artifacts-*/report.json`.
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry
@@ -55,5 +97,6 @@ the next feature.
    - Locally, run lint, type check and only the tests related to the changed files (`vitest related`), and leave the
      full suite to CI's four unit shards.
    - Keep the full suite locally and make the slowest files faster. The PDF and governance suites take the longest.
-3. **CI (3.7 min, within budget since [108]):** when it creeps back, look first at the slowest e2e shard: a shard
-   whose tests outweigh its 1.5 min of setup is worth splitting; one that does not is not.
+3. **CI (4.1–4.7 min before [114]):** when it creeps back, first refresh the recorded run times (above), so
+   the shards are even again. Then look at the slowest e2e shard: a shard whose tests outweigh its 1.5 min of setup
+   is worth splitting; one that does not is not.

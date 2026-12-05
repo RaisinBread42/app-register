@@ -60,6 +60,13 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      # [114] The unit and e2e jobs run the files scripts/test-shards.mjs gives each shard. Vitest and Playwright say
+      # which files each shard's list picks: together they must be every test file, each exactly once.
+      - name: Every unit and e2e test file runs in exactly one shard
+        run: |
+          node scripts/test-shards.mjs check unit 4
+          node scripts/test-shards.mjs check e2e 6
+
       - name: Apply migrations to Postgres 18 (twice, to prove re-running is a no-op)
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
@@ -119,8 +126,12 @@ jobs:
 
       - run: npm ci
 
+      # [114] Shards of about equal recorded run time (scripts/test-shards.mjs); Vitest's --shard splits by file count,
+      # so slow files clustered on one shard. The files go through xargs: a path holds [id], which the shell would expand.
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
-        run: npx vitest run --shard=${{ matrix.shard }}/4
+        run: |
+          files="$(node scripts/test-shards.mjs list unit ${{ matrix.shard }} 4)"
+          xargs npx vitest run <<< "$files"
 
   e2e:
     runs-on: ubuntu-latest
@@ -188,10 +199,14 @@ jobs:
           restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
       # Each shard has its own database and seed; files keep their order within a shard (playwright.config.ts).
+      # [114] Each shard is a run of neighbouring files of about equal recorded run time (scripts/test-shards.mjs), not
+      # Playwright's --shard, which splits by test count.
       - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 6)
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
-        run: npm run e2e -- --shard=${{ matrix.shard }}/6
+        run: |
+          files="$(node scripts/test-shards.mjs list e2e ${{ matrix.shard }} 6)"
+          xargs npm run e2e -- <<< "$files"
 
       - name: Summarise e2e in the job summary
         if: always()
