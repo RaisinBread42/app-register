@@ -1883,7 +1883,7 @@ export const AZURE_APP_TAG = 'app-register';
 export const AZURE_ENVIRONMENT_TAGS = ['environment', 'env'] as const;
 /** Most tags a resource can have in Azure; a bag with more is not one Azure could answer, and none of it is used. */
 export const AZURE_TAGS_MAX = 50;
-/** The whole read, every call included, fits well inside the daily job's time per call; past it, nothing is written. */
+/** One workspace's whole Azure read, every call included; past it, nothing is written. [110] Not a bound on the daily job's call, which reads every workspace's sources in turn, with GitHub and Entra besides. */
 export const AZURE_READ_DEADLINE_MS = 120_000;
 /** What App Register reads from Azure. */
 export const AZURE_RESOURCE_KIND = {appService: 'app_service', functionApp: 'function_app', containerApp: 'container_app', database: 'database'} as const;

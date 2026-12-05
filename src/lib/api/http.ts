@@ -291,8 +291,13 @@ function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(digest(a), digest(b));
 }
 
-/** [110] One workspace's part of a daily job call, by id only: its own answer, or the name of the error that stopped it. */
-type WorkspaceRun = {workspaceId: string; isOk: true; answer: unknown} | {workspaceId: string; isOk: false; error: string};
+/**
+ * [110] One workspace's part of a daily job call, by id only: its own answer, or what its own call would have answered
+ * when it failed (the status and the message, as `errorResponse` gives them) with the error's name.
+ */
+type WorkspaceRun =
+  | {workspaceId: string; isOk: true; answer: unknown}
+  | {workspaceId: string; isOk: false; status: number; error: string; message: string};
 
 /**
  * [110] Runs a daily job call's work for every workspace, one after another. An error in one is logged by workspace id,
@@ -307,7 +312,9 @@ async function forEveryWorkspace(db: AppDatabase, work: (workspaceId: string) =>
     } catch (error) {
       const {name = 'Error'} = (error ?? {}) as {name?: string};
       console.error('Daily job failed for a workspace', {workspaceId, name, code: errorCode(error)});
-      runs.push({workspaceId, isOk: false, error: name});
+      const answered = errorResponse(error);
+      const {error: message} = (await answered.json()) as {error: string};
+      runs.push({workspaceId, isOk: false, status: answered.status, error: name, message});
     }
   }
   const isAllOk = runs.every((run) => run.isOk);

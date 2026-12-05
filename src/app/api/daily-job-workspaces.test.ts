@@ -64,7 +64,7 @@ function fakeGitHub() {
   return {send, asked};
 }
 
-type WorkspaceRun = {workspaceId: string; isOk: boolean; answer?: Record<string, unknown>; error?: string};
+type WorkspaceRun = {workspaceId: string; isOk: boolean; answer?: Record<string, unknown>; status?: number; error?: string; message?: string};
 const byWorkspace = (body: {workspaces: WorkspaceRun[]}) => Object.fromEntries(body.workspaces.map(({workspaceId, ...run}) => [workspaceId, run]));
 
 describe('[110] the nightly job reads every workspace', () => {
@@ -148,20 +148,35 @@ describe('[110] the nightly job reads every workspace', () => {
     }
   }, 60_000);
 
-  it('AC3: one workspace failing never stops the others, and the call then answers 500 naming it by id', async () => {
+  it('AC3: one workspace failing never stops the others, and the call then answers 500 naming it by id, with what its own call would answer', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     // The first workspace in the run fails: the client's, after it, still runs.
     failing.add(home);
     const refresh = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
     expect(refresh.status).toBe(500);
     const runs = byWorkspace(refresh.body);
-    expect(runs[home]).toEqual({isOk: false, error: 'Error'});
+    // An unexpected error: the workspace's own call answers 500 "Internal error", never the message quoting an email.
+    expect(runs[home]).toEqual({isOk: false, status: 500, error: 'Error', message: 'Internal error'});
     expect(runs[client]).toMatchObject({isOk: true, answer: {refresh: {dependencies: expect.any(Object), hosting: expect.any(Object)}}});
     // Logged by workspace id, error name and code only: the message, which quotes an email, never.
     expect(logged).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({workspaceId: home, name: 'Error'}));
     expect(JSON.stringify([refresh.body, logged.mock.calls])).not.toContain('riley@example.test');
     // The job's other calls are not held back by it.
     expect((await callApi(jobKey, 'POST', '/api/notice-alerts/send')).status).toBe(200);
+
+    // A cause the workspace's own call names (400: no from-address to send with) reaches the job's log as that call
+    // gives it, and still counts as a failure.
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    await callApi(homeKey, 'POST', '/api/notice-alerts/dry-run');
+    expect((await callApi(homeKey, 'PATCH', '/api/settings/notifications', {body: {isSendingEnabled: true}})).status).toBe(200);
+    vi.stubEnv(ENV.emailFrom, '');
+    const alone = await callApi(homeKey, 'POST', '/api/notice-alerts/send');
+    expect(alone.status).toBe(400);
+    expect(alone.body.error).toContain(ENV.emailFrom);
+    const send = await callApi(jobKey, 'POST', '/api/notice-alerts/send');
+    expect(send.status).toBe(500);
+    expect(byWorkspace(send.body)[home]).toEqual({isOk: false, status: 400, error: 'ValidationError', message: alone.body.error});
+    expect(byWorkspace(send.body)[client]).toMatchObject({isOk: true});
   }, 60_000);
 
   it('AC4: each answer gives counts per workspace by workspace id only, with no names or emails', async () => {
@@ -176,11 +191,15 @@ describe('[110] the nightly job reads every workspace', () => {
     }
   }, 60_000);
 
-  it('AC5: nothing new to set on UAT: the job, unchanged, sends its key to exactly these five calls, which the server recognises', () => {
+  it('AC5: the template gives the app the job\'s key, and the job fails when an answer ran for one workspace only', () => {
     const bicep = readFileSync(path.join(process.cwd(), 'infra/main.bicep'), 'utf8');
-    // The job sends its `ui-api-key` secret as the bearer, from the same variable the server compares it with.
+    // The job sends its `ui-api-key` secret as the bearer; the app holds the same secret, in the variable it compares with.
     expect(bicep).toContain(`authorization:"Bearer "+process.env.${ENV.apiKey}`);
-    expect(bicep).toContain(`{name: '${ENV.apiKey}', secretRef: 'ui-api-key'}`);
+    expect(bicep).toContain("empty(uiApiKey) ? [] : [{name: 'ui-api-key', value: uiApiKey}]");
+    expect(bicep).toContain(`empty(uiApiKey) ? [] : [{name: '${ENV.apiKey}', secretRef: 'ui-api-key'}]`);
+    expect(bicep.split(`{name: '${ENV.apiKey}', secretRef: 'ui-api-key'}`), 'the app and the job').toHaveLength(3);
+    // An answer without the every-workspace scope fails the run, naming the variable to check.
+    expect(bicep).toContain(`if(!t.includes(\`"scope":"${DAILY_JOB_SCOPE.all}"\`)){console.error("Ran for one workspace only: ${ENV.apiKey}`);
     const urls = [...bicep.matchAll(/value: 'https:\/\/[^']*?(\/api\/[a-z/-]+)'/g)].map((match) => match[1]);
     expect(urls).toEqual(DAILY_JOB_PATHS);
   });

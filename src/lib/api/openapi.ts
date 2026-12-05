@@ -212,7 +212,13 @@ function dailyJob(answer: Schema, description: string) {
       items: {
         oneOf: [
           strict({workspaceId: id, isOk: {const: true}, answer}),
-          strict({workspaceId: id, isOk: {const: false}, error: {...text, description: 'The error\'s name only; it is logged with the workspace id and error code'}}),
+          strict({
+            workspaceId: id,
+            isOk: {const: false},
+            status: {type: 'integer', description: 'The status this workspace\'s own call would have answered'},
+            error: {...text, description: 'The error\'s name; it is logged with the workspace id and error code'},
+            message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one)'},
+          }),
         ],
       },
     },
