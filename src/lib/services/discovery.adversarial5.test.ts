@@ -70,6 +70,10 @@ describe('[84] adversarial 5: same-name rows and their advice', () => {
     const linked = await linkCandidate(t.db, t.workspaceId, beta.id, {appId: portal}, ACTOR).then(() => null, (error: Error) => error.message);
     expect(linked).toBe('portal already has a repository linked');
     expect(await whereRepositories()).toEqual({linked: ['Alpha'], inReview: ['contoso / Beta']});
+
+    // Round 6 (lead's decision 3): the row's Ignore (the decision route's ignore) takes it off the review; Alpha stays.
+    await decideProposal(t.db, t.workspaceId, beta.id, PROPOSAL_DECISION.ignore, ACTOR);
+    expect(await whereRepositories()).toEqual({linked: ['Alpha'], inReview: []});
   });
 
   it('ADV84E-02 accepting a same-name repository through the decision route (POST /api/proposals/:id/decision): refused like the bulk add, never joined to the app and left unlinked', async () => {

@@ -41,7 +41,7 @@ import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {candidateNameKey, groupAzureCandidates, isCandidateApp, openAzureCandidates, type AzureCandidate} from './azure-resources';
-import {syncAzure} from './azure-sync';
+import {recordAzureLink, syncAzure} from './azure-sync';
 import {assertNotInRegister, candidateAppName, decideLocked, linkLocked, lockCandidates, propose, registerApps, type NamedCandidate, type RegisterApp} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
@@ -662,7 +662,9 @@ export async function addCandidates(
  * [84] "Link to ‹App›" (Admin only): links a repository or Azure candidate to `appId`, the active application of its name
  * already in the register, and accepts it, so it leaves the review. Everything is locked in the LOCK ORDER of
  * change-log.ts, the application last, so a rename meanwhile is waited for and the name is checked again after it: a row
- * is never linked to an app no longer of its name. A repository is never linked to an app that holds another (409).
+ * is never linked to an app no longer of its name (409). An app of another workspace, or archived, is not found (404). A
+ * repository is never linked to an app that holds another (409). Each Azure resource linked leaves the audit event Link to…
+ * in Settings leaves; a repository leaves none, as the Dependencies tab's link leaves none.
  */
 export async function linkCandidate(db: AppDatabase, workspaceId: string, candidateId: string, input: {appId?: unknown}, actor: Actor): Promise<{appId: string}> {
   const appId = typeof input.appId === 'string' ? input.appId.toLowerCase() : '';
@@ -680,10 +682,16 @@ export async function linkCandidate(db: AppDatabase, workspaceId: string, candid
       throw new NotFoundError('Candidate not found');
     }
     const [app] = await tx.select({id: apps.id, name: apps.name}).from(apps).where(and(activeAppsIn(workspaceId), eq(apps.id, appId))).for('no key update');
-    if (!app || !isCandidateApp(row, app.name)) {
-      throw new ConflictError(`This row is not named like ${app ? app.name : 'that application'} any more. Refresh the page to see what is still waiting.`);
+    if (!app) {
+      throw new NotFoundError('Application not found');
     }
-    await linkLocked(tx, workspaceId, id, locked, app, actor);
+    if (!isCandidateApp(row, app.name)) {
+      throw new ConflictError(`This row is not named like ${app.name} any more. Refresh the page to see what is still waiting.`);
+    }
+    const linked = await linkLocked(tx, workspaceId, id, locked, app, actor);
+    for (const member of linked.filter((proposal) => proposal.kind === PROPOSAL_KIND.azureApp)) {
+      await recordAzureLink(tx, workspaceId, actor, member.subjectName, app.name);
+    }
     return {appId: app.id};
   });
 }

@@ -2087,7 +2087,7 @@ export const openApiSpec = {
       post: {
         summary: '[84] Link to ‹App›: links a found repository or Azure group to the active application of its name already in the register (Admin only), and takes it off the review. Safe to repeat',
         description:
-          'The name is checked again under the application\'s row lock, so a rename meanwhile is a 409, never a link to an app of another name. A repository is never linked to an app that holds another one (409).',
+          'The name is checked again under the application\'s row lock, so a rename meanwhile is a 409, never a link to an app of another name. A repository is never linked to an app that holds another one (409). An application of another workspace, or archived, is a 404. Each Azure resource linked is an audit event, as Link to… in Settings. Then the app\'s repository is read and it is scored, as a single accept does.',
         parameters: [pathId('id', 'Candidate id (as the review lists it)')],
         requestBody: {required: true, content: {'application/json': {schema: input({appId: {...id, description: 'The application the review names (registerApp)'}}, ['appId'])}}},
         responses: {

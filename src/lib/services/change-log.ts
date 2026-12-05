@@ -566,15 +566,15 @@ async function markDecided(tx: AppDatabase, workspaceId: string, group: Proposal
  * [84] "Link to ‹App›": a repository or Azure candidate that `lockCandidates` locked, accepted into `app`, the active
  * application of its name (the caller checked the name under the app's row lock). A repository is linked only to an app
  * that holds none, with a token not revoked; an Azure group's every resource is linked, with its environments. Linking
- * the same again changes nothing.
+ * the same again changes nothing. Answers the proposals it linked (none on a repeat), for the caller's audit events.
  */
-export async function linkLocked(tx: AppDatabase, workspaceId: string, proposalId: string, locked: Proposal[], app: {id: string; name: string}, actor: Actor): Promise<void> {
+export async function linkLocked(tx: AppDatabase, workspaceId: string, proposalId: string, locked: Proposal[], app: {id: string; name: string}, actor: Actor): Promise<Proposal[]> {
   const row = locked.find((proposal) => proposal.id === proposalId);
   if (!row || !LINKING_CANDIDATE_KINDS.includes(row.kind)) {
     throw new NotFoundError('Candidate not found');
   }
   if (row.status === PROPOSAL_STATUS.accepted && row.appId === app.id) {
-    return;
+    return [];
   }
   if (row.status !== PROPOSAL_STATUS.open) {
     throw new ValidationError(`This row was already ${row.status} by ${row.decidedBy}. Refresh the page to see what is still waiting.`);
@@ -593,6 +593,7 @@ export async function linkLocked(tx: AppDatabase, workspaceId: string, proposalI
     await linkAzureGroup(tx, workspaceId, group, app.id);
   }
   await markDecided(tx, workspaceId, group, PROPOSAL_STATUS.accepted, actor);
+  return group;
 }
 
 function proposalView(row: typeof proposals.$inferSelect, appName: string | null): ProposalView {

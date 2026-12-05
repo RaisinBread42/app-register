@@ -97,6 +97,11 @@ async function recordChange(db: AppDatabase, workspaceId: string, change: string
   });
 }
 
+/** [86][84] The audit event of a resource linked by a person: Link to… in Settings, or Link to ‹App› in the review. */
+export async function recordAzureLink(db: AppDatabase, workspaceId: string, actor: Actor, resourceName: string, appName: string): Promise<void> {
+  await recordChange(db, workspaceId, CHANGE.linked, actor, `Azure ${resourceName} → ${appName}`);
+}
+
 function placeOf(row: {kind: AzureResourceKind; resourceId: string; resourceGroup: string}): string {
   const server = row.kind === AZURE_RESOURCE_KIND.database ? DATABASE_SERVER.exec(row.resourceId)?.[1] : undefined;
   return server ? `${row.resourceGroup} › ${server}` : row.resourceGroup;
@@ -222,7 +227,7 @@ export async function linkAzureResource(db: AppDatabase, workspaceId: string, re
     }
     await tx.update(azureResources).set({appId: app.id, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
     await closeOpenProposals(tx, workspaceId, resource.resourceId, actor, new Date());
-    await recordChange(tx, workspaceId, CHANGE.linked, actor, `Azure ${resource.name} → ${app.name}`);
+    await recordAzureLink(tx, workspaceId, actor, resource.name, app.name);
   });
 }
 

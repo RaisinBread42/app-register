@@ -12,10 +12,10 @@ import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_KIND, CANDIDATE_LEFT_OUT_REASON, DISCOVERY_SOURCE, ROUTES, SYNC_SOURCE, type CandidateLeftOutReason, type DiscoverySource, type SyncSource} from '@/lib/constants';
+import {APP_KIND, CANDIDATE_LEFT_OUT_REASON, DISCOVERY_SOURCE, PROPOSAL_DECISION, ROUTES, SYNC_SOURCE, type CandidateLeftOutReason, type DiscoverySource, type SyncSource} from '@/lib/constants';
 import type {AddedWithoutRepository, Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
 import {timeAgo} from '@/lib/ui/register-view';
-import {addCandidatesAction, linkCandidateAction} from '../../actions';
+import {addCandidatesAction, decideProposalAction, linkCandidateAction} from '../../actions';
 import type {PersonOption} from '../../applications/AppForm';
 import {AppIcon} from '../../_components/AppIdentity';
 import {FormError} from '../../_components/FormError';
@@ -145,6 +145,14 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
       () => router.refresh(),
     );
   };
+  /** "Ignore": a row that cannot be linked (its app holds another repository) leaves the review, never asked again. */
+  const ignore = (row: Candidate) => {
+    setLinking(row.id);
+    link.run(
+      () => decideProposalAction(crypto.randomUUID(), row.id, PROPOSAL_DECISION.ignore),
+      () => router.refresh(),
+    );
+  };
 
   if (rows.length === 0) {
     return (
@@ -213,6 +221,9 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
                           isDisabled={link.isPending}
                           onClick={() => linkTo(row, row.registerApp!.id)}
                         />
+                      )}
+                      {isAdmin && row.leftOutReason === CANDIDATE_LEFT_OUT_REASON.appHasRepository && (
+                        <Button label="Ignore" variant="secondary" size="sm" isLoading={link.isPending && linking === row.id} isDisabled={link.isPending} onClick={() => ignore(row)} />
                       )}
                     </VStack>
                   </HStack>
