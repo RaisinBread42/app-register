@@ -69,6 +69,9 @@ the next feature.
   Scored with CI's own per-file times (run 47566458575) instead, the unit shards go from 628, 325, 353, 315 to 415, 423,
   368, 416 s. A unit job takes about 30 s of setup plus 0.4 s per second of tests (three workers), and an e2e job about
   80 s of setup plus its tests, so both should take about 3–3.3 min.
+- **Six unit shards, not four:** CI's runners vary a lot in speed. On three runs, the same shard's files took 2.5 min on one
+  runner and 4 min on another, so balancing four shards still left one near 4.8 min. Six shards of about 340 s of
+  recorded work each (two CI runs' times, averaged) keep a slow runner's shard under the budget.
 - **Local gate:** unchanged. It runs every unit test in one `vitest run`, without shards.
 - **Result:** to be measured on this PR's first two CI runs. Expected about 3.3 min, plus any wait for a free runner
   (one e2e shard waited 72 s while four PRs ran CI at once). The new check adds about 15 s to the checks job, which is
@@ -96,7 +99,7 @@ times again and commit `scripts/test-durations.json`:
 2. **Local gate (5.8 min, budget 3):** the gate runs every unit test on a 4-CPU machine. Options for the product
    owner to choose:
    - Locally, run lint, type check and only the tests related to the changed files (`vitest related`), and leave the
-     full suite to CI's four unit shards.
+     full suite to CI's six unit shards.
    - Keep the full suite locally and make the slowest files faster. The PDF and governance suites take the longest.
 3. **CI (4.1–4.7 min before [114]):** when it creeps back, first refresh the recorded run times (above), so
    the shards are even again. Then look at the slowest e2e shard: a shard whose tests outweigh its 1.5 min of setup
