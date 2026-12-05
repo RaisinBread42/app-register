@@ -20,7 +20,7 @@ const VECTORS = [
 
 it('ADV82 probe: next never leaves the site after the cookie round trip', () => {
   const out = VECTORS.map((vector) => {
-    const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next: vector}));
+    const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next: vector, workspaceName: ''}));
     const destination = safeNextPath(flow?.next, '/');
     return [JSON.stringify(vector), destination, new URL(destination, 'https://app.example.test').host];
   });

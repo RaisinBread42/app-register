@@ -659,6 +659,8 @@ function segment(id: string): string {
   return id;
 }
 const appPath = (id: string) => `${API_ROUTES.apps}/${segment(id)}`;
+/** [90] The visitor's address, passed on to the API for a rate limit only; none when it could not be read. */
+const visitorHeaders = (visitor: string | null): Record<string, string> => (visitor ? {[API_HEADER.forwardedFor]: visitor} : {});
 /** [91] A share token is base64url: letters, digits, `-` and `_`, and nothing that could step into another path. */
 const TOKEN_SEGMENT = /^[A-Za-z0-9_-]+$/;
 const stackCheckPath = (token: string) => {
@@ -729,9 +731,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async signIn(email: string, password: string): Promise<SessionStart> {
       return request<SessionStart>(HTTP_METHOD.post, API_ROUTES.sessions, {body: {email, password}});
     },
-    /** [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. */
-    async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string}): Promise<CognitoSessionStart> {
-      return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input});
+    /**
+     * [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. [111] `workspaceName`
+     * starts the person's own workspace if they are in none; the visitor's address goes along for its rate limit only.
+     */
+    async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string; workspaceName?: string}, visitor: string | null = null): Promise<CognitoSessionStart> {
+      return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input, headers: visitorHeaders(visitor)});
     },
     /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
     async runStackCheck(input: string, visitorAddress: string): Promise<{token: string; check: StackCheck}> {
@@ -893,8 +898,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listMyWorkspaces(): Promise<MyWorkspace[]> {
       return (await get<{workspaces: MyWorkspace[]}>(API_ROUTES.workspaces)).workspaces;
     },
-    async createWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
-      return (await post<{workspace: Workspace}>(API_ROUTES.workspaces, idempotencyKey, {name})).workspace;
+    /** [111] The visitor's address goes along for the rate limit only. */
+    async createWorkspace(idempotencyKey: string, name: string, visitor: string | null = null): Promise<Workspace> {
+      return (await request<{workspace: Workspace}>(HTTP_METHOD.post, API_ROUTES.workspaces, {idempotencyKey, body: {name}, headers: visitorHeaders(visitor)})).workspace;
     },
     /** [81] Moves this session to another of the person's workspaces; safe to repeat, so no Idempotency-Key. */
     async switchWorkspace(id: string): Promise<Workspace> {
@@ -923,8 +929,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     /** [90] The summary a share link opens, with no token; the visitor's address is passed on for the rate limit. */
     async sharedSummary(token: string, visitor: string | null): Promise<SharedSummary> {
-      const headers: Record<string, string> = visitor ? {[API_HEADER.forwardedFor]: visitor} : {};
-      return (await request<{summary: SharedSummary}>(HTTP_METHOD.get, `${API_ROUTES.shared}/${encodeURIComponent(token)}`, {headers})).summary;
+      return (await request<{summary: SharedSummary}>(HTTP_METHOD.get, `${API_ROUTES.shared}/${encodeURIComponent(token)}`, {headers: visitorHeaders(visitor)})).summary;
     },
     async listInvitations(): Promise<Invitation[]> {
       return (await get<{invitations: Invitation[]}>(API_ROUTES.workspaceInvitations)).invitations;

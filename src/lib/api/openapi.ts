@@ -15,6 +15,7 @@ import {
   MCP_TOOL,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
+  WORKSPACE_CREATE_RATE_LIMIT,
   WORKSPACE_NAME_MAX_LENGTH,
   INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
@@ -1271,10 +1272,7 @@ export const openApiSpec = {
         responses: {
           200: {description: 'The icon', content: Object.fromEntries(ICON_TYPES.map((type) => [type, {schema: {type: 'string', format: 'binary'}}]))},
           401: errors[401],
-          403: json(
-            strict({error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text}, ['email']),
-            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, or no workspace yet (email: the one they signed in with)',
-          ),
+          403: errors[403],
           404: errors[404],
           500: errors[500],
         },
@@ -1403,15 +1401,26 @@ export const openApiSpec = {
     '/api/sessions/cognito': {
       post: {
         summary:
-          '[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created; pending invitations are accepted, and someone in no workspace gets one of their own. 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified',
+          `[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created; pending invitations are accepted. Someone in no workspace gets a 403 with code no-workspace, unless they named one to start ([111] workspaceName): then it is made with them as its Admin, on the free plan, and the session starts there. At most ${WORKSPACE_CREATE_RATE_LIMIT} workspaces an hour per person and per visitor address (429). 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified`,
         security: [],
-        requestBody: {required: true, content: {'application/json': {schema: input({code: text, codeVerifier: text, nonce: text}, ['code', 'codeVerifier', 'nonce'])}}},
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({code: text, codeVerifier: text, nonce: text, workspaceName: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['code', 'codeVerifier', 'nonce']),
+            },
+          },
+        },
         responses: {
           201: json(strict({token: text, expiresAt: timestamp, workspace: strict({id, name: text})}), 'Signed in'),
           400: errors[400],
           401: errors[401],
-          403: errors[403],
+          403: json(
+            strict({error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text}, ['email']),
+            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, or no workspace yet, with none named to start (email: the one they signed in with)',
+          ),
           404: errors[404],
+          429: json(ref('Error'), 'Too many workspaces started by this person or from this address: try again after Retry-After seconds'),
           500: errors[500],
         },
       },
@@ -2277,10 +2286,14 @@ export const openApiSpec = {
       },
       post: {
         summary:
-          '[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key',
+          `[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key. [111] At most ${WORKSPACE_CREATE_RATE_LIMIT} an hour per person and per visitor address (429)`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
-        responses: {201: json(strict({workspace: ref('Workspace')}), 'Created'), ...errors},
+        responses: {
+          201: json(strict({workspace: ref('Workspace')}), 'Created'),
+          ...errors,
+          429: json(ref('Error'), 'Too many workspaces created by this person or from this address: try again after Retry-After seconds'),
+        },
       },
     },
     '/api/workspaces/{id}/switch': {

@@ -17,22 +17,27 @@ import type {CognitoSettings} from '@/lib/auth-provider';
  * sign-out URL ends its own session too. The code exchange and the ID token checks are the API's (`services/cognito.ts`).
  */
 
-/** One sign-in attempt, between leaving for Cognito and coming back. `next` is a path on this site. */
-export type CognitoFlow = {state: string; nonce: string; verifier: string; next: string};
+/**
+ * One sign-in attempt, between leaving for Cognito and coming back. `next` is a path on this site. `workspaceName`: [111]
+ * the workspace someone in no workspace asked to start, made once they are signed in again ('' for none).
+ */
+export type CognitoFlow = {state: string; nonce: string; verifier: string; next: string; workspaceName: string};
 
 /** How long the flow cookie lives: long enough to sign up and confirm an email, short enough not to linger. */
 export const COGNITO_FLOW_SECONDS = COGNITO_FLOW_MINUTES * 60;
 
 const FLOW_SEPARATOR = '.';
-const FLOW_PARTS = 4;
+const FLOW_PARTS = 5;
+const encoded = (value: string) => Buffer.from(value).toString('base64url');
+const decoded = (value: string) => Buffer.from(value, 'base64url').toString();
 
 function randomValue(): string {
   return randomBytes(COGNITO_RANDOM_BYTES).toString('base64url');
 }
 
 /** A fresh flow for one sign-in, and the managed-login URL that starts it. */
-export function startCognitoSignIn(settings: CognitoSettings, next: string): {url: string; flow: CognitoFlow} {
-  const flow: CognitoFlow = {state: randomValue(), nonce: randomValue(), verifier: randomValue(), next};
+export function startCognitoSignIn(settings: CognitoSettings, next: string, workspaceName = ''): {url: string; flow: CognitoFlow} {
+  const flow: CognitoFlow = {state: randomValue(), nonce: randomValue(), verifier: randomValue(), next, workspaceName};
   const url = new URL(COGNITO_PATH.authorize, `https://${settings.domain}`);
   url.search = new URLSearchParams({
     [OAUTH_PARAM.responseType]: COGNITO_RESPONSE_TYPE,
@@ -47,9 +52,9 @@ export function startCognitoSignIn(settings: CognitoSettings, next: string): {ur
   return {url: url.toString(), flow};
 }
 
-/** The flow as one cookie value: state, nonce and verifier (base64url) and the next page in base64url, joined by dots. */
+/** The flow as one cookie value: state, nonce and verifier (base64url), then the next page and the workspace name in base64url, joined by dots. */
 export function flowCookieValue(flow: CognitoFlow): string {
-  return [flow.state, flow.nonce, flow.verifier, Buffer.from(flow.next).toString('base64url')].join(FLOW_SEPARATOR);
+  return [flow.state, flow.nonce, flow.verifier, encoded(flow.next), encoded(flow.workspaceName)].join(FLOW_SEPARATOR);
 }
 
 /** The flow a cookie holds, or null when it is missing or not one this server wrote. */
@@ -58,8 +63,8 @@ export function readFlowCookie(value: string | undefined): CognitoFlow | null {
   if (parts.length !== FLOW_PARTS || parts.slice(0, 3).some((part) => !part)) {
     return null;
   }
-  const [state, nonce, verifier, next] = parts;
-  return {state, nonce, verifier, next: Buffer.from(next, 'base64url').toString()};
+  const [state, nonce, verifier, next, workspaceName] = parts;
+  return {state, nonce, verifier, next: decoded(next), workspaceName: decoded(workspaceName)};
 }
 
 /** True when the state Cognito sent back is the one this browser's flow started with (constant time). */

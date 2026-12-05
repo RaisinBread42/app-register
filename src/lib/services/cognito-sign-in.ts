@@ -9,7 +9,7 @@ import {cognitoIdentity, type CognitoIdentity, type Fetch} from './cognito';
 import {SignInRefusedError, UnauthorizedError, ValidationError, isUniqueViolation} from './errors';
 import {startSession} from './sessions';
 import {recordUserEvent} from './users';
-import {acceptPendingInvitations, startingWorkspace} from './workspaces';
+import {acceptPendingInvitations, countWorkspaceCreation, createWorkspace, startingWorkspace, workspaceName, type MyWorkspace} from './workspaces';
 
 /**
  * [82] After Cognito managed login: who the person is in App Register, then a session of App Register's own (so API
@@ -21,13 +21,16 @@ import {acceptPendingInvitations, startingWorkspace} from './workspaces';
  *   is re-linked). Linking ends every earlier session of the account, opened with its password.
  * - Otherwise a new user (sign-up is open).
  * Then pending invitations become memberships ([81]). Access needs a membership: someone in no workspace gets no
- * session and is told to ask an Admin for an invitation. The session starts in their starting workspace ([81]), as
- * password sign-in does. Every link and sign-up is an audit event in each of the person's workspaces. Logs name users
- * by id only, never by email.
+ * session. [111] They can start their own instead: the sign-in page asks for a name and signs them in with Cognito once
+ * more with it (`workspaceName`), and only then, with the person proved again and still in no workspace, is it made, with
+ * them as its Admin on the free plan, within the rate limit. Someone invited goes into that workspace and none is made.
+ * The session starts in their starting workspace ([81]), as password sign-in does. Every link and sign-up is an audit
+ * event in each of the person's workspaces. Logs name users by id only, never by email.
  */
 
 export type CognitoSessionStart = {token: string; expiresAt: Date; workspace: {id: string; name: string}};
-export type CognitoSignInInput = {code?: unknown; codeVerifier?: unknown; nonce?: unknown};
+/** `workspaceName`: [111] the workspace to start if the person turns out to be in none (absent: none is made). */
+export type CognitoSignInInput = {code?: unknown; codeVerifier?: unknown; nonce?: unknown; workspaceName?: unknown};
 
 /** Codes, verifiers and nonces are short; anything longer is not one. */
 const VALUE_MAX_LENGTH = 2048;
@@ -35,18 +38,23 @@ const LINKED_ELSEWHERE = 'This account is linked to a different sign-in. Ask an 
 const EMAIL_TAKEN = 'Your email address belongs to another account in App Register. Ask an Admin.';
 const TRY_AGAIN = 'Signing in with AWS Cognito did not work. Please try again.';
 
-const noWorkspace = (email: string) => `You're signed in as ${email}, but you're not in any workspace yet. Ask an Admin to invite you.`;
+const noWorkspace = (email: string) =>
+  `You're signed in as ${email}, but you're not in any workspace yet. Name a workspace to start your own, or ask an Admin to invite you.`;
 
 /** What one sign-in came to: a session, or a refusal to give once what had to be kept (a new account, an audit event) is saved. */
 type Outcome = {session: CognitoSessionStart} | {refusal: SignInRefusedError};
 
+/** `visitor`: [111] the visitor's address, which the rate limit on starting a workspace counts. */
 export async function signInWithCognito(
   db: AppDatabase,
   settings: CognitoSettings,
   input: CognitoSignInInput,
   send: Fetch = fetch,
   now = new Date(),
+  visitor: string | null = null,
 ): Promise<CognitoSessionStart> {
+  // Checked before the code is used, so a bad name costs no sign-in.
+  const ownWorkspaceName = input.workspaceName === undefined || input.workspaceName === null ? null : workspaceName(input.workspaceName);
   const identity = await cognitoIdentity(
     settings,
     {code: requiredValue(input.code), codeVerifier: requiredValue(input.codeVerifier), nonce: requiredValue(input.nonce)},
@@ -62,7 +70,7 @@ export async function signInWithCognito(
       }
       const {userId, name, change} = match;
       await acceptPendingInvitations(tx, userId, identity.email, now);
-      const workspace = await startingWorkspace(tx, userId);
+      const workspace = (await startingWorkspace(tx, userId)) ?? (ownWorkspaceName ? await startOwnWorkspace(tx, userId, ownWorkspaceName, visitor, now) : null);
       if (!workspace) {
         console.info('Cognito sign-in: no workspace yet', {userId});
         return {refusal: new SignInRefusedError(noWorkspace(identity.email), SIGN_IN_ERROR.noWorkspace, identity.email)};
@@ -84,6 +92,14 @@ export async function signInWithCognito(
     throw outcome.refusal;
   }
   return outcome.session;
+}
+
+/** [111] Someone in no workspace who named one: it is made with them as its Admin, on the free plan, within the rate limit. */
+async function startOwnWorkspace(tx: AppDatabase, userId: string, name: string, visitor: string | null, now: Date): Promise<MyWorkspace> {
+  countWorkspaceCreation(userId, visitor, now);
+  const workspace = await createWorkspace(tx, userId, name, null, now);
+  console.info('Cognito sign-in started their own workspace', {userId, workspaceId: workspace.id});
+  return workspace;
 }
 
 type Match = {userId: string; name: string; change: AuditAction | null} | {refusal: SignInRefusedError};

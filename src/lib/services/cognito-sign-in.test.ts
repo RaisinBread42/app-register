@@ -81,12 +81,12 @@ describe('[82] signing in with AWS Cognito', () => {
     expect(events).toEqual([expect.objectContaining({subjectId: after.id, actorUserId: after.id, toValue: 'cognito'})]);
   });
 
-  it('someone new with no invitation gets an account with no usable password, but no session: access needs an invitation', async () => {
+  it('someone new with no invitation gets an account with no usable password, but no session until they start a workspace ([111]) or are invited', async () => {
     await expect(signInWith(idClaims(NEWCOMER, NOW))).rejects.toMatchObject({
       name: 'SignInRefusedError',
       code: 'no-workspace',
       email: NEWCOMER.email,
-      message: "You're signed in as quinn@example.test, but you're not in any workspace yet. Ask an Admin to invite you.",
+      message: "You're signed in as quinn@example.test, but you're not in any workspace yet. Name a workspace to start your own, or ask an Admin to invite you.",
     });
 
     const quinn = await userByEmail(NEWCOMER.email);

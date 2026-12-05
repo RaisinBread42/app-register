@@ -279,7 +279,8 @@ export const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 /**
  * [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page (the words are on that page), and as
  * the API's `code` on a 403: an unverified email, an account linked to a different sign-in, an email that belongs to
- * another account, or a person in no workspace yet (sign-up is open; access needs an invitation).
+ * another account, or a person in no workspace yet ([111]: they can start their own). [111] Too many workspaces were
+ * started from one address or by one person in the last hour (the API's 429).
  */
 export const SIGN_IN_ERROR = {
   notConfigured: 'not-configured',
@@ -289,6 +290,7 @@ export const SIGN_IN_ERROR = {
   linkedElsewhere: 'linked-elsewhere',
   emailTaken: 'email-taken',
   noWorkspace: 'no-workspace',
+  tooManyWorkspaces: 'too-many-workspaces',
 } as const;
 export const SIGN_IN_ERRORS = Object.values(SIGN_IN_ERROR);
 export type SignInError = (typeof SIGN_IN_ERRORS)[number];
@@ -1068,6 +1070,14 @@ export const SHARE_VIEW_RATE_WINDOW_MS = 60_000;
 export const WORKSPACE_CHANNEL = 'app-register-workspace';
 /** [81] The slug of a workspace whose name has no letters or digits to make one from. */
 export const WORKSPACE_SLUG_FALLBACK = 'workspace';
+/**
+ * [111] Sign-up is open, so workspace creation is limited: at most this many new workspaces per person, and as many per
+ * visitor address (an IPv6 /64 counts as one), in each window.
+ */
+export const WORKSPACE_CREATE_RATE_LIMIT = 10;
+export const WORKSPACE_CREATE_RATE_WINDOW_MS = MS_PER_HOUR;
+/** [111] What a request's address is counted as when it cannot be read: all such requests share one count. */
+export const WORKSPACE_CREATE_UNKNOWN_ADDRESS = 'unknown';
 
 export const PERSON_STATUS = {
   active: 'active',

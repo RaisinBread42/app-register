@@ -110,10 +110,18 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
     });
   });
 
+  it('[111] starting a workspace past the rate limit (429) reads as such, with no session', async () => {
+    const {flow} = startCognitoSignIn(TEST_COGNITO, '/', 'Northwind Traders');
+    const limited = vi.fn(async () => Promise.reject(new ApiError(429, 'Too many workspaces')));
+
+    expect(await callback(flow, {code: 'c', state: flow.state}, limited).outcome).toEqual({session: null, destination: `${ROUTES.signIn}?error=too-many-workspaces`});
+    expect(limited).toHaveBeenCalledWith({code: 'c', codeVerifier: flow.verifier, nonce: flow.nonce, workspaceName: 'Northwind Traders'});
+  });
+
   it.each(['https://evil.example.test/', '//evil.example.test/x', '/\\evil.example.test', 'javascript:alert(1)'])(
     'never sends the browser off this site after signing in: next = %s',
     async (next) => {
-      const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next})) as CognitoFlow;
+      const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next, workspaceName: ''})) as CognitoFlow;
       const {outcome} = callback(flow, {code: 'c', state: 's'});
 
       expect((await outcome).destination).toBe(ROUTES.home);

@@ -7,6 +7,9 @@ import {
   INVITATION_DAYS,
   MEMBER_ROLE,
   PLAN,
+  WORKSPACE_CREATE_RATE_LIMIT,
+  WORKSPACE_CREATE_RATE_WINDOW_MS,
+  WORKSPACE_CREATE_UNKNOWN_ADDRESS,
   WORKSPACE_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_FALLBACK,
   type AuditAction,
@@ -17,9 +20,10 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, memberships, userSessions, users, workspaceInvitations, workspaces} from '@/lib/db/schema';
 import {actorColumns, userActor, type Actor} from './actor';
-import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
+import {ForbiddenError, NotFoundError, RateLimitedError, ValidationError, isUniqueViolation} from './errors';
 import {atMost, requiredText, validEmail, validRole} from './validation';
 import {INVITATIONS_NEED_COGNITO, areInvitationsOn} from '@/lib/invitations-mode';
+import {createRateLimiter, rateLimitKey} from '@/lib/rate-limit';
 
 /** Creates the default workspace if missing and returns its id. Safe to run repeatedly. */
 export async function ensureDefaultWorkspace(db: AppDatabase): Promise<string> {
@@ -74,7 +78,7 @@ export async function hasDemoData(db: AppDatabase, workspaceId: string): Promise
  * Admin renames the workspace and invites people by email. An email an Admin types is not proof of who owns it, so an
  * invitation becomes a membership only for an account whose email an identity provider verified ([82]: Cognito), never
  * at a password sign-in, and inviting needs Cognito sign-in. Invitations expire after INVITATION_DAYS. Every change is
- * an audit event.
+ * an audit event. [111] Someone new with Cognito starts their own workspace, so creating one is rate limited.
  */
 
 /** A workspace as its member sees it in the switcher. */
@@ -101,9 +105,34 @@ const INVITATION_MS = INVITATION_DAYS * DAY_MS;
 const SLUG_SEPARATORS = /[^a-z0-9]+/g;
 const SLUG_EDGE_DASHES = /^-+|-+$/g;
 const SLUG_SUFFIX_LENGTH = 8;
+/** [111] Line breaks and other control characters: a name is one line of plain text. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
+const TOO_MANY_WORKSPACES = 'Too many workspaces were started from here in the last hour. Please try again later.';
 
-function workspaceName(value: unknown): string {
-  return atMost(requiredText(value, 'name'), WORKSPACE_NAME_MAX_LENGTH, 'name');
+/** A workspace's name: required, one line, at most WORKSPACE_NAME_MAX_LENGTH characters. */
+export function workspaceName(value: unknown): string {
+  const name = atMost(requiredText(value, 'name'), WORKSPACE_NAME_MAX_LENGTH, 'name');
+  if (CONTROL_CHARACTERS.test(name)) {
+    throw new ValidationError('The name must be one line of text');
+  }
+  return name;
+}
+
+const allowCreationBy = createRateLimiter(WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_WINDOW_MS);
+const allowCreationFrom = createRateLimiter(WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_WINDOW_MS);
+
+/**
+ * [111] Counts one workspace creation by this person and from this visitor address (the last X-Forwarded-For entry; an
+ * IPv6 /64 counts as one), and refuses it (429) past WORKSPACE_CREATE_RATE_LIMIT of either in the window, so sign-ups
+ * cannot make workspaces in bulk. Requests whose address cannot be read share one count. Kept in this server's memory.
+ */
+export function countWorkspaceCreation(userId: string, visitor: string | null, now = new Date()): void {
+  const counts = [allowCreationBy(userId, now.getTime()), allowCreationFrom(visitor ? rateLimitKey(visitor) : WORKSPACE_CREATE_UNKNOWN_ADDRESS, now.getTime())];
+  const refused = counts.filter((count) => !count.isAllowed);
+  if (refused.length > 0) {
+    console.warn('Workspace creation refused: rate limited', {userId});
+    throw new RateLimitedError(TOO_MANY_WORKSPACES, Math.max(...refused.map((count) => count.retryAfterSeconds)));
+  }
 }
 
 /** The slug a name gives: lower case, a-z and 0-9 with dashes between. A name with neither gets a fixed word. */
