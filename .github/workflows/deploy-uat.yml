@@ -43,14 +43,27 @@ jobs:
       - name: Build image in Azure Container Registry
         run: az acr build --registry "$ACR_NAME" --image "$IMAGE:${{ github.sha }}" .
 
+      - name: Read UAT's public address
+        id: address
+        run: |
+          host="$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
+          [ -n "$host" ] || { echo "::error::Could not read UAT's public address; not rolling out."; exit 1; }
+          echo "url=https://$host" >> "$GITHUB_OUTPUT"
+
+      # [109] APP_PUBLIC_URL is the address in share, email and agent links. It is set on every rollout, because
+      # without it those links fall back to the UI server's loopback (localhost:3000).
       - name: Roll out the new image (start-up applies migrations)
+        env:
+          PUBLIC_URL: ${{ steps.address.outputs.url }}
         run: |
           az containerapp update --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" \
-            --image "$ACR_NAME.azurecr.io/$IMAGE:${{ github.sha }}"
+            --image "$ACR_NAME.azurecr.io/$IMAGE:${{ github.sha }}" \
+            --set-env-vars "APP_PUBLIC_URL=$PUBLIC_URL"
 
       - name: Smoke test
+        env:
+          url: ${{ steps.address.outputs.url }}
         run: |
-          url="https://$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
           for i in $(seq 1 30); do
             code="$(curl -s -o /dev/null -w '%{http_code}' "$url/api/openapi.json" || true)"
             [ "$code" = "200" ] && echo "UAT is up: $url" && exit 0
