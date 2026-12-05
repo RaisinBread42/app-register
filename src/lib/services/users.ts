@@ -144,7 +144,7 @@ export async function removeUser(db: AppDatabase, workspaceId: string, userId: s
     if (current.role === MEMBER_ROLE.admin && (await adminCount(tx, workspaceId)) <= 1) {
       throw new ValidationError(LAST_ADMIN);
     }
-    // [93] Membership first, roles last: the delete waits for a role being given to them (FOR SHARE), which removeRolesOfUser then ends.
+    // [93] Membership first, roles last (LOCK ORDER in legal-entities.ts): a role given meanwhile is waited for, then ended.
     await tx.delete(memberships).where(eq(memberships.id, current.id));
     await tx
       .update(userSessions)

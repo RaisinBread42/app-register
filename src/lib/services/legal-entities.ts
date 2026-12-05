@@ -172,23 +172,26 @@ async function assertContacts(tx: AppDatabase, workspaceId: string, personIds: s
   }
 }
 
+/** The user's membership of this workspace, share-locked until the transaction ends: the first lock (LOCK ORDER). */
+async function lockedMemberId(tx: AppDatabase, workspaceId: string, userId: string): Promise<string | null> {
+  const [member] = await tx
+    .select({userId: memberships.userId})
+    .from(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)))
+    .for('share');
+  return member?.userId ?? null;
+}
+
 /**
  * A user who is a member of this workspace: only they can hold a role on its entities. Their membership row stays locked
- * (FOR SHARE) until the write commits, so removing them from the workspace waits for the role, then ends it (S02).
+ * until the write commits, so removing them from the workspace waits for the role, then ends it (S02).
  */
 async function assertMember(tx: AppDatabase, workspaceId: string, userId: unknown): Promise<string> {
-  const [member] =
-    typeof userId === 'string' && isUuid(userId)
-      ? await tx
-          .select({userId: memberships.userId})
-          .from(memberships)
-          .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)))
-          .for('share')
-      : [];
-  if (!member) {
+  const memberId = typeof userId === 'string' && isUuid(userId) ? await lockedMemberId(tx, workspaceId, userId) : null;
+  if (!memberId) {
     throw new ValidationError('userId must be a member of this workspace');
   }
-  return member.userId;
+  return memberId;
 }
 
 async function recordEvent(
@@ -216,14 +219,17 @@ async function recordEvent(
 const activeRole = () =>
   and(isNull(legalEntityRoles.removedAt), eq(memberships.workspaceId, legalEntityRoles.workspaceId), eq(memberships.userId, legalEntityRoles.userId));
 
-/** Locked, the holder's role row and membership row stay as read (FOR SHARE) until the transaction ends. */
+/** Locked, the holder's membership row and then their role row stay as read until the transaction ends (LOCK ORDER). */
 async function roleOf(db: AppDatabase, workspaceId: string, entityId: string, userId: string, isLocked: boolean): Promise<EntityRole | null> {
+  if (isLocked && !(await lockedMemberId(db, workspaceId, userId))) {
+    return null;
+  }
   const query = db
     .select({role: legalEntityRoles.role})
     .from(legalEntityRoles)
     .innerJoin(memberships, activeRole())
     .where(and(eq(legalEntityRoles.workspaceId, workspaceId), eq(legalEntityRoles.entityId, entityId), eq(legalEntityRoles.userId, userId)));
-  const [row] = isLocked ? await query.for('share') : await query;
+  const [row] = isLocked ? await query.for('share', {of: legalEntityRoles}) : await query;
   return row?.role ?? null;
 }
 
@@ -233,6 +239,9 @@ async function roleOf(db: AppDatabase, workspaceId: string, entityId: string, us
  * all reads exactly like an unknown id (404), so a guessed id tells nothing; a role that does not allow it is a 403.
  * Every write makes it again inside its own transaction, `isLocked`: a role removed while the request was in flight
  * either waits for the write to commit or refuses it, with the same 404.
+ *
+ * LOCK ORDER, for every CIMA write and for removing someone from the workspace: their membership row, then their role
+ * row, then the entity row. Taking them in one order means two requests never wait on each other (no deadlock).
  */
 export async function assertEntityAccess(
   db: AppDatabase,
