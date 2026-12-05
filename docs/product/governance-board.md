@@ -10,6 +10,7 @@ Give IT managers, directors and executives a clear view of application governanc
 
 - **It is** a lightweight reporting and oversight layer over data App Register already has: apps, owners, notices, actions, audit events, health and deadlines.
 - **It is not** a GRC or compliance-management platform. It adds no new monitoring and no new data entry, and it doesn't change the product's positioning (spec §1.1).
+- **The CIMA area** (Governance › CIMA, issues [92]–[107]) is the one exception the product owner added on 5 Dec 2026. It is an evidence and workflow aid for inspection readiness under the Cayman Islands Monetary Authority's cybersecurity measures. It keeps one register, assigned responsibilities, current evidence and reports that can be reproduced. It is not an independent audit, not a SIEM and not a guarantee, and it does not claim CIMA endorsement or certification. The regulated entity stays accountable. See `docs/product/gap-analysis.md` C1–C9.
 - **It is not** another complicated dashboard. It is one page that leads with plain-language sentences, keeps the numbers few, and lets each one drill down into the lists that already exist.
 
 ## Functional requirements
