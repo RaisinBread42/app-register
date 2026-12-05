@@ -38,6 +38,8 @@ export const ROUTES = {
   authCallback: '/auth/callback',
   /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
+  /** [85] New this week: proposals to decide, facts recorded automatically, notices resolved by a deploy. */
+  changes: '/changes',
   /** [91] The free public stack check (no sign-in), a stored result (`/check/r/:token`), and keeping one (`?result=`, signed in). */
   check: '/check',
   checkResult: '/check/r',
@@ -138,6 +140,8 @@ export const UI_QUERY = {
   to: 'to',
   change: 'change',
   before: 'before',
+  /** [85] `?all=1` on New this week lists every recorded change, not just the latest. */
+  all: 'all',
 } as const;
 export const UI_QUERY_ON = '1';
 
@@ -368,6 +372,10 @@ export const API_ROUTES = {
   workspaces: `${API_PATH_PREFIX}/workspaces`,
   /** [81] `GET` the current workspace's name (agents read it too); `PATCH` renames it (Admin only). */
   workspace: `${API_PATH_PREFIX}/workspace`,
+  /** [85] `GET` New this week: open proposals, recorded facts and notices resolved by a deploy. */
+  changes: `${API_PATH_PREFIX}/changes`,
+  /** [85] `POST …/:id/decision` accepts or ignores a proposal. */
+  proposals: `${API_PATH_PREFIX}/proposals`,
   /** [83] `GET` the workspace's plan and how much of its limits is used. */
   workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
@@ -400,6 +408,8 @@ export const API_SUB_ROUTE = {
   repository: 'repository',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
   relationships: 'relationships',
+  /** [85] `POST /api/apps/:id/deploy-reports`, and `POST /api/proposals/:id/decision`. */
+  deployReports: 'deploy-reports',
   /** [33][45] `GET /api/apps/:id/score-history`. */
   scoreHistory: 'score-history',
   sync: 'sync',
@@ -1275,16 +1285,32 @@ export const API_KEY_SCOPE = {
   dependenciesWrite: 'dependencies:write',
   hostingRead: 'hosting:read',
   hostingWrite: 'hosting:write',
+  /** [85] Post deploy reports from a CI pipeline, and nothing else. */
+  deploysWrite: 'deploys:write',
 } as const;
 export const API_KEY_SCOPES = Object.values(API_KEY_SCOPE);
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
-/** Scopes Settings attaches to every key it creates (the applications register). */
-export const APPLICATIONS_REGISTER_SCOPES: readonly ApiKeyScope[] = API_KEY_SCOPES;
+/** Scopes Settings attaches to every key it creates for the applications register. */
+export const APPLICATIONS_REGISTER_SCOPES: readonly ApiKeyScope[] = [
+  API_KEY_SCOPE.appsRead,
+  API_KEY_SCOPE.appsWrite,
+  API_KEY_SCOPE.dependenciesRead,
+  API_KEY_SCOPE.dependenciesWrite,
+  API_KEY_SCOPE.hostingRead,
+  API_KEY_SCOPE.hostingWrite,
+];
+/** [85] The one scope of a deploy key, made for a CI pipeline. */
+export const DEPLOY_REPORT_SCOPES: readonly ApiKeyScope[] = [API_KEY_SCOPE.deploysWrite];
+/** [85] What a key from Settings or `POST /api/api-keys` is for: the applications register (default) or deploy reports. */
+export const API_KEY_PURPOSE = {register: 'register', deploys: 'deploys'} as const;
+export const API_KEY_PURPOSES = Object.values(API_KEY_PURPOSE);
+export type ApiKeyPurpose = (typeof API_KEY_PURPOSES)[number];
 
 /** How Settings and the API describe a key's scope list to a person. */
 export const API_KEY_SCOPE_LABEL = {
   applicationsRegister: 'Applications register',
+  deployReports: 'Deploy reports',
   fullAccess: 'Full access',
 } as const;
 
@@ -1354,6 +1380,8 @@ export const RESOURCE_KIND = {
   invitation: 'workspace_invitation',
   /** [53] A code-host token (add, rotate, or revoke). */
   sourceCredential: 'source_credential',
+  /** [85] A proposal decided (accepted or ignored). */
+  proposal: 'proposal',
   /** [90] A read-only share link (created or revoked); a replay never shows the token again. */
   shareLink: 'share_link',
 } as const;
@@ -1627,6 +1655,63 @@ export const PACKAGE_STATE = {
 } as const;
 export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
 
+// [85] Sync engine: deploy reports, the change log and proposals
+/** Where a fact or a proposal came from. Later sources ([86] Azure, [87] Entra ID) add theirs here. */
+export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops'} as const;
+export const SYNC_SOURCES = Object.values(SYNC_SOURCE);
+export type SyncSource = (typeof SYNC_SOURCES)[number];
+/** How a source is named to people, and as the source of a relationship an API key accepts. */
+export const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
+  [SYNC_SOURCE.deployReport]: 'Deploy report',
+  [SYNC_SOURCE.github]: 'GitHub',
+  [SYNC_SOURCE.azureDevOps]: 'Azure DevOps',
+};
+/** The sync source of a repository read from each code host. */
+export const SYNC_SOURCE_OF_PROVIDER: Record<SourceProvider, SyncSource> = {
+  [SOURCE_PROVIDER.github]: SYNC_SOURCE.github,
+  [SOURCE_PROVIDER.azureDevOps]: SYNC_SOURCE.azureDevOps,
+};
+/** What a fact in the change log records. Facts are applied for you; they never need a decision. */
+export const CHANGE_KIND = {
+  packageAdded: 'package_added',
+  packageRemoved: 'package_removed',
+  packageChanged: 'package_changed',
+  /** A notice's match closed: after a production deploy, the check found the advisory no longer applies to what runs. */
+  noticeResolved: 'notice_resolved',
+} as const;
+export const CHANGE_KINDS = Object.values(CHANGE_KIND);
+export type ChangeKind = (typeof CHANGE_KINDS)[number];
+/** What a proposal asks a person to decide. Judgements are never applied without one. */
+export const PROPOSAL_KIND = {thirdPartyService: 'third_party_service'} as const;
+export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
+export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
+export const PROPOSAL_STATUS = {open: 'open', accepted: 'accepted', ignored: 'ignored'} as const;
+export const PROPOSAL_STATUSES = Object.values(PROPOSAL_STATUS);
+export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
+/** The answer to a proposal, as `POST /api/proposals/:id/decision` takes it. */
+export const PROPOSAL_DECISION = {accept: 'accept', ignore: 'ignore'} as const;
+export const PROPOSAL_DECISIONS = Object.values(PROPOSAL_DECISION);
+export type ProposalDecision = (typeof PROPOSAL_DECISIONS)[number];
+/** Package ecosystems a deploy report may list: npm first (the register's dependencies are npm packages). */
+export const PACKAGE_ECOSYSTEM = {npm: 'npm'} as const;
+export const PACKAGE_ECOSYSTEMS = Object.values(PACKAGE_ECOSYSTEM);
+export type PackageEcosystem = (typeof PACKAGE_ECOSYSTEMS)[number];
+/** Most packages one deploy report may list; a longer one is refused whole (a cut list would read as removals). */
+export const DEPLOY_REPORT_MAX_PACKAGES = 5000;
+/** Largest deploy report body read. */
+export const DEPLOY_REPORT_MAX_BYTES = 2 * BYTES_PER_MB;
+/** Longest build id, environment, component or commit a deploy report may carry. */
+export const DEPLOY_FIELD_MAX_LENGTH = 200;
+/** The environment whose deploy reports change an app's packages and notices; a report that names none is about it. */
+export const DEPLOY_ENVIRONMENT_PRODUCTION = APP_ENVIRONMENT.production;
+/** The pipeline component of a report that names none: an app deployed by one pipeline. */
+export const DEPLOY_COMPONENT_DEFAULT = 'main';
+/** While an app has a production deploy report this recent, the nightly repository re-read only adds packages it lacks. */
+export const DEPLOYS_ARE_TRUTH_DAYS = 30;
+/** [40] Most changes the weekly digest names for one application; the rest are counted. */
+export const DIGEST_CHANGES_PER_APP = 10;
+/** How far back "New this week" reads facts and resolved notices. */
+export const CHANGES_WINDOW_DAYS = 7;
 // [91] The free public stack check
 /** Largest pasted package.json, or one read from a public GitHub repository. */
 export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;

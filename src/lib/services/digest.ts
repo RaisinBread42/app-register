@@ -2,6 +2,8 @@ import {and, asc, desc, eq, inArray, lte, sql} from 'drizzle-orm';
 import {
   ALERT_RECIPIENTS_MAX,
   AUDIT_ACTION,
+  CHANGE_KIND,
+  DIGEST_CHANGES_PER_APP,
   AUDIT_SUBJECT,
   DELIVERY_ERROR_MAX_LENGTH,
   DELIVERY_MAX_ATTEMPTS,
@@ -32,6 +34,7 @@ import {staleSources} from '@/lib/ui/freshness';
 import {formatDate} from '@/lib/ui/register-view';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {listActiveApps, type AppView} from './apps';
+import {factsBetween, openProposalsFor} from './change-log';
 import {errorCode, ValidationError} from './errors';
 import {listMonitoringSources, type MonitoringSource} from './monitoring-sources';
 import type {SendOptions} from './notice-alert-send';
@@ -59,6 +62,8 @@ export type DigestWeek = {start: string; end: string};
 
 type DigestNotice = {title: string; severity: NoticeSeverity; appName: string};
 type DigestDate = {date: string; appName: string; what: string; withinDays: number};
+/** [85] One line of "New this week": a proposal to decide, or what changed on one application. */
+type DigestChange = {appName: string; text: string};
 
 /** Everything one recipient's digest says. */
 export type DigestContent = {
@@ -68,6 +73,8 @@ export type DigestContent = {
   deadlines: DigestDate[];
   staleSources: {name: string; appNames: string[]}[];
   handled: DigestNotice[];
+  /** [85] Proposals waiting for a decision, then what the sync engine recorded that week, one line per application. */
+  newThisWeek: DigestChange[];
 };
 
 export type DigestPlanRow = {personId: string; name: string; itemCount: number; willSend: boolean; note: string};
@@ -96,16 +103,28 @@ export function digestWeek(now: Date, timeZone: string): DigestWeek {
 const isInWeek = (at: Date | null, week: DigestWeek, timeZone: string) => at !== null && todayIn(timeZone, at) >= week.start && todayIn(timeZone, at) <= week.end;
 
 /** How many things a digest lists. */
-export const itemCount = (content: DigestContent) => content.newNotices.length + content.deadlines.length + content.staleSources.length + content.handled.length;
+export const itemCount = (content: DigestContent) =>
+  content.newNotices.length + content.deadlines.length + content.staleSources.length + content.handled.length + content.newThisWeek.length;
 
 /** The digest email for one person: plain text, their applications only, names only. */
+/** Line breaks and other control characters in a supplied value: each run becomes one space. */
+const LINE_BREAKS_AND_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+
+/**
+ * [85] A value people or machines supplied (a name, a title, a package from a deploy report) on one line of the email,
+ * so it can never add lines of its own.
+ */
+export function oneLine(value: string): string {
+  return value.replace(LINE_BREAKS_AND_CONTROLS, ' ');
+}
+
 export function digestMessage(content: DigestContent, person: {name: string; email: string}, from: string, appUrl?: string) {
   const range = `${formatDate(content.week.start)} to ${formatDate(content.week.end)}`;
   const count = itemCount(content);
   const soon = content.deadlines.filter((item) => item.withinDays === DIGEST_DEADLINE_WINDOWS_DAYS[0]).length;
   const headline = count === 0 ? 'nothing new' : [`${plural(content.newNotices.length, 'new notice')}`, `${plural(soon, 'deadline')} in ${DIGEST_DEADLINE_WINDOWS_DAYS[0]} days`].join(', ');
-  const lines = [`Hello ${person.name},`, '', `Your applications in the week of ${range} (${content.timeZone}).`];
-  const section = (title: string, items: string[], none: string) => lines.push('', `${title} (${items.length})`, ...(items.length ? items.map((item) => `- ${item}`) : [`- ${none}`]));
+  const lines = [`Hello ${oneLine(person.name)},`, '', `Your applications in the week of ${range} (${content.timeZone}).`];
+  const section = (title: string, items: string[], none: string) => lines.push('', `${title} (${items.length})`, ...(items.length ? items.map((item) => `- ${oneLine(item)}`) : [`- ${none}`]));
   section('New notices, or back in the queue', content.newNotices.map((notice) => `${NOTICE_SEVERITY_LABEL[notice.severity]}: ${notice.title} (${notice.appName})`), 'None this week.');
   let previous = 0;
   for (const days of DIGEST_DEADLINE_WINDOWS_DAYS) {
@@ -115,6 +134,7 @@ export function digestMessage(content: DigestContent, person: {name: string; ema
   }
   section('Sources out of date', content.staleSources.map((source) => `${source.name}: used by ${source.appNames.join(', ')}; their findings may be missing`), 'None: every source answered recently.');
   section('Handled this week', content.handled.map((notice) => `${notice.title} (${notice.appName})`), 'Nothing.');
+  section('New this week', content.newThisWeek.map((change) => `${change.appName}: ${change.text}`), 'Nothing new from deploys or sources.');
   if (appUrl) {
     lines.push('', `Open ${PRODUCT_NAME}: ${appUrl.replace(/\/$/, '')}${ROUTES.home}`);
   }
@@ -206,7 +226,9 @@ export async function updateDigestSettings(
 }
 
 /** What the workspace's digests draw on this run: the applications, the sources out of date, and the week's notices. */
-type RunFacts = {apps: AppView[]; stale: MonitoringSource[]; matches: MatchFact[]; now: Date};
+type RunFacts = {apps: AppView[]; stale: MonitoringSource[]; matches: MatchFact[]; changes: ChangeFact[]; proposals: ProposalFact[]; now: Date};
+type ChangeFact = Awaited<ReturnType<typeof factsBetween>>[number];
+type ProposalFact = Awaited<ReturnType<typeof openProposalsFor>>[number];
 type MatchFact = {noticeId: string; appId: string; title: string; severity: NoticeSeverity; status: MatchStatus; firstSeenAt: Date; statusChangedAt: Date | null; resolvedAt: Date | null};
 
 async function runFacts(db: AppDatabase, workspaceId: string, week: DigestWeek, timeZone: string, now: Date): Promise<RunFacts> {
@@ -240,7 +262,10 @@ async function runFacts(db: AppDatabase, workspaceId: string, week: DigestWeek, 
           ),
         )
     : [];
-  return {apps, stale, matches: matches as MatchFact[], now};
+  const appIds = apps.map((app) => app.id);
+  const changes = await factsBetween(db, workspaceId, appIds, from, to);
+  const proposals = await openProposalsFor(db, workspaceId, appIds);
+  return {apps, stale, matches: matches as MatchFact[], changes, proposals, now};
 }
 
 /** One line per notice per application, however many of its components matched. */
@@ -285,7 +310,32 @@ export function digestContent(facts: RunFacts, personId: string, week: DigestWee
     deadlines: deadlines.sort((a, b) => a.date.localeCompare(b.date) || a.appName.localeCompare(b.appName)),
     staleSources: facts.stale.map((source) => ({name: source.name, appNames: source.appNames.filter((name) => myNames.has(name))})).filter((source) => source.appNames.length > 0),
     handled: myMatches.filter((match) => match.status === MATCH_STATUS.handled && isInWeek(match.statusChangedAt, week, timeZone)).map(asNotice),
+    newThisWeek: [
+      ...facts.proposals.filter((proposal) => nameOf.has(proposal.appId) && isInWeek(proposal.proposedAt, week, timeZone)).map((proposal) => ({appName: nameOf.get(proposal.appId)!, text: `add ${proposal.subjectName} as a third-party service? (${proposal.evidence} arrived; decide in ${PRODUCT_NAME})`})),
+      ...mine.flatMap((app) => {
+        const changes = facts.changes.filter((change) => change.appId === app.id && isInWeek(change.occurredAt, week, timeZone));
+        return changes.length ? [{appName: app.name, text: changesLine(changes)}] : [];
+      }),
+    ],
   };
+}
+
+/** [85] What changed on one application in the week, in a few words each: "added twilio 5.3.0, xlsx 0.20.3 → 0.20.4". */
+function changesLine(changes: ChangeFact[]): string {
+  const words = changes.map((change) => {
+    switch (change.kind) {
+      case CHANGE_KIND.packageAdded:
+        return `added ${change.subject} ${change.toValue}`;
+      case CHANGE_KIND.packageRemoved:
+        return `removed ${change.subject}`;
+      case CHANGE_KIND.packageChanged:
+        return `${change.subject} ${change.fromValue} → ${change.toValue}`;
+      case CHANGE_KIND.noticeResolved:
+        return `a notice on ${change.subject} closed by build ${change.buildId}`;
+    }
+  });
+  const shown = words.slice(0, DIGEST_CHANGES_PER_APP).join(', ');
+  return words.length > DIGEST_CHANGES_PER_APP ? `${shown} and ${words.length - DIGEST_CHANGES_PER_APP} more` : shown;
 }
 
 /** What the next run would send to whom for the last complete week; sends nothing and records nothing. */

@@ -263,6 +263,58 @@ App Register **tracks** who has access to an application; it never grants or rev
 - Archiving an app keeps its relationships and their history. Both sides say so: `isTargetArchived` for the app depended on, `isAppArchived` for the app that depends. An archived app's relationships, in either direction, cannot be changed until it is unarchived.
 - In the UI, the application's Relationships tab shows two tables (Depends on, Used by) that a keyboard can reach. There is no diagram.
 
+## Deploy reports, the change log and proposals ([85])
+
+- `POST /api/apps/:id/deploy-reports {buildId, environment?, component?, commit, packages: [{ecosystem, name, version}]}` → 201 `{report}`. The same `buildId` and `environment` for the same app again answers 200 with the first report and changes nothing, so no `Idempotency-Key` is needed. One run that deploys to staging and then production sends one report for each.
+  - Authorised by a **deploy key** (Settings › API keys › "Deploy key for a CI pipeline", or `POST /api/api-keys {name, purpose: "deploys", appId}`): its only scope, `deploys:write`, posts deploy reports for that one application and nothing else (another application answers 404). A full-access key and a signed-in session work too; an AI agent's report ([59]) adds and changes but removes nothing.
+  - Only `npm` packages for now (the register's dependencies are npm packages). Names follow npm's naming rule; versions have no spaces, line breaks or control characters. 400 for an empty list (it would read as every package removed), more than 5000 packages (refused whole, never cut), or a body over 2 MB.
+  - Only a `production` report (the default when `environment` is left out) changes the app. A report for another environment is kept, and what it runs differently from production is recorded as facts ("deployed build 900 to staging"), but the app's packages and notices stay as they are.
+  - The report is **compared** with the app's packages: each package added, removed or moved to another version is a fact in the change log (app, what, from, to, source, build, time), and the app's packages follow. A report removes only packages its own `component` (default `main`) reported before, so an app deployed by several pipelines sends one component name per pipeline. A package entered by hand, or a dev dependency, is never removed by a report.
+  - A deploy never closes a notice by itself. The check that follows it asks npm and OSV about the deployed versions; only a notice that check finds no longer applies closes, and the change log names the build as the evidence. A downgrade, or an upgrade to a version that is still affected, leaves the notice open.
+  - While an app has had a production report in the last 30 days, the nightly repository re-read only adds packages the app lacks: deploys say what runs.
+  - A new package of a known vendor (`src/lib/package-vendors.ts`: `twilio` → Twilio, `stripe` → Stripe, `@sendgrid/mail` → SendGrid, …) becomes a **proposal**, never a change.
+- The nightly repository re-read ([42], [43]) is compared the same way; its facts name GitHub or Azure DevOps as the source.
+- `GET /api/changes` → `{changes}`: New this week. Open proposals, then the facts of the last 7 days (newest 200, with `factCount`), then the notices a deploy resolved. Active apps only.
+- `POST /api/proposals/:id/decision {decision: accept | ignore}` → `{proposal}`, with an `Idempotency-Key`. Accepting a third-party service records it as a relationship ([44]) to that service (verification `person` when a person accepts). Both keep who decided and when. The same answer again changes nothing; the other answer is a 400. A proposal is a person's judgement: an AI agent gets 403 (it may list changes).
+- The weekly digest ([40]) has a "New this week" section: proposals made that week, and one line per application of what changed.
+
+### The CI step
+
+GitHub Actions, with the composite action in this repository (no runtime to install: it runs the runner's Node). Pin it to a release tag or, better, a full commit SHA, never a branch: the step holds your deploy key.
+
+```yaml
+- uses: actions/checkout@v4
+# … build and deploy …
+- name: Tell App Register what was deployed
+  uses: RaisinBread42/app-register/.github/actions/deploy-report@<full commit SHA> # or a release tag
+  continue-on-error: true # a register outage never fails a deploy
+  with:
+    url: https://register.example.com
+    api-key: ${{ secrets.APP_REGISTER_DEPLOY_KEY }}
+    app-id: 3f6c2a1e-0000-4000-8000-000000000000
+    environment: production
+    component: main # one name per pipeline when several deploy this application
+```
+
+Azure Pipelines (the same script, from a checkout of this repository or a copy of `deploy-report.mjs` in yours):
+
+```yaml
+- script: node deploy-report.mjs
+  displayName: Tell App Register what was deployed
+  continueOnError: true
+  env:
+    APP_REGISTER_URL: https://register.example.com
+    APP_REGISTER_DEPLOY_KEY: $(APP_REGISTER_DEPLOY_KEY) # a secret pipeline variable
+    APP_REGISTER_APP_ID: 3f6c2a1e-0000-4000-8000-000000000000
+    DEPLOY_BUILD_ID: $(Build.BuildId)
+    DEPLOY_ENVIRONMENT: production
+    DEPLOY_COMPONENT: main
+    DEPLOY_COMMIT: $(Build.SourceVersion)
+    DEPLOY_LOCKFILE: package-lock.json
+```
+
+The script reads `package-lock.json` (npm 7 or newer), sends the direct runtime dependencies (`dependencies` and `optionalDependencies`) with their installed versions, and prints what App Register recorded. It never prints the key, and refuses an `APP_REGISTER_URL` that is not `https://` (plain http only to localhost, for tests). Listing the action on GitHub Marketplace needs it in a public repository of its own.
+
 ## Dependency import
 
 `POST /api/apps/:id/dependencies/import` takes the file itself as the body: an npm `package.json`, or a `package-lock.json` made by npm 7 or newer (`lockfileVersion` 2 or 3). At most 5 MB. Answers `{ "import": { "added", "updated", "unchanged", "removed" } }`.

@@ -108,6 +108,19 @@ import {
   ACCESS_NOTE_MAX_LENGTH,
   ACCESS_SOURCES,
   HAND_OVER_ITEMS,
+  API_KEY_PURPOSES,
+  CHANGE_KINDS,
+  CHANGES_WINDOW_DAYS,
+  DEPLOY_FIELD_MAX_LENGTH,
+  DEPLOY_REPORT_MAX_BYTES,
+  DEPLOY_COMPONENT_DEFAULT,
+  DEPLOY_ENVIRONMENT_PRODUCTION,
+  DEPLOY_REPORT_MAX_PACKAGES,
+  PACKAGE_ECOSYSTEMS,
+  PROPOSAL_DECISIONS,
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUSES,
+  SYNC_SOURCES,
   BYTES_PER_KB,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
   STACK_CHECK_FINDINGS,
@@ -211,6 +224,21 @@ const appFields = {
     maxLength: WEBSITE_URL_MAX_LENGTH,
     description: "[80] The application's own website, http:// or https://. Setting or changing it fetches its icon (see /api/apps/{id}/icon)",
   }),
+};
+
+/** [85] One fact in the change log, as `GET /api/changes` lists it. */
+const changeFactProperties: Record<string, Schema> = {
+  id,
+  app: strict({id, name: text}),
+  source: {type: 'string', enum: [...SYNC_SOURCES]},
+  sourceLabel: text,
+  kind: {type: 'string', enum: [...CHANGE_KINDS]},
+  subject: {...text, description: 'A package name'},
+  fromValue: nullable('string'),
+  toValue: nullable('string'),
+  buildId: nullable('string'),
+  environment: nullable('string'),
+  occurredAt: timestamp,
 };
 
 const environments: Schema = {type: 'array', items: {type: 'string', enum: [...APP_ENVIRONMENTS]}, uniqueItems: true};
@@ -703,14 +731,49 @@ const schemas = {
     revokedAt: nullable('string', {format: 'date-time'}),
     /** Present only on create; null on an Idempotency-Key replay. Never stored. */
     key: nullable('string'),
+    /** [85] The one application a deploy key reports for; null for every other key. */
+    appId: nullable('string', {format: 'uuid'}),
   }, ['key', 'revokedAt']),
   ApiKeyInput: input(
     {
       name: {type: 'string', maxLength: API_KEY_NAME_MAX_LENGTH},
       expiresOn: nullable('string', {format: 'date', description: 'YYYY-MM-DD; omit or null for no expiry'}),
+      purpose: {type: 'string', enum: [...API_KEY_PURPOSES], description: '[85] register (default): the applications register; deploys: only POST /api/apps/{id}/deploy-reports, for a CI pipeline'},
+      appId: {type: 'string', format: 'uuid', description: '[85] Required with purpose deploys, refused otherwise: the one application the deploy key reports for'},
     },
     ['name'],
   ),
+  DeployReport: strict({
+    id,
+    appId: id,
+    buildId: text,
+    environment: text,
+    component: text,
+    commit: text,
+    packageCount: {type: 'integer'},
+    receivedAt: timestamp,
+    changes: strict({added: {type: 'integer'}, removed: {type: 'integer'}, changed: {type: 'integer'}, noticesResolved: {type: 'integer'}}),
+  }),
+  Proposal: strict({
+    id,
+    app: strict({id, name: text}),
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    sourceLabel: text,
+    kind: {type: 'string', enum: [...PROPOSAL_KINDS]},
+    subjectName: {...text, description: 'What is proposed, such as a vendor'},
+    subjectDetail: nullable('string'),
+    evidence: {...text, description: 'What the source saw, such as the package that arrived'},
+    buildId: nullable('string'),
+    status: {type: 'string', enum: [...PROPOSAL_STATUSES]},
+    decidedBy: nullable('string'),
+    decidedAt: nullable('string', {format: 'date-time'}),
+    proposedAt: timestamp,
+  }),
+  ChangeFact: strict(changeFactProperties),
+  ResolvedChange: strict({
+    ...changeFactProperties,
+    notice: strict({id, title: text, severity: {type: 'string', enum: [...NOTICE_SEVERITIES]}, externalId: nullable('string'), sourceName: text}),
+  }),
   MonitoringSource: strict({
     id: text,
     name: text,
@@ -1799,6 +1862,77 @@ export const openApiSpec = {
         description: '400 while the app it points at is archived: an archived app\'s relationships stay as they are until it is unarchived.',
         parameters: [pathId('id', 'App id'), pathId('relationshipId', 'Relationship id')],
         responses: {204: {description: 'Removed'}, 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/apps/{id}/deploy-reports': {
+      post: {
+        summary: "[85] Report the packages a build deployed: compared with the app's packages and recorded as facts",
+        description:
+          'Idempotent by buildId and environment (per app): the same report again answers 200 with the first one and changes nothing, so no Idempotency-Key is needed. ' +
+          "A deploy key for this application (purpose deploys, scope deploys:write; another application is a 404), a full-access key or a signed-in session; an AI agent's report removes nothing. " +
+          `Only a ${DEPLOY_ENVIRONMENT_PRODUCTION} report (the default) changes the app's packages; another environment's is recorded as facts only. A report removes only packages its component (default ${DEPLOY_COMPONENT_DEFAULT}) reported before. ` +
+          'A notice closes only when the check that follows finds its advisory no longer applies to the deployed version. ' +
+          `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters. ` +
+          'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal.',
+        parameters: [pathId('id', 'App id')],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  buildId: text,
+                  environment: {type: 'string', description: `Default ${DEPLOY_ENVIRONMENT_PRODUCTION}`},
+                  component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
+                  commit: text,
+                  packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
+                },
+                ['buildId', 'commit', 'packages'],
+              ),
+            },
+          },
+        },
+        responses: {
+          200: json(strict({report: ref('DeployReport')}), 'That build was already reported: nothing changed'),
+          201: json(strict({report: ref('DeployReport')}), 'Recorded'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/changes': {
+      get: {
+        summary: `[85] New this week: open proposals, then the facts recorded in the last ${CHANGES_WINDOW_DAYS} days and the notices a deploy resolved (active apps only)`,
+        responses: {
+          200: json(
+            strict({
+              changes: strict({
+                since: timestamp,
+                proposals: {type: 'array', items: ref('Proposal')},
+                facts: {type: 'array', items: ref('ChangeFact')},
+                factCount: {type: 'integer', description: 'Every fact of the window; facts lists the newest ones'},
+                resolved: {type: 'array', items: ref('ResolvedChange')},
+                lastChangeAt: nullable('string', {format: 'date-time'}),
+              }),
+            }),
+            'New this week',
+          ),
+          401: errors[401],
+          403: errors[403],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/proposals/{id}/decision': {
+      post: {
+        summary: '[85] Accept or ignore a proposal: accepting records it (a third-party service becomes a relationship of the app); who decided and when are kept',
+        description: 'Answering the same again changes nothing; the other answer to a decided proposal is a 400.',
+        parameters: [pathId('id', 'Proposal id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({decision: {type: 'string', enum: [...PROPOSAL_DECISIONS]}}, ['decision'])}}},
+        responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors},
       },
     },
     '/api/apps/{id}/access': {

@@ -139,8 +139,9 @@ Then tell your user which of these is true:
    If they change something, show the summary again.
 3. You act as your user, with fewer rights. You can add and update applications, owners, dependencies, hosting,
    contracts and relationships, and, when your user is an Admin, record who has access to an application. You **cannot
-   delete or archive anything**, mark access removed, hand a leaver's applications over, or change settings, users or
-   keys; App Register refuses those (403). Tell your user to do them themselves.
+   delete or archive anything**, mark access removed, hand a leaver's applications over, change settings, users or
+   keys, or accept or ignore a proposal (New this week, \`GET /api/changes\`: you may list it and tell your user what is
+   waiting, but the decision is theirs); App Register refuses those (403). Tell your user to do them themselves.
 4. **One project is one application.** Read the next section before you add anything.
 5. Never invent a value. Leave out what nobody knows; it can be added later.
 

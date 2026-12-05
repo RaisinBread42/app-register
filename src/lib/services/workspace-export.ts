@@ -52,6 +52,9 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appAccess,
   schema.appIcons,
   schema.workspaceInvitations,
+  schema.deployReports,
+  schema.changeLogEntries,
+  schema.proposals,
   // [90] Share links: their token_hash is a secret (SECRET_COLUMNS), so only who made each, when, and its expiry go out.
   schema.shareLinks,
 ];

@@ -11,6 +11,7 @@ import {getMatch, getNotice} from '@/lib/services/notices';
 import {getUser} from '@/lib/services/users';
 import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
+import {getProposal} from '@/lib/services/change-log';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getShareLink} from '@/lib/services/share-links';
@@ -43,6 +44,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {user: await getUser(db, workspaceId, resource.id)};
     case RESOURCE_KIND.relationship:
       return {relationship: await getRelationship(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.proposal:
+      return {proposal: await getProposal(db, workspaceId, resource.id)};
     case RESOURCE_KIND.access:
       return {access: await getAccess(db, workspaceId, resource.id)};
     case RESOURCE_KIND.handOver:

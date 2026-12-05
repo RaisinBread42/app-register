@@ -1,0 +1,47 @@
+name: App Register deploy report
+description: Tells App Register which npm packages a build deployed, so the application's register stays up to date.
+author: Obsidian Software
+branding:
+  icon: package
+  color: purple
+inputs:
+  url:
+    description: Your App Register address, such as https://register.example.com (https only).
+    required: true
+  api-key:
+    description: A deploy key from Settings › API keys (it can only post deploy reports, for one application). Keep it in a secret.
+    required: true
+  app-id:
+    description: The application's id in App Register (the last part of its page address).
+    required: true
+  environment:
+    description: Where this build is deployed. Only production reports change the application's packages and notices.
+    required: false
+    default: production
+  component:
+    description: Which pipeline of the application this is, when several deploy it (each removes only its own packages).
+    required: false
+    default: main
+  lockfile:
+    description: Path to the package-lock.json of the build.
+    required: false
+    default: package-lock.json
+  build-id:
+    description: The build's id. The same build reported twice for one environment is recorded once.
+    required: false
+    default: ${{ github.run_id }}
+runs:
+  using: composite
+  steps:
+    - name: Post the deploy report
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/deploy-report.mjs"
+      env:
+        APP_REGISTER_URL: ${{ inputs.url }}
+        APP_REGISTER_DEPLOY_KEY: ${{ inputs.api-key }}
+        APP_REGISTER_APP_ID: ${{ inputs.app-id }}
+        DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        DEPLOY_COMPONENT: ${{ inputs.component }}
+        DEPLOY_LOCKFILE: ${{ inputs.lockfile }}
+        DEPLOY_BUILD_ID: ${{ inputs.build-id }}
+        DEPLOY_COMMIT: ${{ github.sha }}

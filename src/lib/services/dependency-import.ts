@@ -1,9 +1,10 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, type ChangeKind} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
 import {lockActiveApp} from './app-scope';
+import {recordPackageChanges, type ChangeSource} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
 import {clearFoundAdvisories} from './dependency-advisories';
 import {UNCHECKED} from './dependency-health';
@@ -68,6 +69,77 @@ export function parsePackageFile(text: string): ImportedPackage[] {
   return [...packages.values()];
 }
 
+/** [85] One package that an import or a deploy report added, removed or moved to another version. */
+export type PackageChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
+
+export type ApplyOptions = {
+  /** An add-only import (an AI agent's, [59]) removes nothing. */
+  isAddOnly?: boolean;
+  /**
+   * [85] The nightly re-read of an app that production deploys report on: deploys say what runs, so the re-read only
+   * adds packages the app lacks, and never changes a version or removes one.
+   */
+  isNewPackagesOnly?: boolean;
+  /**
+   * [85] The pipeline component of a production deploy report. A report lists what runs, not what builds it: it never
+   * marks a package as a dev dependency or not, removes only what the same component reported before, and leaves the
+   * advisories of a changed version in place (the follow-up check decides whether they still apply).
+   */
+  deployComponent?: string;
+  /** [85] Who said so: the facts of what changed are recorded in the change log, with the build when a deploy did. */
+  changeSource?: ChangeSource;
+};
+
+type DependencyRow = typeof appDependencies.$inferSelect;
+
+/** What a list of packages would do to an app's dependencies, by name (case-insensitive). */
+type PackagePlan = {
+  added: ImportedPackage[];
+  changed: {row: DependencyRow; to: ImportedPackage}[];
+  unchanged: {row: DependencyRow; to: ImportedPackage}[];
+  gone: DependencyRow[];
+};
+
+function planPackages(existing: DependencyRow[], packages: ImportedPackage[], options: ApplyOptions): PackagePlan {
+  const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
+  const plan: PackagePlan = {added: [], changed: [], unchanged: [], gone: []};
+  for (const item of packages) {
+    const row = byName.get(item.name.toLowerCase());
+    byName.delete(item.name.toLowerCase());
+    if (!row) {
+      plan.added.push(item);
+    } else if (row.currentVersion !== item.currentVersion && !options.isNewPackagesOnly) {
+      plan.changed.push({row, to: item});
+    } else {
+      plan.unchanged.push({row, to: item});
+    }
+  }
+  // Dependencies added by hand are never removed; a deploy removes only what its own component reported.
+  const isRemoving = !options.isAddOnly && !options.isNewPackagesOnly;
+  const isRemovable = (row: DependencyRow) =>
+    row.source === DEPENDENCY_SOURCE.import && (options.deployComponent === undefined || (row.deployComponent === options.deployComponent && !row.isDev));
+  plan.gone = isRemoving ? [...byName.values()].filter(isRemovable) : [];
+  return plan;
+}
+
+function changesOf(plan: PackagePlan): PackageChange[] {
+  return [
+    ...plan.added.map((item) => ({kind: CHANGE_KIND.packageAdded, name: item.name, from: null, to: item.currentVersion})),
+    ...plan.changed.map(({row, to}) => ({kind: CHANGE_KIND.packageChanged, name: row.name, from: row.currentVersion, to: to.currentVersion})),
+    ...plan.gone.map((row) => ({kind: CHANGE_KIND.packageRemoved, name: row.name, from: row.currentVersion, to: null})),
+  ];
+}
+
+const appRows = (workspaceId: string, appId: string) => and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId));
+
+/**
+ * [85] How a list of packages differs from the app's dependencies, without changing them: a deploy to an environment
+ * other than production is recorded as facts only.
+ */
+export async function comparePackages(db: AppDatabase, workspaceId: string, appId: string, packages: ImportedPackage[], options: ApplyOptions = {}): Promise<PackageChange[]> {
+  return changesOf(planPackages(await db.select().from(appDependencies).where(appRows(workspaceId, appId)), packages, options));
+}
+
 /**
  * Makes an app's dependencies match a package file, by name (case-insensitive):
  * new names are added, known names get the file's version, and names the file no
@@ -82,53 +154,64 @@ export async function importDependencies(
   workspaceId: string,
   appId: string,
   fileText: string,
-  options: {isAddOnly?: boolean} = {},
+  options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
   await recordDriftBeforeEdit(db, workspaceId, appId);
-
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
-    const packages = parsePackageFile(fileText);
-    const existing = await tx
-      .select()
-      .from(appDependencies)
-      .where(and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)))
-      .for('update');
-    const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
-
-    for (const {name, currentVersion, isDev} of packages) {
-      const known = byName.get(name.toLowerCase());
-      byName.delete(name.toLowerCase());
-      if (!known) {
-        await tx
-          .insert(appDependencies)
-          .values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import});
-        summary.added++;
-      } else if (known.currentVersion !== currentVersion) {
-        // What monitoring found was about the old version.
-        await tx
-          .update(appDependencies)
-          .set({currentVersion, isDev, ...UNCHECKED})
-          .where(eq(appDependencies.id, known.id));
-        await clearFoundAdvisories(tx, known);
-        summary.updated++;
-      } else {
-        if (known.isDev !== isDev) {
-          await tx.update(appDependencies).set({isDev}).where(eq(appDependencies.id, known.id));
-        }
-        summary.unchanged++;
-      }
-    }
-
-    // An add-only import ([59], an AI agent's) keeps what the file leaves out.
-    const gone = options.isAddOnly ? [] : [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import).map((row) => row.id);
-    if (gone.length > 0) {
-      await tx.delete(appDependencies).where(inArray(appDependencies.id, gone));
-    }
-    summary.removed = gone.length;
+    return (await applyPackages(tx, workspaceId, appId, parsePackageFile(fileText), options)).summary;
   });
-  return summary;
+}
+
+/**
+ * Applies a list of packages to an app whose row the caller already holds (`lockActiveApp`), and answers what changed.
+ * With `changeSource`, each change is a fact in the change log and a new package of a known vendor is a proposal.
+ */
+export async function applyPackages(
+  tx: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  packages: ImportedPackage[],
+  options: ApplyOptions = {},
+): Promise<{summary: ImportSummary; changes: PackageChange[]}> {
+  const existing = await tx.select().from(appDependencies).where(appRows(workspaceId, appId)).for('update');
+  const plan = planPackages(existing, packages, options);
+  const isDeploy = options.deployComponent !== undefined;
+  const component = isDeploy ? {deployComponent: options.deployComponent} : {};
+  const keepsDevFlag = isDeploy || Boolean(options.isNewPackagesOnly);
+
+  for (const {name, currentVersion, isDev} of plan.added) {
+    await tx.insert(appDependencies).values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import, ...component});
+  }
+  for (const {row, to} of plan.changed) {
+    await tx
+      .update(appDependencies)
+      .set({currentVersion: to.currentVersion, isDev: keepsDevFlag ? row.isDev : to.isDev, ...component, ...UNCHECKED})
+      .where(eq(appDependencies.id, row.id));
+    // What monitoring found was about the old version. A deploy keeps it until the follow-up check answers for the new one.
+    if (!isDeploy) {
+      await clearFoundAdvisories(tx, row);
+    }
+  }
+  for (const {row, to} of plan.unchanged) {
+    const isDev = keepsDevFlag ? row.isDev : to.isDev;
+    if (row.isDev !== isDev || (isDeploy && row.deployComponent !== options.deployComponent)) {
+      await tx.update(appDependencies).set({isDev, ...component}).where(eq(appDependencies.id, row.id));
+    }
+  }
+  if (plan.gone.length > 0) {
+    await tx.delete(appDependencies).where(
+      inArray(
+        appDependencies.id,
+        plan.gone.map((row) => row.id),
+      ),
+    );
+  }
+  const changes = changesOf(plan);
+  if (options.changeSource) {
+    await recordPackageChanges(tx, workspaceId, appId, changes, options.changeSource);
+  }
+  return {summary: {added: plan.added.length, updated: plan.changed.length, unchanged: plan.unchanged.length, removed: plan.gone.length}, changes};
 }
 
 /**

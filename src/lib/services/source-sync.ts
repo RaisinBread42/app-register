@@ -1,5 +1,5 @@
 import {and, asc, count, eq, isNull} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
@@ -9,6 +9,7 @@ import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
+import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 
@@ -281,7 +282,12 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
         return false;
       }
       if (read.manifest) {
-        await importDependencies(tx, workspaceId, appId, read.manifest.text);
+        // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
+        // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
+        await importDependencies(tx, workspaceId, appId, read.manifest.text, {
+          isNewPackagesOnly: await hasRecentProductionDeploy(tx, workspaceId, appId, now),
+          changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
+        });
       }
       await tx
         .update(appRepositories)

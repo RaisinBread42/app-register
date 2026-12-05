@@ -6,6 +6,7 @@ import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
+import {Selector} from '@astryxdesign/core/Selector';
 import {DateInput} from '@astryxdesign/core/DateInput';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {FormLayout} from '@astryxdesign/core/FormLayout';
@@ -13,7 +14,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {API_KEY_STATUS, type ApiKeyStatus} from '@/lib/constants';
+import {API_KEY_PURPOSE, API_KEY_STATUS, type ApiKeyStatus} from '@/lib/constants';
 import type {ApiKey} from '@/lib/ui/api-client';
 import {NOT_SET} from '@/lib/ui/copy';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
@@ -48,15 +49,19 @@ const COPY = {
 
 type Props = {
   apiKeys: ApiKey[];
+  /** [85] The active applications a deploy key can be made for. */
+  apps: {id: string; name: string}[];
   createKey: string;
   revokeKeys: Record<string, string>;
 };
 
-export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
+export function ApiKeysSection({apiKeys, apps, createKey, revokeKeys}: Props) {
   const [isCreating, setIsCreating] = useState(false);
   const [name, setName] = useState('');
   const [expiresOn, setExpiresOn] = useState('');
   const [noExpiry, setNoExpiry] = useState(true);
+  const [isDeployKey, setIsDeployKey] = useState(false);
+  const [deployAppId, setDeployAppId] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const create = useAction();
@@ -66,6 +71,8 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
     setName('');
     setExpiresOn('');
     setNoExpiry(true);
+    setIsDeployKey(false);
+    setDeployAppId(null);
     setCreatedKey(null);
     create.clearError();
     setIsCreating(true);
@@ -77,6 +84,7 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
         createApiKeyAction(createKey, {
           name,
           expiresOn: noExpiry ? null : expiresOn || null,
+          ...(isDeployKey ? {purpose: API_KEY_PURPOSE.deploys, appId: deployAppId ?? undefined} : {purpose: API_KEY_PURPOSE.register}),
         }),
       (result) => {
         if (result.apiKey?.key) {
@@ -217,9 +225,27 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
               isRequired
             />
           )}
+          <CheckboxInput
+            label="Deploy key for a CI pipeline"
+            description="It can only report what a build deployed (the App Register deploy report step)."
+            value={isDeployKey}
+            onChange={setIsDeployKey}
+          />
+          {isDeployKey && (
+            <Selector
+              label="Application"
+              description="The one application this pipeline deploys. The key cannot report for any other."
+              options={apps.map((app) => ({value: app.id, label: app.name}))}
+              value={deployAppId ?? undefined}
+              onChange={setDeployAppId}
+              hasSearch
+              isRequired
+            />
+          )}
           <Text type="supporting" color="secondary">
-            This key can create, read and update apps, add or import dependencies, and read or update hosting. It
-            cannot manage people, alerts, monitoring refresh or other keys.
+            {isDeployKey
+              ? 'This key can only post deploy reports for that application: it cannot read or change anything else in the register.'
+              : 'This key can create, read and update apps, add or import dependencies, and read or update hosting. It cannot manage people, alerts, monitoring refresh or other keys.'}
           </Text>
         </FormLayout>
       </EditDialog>
