@@ -14,7 +14,7 @@ import type {EntraConnection} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {connectEntraAction, disconnectEntraAction, syncEntraAction} from '../actions';
 import {FootNote, PanelCard} from '../_components/Cards';
-import {EditDialog} from '../_components/EditDialog';
+import {EditDialog, connectionKey} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
 
@@ -25,6 +25,8 @@ type Props = {
   isFull?: boolean;
   /** Fresh keys for each open of the connect dialog and for disconnecting. */
   keys: {connect: string; disconnect: string};
+  /** [88] Check now is the page's one primary: the secret was replaced and nothing failing comes first. */
+  isCheckPrimary?: boolean;
 };
 
 /**
@@ -32,7 +34,7 @@ type Props = {
  * needs before anything is connected; once connected, the last read (a failure shows as stale, never as nothing found),
  * Check now, a new secret, or disconnecting.
  */
-export function EntraSection({connection, isKeySet, isFull = false, keys}: Props) {
+export function EntraSection({connection, isKeySet, isFull = false, keys, isCheckPrimary = false}: Props) {
   const isConnected = connection?.isConnected ?? false;
   const [isEditing, setIsEditing] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
@@ -46,7 +48,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
       subtitle="Read-only. The SaaS apps your staff sign in to with the company account, and how many people use each. A new app waits for your OK in New this week."
       action={
         isKeySet && !isConnected ? (
-          // [88] Secondary, like Check now: Sources and syncing has one primary, a failing source's fix or Connect a source.
+          // [88] Secondary: Sources and syncing has one primary, a failing source's fix, Check now or Connect a source.
           <Button
             label="Connect"
             variant="secondary"
@@ -56,7 +58,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
             onClick={open}
           />
         ) : isConnected ? (
-          <Button label="Check now" variant="secondary" size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
+          <Button label="Check now" variant={isCheckPrimary ? 'primary' : 'secondary'} size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
         ) : undefined
       }>
       <VStack gap={3}>
@@ -93,7 +95,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
         )}
         <FormError error={check.error ?? disconnect.error} />
       </VStack>
-      <EntraConnectDialog key={dialogKey(isConnected ? connection : null)} connection={isConnected ? connection : null} connectKey={keys.connect} isOpen={isEditing} onClose={() => setIsEditing(false)} />
+      <EntraConnectDialog key={connectionKey(isConnected ? connection : null)} connection={isConnected ? connection : null} connectKey={keys.connect} isOpen={isEditing} onClose={() => setIsEditing(false)} />
       <AlertDialog
         isOpen={isDisconnecting}
         onOpenChange={(isOpen) => !isOpen && setIsDisconnecting(false)}
@@ -107,12 +109,11 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
   );
 }
 
-/** A fresh connect form for each connection: its ids filled in once it is connected, empty before. */
-export const dialogKey = (connection: {tenantId: string; clientId: string} | null) => (connection ? `${connection.tenantId}/${connection.clientId}` : 'new');
-
 /**
  * Connect Microsoft Entra ID, or replace its client secret (`connection` set). The card's buttons open it, and so does
- * [88] the failing banner on Sources and syncing ("Replace secret"). Give it `key={dialogKey(connection)}`.
+ * [88] the failing banner on Sources and syncing ("Replace secret"). Give it `key={connectionKey(connection)}`. Every
+ * close (Cancel, Escape or a save) puts the connection's ids back, so each open starts from them and an edit that was
+ * cancelled is never saved later as a tenant change.
  */
 export function EntraConnectDialog({connection, connectKey, isOpen, onClose}: {connection: {tenantId: string; clientId: string} | null; connectKey: string; isOpen: boolean; onClose: () => void}) {
   const [tenantId, setTenantId] = useState(connection?.tenantId ?? '');
@@ -120,6 +121,8 @@ export function EntraConnectDialog({connection, connectKey, isOpen, onClose}: {c
   const [clientSecret, setClientSecret] = useState('');
   const save = useAction();
   const close = () => {
+    setTenantId(connection?.tenantId ?? '');
+    setClientId(connection?.clientId ?? '');
     setClientSecret('');
     save.clearError();
     onClose();
@@ -142,7 +145,7 @@ export function EntraConnectDialog({connection, connectKey, isOpen, onClose}: {c
 }
 
 /** A secret replaced since the last good read: what is shown was read with the old one, the new one is not checked yet. */
-function isUncheckedSecret(connection: EntraConnection): boolean {
+export function isUncheckedSecret(connection: EntraConnection): boolean {
   return connection.lastError === null && connection.lastSuccessAt !== null && Boolean(connection.credentialsChangedAt);
 }
 

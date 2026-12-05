@@ -17,7 +17,7 @@ import type {AzureConnection} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {connectAzureAction, disconnectAzureAction, linkAzureResourceAction, syncAzureAction} from '../actions';
 import {FootNote, PanelCard} from '../_components/Cards';
-import {EditDialog} from '../_components/EditDialog';
+import {EditDialog, connectionKey} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
 
@@ -159,7 +159,7 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
           </VStack>
         </VStack>
       )}
-      <AzureConnectDialog azure={azure} connectKey={connectKey} isOpen={isEditing} onClose={() => setIsEditing(false)} />
+      <AzureConnectDialog key={connectionKey(azure)} azure={azure} connectKey={connectKey} isOpen={isEditing} onClose={() => setIsEditing(false)} />
       <EditDialog
         title={linking ? `Link ${linking.name} to an application` : 'Link to an application'}
         isOpen={linking !== null}
@@ -187,7 +187,8 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
 
 /**
  * Connect Azure, or replace the service principal's secret. The card's buttons open it, and so does [88] the failing banner
- * on Sources and syncing ("Replace secret").
+ * on Sources and syncing ("Replace secret"). Give it `key={connectionKey(azure)}`. Every close (Cancel, Escape or a save)
+ * puts the connection's ids back, so each open starts from them and an edit that was cancelled is never saved later.
  */
 export function AzureConnectDialog({azure, connectKey, isOpen, onClose}: {azure: {tenantId: string; clientId: string} | null; connectKey: string; isOpen: boolean; onClose: () => void}) {
   const [tenantId, setTenantId] = useState(azure?.tenantId ?? '');
@@ -195,6 +196,8 @@ export function AzureConnectDialog({azure, connectKey, isOpen, onClose}: {azure:
   const [clientSecret, setClientSecret] = useState('');
   const save = useAction();
   const close = () => {
+    setTenantId(azure?.tenantId ?? '');
+    setClientId(azure?.clientId ?? '');
     setClientSecret('');
     save.clearError();
     onClose();

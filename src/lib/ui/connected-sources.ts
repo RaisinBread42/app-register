@@ -65,7 +65,7 @@ export function statusBadge(source: Pick<ConnectedSource, 'kind' | 'status'>): {
 export function statusLine(source: ConnectedSource, now: Date): string {
   const answered = source.lastSyncAt ? `${LAST_ANSWER[source.kind] ?? 'Last synced'} ${timeAgo(source.lastSyncAt, now)}` : null;
   if (source.status === SOURCE_SYNC_STATUS.failing) {
-    return source.lastFailedAt ? `Failed ${timeAgo(source.lastFailedAt, now)}` : 'The last read failed';
+    return source.lastFailedAt ? `${source.isRevoked ? 'Revoked' : 'Failed'} ${timeAgo(source.lastFailedAt, now)}` : 'The last read failed';
   }
   if (source.status === SOURCE_SYNC_STATUS.partial) {
     return [`Partly read: ${source.error}`, answered].filter(Boolean).join(' · ');
@@ -74,11 +74,24 @@ export function statusLine(source: ConnectedSource, now: Date): string {
   if (source.status === SOURCE_SYNC_STATUS.notReadYet && nothingYet) {
     return answered ?? nothingYet;
   }
+  if (source.status === SOURCE_SYNC_STATUS.notReadYet && isCodeHost(source.kind)) {
+    return tokenNotReadLine(source, answered);
+  }
   if (source.status === SOURCE_SYNC_STATUS.notReadYet) {
     // A connection that answered before and is not read yet had its secret replaced since.
     return answered ? `Not read since the secret was replaced · ${answered.toLowerCase()}` : 'Never answered yet';
   }
   return answered ?? '';
+}
+
+/** A token not read yet: some of its repositories, or none of them since it answered before, so since it was replaced. */
+function tokenNotReadLine(source: ConnectedSource, answered: string | null): string {
+  const repositories = source.repositories ?? 0;
+  const notRead = source.repositoriesNotRead ?? 0;
+  if (notRead < repositories) {
+    return [`${notRead} of ${repositories} repositories not read yet`, answered].filter(Boolean).join(' · ');
+  }
+  return answered ? `Not read since the token was replaced · ${answered.toLowerCase()}` : 'Never answered yet';
 }
 
 /** "in 54 min", "today, 05:17" or "tomorrow, 05:17" (UTC): the daily job is never more than a day away. */
@@ -122,9 +135,12 @@ export function sourcesSummary(sources: Pick<ConnectedSource, 'status'>[]): stri
   return [plural(sources.length, 'source'), ...counts].join(' · ');
 }
 
-/** The failing banner's title: since when it has not answered, or that it never has. A token is named by its label. */
+/** The failing banner's title: since when it has not answered, that it never has, or that it was revoked. A token is named by its label. */
 export function failingTitle(source: ConnectedSource): string {
   const name = isCodeHost(source.kind) && source.scope ? `${SOURCE_COPY[source.kind].name} (${source.scope})` : SOURCE_COPY[source.kind].name;
+  if (source.isRevoked) {
+    return `${name} was revoked, but applications still use it`;
+  }
   return source.lastSyncAt ? `${name} has not answered since ${formatDateTime(source.lastSyncAt)}` : `${name} could not be read`;
 }
 
@@ -134,6 +150,9 @@ export function failingDescription(source: ConnectedSource): string {
   const kept = source.lastSyncAt ? ' What was read before is kept.' : '';
   return `${source.error ?? 'The last read failed'}. ${notUpdated}${kept}`;
 }
+
+/** A failing source with a fix on this page (a new token or secret). A revoked token has none: each application is linked to another token on its own Dependencies tab. */
+export const isFixable = (source: Pick<ConnectedSource, 'status' | 'isRevoked'>) => source.status === SOURCE_SYNC_STATUS.failing && !source.isRevoked;
 
 /** The fix, the page's one primary action: a new token for a code host, a new secret for Azure or Entra ID. */
 export function fixLabel(kind: ConnectedSourceKind): string {

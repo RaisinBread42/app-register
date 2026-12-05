@@ -32,8 +32,13 @@ test('an Admin connects Entra ID; a read that cannot reach Microsoft says it cou
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'settings-entra');
 
-  // The card's own Replace secret ([88] the failing banner above has one too).
+  // The card's own Replace secret ([88] the failing banner above has one too). [88] A cancelled edit is never kept: the
+  // dialog opens again on the connected tenant, so it cannot be saved later as a tenant change.
   await page.getByRole('button', {name: 'Replace secret'}).last().click();
+  await page.getByRole('dialog').getByLabel('Directory (tenant) ID').fill('33333333-4444-4555-8666-777777777777');
+  await page.getByRole('dialog').getByRole('button', {name: 'Cancel'}).click();
+  await page.getByRole('button', {name: 'Replace secret'}).last().click();
+  await expect(page.getByRole('dialog').getByLabel('Directory (tenant) ID')).toHaveValue('11111111-2222-4333-8444-555555555555');
   await page.getByRole('dialog').getByLabel('Client secret value').fill('Fictional~Secret.Value_e2e9876543210ABCD');
   await page.getByRole('dialog').getByRole('button', {name: 'Replace secret'}).click();
   await expect(page.getByText(/secret ending …ABCD/)).toBeVisible();

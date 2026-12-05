@@ -403,6 +403,9 @@ export type ConnectedSource = {
   appsFed: number | null;
   appsNotUpdated: number;
   connectedNow: number | null;
+  repositories: number | null;
+  repositoriesNotRead: number | null;
+  isRevoked: boolean;
 };
 
 export type NoticeMatch = {

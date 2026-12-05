@@ -10,7 +10,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {archiveApp, createApp} from './apps';
 import {listConnectedSources, nextDailyRun} from './connected-sources';
 import {createPerson} from './people';
-import {addCredential, linkRepository, syncRepository} from './source-sync';
+import {addCredential, linkRepository, revokeCredential, rotateCredential, syncRepository} from './source-sync';
 import {createFirstAdmin} from './users';
 
 /**
@@ -105,11 +105,22 @@ describe('[88] connected sources', () => {
     await t.db.insert(userSessions).values([session(at('2026-12-05T09:45:00Z'), at('2026-12-05T10:45:00Z'), null), session(at('2026-12-04T15:00:00Z'), at('2026-12-04T16:00:00Z'), at('2026-12-04T15:20:00Z'))]);
 
     const sources = await listConnectedSources(t.db, workspaceId, NOW);
+    const notToken = {repositories: null, repositoriesNotRead: null, isRevoked: false};
     const failing = {status: SOURCE_SYNC_STATUS.failing, lastSyncAt: at('2026-12-02T05:17:00Z'), lastFailedAt: at('2026-12-05T05:18:00Z'), nextRunAt: NEXT_RUN, appsFed: 1, appsNotUpdated: 1};
-    const upToDate = {status: SOURCE_SYNC_STATUS.upToDate, lastSyncAt: TONIGHT, lastFailedAt: null, error: null, nextRunAt: NEXT_RUN, appsNotUpdated: 0, connectedNow: null};
+    const upToDate = {status: SOURCE_SYNC_STATUS.upToDate, lastSyncAt: TONIGHT, lastFailedAt: null, error: null, nextRunAt: NEXT_RUN, appsNotUpdated: 0, connectedNow: null, ...notToken};
     expect(sources).toEqual([
-      {id: devOps.id, kind: CONNECTED_SOURCE_KIND.azureDevOps, scope: 'Contoso code read', ...failing, error: 'Azure DevOps refused the token: rotate it in Settings › Sources and syncing', connectedNow: null},
-      {id: github.id, kind: CONNECTED_SOURCE_KIND.github, scope: 'Read-only portal token', ...upToDate, appsFed: 2},
+      {
+        id: devOps.id,
+        kind: CONNECTED_SOURCE_KIND.azureDevOps,
+        scope: 'Contoso code read',
+        ...failing,
+        error: 'Azure DevOps refused the token: rotate it in Settings › Sources and syncing',
+        connectedNow: null,
+        repositories: 1,
+        repositoriesNotRead: 0,
+        isRevoked: false,
+      },
+      {id: github.id, kind: CONNECTED_SOURCE_KIND.github, scope: 'Read-only portal token', ...upToDate, appsFed: 2, repositories: 2, repositoriesNotRead: 0},
       {id: CONNECTED_SOURCE_KIND.azure, kind: CONNECTED_SOURCE_KIND.azure, scope: TENANT, ...upToDate, appsFed: 2},
       {id: CONNECTED_SOURCE_KIND.entra, kind: CONNECTED_SOURCE_KIND.entra, scope: TENANT, ...upToDate, appsFed: 1},
       {id: CONNECTED_SOURCE_KIND.deployReports, kind: CONNECTED_SOURCE_KIND.deployReports, scope: null, ...upToDate, lastSyncAt: at('2026-12-05T09:30:00Z'), nextRunAt: null, appsFed: 1},
@@ -135,11 +146,13 @@ describe('[88] connected sources', () => {
 
   it('one repository a token cannot read makes the token failing, never fine; a repository with no package file is a read that answered', async () => {
     const github = await token(SOURCE_PROVIDER.github, 'Read-only portal token');
+    const packageFile = {'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})};
     await link('Northwind Portal', github.id, SOURCE_PROVIDER.github, 'portal');
     await link('Harbour Bookings', github.id, SOURCE_PROVIDER.github, 'bookings');
     await link('Fabrikam Payroll', github.id, SOURCE_PROVIDER.github, 'payroll');
-    await syncRepository(t.db, workspaceId, apps['Northwind Portal'], fakeGitHub('octo-org/portal', {'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})}), TONIGHT);
+    await syncRepository(t.db, workspaceId, apps['Northwind Portal'], fakeGitHub('octo-org/portal', packageFile), TONIGHT);
     await syncRepository(t.db, workspaceId, apps['Harbour Bookings'], fakeGitHub('octo-org/bookings', {}), TONIGHT);
+    await syncRepository(t.db, workspaceId, apps['Fabrikam Payroll'], fakeGitHub('octo-org/payroll', packageFile), TONIGHT);
     expect((await listConnectedSources(t.db, workspaceId, NOW))[0]).toMatchObject({kind: CONNECTED_SOURCE_KIND.github, status: SOURCE_SYNC_STATUS.upToDate, error: null, appsFed: 3});
 
     await syncRepository(t.db, workspaceId, apps['Fabrikam Payroll'], fakeGitHub('octo-org/payroll', {}, 404), TONIGHT);
@@ -150,6 +163,54 @@ describe('[88] connected sources', () => {
       appsFed: 3,
       appsNotUpdated: 1,
     });
+  }, 60_000);
+
+  it('a token is up to date only once every repository was read with its current secret: one never read, or all read before it was replaced, is not read yet', async () => {
+    const github = await token(SOURCE_PROVIDER.github, 'Read-only portal token');
+    await link('Northwind Portal', github.id, SOURCE_PROVIDER.github, 'portal');
+    await link('Harbour Bookings', github.id, SOURCE_PROVIDER.github, 'bookings');
+    await syncRepository(t.db, workspaceId, apps['Northwind Portal'], fakeGitHub('octo-org/portal', {'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})}), TONIGHT);
+    const partly = (await listConnectedSources(t.db, workspaceId, NOW))[0];
+    expect(partly).toMatchObject({status: SOURCE_SYNC_STATUS.notReadYet, appsFed: 1, repositories: 2, repositoriesNotRead: 1});
+
+    await syncRepository(t.db, workspaceId, apps['Harbour Bookings'], fakeGitHub('octo-org/bookings', {}, 404), TONIGHT);
+    expect((await listConnectedSources(t.db, workspaceId, NOW))[0]).toMatchObject({status: SOURCE_SYNC_STATUS.failing, error: 'Repository not found, or the token cannot read it'});
+
+    // A new token: what was read, and the failure, were with the old one, so it is not read yet and fails nothing yet.
+    await rotateCredential(t.db, workspaceId, github.id, {token: 'fictional_token_9876543210_REPLACED'}, ACTOR);
+    const replaced = (await listConnectedSources(t.db, workspaceId, NOW))[0];
+    expect(replaced).toMatchObject({status: SOURCE_SYNC_STATUS.notReadYet, error: null, lastFailedAt: null, appsFed: 1, appsNotUpdated: 0, repositories: 2, repositoriesNotRead: 2});
+    expect(replaced.lastSyncAt).not.toBeNull();
+  }, 60_000);
+
+  it('a revoked token that active applications still use is failing, says where to relink them and is never tried again; one no application uses is not listed', async () => {
+    const used = await token(SOURCE_PROVIDER.github, 'Old portal token');
+    await link('Northwind Portal', used.id, SOURCE_PROVIDER.github, 'portal');
+    await link('Harbour Bookings', used.id, SOURCE_PROVIDER.github, 'bookings');
+    await syncRepository(t.db, workspaceId, apps['Northwind Portal'], fakeGitHub('octo-org/portal', {'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})}), TONIGHT);
+    const unused = await token(SOURCE_PROVIDER.github, 'Never used token');
+    await revokeCredential(t.db, workspaceId, used.id, ACTOR);
+    await revokeCredential(t.db, workspaceId, unused.id, ACTOR);
+
+    const sources = await listConnectedSources(t.db, workspaceId, NOW);
+    expect(sources.filter((source) => source.kind === CONNECTED_SOURCE_KIND.github)).toEqual([
+      {
+        id: used.id,
+        kind: CONNECTED_SOURCE_KIND.github,
+        scope: 'Old portal token',
+        status: SOURCE_SYNC_STATUS.failing,
+        lastSyncAt: expect.any(Date),
+        lastFailedAt: expect.any(Date),
+        error: 'The token was revoked: link each application to another token on its Dependencies tab',
+        nextRunAt: null,
+        appsFed: 1,
+        appsNotUpdated: 2,
+        connectedNow: null,
+        repositories: 2,
+        repositoriesNotRead: 2,
+        isRevoked: true,
+      },
+    ]);
   }, 60_000);
 
   it('Entra ID that listed its apps but could not count sign-ins is partly read, not up to date', async () => {

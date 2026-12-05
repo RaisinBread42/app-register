@@ -24,6 +24,9 @@ const source = (fields: Partial<ConnectedSource> & Pick<ConnectedSource, 'id' | 
   appsFed: 1,
   appsNotUpdated: 0,
   connectedNow: null,
+  repositories: null,
+  repositoriesNotRead: null,
+  isRevoked: false,
   ...fields,
 });
 const failing = {status: SOURCE_SYNC_STATUS.failing, lastFailedAt: '2026-12-05T05:18:00.000Z', error: 'Fictional failure: fix it', appsNotUpdated: 1};
@@ -58,6 +61,8 @@ const ENTRA = {
   apps: 0,
   appsInRegister: 0,
 } as unknown as EntraConnection;
+/** [88] Review round 1: Entra ID's secret replaced since its last good read, so Check now is the page's one primary. */
+const ENTRA_REPLACED = {...ENTRA, lastError: null, credentialsChangedAt: '2026-12-05T08:30:00.000Z'} as unknown as EntraConnection;
 const QUIET = [
   source({id: CONNECTED_SOURCE_KIND.deployReports, kind: CONNECTED_SOURCE_KIND.deployReports, status: SOURCE_SYNC_STATUS.notReadYet, lastSyncAt: null, nextRunAt: null, appsFed: 0}),
   source({id: CONNECTED_SOURCE_KIND.mcp, kind: CONNECTED_SOURCE_KIND.mcp, status: SOURCE_SYNC_STATUS.notReadYet, lastSyncAt: null, nextRunAt: null, appsFed: null, connectedNow: 0}),
@@ -76,6 +81,13 @@ function page(connected: ConnectedSource[], options: {fullSources?: {used: numbe
       fullSources: options.fullSources ?? null,
       origin: 'https://register.harbour.example',
       now: NOW,
+      keys: {
+        add: {[SOURCE_PROVIDER.github]: 'key-add-github', [SOURCE_PROVIDER.azureDevOps]: 'key-add-devops'},
+        rotate: {[TOKEN.id]: 'key-rotate'},
+        revoke: {[TOKEN.id]: 'key-revoke'},
+        connect: {azure: 'key-azure', entra: 'key-entra'},
+        disconnectEntra: 'key-disconnect',
+      },
     }),
   );
 }
@@ -85,7 +97,7 @@ const primaryActions = (html: string) =>
   [...html.replace(/<dialog\b(?![^>]*\sopen)[\s\S]*?<\/dialog>/g, '').matchAll(/data-variant="primary"[^>]*>(?:<span[^>]*>)*([^<]+)/g)].map((match) => match[1]);
 
 describe('[88] adversarial: Sources and syncing', () => {
-  it('ADV88-U1 holds: exactly one primary in every state: several failing with the plan full, Entra ID failing alone, partly read, nothing connected', () => {
+  it('ADV88-U1 holds: exactly one primary in every state: several failing with the plan full, Entra ID failing alone, partly read, nothing connected, a secret replaced, a revoked token', () => {
     const all = [
       source({id: TOKEN.id, kind: CONNECTED_SOURCE_KIND.github, scope: TOKEN.label, ...failing}),
       source({id: CONNECTED_SOURCE_KIND.azure, kind: CONNECTED_SOURCE_KIND.azure, scope: TENANT, ...failing}),
@@ -98,6 +110,19 @@ describe('[88] adversarial: Sources and syncing', () => {
     const partly = [source({id: CONNECTED_SOURCE_KIND.entra, kind: CONNECTED_SOURCE_KIND.entra, scope: TENANT, status: SOURCE_SYNC_STATUS.partial, error: 'Sign-ins could not be counted'}), ...QUIET];
     expect(primaryActions(page(partly, {entra: ENTRA}))).toEqual(['Connect a source']);
     expect(primaryActions(page(QUIET))).toEqual(['Connect a source']);
+
+    // Review round 1: Entra ID not read since its secret was replaced: its Check now outranks Connect a source and the
+    // upgrade card, but never a failing source's fix.
+    const replaced = [source({id: CONNECTED_SOURCE_KIND.entra, kind: CONNECTED_SOURCE_KIND.entra, scope: TENANT, status: SOURCE_SYNC_STATUS.notReadYet}), ...QUIET];
+    expect(primaryActions(page(replaced, {entra: ENTRA_REPLACED}))).toEqual(['Check now']);
+    expect(primaryActions(page(replaced, {fullSources: {used: 1, limit: 1}, entra: ENTRA_REPLACED}))).toEqual(['Check now']);
+    const tokenFailing = [source({id: TOKEN.id, kind: CONNECTED_SOURCE_KIND.github, scope: TOKEN.label, ...failing}), ...replaced];
+    expect(primaryActions(page(tokenFailing, {entra: ENTRA_REPLACED}))).toEqual(['Replace token']);
+
+    // A revoked token still used has no fix on this page: the next failing source's fix leads, else Connect a source.
+    const revoked = source({id: 'cred-revoked', kind: CONNECTED_SOURCE_KIND.github, scope: 'Old token', ...failing, nextRunAt: null, isRevoked: true});
+    expect(primaryActions(page([revoked, source({id: CONNECTED_SOURCE_KIND.azure, kind: CONNECTED_SOURCE_KIND.azure, scope: TENANT, ...failing}), ...QUIET]))).toEqual(['Replace secret']);
+    expect(primaryActions(page([revoked, ...QUIET]))).toEqual(['Connect a source']);
   });
 
   it('ADV88-U2 holds: Next run words at the boundary, over midnight UTC and for a failing source', () => {

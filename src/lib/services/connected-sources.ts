@@ -1,16 +1,17 @@
 import {and, asc, count, countDistinct, eq, gt, isNotNull, isNull, max} from 'drizzle-orm';
-import {CONNECTED_SOURCE_KIND, CONNECTED_SOURCE_KINDS, DAILY_JOB_UTC, MS_PER_DAY, SOURCE_SYNC_STATUS, type ConnectedSourceKind, type SourceSyncStatus} from '@/lib/constants';
+import {CONNECTED_SOURCE_KIND, CONNECTED_SOURCE_KINDS, DAILY_JOB_UTC, MS_PER_DAY, SOURCE_SYNC_STATUS, type ConnectedSourceKind, type SourceProvider, type SourceSyncStatus} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appRepositories, apps, azureConnections, azureResources, deployReports, entraApps, entraConnections, sourceCredentials, userSessions} from '@/lib/db/schema';
 import {activeAppsIn} from './app-scope';
 import {isReadFailure} from './source-sync';
 
 /**
- * [88] Settings › Sources and syncing: every connected source (each code-host token not revoked, Azure, Microsoft Entra
- * ID, deploy reports and AI assistants over MCP) with how its last read went, when it last answered, when it runs next
- * and how many active applications it feeds. The counts come from real links only: repositories linked, Azure resources
- * linked, Entra ID apps linked and deploy reports, by application. A read that failed is failing, never fine; a source
- * that has never answered says so. Read-only: it reuses what each connector stored and changes nothing.
+ * [88] Settings › Sources and syncing: every connected source (each code-host token, Azure, Microsoft Entra ID, deploy
+ * reports and AI assistants over MCP) with how its last read went, when it last answered, when it runs next and how many
+ * active applications it feeds. The counts come from real links only: repositories read, Azure resources linked, Entra ID
+ * apps linked and deploy reports, by application. A read that failed, or a revoked token applications still use, is
+ * failing, never fine; a source not read since it was connected or its secret replaced says so. Read-only: it reuses
+ * what each connector stored and changes nothing.
  */
 
 export type ConnectedSourceView = {
@@ -34,9 +35,16 @@ export type ConnectedSourceView = {
   appsNotUpdated: number;
   /** Assistants connected now; null for every other source. */
   connectedNow: number | null;
+  /** A token's repositories of active applications; null for every other source. */
+  repositories: number | null;
+  /** Of those, the ones not read yet: never read, or not since the token was replaced; null for every other source. */
+  repositoriesNotRead: number | null;
+  /** A revoked token that active applications still use: it is fixed on each application, not with a new secret. */
+  isRevoked: boolean;
 };
 
-const QUIET = {lastFailedAt: null, error: null, appsNotUpdated: 0, connectedNow: null};
+const NOT_A_TOKEN = {repositories: null, repositoriesNotRead: null, isRevoked: false};
+const QUIET = {lastFailedAt: null, error: null, appsNotUpdated: 0, connectedNow: null, ...NOT_A_TOKEN};
 
 /** The daily job's next start after `now` (DAILY_JOB_UTC, the schedule in infra/main.bicep): from the minute it starts, the next day's. */
 export function nextDailyRun(now: Date): Date {
@@ -62,39 +70,92 @@ function latest(dates: (Date | null)[]): Date | null {
   return dates.reduce<Date | null>((last, date) => (date && (!last || date > last) ? date : last), null);
 }
 
-/** One per code-host token not revoked: its repositories of active applications, and how each one's last read went. */
+type Token = {id: string; provider: SourceProvider; label: string; revokedAt: Date | null; createdAt: Date; updatedAt: Date};
+/** A repository of an active application: its last write is its last read (linking it again clears what was read). */
+type LinkedRepository = {credentialId: string; syncedAt: Date | null; syncError: string | null; updatedAt: Date};
+
+/** What a revoked token's row says: nothing reads its repositories until each application is linked to another token. */
+const REVOKED_TOKEN = 'The token was revoked: link each application to another token on its Dependencies tab';
+
+/**
+ * One per code-host token not revoked, and one per revoked token that active applications still use (never fail open):
+ * its repositories of active applications, and how each one's last read went.
+ */
 async function codeHostSources(db: AppDatabase, workspaceId: string, nextRunAt: Date): Promise<ConnectedSourceView[]> {
   const tokens = await db
-    .select({id: sourceCredentials.id, provider: sourceCredentials.provider, label: sourceCredentials.label})
+    .select({id: sourceCredentials.id, provider: sourceCredentials.provider, label: sourceCredentials.label, revokedAt: sourceCredentials.revokedAt, createdAt: sourceCredentials.createdAt, updatedAt: sourceCredentials.updatedAt})
     .from(sourceCredentials)
-    .where(and(eq(sourceCredentials.workspaceId, workspaceId), isNull(sourceCredentials.revokedAt)))
+    .where(eq(sourceCredentials.workspaceId, workspaceId))
     .orderBy(asc(sourceCredentials.createdAt));
   const repositories = await db
     .select({credentialId: appRepositories.credentialId, syncedAt: appRepositories.syncedAt, syncError: appRepositories.syncError, updatedAt: appRepositories.updatedAt})
     .from(appRepositories)
     .innerJoin(apps, eq(apps.id, appRepositories.appId))
     .where(and(eq(appRepositories.workspaceId, workspaceId), activeAppsIn(workspaceId)));
-  return tokens.map((token) => {
+  return tokens.flatMap((token) => {
     const linked = repositories.filter((repository) => repository.credentialId === token.id);
-    const failed = linked.filter((repository) => isReadFailure(repository.syncError));
-    const answered = linked.filter((repository) => !isReadFailure(repository.syncError) && (repository.syncedAt !== null || repository.syncError !== null));
-    // The newest failure says what is wrong; a failing repository's last good read is when its files were last read.
-    const newestFailure = failed.reduce<(typeof failed)[number] | null>((newest, repository) => (!newest || repository.updatedAt > newest.updatedAt ? repository : newest), null);
-    const status = newestFailure ? SOURCE_SYNC_STATUS.failing : answered.length > 0 ? SOURCE_SYNC_STATUS.upToDate : SOURCE_SYNC_STATUS.notReadYet;
-    return {
-      id: token.id,
-      kind: token.provider,
-      scope: token.label,
-      status,
-      lastSyncAt: latest([...answered.map((repository) => repository.updatedAt), ...failed.map((repository) => repository.syncedAt)]),
-      lastFailedAt: newestFailure?.updatedAt ?? null,
-      error: newestFailure?.syncError ?? null,
-      nextRunAt,
-      appsFed: linked.length,
-      appsNotUpdated: failed.length,
-      connectedNow: null,
-    };
+    if (token.revokedAt) {
+      return linked.length > 0 ? [revokedTokenSource(token, token.revokedAt, linked)] : [];
+    }
+    return [tokenSource(token, linked, nextRunAt)];
   });
+}
+
+/** Whether the code host ever answered for it: its package file was read, or it answered that it has none. */
+const hasBeenRead = (repository: LinkedRepository) => repository.syncedAt !== null || (repository.syncError !== null && !isReadFailure(repository.syncError));
+
+/** When it last answered: its last read if that one answered, else its last good read (a failed read keeps that). */
+const lastAnswer = (repository: LinkedRepository) => (isReadFailure(repository.syncError) ? repository.syncedAt : hasBeenRead(repository) ? repository.updatedAt : null);
+
+/**
+ * A token not revoked: failing when a read with its current secret failed; not read yet until every repository has been
+ * read with it; up to date only then. A read from before its secret was replaced, failed or not, is not read yet.
+ */
+function tokenSource(token: Token, linked: LinkedRepository[], nextRunAt: Date): ConnectedSourceView {
+  // Replacing the secret is the only change to a token not revoked, so a later updatedAt is when it was replaced.
+  const replacedAt = token.updatedAt > token.createdAt ? token.updatedAt : null;
+  const isCurrent = (repository: LinkedRepository) => replacedAt === null || repository.updatedAt > replacedAt;
+  const failed = linked.filter((repository) => isCurrent(repository) && isReadFailure(repository.syncError));
+  const notRead = linked.filter((repository) => !isCurrent(repository) || (repository.syncedAt === null && repository.syncError === null));
+  // The newest failure says what is wrong.
+  const newestFailure = failed.reduce<LinkedRepository | null>((newest, repository) => (!newest || repository.updatedAt > newest.updatedAt ? repository : newest), null);
+  const status = newestFailure ? SOURCE_SYNC_STATUS.failing : notRead.length > 0 || linked.length === 0 ? SOURCE_SYNC_STATUS.notReadYet : SOURCE_SYNC_STATUS.upToDate;
+  return {
+    id: token.id,
+    kind: token.provider,
+    scope: token.label,
+    status,
+    lastSyncAt: latest(linked.map(lastAnswer)),
+    lastFailedAt: newestFailure?.updatedAt ?? null,
+    error: newestFailure?.syncError ?? null,
+    nextRunAt,
+    appsFed: linked.filter(hasBeenRead).length,
+    appsNotUpdated: failed.length,
+    connectedNow: null,
+    repositories: linked.length,
+    repositoriesNotRead: notRead.length,
+    isRevoked: false,
+  };
+}
+
+/** A revoked token that active applications still use: failing from when it was revoked, and no daily run can fix it. */
+function revokedTokenSource(token: Token, revokedAt: Date, linked: LinkedRepository[]): ConnectedSourceView {
+  return {
+    id: token.id,
+    kind: token.provider,
+    scope: token.label,
+    status: SOURCE_SYNC_STATUS.failing,
+    lastSyncAt: latest(linked.map(lastAnswer)),
+    lastFailedAt: revokedAt,
+    error: REVOKED_TOKEN,
+    nextRunAt: null,
+    appsFed: linked.filter(hasBeenRead).length,
+    appsNotUpdated: linked.length,
+    connectedNow: null,
+    repositories: linked.length,
+    repositoriesNotRead: linked.length,
+    isRevoked: true,
+  };
 }
 
 /** How a connection with a stored last read stands: failing when the last read failed, not read yet until one answered. */
@@ -146,7 +207,7 @@ function failingOrQuiet(source: ReadSource, connection: {lastAttemptAt: Date | n
   if (source.status !== SOURCE_SYNC_STATUS.failing) {
     return {...source, ...QUIET};
   }
-  return {...source, lastFailedAt: connection.lastAttemptAt, error: connection.lastError, appsNotUpdated: source.appsFed ?? 0, connectedNow: null};
+  return {...source, lastFailedAt: connection.lastAttemptAt, error: connection.lastError, appsNotUpdated: source.appsFed ?? 0, connectedNow: null, ...NOT_A_TOKEN};
 }
 
 /** Deploy reports: sent by each build, so there is no next run; the applications that reported and the last report. */

@@ -11,10 +11,11 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {CONNECT_A_SOURCE_ANCHOR, CONNECTED_SOURCE_KIND, ROUTES, SOURCE_SYNC_STATUS} from '@/lib/constants';
 import type {ConnectedSource} from '@/lib/ui/api-client';
-import {SOURCE_COPY, failingDescription, failingTitle, feedsLine, fixLabel, isCodeHost, nextRunLine, sourceScope, sourcesSummary, statusBadge, statusLine} from '@/lib/ui/connected-sources';
+import {SOURCE_COPY, failingDescription, failingTitle, feedsLine, fixLabel, isCodeHost, isFixable, nextRunLine, sourceScope, sourcesSummary, statusBadge, statusLine} from '@/lib/ui/connected-sources';
 import {PanelCard} from '../_components/Cards';
+import {connectionKey} from '../_components/EditDialog';
 import {AzureConnectDialog} from './AzureSection';
-import {EntraConnectDialog, dialogKey} from './EntraSection';
+import {EntraConnectDialog} from './EntraSection';
 import {ReplaceTokenDialog} from './SourceTokensSection';
 
 const column = (share: number) => proportional(share, {minWidth: 112});
@@ -33,8 +34,9 @@ type FixProps = {
 
 /**
  * [88] AC2: each failing source leads Sources and syncing, saying what is wrong (the connector's message, which says how
- * to fix it), how many applications are not being updated, and that what was read before is kept. The first one's fix
- * (a new token or secret) is the page's one primary action; it opens the same dialog as the source's own card.
+ * to fix it), how many applications are not being updated, and that what was read before is kept. The first fix (a new
+ * token or secret) is the page's one primary action; it opens the same dialog as the source's own card. A revoked token
+ * still used has no button: its message names each application's Dependencies tab, where it is linked to another token.
  */
 export function FailingSources({sources, isKeySet, rotateKeys, azure, entra, connectKeys}: FixProps) {
   const [fixing, setFixing] = useState<ConnectedSource | null>(null);
@@ -42,23 +44,26 @@ export function FailingSources({sources, isKeySet, rotateKeys, azure, entra, con
   if (failing.length === 0) {
     return null;
   }
+  const primary = failing.find(isFixable);
   const close = () => setFixing(null);
   const token = fixing && isCodeHost(fixing.kind) ? {id: fixing.id, label: fixing.scope ?? SOURCE_COPY[fixing.kind].name} : null;
   return (
     <VStack gap={3}>
-      {failing.map((source, index) => (
+      {failing.map((source) => (
         <Banner
           key={source.id}
           status="error"
           title={failingTitle(source)}
           description={failingDescription(source)}
-          endContent={<Button label={fixLabel(source.kind)} variant={index === 0 ? 'primary' : 'secondary'} isDisabled={!isKeySet} onClick={() => setFixing(source)} />}
+          endContent={
+            isFixable(source) ? <Button label={fixLabel(source.kind)} variant={source === primary ? 'primary' : 'secondary'} isDisabled={!isKeySet} onClick={() => setFixing(source)} /> : undefined
+          }
           collapsible={false}
         />
       ))}
       <ReplaceTokenDialog credential={token} rotateKey={token ? rotateKeys[token.id] : ''} onClose={close} />
-      <AzureConnectDialog azure={azure} connectKey={connectKeys.azure} isOpen={fixing?.kind === CONNECTED_SOURCE_KIND.azure} onClose={close} />
-      <EntraConnectDialog key={dialogKey(entra)} connection={entra} connectKey={connectKeys.entra} isOpen={fixing?.kind === CONNECTED_SOURCE_KIND.entra} onClose={close} />
+      <AzureConnectDialog key={connectionKey(azure)} azure={azure} connectKey={connectKeys.azure} isOpen={fixing?.kind === CONNECTED_SOURCE_KIND.azure} onClose={close} />
+      <EntraConnectDialog key={connectionKey(entra)} connection={entra} connectKey={connectKeys.entra} isOpen={fixing?.kind === CONNECTED_SOURCE_KIND.entra} onClose={close} />
     </VStack>
   );
 }
