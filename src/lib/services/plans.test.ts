@@ -14,7 +14,7 @@ import * as schema from '@/lib/db/schema';
 import {auditEvents, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {upgradeContactEmail} from '@/lib/upgrade-contact';
-import {OPERATOR_ACTOR, SYSTEM_ACTOR} from './actor';
+import {OPERATOR_ACTOR, SYSTEM_ACTOR, operatorActor} from './actor';
 import {commitAppImport, planAppImport} from './app-csv';
 import {archiveApp, createApp, getApp, listActiveApps, unarchiveApp, updateApp} from './apps';
 import {addDependency} from './dependencies';
@@ -138,17 +138,19 @@ describe('[83] plans and limits', () => {
 
   it('AC5: an operator switches the plan with an audit event, and the paid plan has no limit', async () => {
     await addApps(FREE_PLAN_LIMIT.apps);
-    expect(await setWorkspacePlan(t.db, t.workspaceId, PLAN.paid, OPERATOR_ACTOR)).toBe(PLAN.paid);
+    expect(await setWorkspacePlan(t.db, t.workspaceId, PLAN.paid, operatorActor('Sales ticket 1234'))).toBe(PLAN.paid);
     await addApp('Eleventh Fictional');
     // Setting the same plan again records nothing more; an unknown plan is refused.
     await setWorkspacePlan(t.db, t.workspaceId, PLAN.paid, OPERATOR_ACTOR);
     await expect(setWorkspacePlan(t.db, t.workspaceId, 'gold', OPERATOR_ACTOR)).rejects.toThrow('plan must be one of: free, paid');
+    // The script's --by label is required.
+    expect(() => operatorActor('  ')).toThrow('By is required');
 
     const events = await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.workspacePlanChanged));
     // The first event is the switch to free in beforeEach, from a workspace with no plan stored.
     expect(events.map((event) => [event.actor, event.fromValue, event.toValue])).toEqual([
       ['Operator', null, PLAN.free],
-      ['Operator', PLAN.free, PLAN.paid],
+      ['Operator (Sales ticket 1234)', PLAN.free, PLAN.paid],
     ]);
   });
 

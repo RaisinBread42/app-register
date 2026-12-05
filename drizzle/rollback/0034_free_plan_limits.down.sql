@@ -1,4 +1,5 @@
--- Hand-written inverse of drizzle/0034_free_plan_limits.sql. Run by hand (psql -f), never in UAT without a backup.
+-- Hand-written inverse of drizzle/0034_free_plan_limits.sql. Destructive (it drops a column): never run it against UAT,
+-- which holds real working data (CLAUDE.md). For a local or throwaway database only, by hand (psql -f).
 -- Roll back newest first: run this before 0033's rollback.
 -- Drops the workspace plan ([83]): every workspace is unlimited again, and the plans set since are lost (note them first:
 -- select id, plan from workspaces where plan is not null). The audit trail is append-only, so the plan-change events

@@ -1,9 +1,10 @@
+import type {PlanAllowance} from '@/lib/constants';
 import type {ImportPlan, PlanUsage} from './api-client';
 
-/** [83] The free plan's applications when all are used (the upgrade card shows then), or null while there is room or no limit. */
-export function fullAppAllowance(plan: PlanUsage | null): {used: number; limit: number} | null {
-  const limit = plan?.apps.limit ?? null;
-  return plan && limit !== null && plan.apps.used >= limit ? {used: plan.apps.used, limit} : null;
+/** [83] One of the free plan's allowances when all of it is used (the upgrade card shows then), or null while there is room or no limit. */
+export function fullAllowance(plan: PlanUsage | null, kind: PlanAllowance): {used: number; limit: number} | null {
+  const allowance = plan?.[kind];
+  return allowance && allowance.limit !== null && allowance.used >= allowance.limit ? {used: allowance.used, limit: allowance.limit} : null;
 }
 
 /** [83] Why an import's dry run cannot be imported on the plan, in words, or null when its new rows fit. */

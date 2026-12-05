@@ -754,6 +754,10 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 export const ACTOR_SYSTEM_NAME = 'System';
 /** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
 export const ACTOR_OPERATOR_NAME = 'Operator';
+/** [83] The longest `--by` label set-plan records with the operator (who asked, or the ticket). */
+export const OPERATOR_LABEL_MAX_LENGTH = 100;
+/** [83] set-plan's required argument naming who switched the plan. */
+export const SET_PLAN_BY_FLAG = '--by';
 /** The session setting a retention job sets to delete expired audit events ([41]); nothing else may delete them. */
 export const AUDIT_RETENTION_SETTING = 'app.audit_retention';
 export const ACTION_NOTE_MAX_LENGTH = 1000;
@@ -1591,6 +1595,9 @@ export const PLANS = Object.values(PLAN);
 export type Plan = (typeof PLANS)[number];
 /** [83] What the free plan holds per workspace: active applications, and connected sources (code hosts, Azure, Entra). Monitoring, notices, digests and share links are never limited. */
 export const FREE_PLAN_LIMIT = {apps: 10, sources: 1} as const;
+/** [83] What a plan limits, as the plan usage names it: active applications or connected sources. */
+export const PLAN_ALLOWANCE = {apps: 'apps', sources: 'sources'} as const;
+export type PlanAllowance = (typeof PLAN_ALLOWANCE)[keyof typeof PLAN_ALLOWANCE];
 /** [83] The API's `code` on a 403 when a free workspace is at its limit, so the UI, scripts and agents can tell it apart. */
 export const PLAN_LIMIT_ERROR = {apps: 'plan-limit-apps', sources: 'plan-limit-sources'} as const;
 export const PLAN_LIMIT_ERRORS = Object.values(PLAN_LIMIT_ERROR);

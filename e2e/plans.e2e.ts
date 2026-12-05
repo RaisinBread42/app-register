@@ -6,7 +6,8 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
 
 /**
  * [83] The free plan in the browser: a free workspace with all 10 applications shows the calm upgrade card (mockup 7)
- * with its one primary, Add and Import wait, and "See the paid plan" opens the pricing page with "Contact us to upgrade".
+ * with its one primary, Add and Import wait, and "See the paid plan" opens the pricing page with "Contact us to upgrade";
+ * at its one connected source, Settings › Sources shows the same card and Add token waits.
  * A workspace of its own, so the run's seeded workspace (from before plans, so unlimited) is untouched. Fictional data only.
  */
 
@@ -50,4 +51,16 @@ test('[83] at the free plan limit the upgrade card leads to the pricing page, an
   await expect(contact).toHaveAttribute('href', /^mailto:sales@example\.test\?subject=/);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'plans-pricing');
+
+  // The free plan's one connected source: Settings › Sources shows the same card, and Add token waits.
+  const source = await post('/api/settings/source-credentials', {label: 'Read-only portal', token: 'github_pat_11FICTIONAL0000000000_abcdefghijklmnop'});
+  expect(source.status()).toBe(201);
+  await page.goto('/settings?section=sources');
+  await expect(page.getByText("You are using the free plan's 1 connected source")).toBeVisible();
+  await expect(page.getByRole('link', {name: 'See the paid plan'})).toBeVisible();
+  for (const add of await page.getByRole('button', {name: 'Add token'}).all()) {
+    await expect(add).toBeDisabled();
+  }
+  await expectNoAxeViolations(page);
+  await captureAtAllWidths(page, 'plans-sources');
 });

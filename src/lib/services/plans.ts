@@ -25,10 +25,14 @@ function effectivePlan(stored: Plan | null): Plan {
   return stored ?? PLAN.paid;
 }
 
-/** Reads the workspace's plan; with `isLocked`, holds its row until the transaction ends, so two adds cannot both take the last place. */
+/**
+ * Reads the workspace's plan; with `isLocked`, holds its row until the transaction ends, so two adds cannot both take
+ * the last place. FOR NO KEY UPDATE: two checks wait for each other, but not for the FOR KEY SHARE that any insert
+ * referencing the workspace holds (the request's Idempotency-Key, among others), which FOR UPDATE would deadlock with.
+ */
 async function readPlan(db: AppDatabase, workspaceId: string, isLocked = false): Promise<Plan> {
   const query = db.select({plan: workspaces.plan}).from(workspaces).where(eq(workspaces.id, workspaceId));
-  const [row] = isLocked ? await query.for('update') : await query;
+  const [row] = isLocked ? await query.for('no key update') : await query;
   if (!row) {
     throw new NotFoundError('Workspace not found');
   }
@@ -67,7 +71,7 @@ export function appsRoom(usage: PlanUsage): number | null {
 
 /**
  * Refuses adding `adding` active applications (a new one, an import's new rows, or one brought back from the archive)
- * past the free plan's limit. Call it inside the transaction that writes, before any other lock on the workspace row.
+ * past the free plan's limit. Call it inside the transaction that writes.
  */
 export async function assertRoomForApps(tx: AppDatabase, workspaceId: string, adding = 1): Promise<void> {
   const plan = await readPlan(tx, workspaceId, true);

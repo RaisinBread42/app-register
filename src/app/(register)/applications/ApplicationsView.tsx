@@ -29,6 +29,7 @@ import {
   DATE_KIND,
   FILTER_ALL,
   HEALTH_STATUS,
+  PLAN_ALLOWANCE,
   ROUTES,
   UI_QUERY_ON,
   type AppGroup,
@@ -271,7 +272,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
           ) : undefined
         }
       />
-      {fullApps && !hasDemoData && <UpgradeCard used={fullApps.used} limit={fullApps.limit} />}
+      {fullApps && !hasDemoData && <UpgradeCard kind={PLAN_ALLOWANCE.apps} used={fullApps.used} limit={fullApps.limit} />}
       {issueRecord === null && apps.length > 0 && (
         <Banner
           status="warning"

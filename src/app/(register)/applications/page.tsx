@@ -1,8 +1,8 @@
-import {UI_QUERY, UI_QUERY_ON} from '@/lib/constants';
+import {PLAN_ALLOWANCE, UI_QUERY, UI_QUERY_ON} from '@/lib/constants';
 import {todayIso} from '@/lib/notice-alerts';
 import {apiClient} from '@/lib/ui/api-client';
 import {checkedPhrase, topIssues} from '@/lib/ui/catalog';
-import {fullAppAllowance} from '@/lib/ui/plan-limits';
+import {fullAllowance} from '@/lib/ui/plan-limits';
 import {appListViewFrom, textParam, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
 import {ownerOptions} from './people-options';
@@ -33,7 +33,7 @@ export default async function ApplicationsPage({searchParams}: {searchParams: Pr
       addKey={crypto.randomUUID()}
       importKey={crypto.randomUUID()}
       hasDemoData={Boolean(onboarding?.demoLoadedAt)}
-      fullApps={fullAppAllowance(plan)}
+      fullApps={fullAllowance(plan, PLAN_ALLOWANCE.apps)}
       initialView={appListViewFrom(params)}
       isAddOpen={textParam(params, UI_QUERY.add) === UI_QUERY_ON}
       today={todayIso()}

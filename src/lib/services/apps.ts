@@ -485,12 +485,10 @@ export async function unarchiveApp(
   actor: Actor = SYSTEM_ACTOR,
   today = todayIso(),
 ): Promise<void> {
-  const app = await getApp(db, workspaceId, id);
+  await getApp(db, workspaceId, id);
   await withNameCheck(
     () =>
       db.transaction(async (tx) => {
-        // [83] An archived app coming back is one more active app; checked before the app's row is locked, as in createApp.
-        await assertRoomForApps(tx, workspaceId, app.archivedAt ? 1 : 0);
         const [current] = await tx
           .select({
             archivedAt: apps.archivedAt,
@@ -504,6 +502,8 @@ export async function unarchiveApp(
         if (!current?.archivedAt) {
           return;
         }
+        // [83] Coming back is one more active app: decided from the row locked above, never from a read before.
+        await assertRoomForApps(tx, workspaceId);
         // [52] Owner must be active; refuse before restore. Inactive backup is cleared (same lock).
         await assertActivePeople(tx, workspaceId, [current.ownerId]);
         let backupOwnerId = current.backupOwnerId;
