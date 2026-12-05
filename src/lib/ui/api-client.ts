@@ -39,6 +39,8 @@ import {
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
+  type DiscoverySource,
+  type LeftOutReason,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -461,7 +463,38 @@ export type EntraConnection = {
   updatedAt: string;
 };
 export type EntraSync = {isOk: boolean; apps: number; proposed: number; facts: number; isCounted: boolean; error: string | null};
-export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
+export type SourceCredential = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  /** [84] Where "Find my applications" looks; null: a token for linking only. */
+  organization: string | null;
+  project: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null}[]};
+export type Candidate = {
+  id: string;
+  name: string;
+  kind: AppKind;
+  source: SyncSource;
+  sourceLabel: string;
+  location: string | null;
+  description: string | null;
+  leftOutReason: LeftOutReason | null;
+  guessedOwner: {id: string; name: string} | null;
+  packageCount: number | null;
+  detail: string | null;
+  readError: string | null;
+  foundAt: string;
+};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -943,7 +976,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return get(API_ROUTES.sourceCredentials);
     },
     /** [42][53] Needs an Idempotency-Key: a repeat answers with the first credential (never the secret). */
-    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
+    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string}): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(API_ROUTES.sourceCredentials, idempotencyKey, input)).credential;
     },
     async rotateSourceCredential(idempotencyKey: string, id: string, token: string): Promise<SourceCredential> {
@@ -961,6 +994,18 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
       return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [84] The sources "Where are your apps?" offers, and the applications they found that wait to be added. */
+    async getDiscovery(): Promise<Discovery> {
+      return get<Discovery>(API_ROUTES.discovery);
+    },
+    /** [84] Reads every connected source; safe to repeat, so no Idempotency-Key. */
+    async findApplications(): Promise<DiscoveryOutcome[]> {
+      return (await request<{outcomes: DiscoveryOutcome[]}>(HTTP_METHOD.post, API_ROUTES.discoveryFind)).outcomes;
+    },
+    /** [84] Adds the ticked candidates in one go: all or nothing. */
+    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportCounts> {
+      return (await post<{import: AppImportCounts}>(API_ROUTES.discoveryAdd, idempotencyKey, {items})).import;
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

@@ -60,6 +60,7 @@ const WORKSPACE_TABLES: PgTable[] = [
   // [87] The Entra ID connection (its secret_* columns are secrets, so never exported) and the SaaS apps it listed, counts only.
   schema.entraConnections,
   schema.entraApps,
+  schema.discoveredRepositories,
 ];
 
 /** Columns that are secrets: never exported. */

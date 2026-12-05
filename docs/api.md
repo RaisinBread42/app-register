@@ -236,6 +236,14 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
 - Accepting a `saas_app` proposal (`POST /api/proposals/:id/decision {decision: "accept", ownerId?}`) adds a SaaS app owned by `ownerId` (New this week asks for it with an owner picker), or by the person in People with the decider's email (else 400).
 - A failed read writes nothing but the reason (`lastError`); a sign-in count that could not be read keeps the earlier counts (`signInsError`). Neither ever reads as "nothing found".
 
+## Connect sources and bulk review ([84])
+
+- `POST /api/settings/source-credentials` takes an optional `organization` (a GitHub organisation, or an Azure DevOps organization with its `project`): that token's repositories are then found as applications. A token without one only links repositories, as before.
+- `GET /api/discovery` → `{sources, candidates}` (needs `apps:read`): the sources "Where are your apps?" offers (GitHub, Azure DevOps, Microsoft Entra ID, a spreadsheet, an AI assistant; Azure subscriptions joins with [86]) and each one's connections, then the candidates: open proposals about no application yet (`saas_app` from Entra ID, `repository_app` from a code host), with `guessedOwner` (only an active person whose email exactly matched the latest commit or push; never created from repository data), `leftOutReason` (`archived`, `fork`, `test`: starts unticked), `packageCount` and `readError`. Another workspace's are never listed.
+- `POST /api/discovery/find` → `{outcomes}` (Admin only, safe to repeat, like Check now): reads every connected source. A connection that cannot be read says why (`isOk: false`, `error`), never "nothing found", and what it found before stays. Repository names a code host could not have are left out; descriptions lose control characters and are cut to 200 characters.
+- `POST /api/discovery/add {items: [{id, ownerId?}]}` → `{import: {added, updated, unchanged, removed}}` (Admin only, `Idempotency-Key`; AI agents refused): accepts each candidate through the proposal decision, so `createApp` and its checks; owned by `ownerId`, else the guessed owner. All or nothing: a row with neither is 400, and more new applications than the free plan has room for is 403 `plan-limit-apps`, adding none. A repository's app is linked to it with the token that found it, then read once the write has committed; each new app writes one `app.added_from_source` audit event.
+- Repository candidates wait in the review (`/get-started/review`), not in New this week; Entra ID's still show in both.
+
 ## Notice summaries ([46])
 
 - **Off by default.** `GET /api/settings/notice-summaries` → `{isEnabled}`; `PATCH {isEnabled}` (Admin only, an audit event `workspace.notice_summaries_changed`; a repeat changes nothing). The switch is in Settings › Health scoring.

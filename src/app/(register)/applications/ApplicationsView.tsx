@@ -239,6 +239,12 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
   );
   // [59] A Markdown guide for an AI agent: it checks that it can reach App Register, connects after the user approves it
   // in the browser, and adds their applications with them.
+  // [84] "Where are your apps?": find them in the sources already connected, then review and add them in one go.
+  const findLink = (
+    <Link href={ROUTES.getStarted} weight="semibold">
+      Find your applications
+    </Link>
+  );
   const agentLink = (
     <Link weight="semibold" tooltip={AGENT_GUIDE_TOOLTIP} onClick={() => window.location.assign(ROUTES.agentGuide)}>
       AI agent guide
@@ -262,6 +268,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         actions={
           !hasDemoData && (apps.length > 0 || archivedApps.length > 0) ? (
             <HStack gap={4} wrap="wrap" vAlign="center">
+              {findLink}
               {agentLink}
               {apps.length > 0 && exportLink}
               <HStack gap={2} wrap="wrap" vAlign="center">
@@ -290,6 +297,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
               <HStack gap={2} wrap="wrap" vAlign="center">
                 {addButton}
                 {importButton}
+                {findLink}
                 {agentLink}
               </HStack>
             }

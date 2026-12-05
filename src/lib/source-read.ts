@@ -10,6 +10,9 @@ import type {Fetch} from '@/lib/services/package-sources';
 /** `pushedAt` undefined: the last push could not be read this time, so the one stored before is kept. */
 export type RepositoryRead = {defaultBranch: string; pushedAt: string | null | undefined; isArchived: boolean; manifest: {file: ManifestFile; text: string} | null};
 
+/** [84] One repository as a code host lists it: name and description unchecked (outside data), the flags as booleans. */
+export type ListedRepository = {name: unknown; description: unknown; isArchived: boolean; isFork: boolean};
+
 export class SourceReadError extends Error {
   constructor(message: string) {
     super(message);

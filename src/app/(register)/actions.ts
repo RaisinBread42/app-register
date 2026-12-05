@@ -12,6 +12,7 @@ import {
   signOutApiClient,
   type ApiKey,
   type AppImportCounts,
+  type DiscoveryOutcome,
   type ImportPlan,
   type ApiKeyInput,
   type ShareLink,
@@ -501,11 +502,34 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
 /** [42][53] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
 export async function addSourceCredentialAction(
   idempotencyKey: string,
-  input: {provider: SourceProvider; label: string; token: string},
+  input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string},
 ): Promise<ActionResult> {
   const result = await runAction(() => apiClient().addSourceCredential(idempotencyKey, input));
   revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.getStarted);
   return result;
+}
+
+/** [84] "Find my applications": reads every connected source, then the review shows what they found. */
+export async function findApplicationsAction(): Promise<ActionResult & {outcomes?: DiscoveryOutcome[]}> {
+  let outcomes: DiscoveryOutcome[] | undefined;
+  const result = await runAction(async () => {
+    outcomes = await apiClient().findApplications();
+  });
+  revalidatePath(ROUTES.getStarted);
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, outcomes};
+}
+
+/** [84] "Add N applications": the ticked candidates in one go, each with the owner picked or guessed. */
+export async function addCandidatesAction(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportResult> {
+  let counts: AppImportCounts | undefined;
+  const result = await runAction(async () => {
+    counts = await apiClient().addCandidates(idempotencyKey, items);
+  });
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, counts};
 }
 
 export async function rotateSourceCredentialAction(idempotencyKey: string, id: string, token: string): Promise<ActionResult> {

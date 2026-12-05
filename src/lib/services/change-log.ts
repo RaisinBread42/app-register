@@ -1,6 +1,8 @@
-import {and, desc, eq, gte, inArray, isNull, or, sql} from 'drizzle-orm';
+import {and, desc, eq, gte, inArray, isNull, ne, or, sql} from 'drizzle-orm';
 import {
   APP_KIND,
+  AUDIT_ACTION,
+  AUDIT_SUBJECT,
   CHANGE_KIND,
   CHANGES_WINDOW_DAYS,
   PACKAGE_ECOSYSTEM,
@@ -21,9 +23,9 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, changeLogEntries, deployReports, entraApps, notices, people, proposals, users} from '@/lib/db/schema';
+import {appRepositories, apps, auditEvents, changeLogEntries, deployReports, discoveredRepositories, entraApps, notices, people, proposals, sourceCredentials, users} from '@/lib/db/schema';
 import {vendorOfPackage} from '@/lib/package-vendors';
-import type {Actor} from './actor';
+import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
 import type {PackageChange} from './dependency-import';
@@ -233,15 +235,63 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
    * whose email is the decider's; Entra ID's app is linked to it, so its sign-in counts become facts from then on.
    */
   [PROPOSAL_KIND.saasApp]: async (tx, workspaceId, proposal, actor, input) => {
-    const [existing] = await tx
-      .select({id: apps.id})
-      .from(apps)
-      .where(and(activeAppsIn(workspaceId), sql`lower(${apps.name}) = lower(${proposal.subjectName})`));
-    const appId = existing?.id ?? (await createApp(tx, workspaceId, {name: proposal.subjectName, kind: APP_KIND.saas, ownerId: await ownerFor(tx, workspaceId, proposal.subjectName, actor, input)}, undefined, actor)).id;
+    const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.saas}, actor, input);
     await tx.update(entraApps).set({appId}).where(and(eq(entraApps.workspaceId, workspaceId), eq(entraApps.entraAppId, proposal.subjectKey), isNull(entraApps.appId)));
-    await tx.update(proposals).set({appId}).where(eq(proposals.id, proposal.id));
+  },
+  /**
+   * [84] An in-house app (or the active one already there by that name) linked to the repository, with the token of the
+   * organisation that found it, unless the app already has a repository or the token was revoked since.
+   */
+  [PROPOSAL_KIND.repositoryApp]: async (tx, workspaceId, proposal, actor, input) => {
+    const [repo] = await tx
+      .select({found: discoveredRepositories, revokedAt: sourceCredentials.revokedAt})
+      .from(discoveredRepositories)
+      .innerJoin(sourceCredentials, and(eq(sourceCredentials.id, discoveredRepositories.credentialId), eq(sourceCredentials.workspaceId, discoveredRepositories.workspaceId)))
+      .where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.subjectKey, proposal.subjectKey)));
+    if (!repo) {
+      throw new ValidationError('This proposal names no repository');
+    }
+    const {found} = repo;
+    const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse, description: found.description}, actor, input);
+    if (!repo.revokedAt) {
+      await tx
+        .insert(appRepositories)
+        .values({id: newId(), workspaceId, appId, provider: found.provider, owner: found.owner, project: found.project, name: found.name, credentialId: found.credentialId})
+        .onConflictDoNothing();
+    }
+    await tx.update(discoveredRepositories).set({appId}).where(eq(discoveredRepositories.id, found.id));
   },
 };
+
+/**
+ * [87][84] The application a new-app proposal becomes: the active one already there by its name, else a new one owned by
+ * `ownerId` (or the decider), with an audit event. The proposal then names it.
+ */
+async function appForCandidate(tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, values: {kind: string; description?: string | null}, actor: Actor, input: DecisionInput): Promise<string> {
+  const [existing] = await tx
+    .select({id: apps.id})
+    .from(apps)
+    .where(and(activeAppsIn(workspaceId), sql`lower(${apps.name}) = lower(${proposal.subjectName})`));
+  if (existing) {
+    await tx.update(proposals).set({appId: existing.id}).where(eq(proposals.id, proposal.id));
+    return existing.id;
+  }
+  const {id: appId} = await createApp(tx, workspaceId, {name: proposal.subjectName, ...values, ownerId: await ownerFor(tx, workspaceId, proposal.subjectName, actor, input)}, undefined, actor);
+  await tx.update(proposals).set({appId}).where(eq(proposals.id, proposal.id));
+  // [84] One audit event per application added from what a source found.
+  await tx.insert(auditEvents).values({
+    id: newId(),
+    workspaceId,
+    occurredAt: new Date(),
+    ...actorColumns(actor),
+    action: AUDIT_ACTION.appAddedFromSource,
+    subjectKind: AUDIT_SUBJECT.app,
+    subjectId: appId,
+    toValue: SYNC_SOURCE_LABEL[proposal.source],
+    note: proposal.evidence,
+  });
+  return appId;
+}
 
 /** The owner a person named, else the active person in People with the decider's email; a 400 when there is neither. */
 async function ownerFor(tx: AppDatabase, workspaceId: string, appName: string, actor: Actor, input: DecisionInput): Promise<string> {
@@ -334,7 +384,15 @@ export async function listChanges(db: AppDatabase, workspaceId: string, now = ne
     .from(proposals)
     .leftJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
     // [87] A new SaaS app's proposal is about no application yet; any other is shown while its app is active.
-    .where(and(or(isNull(proposals.appId), activeAppsIn(workspaceId)), eq(proposals.workspaceId, workspaceId), eq(proposals.status, PROPOSAL_STATUS.open)))
+    // [84] A repository found by "Find my applications" waits in that review instead: an organisation can list a hundred.
+    .where(
+      and(
+        or(isNull(proposals.appId), activeAppsIn(workspaceId)),
+        eq(proposals.workspaceId, workspaceId),
+        eq(proposals.status, PROPOSAL_STATUS.open),
+        ne(proposals.kind, PROPOSAL_KIND.repositoryApp),
+      ),
+    )
     .orderBy(desc(proposals.proposedAt), desc(proposals.createdAt));
   const inWindow = and(activeAppsIn(workspaceId), eq(changeLogEntries.workspaceId, workspaceId), gte(changeLogEntries.occurredAt, since));
   const packageFacts = and(inWindow, sql`${changeLogEntries.kind} <> ${CHANGE_KIND.noticeResolved}`);

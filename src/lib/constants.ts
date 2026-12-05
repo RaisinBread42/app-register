@@ -48,6 +48,9 @@ export const ROUTES = {
   pricing: '/pricing',
   /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
   share: '/share',
+  /** [84] "Where are your apps?": connect the sources, then review what they found and add it in one go. */
+  getStarted: '/get-started',
+  getStartedReview: '/get-started/review',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -387,6 +390,10 @@ export const API_ROUTES = {
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
   shareLinks: `${API_PATH_PREFIX}/share-links`,
   shared: `${API_PATH_PREFIX}/shared`,
+  /** [84] `GET` the sources and the applications they found; `POST …/find` reads the sources; `POST …/add` adds the ticked ones. */
+  discovery: `${API_PATH_PREFIX}/discovery`,
+  discoveryFind: `${API_PATH_PREFIX}/discovery/find`,
+  discoveryAdd: `${API_PATH_PREFIX}/discovery/add`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -770,6 +777,8 @@ export const AUDIT_ACTION = {
   /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
   shareLinkCreated: 'share_link.created',
   shareLinkRevoked: 'share_link.revoked',
+  /** [84] An application was added from what a source found (to: the source; the note names what it found there). */
+  appAddedFromSource: 'app.added_from_source',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1219,6 +1228,7 @@ export const HTTP_STATUS = {
   unauthorized: 401,
   forbidden: 403,
   notFound: 404,
+  conflict: 409,
   unprocessable: 422,
   tooManyRequests: 429,
   serverError: 500,
@@ -1717,6 +1727,8 @@ export const PROPOSAL_KIND = {
   thirdPartyService: 'third_party_service',
   /** [87] A SaaS app staff sign in to that the register does not list yet: accepting adds it to the register. */
   saasApp: 'saas_app',
+  /** [84] A repository of a connected GitHub organisation or Azure DevOps project: accepting adds an in-house app linked to it. */
+  repositoryApp: 'repository_app',
 } as const;
 export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
@@ -1747,6 +1759,25 @@ export const DEPLOYS_ARE_TRUTH_DAYS = 30;
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */
 export const CHANGES_WINDOW_DAYS = 7;
+// [84] Connect sources and bulk review
+/** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
+export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp];
+/** Most repositories one organisation or project is read for (one page of the code host's list). */
+export const DISCOVERY_MAX_REPOSITORIES = 100;
+/** Longest repository description kept; a longer one is cut. */
+export const REPOSITORY_DESCRIPTION_MAX_LENGTH = 200;
+/** Most candidates one "Add N applications" adds. */
+export const DISCOVERY_MAX_ADD = DISCOVERY_MAX_REPOSITORIES + 200;
+/** Why a candidate starts unticked: it does not look like an application. */
+export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'} as const;
+export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
+export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+/** A repository name that reads as tests or a sandbox: one of these words between separators. */
+export const TEST_REPOSITORY_PATTERN = /(^|[-_.])(test|tests|testing|sandbox)([-_.]|$)/i;
+/** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */
+export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
+export const DISCOVERY_SOURCES = Object.values(DISCOVERY_SOURCE);
+export type DiscoverySource = (typeof DISCOVERY_SOURCES)[number];
 // [91] The free public stack check
 /** Largest pasted package.json, or one read from a public GitHub repository. */
 export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;

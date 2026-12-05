@@ -20,6 +20,9 @@ import {
   SVG_ICON_CSP,
   WEBSITE_URL_MAX_LENGTH,
   SOURCE_PROVIDERS,
+  DISCOVERY_MAX_ADD,
+  DISCOVERY_SOURCES,
+  LEFT_OUT_REASONS,
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
@@ -852,6 +855,33 @@ const schemas = {
     isCounted: {type: 'boolean', description: 'Whether sign-ins were counted this time'},
     error: {...nullable('string'), description: 'Why the read failed, or why sign-ins could not be counted'},
   }),
+  DiscoveryOutcome: strict({
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    name: {...nullable('string'), description: 'The organisation (and project) read; null for Microsoft Entra ID'},
+    isOk: {type: 'boolean'},
+    found: {type: 'integer', minimum: 0},
+    proposed: {type: 'integer', minimum: 0, description: 'New candidates; one already proposed (or ignored) is not proposed again'},
+    error: {...nullable('string'), description: 'Why it could not be read: never read as "nothing found"'},
+  }),
+  DiscoverySource: strict({
+    source: {type: 'string', enum: [...DISCOVERY_SOURCES]},
+    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories or SaaS apps found so far; null before the first read'}})},
+  }),
+  Candidate: strict({
+    id: {...id, description: 'The proposal id'},
+    name: text,
+    kind: {type: 'string', enum: [...APP_KINDS]},
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    sourceLabel: text,
+    location: {...nullable('string'), description: 'The organisation (and project) a repository was found in'},
+    description: nullable('string'),
+    leftOutReason: {...nullable('string'), enum: [...LEFT_OUT_REASONS, null], description: 'Why it starts unticked'},
+    guessedOwner: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'The active person whose email exactly matched the latest commit or push; null: no owner yet'},
+    packageCount: {...nullable('integer'), description: 'Packages its manifest declares; null: none, or see readError'},
+    detail: {...nullable('string'), description: 'A SaaS app: how many people signed in'},
+    readError: {...nullable('string'), description: 'Why its packages or owner could not be read'},
+    foundAt: timestamp,
+  }),
   SourceCredential: strict({
     id,
     provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
@@ -859,6 +889,8 @@ const schemas = {
     hint: {...text, description: 'The last four characters of the token; the token itself is never answered'},
     isRevoked: {type: 'boolean'},
     repositories: {type: 'integer', description: 'How many linked repositories use it'},
+    organization: {...nullable('string'), description: '[84] The GitHub organisation or Azure DevOps organization whose repositories "Find my applications" reads; null: a token for linking only'},
+    project: {...nullable('string'), description: '[84] Azure DevOps: the project whose repositories are read; null for GitHub'},
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
@@ -1816,7 +1848,16 @@ export const openApiSpec = {
         summary:
           '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
         parameters: [idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
+        requestBody: {required: true, content: {'application/json': {schema: strict(
+                {
+                  provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
+                  label: text,
+                  token: text,
+                  organization: {...nullable('string'), description: '[84] Optional: the organisation whose repositories are found as applications'},
+                  project: {...nullable('string'), description: '[84] Azure DevOps, with organization: the project'},
+                },
+                ['label', 'token'],
+              )}}},
         responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
       },
     },
@@ -1950,6 +1991,32 @@ export const openApiSpec = {
           403: errors[403],
           500: errors[500],
         },
+      },
+    },
+    '/api/discovery': {
+      get: {
+        summary: '[84] Where are your apps: the sources offered and what each has connected, and the applications they found that wait to be added',
+        responses: {200: json(strict({sources: {type: 'array', items: ref('DiscoverySource')}, candidates: {type: 'array', items: ref('Candidate')}}), 'Sources and candidates'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/find': {
+      post: {
+        summary: '[84] Find my applications: reads every connected source and adds what it finds as candidates (Admin only). Safe to repeat',
+        responses: {200: json(strict({outcomes: {type: 'array', items: ref('DiscoveryOutcome')}}), 'What each connection found, or why not'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/add': {
+      post: {
+        summary: '[84] Add the ticked candidates in one go (Admin only); all or nothing, within the free plan\'s limit',
+        description:
+          'Each item is owned by `ownerId`, else the guessed owner; a row with neither is a 400 and nothing is added. More new applications than the free plan ' +
+          'has room for is a 403 and nothing is added. `added` are the candidates accepted, `unchanged` those already added. Needs an Idempotency-Key.',
+        parameters: [idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({items: {type: 'array', minItems: 1, maxItems: DISCOVERY_MAX_ADD, items: input({id, ownerId: {...nullable('string'), description: 'Who owns it; defaults to the guessed owner'}}, ['id'])}}, ['items'])}},
+        },
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Added'), ...errorsAtPlanLimit},
       },
     },
     '/api/proposals/{id}/decision': {

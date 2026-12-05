@@ -274,6 +274,13 @@
       "when": 1796464431972,
       "tag": "0038_entra_connector",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796466103251,
+      "tag": "0039_discovery",
+      "breakpoints": true
     }
   ]
 }

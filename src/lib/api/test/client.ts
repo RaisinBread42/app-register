@@ -78,6 +78,9 @@ import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relati
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
 import * as changesRoute from '@/app/api/changes/route';
 import * as proposalDecisionRoute from '@/app/api/proposals/[id]/decision/route';
+import * as discoveryRoute from '@/app/api/discovery/route';
+import * as discoveryFindRoute from '@/app/api/discovery/find/route';
+import * as discoveryAddRoute from '@/app/api/discovery/add/route';
 import * as appAccessRoute from '@/app/api/apps/[id]/access/route';
 import * as appAccessRemoveRoute from '@/app/api/apps/[id]/access/[accessId]/remove/route';
 import * as accessImportRoute from '@/app/api/access/import/route';
@@ -188,6 +191,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,
   '/api/changes': changesRoute,
   '/api/proposals/{id}/decision': proposalDecisionRoute,
+  '/api/discovery': discoveryRoute,
+  '/api/discovery/find': discoveryFindRoute,
+  '/api/discovery/add': discoveryAddRoute,
   '/api/apps/{id}/access': appAccessRoute,
   '/api/apps/{id}/access/{accessId}/remove': appAccessRemoveRoute,
   '/api/access/import/dry-run': accessImportDryRunRoute,
