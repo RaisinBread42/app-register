@@ -9,7 +9,7 @@ Variable **names** only, never values.
 | Auth | UI: each person signs in with their own email and password ([37]), or, with `AUTH_PROVIDER=cognito`, through AWS Cognito managed login ([82], [auth-cognito.md](auth-cognito.md)); roles Admin and Member per workspace; App Register's own session in an httpOnly cookie either way. API: bearer API keys (hashed in `api_keys`, one workspace per key) or a session token | Same |
 | Database | Postgres 18 via `DATABASE_URL` | Postgres 18 via `DATABASE_URL` |
 | Other services | Email sink / provider via `EMAIL_*` | Real email provider |
-| Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable` | Same |
+| Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable`. [91] The free public stack check also calls `endoflife.date` and, without a token, `api.github.com` (60 calls an hour for the whole server; the check spends at most 40 of them an hour, then asks visitors to paste the package.json) | Same |
 | Who deploys | Agent may deploy via CI to UAT | Human only |
 
 ## Environment variables
@@ -28,6 +28,7 @@ Variable **names** only, never values.
 | `COGNITO_USER_POOL_ID` | ([82]) The user pool id, e.g. `eu-west-2_AbC123` (not a secret) | Host env; UAT: Bicep `cognitoUserPoolId` |
 | `COGNITO_CLIENT_ID` | ([82]) The public app client's id (PKCE, no client secret; not a secret) | Host env; UAT: Bicep `cognitoClientId` |
 | `COGNITO_DOMAIN` | ([82]) The managed-login host name, e.g. `name.auth.eu-west-2.amazoncognito.com` (no `https://`). Cognito sends people back to `${APP_PUBLIC_URL}/auth/callback`, so `APP_PUBLIC_URL` must be set too. With `cognito` and any of these missing, sign-in refuses to start and the log names what is missing | Host env; UAT: Bicep `cognitoDomain` |
+| `UPGRADE_CONTACT_EMAIL` | ([83]) The team mailbox "Contact us to upgrade" on the pricing page writes to (`mailto:`), e.g. a sales address. Never a person's own email. Unset or not an email: the pricing page asks people to contact whoever runs App Register instead | Host env |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.

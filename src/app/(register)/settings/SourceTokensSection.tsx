@@ -11,7 +11,7 @@ import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MANIFEST_FILES, SOURCE_PROVIDER, type SourceProvider} from '@/lib/constants';
+import {FREE_PLAN_LIMIT, MANIFEST_FILES, SOURCE_PROVIDER, type SourceProvider} from '@/lib/constants';
 import type {SourceCredential} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {addSourceCredentialAction, revokeSourceCredentialAction, rotateSourceCredentialAction} from '../actions';
@@ -44,13 +44,15 @@ type Props = {
   provider: SourceProvider;
   credentials: SourceCredential[];
   isKeySet: boolean;
+  /** [83] The free plan's connected sources are all used: Add token waits for the paid plan (the upgrade card says so). */
+  isFull?: boolean;
   /** Fresh key for each open of the add dialog (like ApiKeysSection createKey). */
   addKey: string;
   rotateKeys: Record<string, string>;
   revokeKeys: Record<string, string>;
 };
 
-export function SourceTokensSection({provider, credentials, isKeySet, addKey, rotateKeys, revokeKeys}: Props) {
+export function SourceTokensSection({provider, credentials, isKeySet, isFull = false, addKey, rotateKeys, revokeKeys}: Props) {
   const copy = HOST_COPY[provider];
   const [isAdding, setIsAdding] = useState(false);
   const [label, setLabel] = useState('');
@@ -71,7 +73,18 @@ export function SourceTokensSection({provider, credentials, isKeySet, addKey, ro
     <PanelCard
       title={copy.title}
       subtitle="Read-only. An application linked to a repository has its declared dependencies read from it every day and on demand."
-      action={isKeySet ? <Button label="Add token" variant="primary" size="sm" onClick={() => setIsAdding(true)} /> : undefined}
+      action={
+        isKeySet ? (
+          <Button
+            label="Add token"
+            variant={isFull ? 'secondary' : 'primary'}
+            size="sm"
+            isDisabled={isFull}
+            tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
+            onClick={() => setIsAdding(true)}
+          />
+        ) : undefined
+      }
       isFlush>
       <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
         <Text weight="bold" size="sm">What App Register reads, and nothing else</Text>

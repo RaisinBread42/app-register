@@ -1,5 +1,6 @@
 import {DEPENDENCY_IMPORT_MAX_BYTES, SOURCE_TIMEOUT_MS, type ManifestFile} from '@/lib/constants';
 import {readTextUpTo} from '@/lib/capped-body';
+import type {Fetch} from '@/lib/services/package-sources';
 
 /**
  * [42][43] What GitHub and Azure DevOps reads share: the result of reading one repository, the error whose message is safe
@@ -20,15 +21,21 @@ export type TimedAnswer = {response: Response; body: () => Promise<string | null
 
 /**
  * One GET with SOURCE_TIMEOUT_MS for the answer and its body (a body that keeps dripping is cut off too); redirects are
- * not followed. The body is read up to the import limit: null when it is longer.
+ * not followed. The body is read up to `maxBytes` (the import limit unless said): null when it is longer.
  */
-export async function timedGet(url: string, headers: Record<string, string>, send: typeof fetch, hostName: string): Promise<TimedAnswer> {
+export async function timedGet(
+  url: string,
+  headers: Record<string, string>,
+  send: Fetch,
+  hostName: string,
+  maxBytes = DEPENDENCY_IMPORT_MAX_BYTES,
+): Promise<TimedAnswer> {
   const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
   const timedOut = new SourceReadError(`${hostName} did not answer in time`);
   try {
     const response = await send(url, {headers, redirect: 'manual', signal});
     const body = async () => {
-      const read = readTextUpTo(response, DEPENDENCY_IMPORT_MAX_BYTES, signal);
+      const read = readTextUpTo(response, maxBytes, signal);
       // The reader stops when the signal fires; a stream that ignores it is raced against the same limit.
       const limit = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(timedOut), {once: true}));
       try {

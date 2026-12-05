@@ -87,6 +87,9 @@ import {
   SCORE_CAUSES,
   MEMBER_ROLES,
   SIGN_IN_ERRORS,
+  FREE_PLAN_LIMIT,
+  PLAN_LIMIT_ERRORS,
+  PLANS,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
@@ -118,6 +121,14 @@ import {
   PROPOSAL_KINDS,
   PROPOSAL_STATUSES,
   SYNC_SOURCES,
+  BYTES_PER_KB,
+  STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
+  STACK_CHECK_FINDINGS,
+  STACK_CHECK_INPUT_MAX_BYTES,
+  STACK_CHECK_MAX_PACKAGES,
+  STACK_CHECK_NODE_ENGINE,
+  STACK_CHECK_RESULT_DAYS,
+  STACK_CHECK_SPEC_KINDS,
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_VIEW_RATE_LIMIT,
@@ -165,6 +176,13 @@ const errors = {
   422: json(ref('Error'), 'Idempotency-Key already used for a different request'),
   500: json(ref('Error'), 'Unexpected error (details are logged by error code only)'),
 };
+
+/** [83] A 403 that is either a scope refusal (no code) or a free workspace at its limit (`code`: which limit). */
+const planLimited = json(
+  strict({error: text, code: {type: 'string', enum: [...PLAN_LIMIT_ERRORS]}}, ['code']),
+  `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
+);
+const errorsAtPlanLimit = {...errors, 403: planLimited};
 
 const pathId = (name: string, description: string) => ({
   name,
@@ -503,6 +521,44 @@ const schemas = {
     workspace: strict({id, name: text}),
   }),
   Workspace: strict({id, name: text}),
+  StackCheck: strict({
+    projectName: {...nullable('string'), description: "The package.json `name`, or the repository's name"},
+    nodeVersion: {...nullable('string'), description: 'The Node.js version `engines.node` asks for, its range operators stripped'},
+    checkedAt: timestamp,
+    expiresAt: {...timestamp, description: `The result and its share link are deleted ${STACK_CHECK_RESULT_DAYS} days after the check`},
+    packages: {
+      type: 'array',
+      items: strict({
+        name: text,
+        version: {...text, description: `The version or range written; for a dependency that is not a registry version, only what it is (${STACK_CHECK_SPEC_KINDS.join(', ')}), never its text`},
+        isDev: {type: 'boolean'},
+        isOnNpm: {type: 'boolean', description: 'The public npm registry knew it; when false, nothing else was checked for it'},
+        isVersionChecked: {type: 'boolean', description: 'OSV.dev was asked about this exact version; false for a range or tag, which is not checked for advisories'},
+        hasLowAdvisories: {type: 'boolean', description: 'OSV.dev knows only low-severity advisories for it: not counted as findings'},
+      }),
+    },
+    findings: {
+      type: 'array',
+      description: 'Things to fix, worst first: advisories (all but low, by severity), then past end of support, then runtime packages a major version behind',
+      items: strict({
+        kind: {type: 'string', enum: [...STACK_CHECK_FINDINGS]},
+        subject: {...text, description: `The package, or \`${STACK_CHECK_NODE_ENGINE}\``},
+        version: text,
+        label: {...nullable('string'), description: 'What people call it (Angular, Node.js)'},
+        severity: {...nullable('string'), enum: [...ADVISORY_SEVERITIES, null]},
+        advisoryId: nullable('string'),
+        summary: nullable('string'),
+        endOfSupportOn: nullable('string', {format: 'date'}),
+        latestVersion: nullable('string'),
+        sourceUrl: {...text, description: 'The public page it comes from: OSV.dev, endoflife.date or npm'},
+      }),
+    },
+  }),
+  PlanUsage: strict({
+    plan: {type: 'string', enum: [...PLANS], description: 'A workspace from before plans counts as paid'},
+    apps: strict({used: {type: 'integer'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
+    sources: strict({used: {type: 'integer', description: 'Connected sources: code-host tokens not revoked'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
+  }),
   MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
   Invitation: strict({
     id,
@@ -952,6 +1008,7 @@ const schemas = {
     counts: strict(Object.fromEntries(IMPORT_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
     newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
     planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
+    appsRoom: {...nullable('integer'), description: '[83] How many more active applications the plan has room for; null when it has no limit. The commit refuses (403) when counts.create is more'},
   }),
   Onboarding: strict({
     steps: {
@@ -1067,7 +1124,7 @@ export const openApiSpec = {
         summary: 'Create an app and schedule its notice alerts',
         parameters: [idempotencyKey],
         requestBody: body('AppInput'),
-        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errors},
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errorsAtPlanLimit},
       },
     },
     '/api/apps/import/dry-run': {
@@ -1093,7 +1150,7 @@ export const openApiSpec = {
           '`added` are created applications, `updated` updated ones, `unchanged` the rows skipped; `removed` is always 0. Needs a signed-in user or a full-access key.',
         parameters: [idempotencyKey, {name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}}, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
         requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
-        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errors},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errorsAtPlanLimit},
       },
     },
     '/api/apps/export': {
@@ -1171,7 +1228,7 @@ export const openApiSpec = {
       post: {
         summary: 'Unarchive an app: active again (its name must be free), notice alerts rescheduled, notices checked again; appends an audit event',
         parameters: [appId, idempotencyKey],
-        responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errorsAtPlanLimit},
       },
     },
     '/api/agent-connections': {
@@ -1313,6 +1370,43 @@ export const openApiSpec = {
           content: {'application/json': {schema: input({setupPassword: text, name: text, email: text, password: {type: 'string', minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH}}, ['setupPassword', 'name', 'email', 'password'])}},
         },
         responses: {201: json(ref('SessionStart'), 'Created and signed in'), 400: errors[400], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/stack-checks': {
+      post: {
+        summary: '[91] The free public stack check. No token needed',
+        description:
+          'The body is a package.json as it is on disk, or the address of a public GitHub repository (https://github.com/owner/repository), ' +
+          `at most ${STACK_CHECK_INPUT_MAX_BYTES / BYTES_PER_KB} KB and ${STACK_CHECK_MAX_PACKAGES} packages. A repository is read only through the GitHub API ` +
+          '(its root package.json, without a token, so only a public one); no other address is ever fetched. The packages are checked against the npm registry, ' +
+          'OSV.dev and endoflife.date and the result is kept under a random share token (only its hash is stored). ' +
+          `Each visitor may run ${STACK_CHECK_DAILY_LIMIT_PER_ADDRESS} checks a day (429 past it; the address is kept only as a salted hash, deleted the next day). ` +
+          '503 when a public source does not answer in time.',
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: {description: 'A package.json, or a GitHub repository address'}}}},
+        responses: {
+          201: json(strict({token: {...text, description: `Opens the shared result at /check/r/{token}; shown only here`}, check: ref('StackCheck')}), 'Checked'),
+          400: errors[400],
+          429: json(ref('Error'), 'Too many checks today, from this visitor or in all'),
+          500: errors[500],
+          503: json(ref('Error'), 'A public source did not answer, or the check took too long'),
+        },
+      },
+    },
+    '/api/stack-checks/{token}': {
+      get: {
+        summary: '[91] A shared stack check result, for anyone with its link. No token needed',
+        security: [],
+        parameters: [pathId('token', 'The share token')],
+        responses: {200: json(strict({check: ref('StackCheck')}), 'The result'), 404: json(ref('Error'), 'Unknown or expired'), 500: errors[500]},
+      },
+    },
+    '/api/stack-checks/{token}/application': {
+      post: {
+        summary: '[91] Keep watching a checked stack: its packages become an in-house application of the workspace, owned by the signed-in person (added to People if needed)',
+        description: 'Only a person signed in themselves, not an API key or an AI agent (403). Its dependencies are then checked, for a bounded time.',
+        parameters: [pathId('token', 'The share token'), idempotencyKey],
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errors},
       },
     },
     '/api/users': {
@@ -1697,7 +1791,7 @@ export const openApiSpec = {
           '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
-        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: errors[403], 422: errors[422], 500: errors[500]},
+        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
       },
     },
     '/api/settings/source-credentials/{id}/rotate': {
@@ -1940,6 +2034,12 @@ export const openApiSpec = {
         responses: {200: json(strict({workspace: ref('Workspace')}), 'Renamed'), ...errors},
       },
     },
+    '/api/workspace/plan': {
+      get: {
+        summary: `[83] The workspace's plan and how much of each limit it uses. The free plan holds ${FREE_PLAN_LIMIT.apps} active applications and ${FREE_PLAN_LIMIT.sources} connected source; monitoring, notices, digests and share links are never limited`,
+        responses: {200: json(strict({plan: ref('PlanUsage')}), 'Plan'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
     '/api/workspace/invitations': {
       get: {
         summary: '[81] The invitations to this workspace not yet accepted or revoked, each with its expiry (Admin only)',
@@ -2021,9 +2121,19 @@ export const openApiSpec = {
     },
     '/api/retention/apply': {
       post: {
-        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and nothing else (Admin only). The daily job calls it; safe to repeat`,
+        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
-          200: json(strict({retention: strict({before: timestamp, alertDeliveries: {type: 'integer'}, digestDeliveries: {type: 'integer'}})}), 'Applied'),
+          200: json(
+            strict({
+              retention: strict({
+                before: timestamp,
+                alertDeliveries: {type: 'integer'},
+                digestDeliveries: {type: 'integer'},
+                stackCheck: strict({stackChecks: {type: 'integer'}, stackCheckRateLimits: {type: 'integer'}, stackCheckSalts: {type: 'integer'}}),
+              }),
+            }),
+            'Applied',
+          ),
           401: errors[401],
           403: errors[403],
           500: errors[500],

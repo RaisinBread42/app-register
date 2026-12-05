@@ -50,7 +50,8 @@ export default async function SignInPage({searchParams}: {searchParams: Promise<
     );
   }
   if (await publicApiClient().isSetupNeeded()) {
-    redirect(ROUTES.setup);
+    // [91] Setup is the first sign-up: where the visitor was going (keeping a stack check) survives it.
+    redirect(next ? `${ROUTES.setup}?${new URLSearchParams({[UI_QUERY.next]: next})}` : ROUTES.setup);
   }
   return (
     <AuthCard title="Sign in" subtitle="Use the email and password your Admin gave you.">

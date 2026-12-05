@@ -44,9 +44,12 @@ test('AC5: every dialog has the same layout (title, close control), passes axe, 
   await page.goto('/notices');
   const row = page.locator('a[data-inbox-row]').first();
   await expect(row).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
-  await expect(row).toBeFocused();
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(row).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await page.keyboard.press('?');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', {level: 2, name: 'Keyboard shortcuts'})).toBeVisible();

@@ -1,4 +1,5 @@
 import {GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import type {Fetch} from '@/lib/services/package-sources';
 import {parseJson, SourceReadError, timedGet, type RepositoryRead} from '@/lib/source-read';
 
 /**
@@ -84,4 +85,35 @@ export async function readRepository(owner: string, name: string, token: string,
     break;
   }
   return read;
+}
+
+const PACKAGE_JSON = 'package.json';
+
+/**
+ * [91] The free stack check's one GitHub call, with no token: GET /repos/{owner}/{repo}/contents/package.json, the raw
+ * text of the root package.json on the default branch. Without a token GitHub only answers for a public repository.
+ * Only api.github.com is called, at a path built from a checked owner and name: the URL a visitor typed is never fetched.
+ * Redirects are not followed, the call and its body have a time limit, and a file over `maxBytes` is not read to the end.
+ */
+export async function readPublicPackageJson(owner: string, name: string, maxBytes: number, send: Fetch = fetch): Promise<string> {
+  if (!isRepositoryName(owner, name)) {
+    throw new SourceReadError('Not a GitHub owner and repository name');
+  }
+  const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${PACKAGE_JSON}`;
+  const headers = {accept: ACCEPT_RAW, 'x-github-api-version': GITHUB_API_VERSION, 'user-agent': USER_AGENT};
+  const {response, body} = await timedGet(`${GITHUB_API_URL}${path}`, headers, send, 'GitHub', maxBytes);
+  if (response.status === HTTP_STATUS.notFound) {
+    throw new SourceReadError('No package.json at the root of this repository, or the repository is private: paste its package.json instead');
+  }
+  if (response.status === HTTP_STATUS.forbidden || response.status === HTTP_STATUS.tooManyRequests) {
+    throw new SourceReadError("GitHub's limit for reading without an account is spent for now: paste the package.json instead");
+  }
+  if (!response.ok) {
+    throw failure(response.status);
+  }
+  const text = await body();
+  if (text === null) {
+    throw new SourceReadError('This package.json is larger than the free check reads');
+  }
+  return text;
 }
