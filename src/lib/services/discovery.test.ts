@@ -5,6 +5,8 @@ import {
   APP_KIND,
   AUDIT_ACTION,
   AZURE_DEVOPS_URL,
+  DISCOVERY_MAX_PAGES,
+  DISCOVERY_MAX_REPOSITORIES,
   DISCOVERY_SOURCE,
   GITHUB_API_URL,
   LEFT_OUT_REASON,
@@ -19,6 +21,7 @@ import {
 import {appRepositories, apps, auditEvents, people, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {listAzureRepositories} from '@/lib/azure-devops';
 import {createApp} from './apps';
 import {listChanges} from './change-log';
 import {addCandidates, afterAdding, findApplications, getDiscovery} from './discovery';
@@ -72,7 +75,7 @@ describe('[84] Connect sources and bulk review', () => {
     await connectGitHub();
     const {sources} = await getDiscovery(t.db, t.workspaceId);
     expect(sources.map((source) => source.source)).toEqual([DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.entraId, DISCOVERY_SOURCE.csv, DISCOVERY_SOURCE.aiAgent]);
-    expect(sources[0].connections).toEqual([{name: 'harbour-digital', found: null}]);
+    expect(sources[0].connections).toEqual([{name: 'harbour-digital', found: null, isCapped: false}]);
     expect(sources.slice(1).every((source) => source.connections.length === 0)).toBe(true);
     await expect(addCredential(t.db, t.workspaceId, {provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso', token: TOKEN, organization: 'contoso'}, ACTOR)).rejects.toThrow(/project/);
   });
@@ -83,8 +86,8 @@ describe('[84] Connect sources and bulk review', () => {
     const hosts = fakeCodeHosts([...HARBOUR, {name: 'portal-web', author: 'priya@example.test', dependencies: {vue: '^3.5.0'}}]);
     const outcomes = await findApplications(t.db, t.workspaceId, hosts.send, NOW);
     expect(outcomes).toEqual([
-      {source: SYNC_SOURCE.github, name: 'harbour-digital', isOk: true, found: 7, proposed: 7, error: null},
-      {source: SYNC_SOURCE.azureDevOps, name: 'contoso / Portal', isOk: true, found: 7, proposed: 7, error: null},
+      {source: SYNC_SOURCE.github, name: 'harbour-digital', isOk: true, found: 7, proposed: 7, isCapped: false, error: null},
+      {source: SYNC_SOURCE.azureDevOps, name: 'contoso / Portal', isOk: true, found: 7, proposed: 7, isCapped: false, error: null},
     ]);
     const open = await t.db.select().from(proposals).where(eq(proposals.kind, PROPOSAL_KIND.repositoryApp));
     expect(open).toHaveLength(14);
@@ -95,7 +98,7 @@ describe('[84] Connect sources and bulk review', () => {
     // Finding again proposes nothing twice, and a repository is not New this week's to decide.
     expect((await findApplications(t.db, t.workspaceId, hosts.send, NOW)).map((outcome) => outcome.proposed)).toEqual([0, 0]);
     expect((await listChanges(t.db, t.workspaceId, NOW)).proposals).toEqual([]);
-    expect((await getDiscovery(t.db, t.workspaceId)).sources[0].connections).toEqual([{name: 'harbour-digital', found: 7}]);
+    expect((await getDiscovery(t.db, t.workspaceId)).sources[0].connections).toEqual([{name: 'harbour-digital', found: 7, isCapped: false}]);
   });
 
   it('AC3: the review shows where each was found, the owner guessed only from an exact email of an active person, the packages found, and starts archived, fork and test repositories unticked with a reason', async () => {
@@ -171,8 +174,35 @@ describe('[84] Connect sources and bulk review', () => {
   it('edge: an organisation that cannot be read says why, never "nothing found", and keeps what was found before', async () => {
     await found();
     const refused = await findApplications(t.db, t.workspaceId, fakeCodeHosts(HARBOUR, {listStatus: 401}).send, NOW);
-    expect(refused).toEqual([{source: SYNC_SOURCE.github, name: 'harbour-digital', isOk: false, found: 0, proposed: 0, error: expect.stringMatching(/refused the token/)}]);
+    expect(refused).toEqual([{source: SYNC_SOURCE.github, name: 'harbour-digital', isOk: false, found: 0, proposed: 0, isCapped: false, error: expect.stringMatching(/refused the token/)}]);
     expect((await getDiscovery(t.db, t.workspaceId)).candidates).toHaveLength(6);
+  });
+
+  it('edge: an organisation is read page by page; exactly 10 pages are read whole, and past 10 the read stops at the cap and says how many it read', async () => {
+    await connectGitHub();
+    // One repository a page, so 10 pages are 10 repositories (GitHub's pages hold 100).
+    const repositories = (count: number) => Array.from({length: count}, (_, index) => ({name: `service-${String(index).padStart(2, '0')}`, author: 'priya@example.test'}));
+    const listCalls = (hosts: ReturnType<typeof fakeCodeHosts>) => hosts.calls.filter((call) => new URL(call.url).pathname.endsWith('/repos')).length;
+
+    const whole = fakeCodeHosts(repositories(DISCOVERY_MAX_PAGES), {pageSize: 1});
+    expect(await findApplications(t.db, t.workspaceId, whole.send, NOW)).toEqual([expect.objectContaining({isOk: true, found: DISCOVERY_MAX_PAGES, isCapped: false})]);
+    expect(listCalls(whole)).toBe(DISCOVERY_MAX_PAGES);
+    expect((await getDiscovery(t.db, t.workspaceId)).sources[0].connections).toEqual([{name: 'harbour-digital', found: DISCOVERY_MAX_PAGES, isCapped: false}]);
+
+    const more = fakeCodeHosts(repositories(DISCOVERY_MAX_PAGES + 1), {pageSize: 1});
+    expect(await findApplications(t.db, t.workspaceId, more.send, NOW)).toEqual([expect.objectContaining({isOk: true, found: DISCOVERY_MAX_PAGES, isCapped: true})]);
+    expect(listCalls(more)).toBe(DISCOVERY_MAX_PAGES);
+    const discovery = await getDiscovery(t.db, t.workspaceId);
+    expect(discovery.sources[0].connections).toEqual([{name: 'harbour-digital', found: DISCOVERY_MAX_PAGES, isCapped: true}]);
+    expect(discovery.candidates.map((row) => row.name)).not.toContain(`service-${DISCOVERY_MAX_PAGES}`);
+  });
+
+  it('edge: an Azure DevOps project (listed in one answer) is read up to the same cap, and past it says it stopped', async () => {
+    const repositories = (count: number) => Array.from({length: count}, (_, index) => ({name: `repo-${index}`}));
+    const exactly = await listAzureRepositories('contoso', 'Portal', TOKEN, fakeCodeHosts(repositories(DISCOVERY_MAX_REPOSITORIES)).send);
+    expect(exactly).toMatchObject({isCapped: false, repositories: {length: DISCOVERY_MAX_REPOSITORIES}});
+    const past = await listAzureRepositories('contoso', 'Portal', TOKEN, fakeCodeHosts(repositories(DISCOVERY_MAX_REPOSITORIES + 1)).send);
+    expect(past).toMatchObject({isCapped: true, repositories: {length: DISCOVERY_MAX_REPOSITORIES}});
   });
 
   it('edge: one repository that cannot be read shows why, and the others are still found', async () => {

@@ -13,6 +13,9 @@ export type RepositoryRead = {defaultBranch: string; pushedAt: string | null | u
 /** [84] One repository as a code host lists it: name and description unchecked (outside data), the flags as booleans. */
 export type ListedRepository = {name: unknown; description: unknown; isArchived: boolean; isFork: boolean};
 
+/** [84] A code host's list of repositories, and whether it stopped at DISCOVERY_MAX_REPOSITORIES with more left unread. */
+export type RepositoryList = {repositories: ListedRepository[]; isCapped: boolean};
+
 export class SourceReadError extends Error {
   constructor(message: string) {
     super(message);

@@ -477,7 +477,7 @@ export type SourceCredential = {
   updatedAt: string;
 };
 /** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
-export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null}[]};
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean}[]};
 export type Candidate = {
   id: string;
   name: string;
@@ -494,7 +494,7 @@ export type Candidate = {
   foundAt: string;
 };
 export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
-export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; error: string | null};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */

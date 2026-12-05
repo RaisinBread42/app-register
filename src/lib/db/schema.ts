@@ -902,6 +902,10 @@ export const sourceCredentials = pgTable(
     organization: text('organization'),
     /** [84] The Azure DevOps project whose repositories are found (GitHub has none). */
     project: text('project'),
+    /** [84] How many repositories the last "Find my applications" read listed; null: not read yet. */
+    discoveryReadCount: integer('discovery_read_count'),
+    /** [84] The last read stopped at DISCOVERY_MAX_REPOSITORIES with more left unread: the review says so. */
+    isDiscoveryCapped: boolean('is_discovery_capped').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

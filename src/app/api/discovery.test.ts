@@ -62,7 +62,7 @@ describe('[84] Discovery API', () => {
     const people = await callApi(tokens.admin, 'POST', '/api/people', {body: {name: 'Morgan Admin', email: 'morgan@example.test'}});
     expect(people.status).toBe(201);
     const found = await callApi(tokens.admin, 'POST', '/api/discovery/find');
-    expect(found.body.outcomes).toEqual([{source: 'github', name: 'harbour-digital', isOk: true, found: 2, proposed: 2, error: null}]);
+    expect(found.body.outcomes).toEqual([{source: 'github', name: 'harbour-digital', isOk: true, found: 2, proposed: 2, isCapped: false, error: null}]);
     return (await callApi(tokens.admin, 'GET', '/api/discovery')).body.candidates as {id: string; name: string; guessedOwner: {id: string} | null}[];
   };
 

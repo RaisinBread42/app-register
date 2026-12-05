@@ -29,6 +29,8 @@ ALTER TABLE "audit_events" DROP CONSTRAINT "audit_events_action_allowed";--> sta
 ALTER TABLE "proposals" DROP CONSTRAINT "proposals_kind_allowed";--> statement-breakpoint
 ALTER TABLE "source_credentials" ADD COLUMN "organization" text;--> statement-breakpoint
 ALTER TABLE "source_credentials" ADD COLUMN "project" text;--> statement-breakpoint
+ALTER TABLE "source_credentials" ADD COLUMN "discovery_read_count" integer;--> statement-breakpoint
+ALTER TABLE "source_credentials" ADD COLUMN "is_discovery_capped" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "discovered_repositories" ADD CONSTRAINT "discovered_repositories_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "discovered_repositories" ADD CONSTRAINT "discovered_repositories_credential_fk" FOREIGN KEY ("credential_id","workspace_id") REFERENCES "public"."source_credentials"("id","workspace_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "discovered_repositories" ADD CONSTRAINT "discovered_repositories_app_fk" FOREIGN KEY ("app_id","workspace_id") REFERENCES "public"."apps"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

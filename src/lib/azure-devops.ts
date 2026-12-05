@@ -1,5 +1,5 @@
-import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
-import {parseJson, SourceReadError, timedGet, type ListedRepository, type RepositoryRead} from '@/lib/source-read';
+import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, DISCOVERY_MAX_REPOSITORIES, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {parseJson, SourceReadError, timedGet, type ListedRepository, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
 
 /**
  * [43] The only calls App Register makes to Azure DevOps Repos, all read-only, with a personal access token limited to
@@ -101,7 +101,7 @@ export async function readAzureRepository(organization: string, project: string,
 }
 
 /** [84] The project's repositories, as Azure DevOps lists them (the values are checked by the caller before they are kept). */
-export async function listAzureRepositories(organization: string, project: string, token: string, send: typeof fetch = fetch): Promise<ListedRepository[]> {
+export async function listAzureRepositories(organization: string, project: string, token: string, send: typeof fetch = fetch): Promise<RepositoryList> {
   if (!isAzureProjectName(organization, project)) {
     throw new SourceReadError('Not an Azure DevOps organization and project name');
   }
@@ -113,7 +113,11 @@ export async function listAzureRepositories(organization: string, project: strin
   if (!Array.isArray(listed)) {
     throw new SourceReadError('Azure DevOps answered in an unexpected shape');
   }
-  return listed.map((repo: {name?: unknown; isDisabled?: unknown; isFork?: unknown}) => ({name: repo?.name, description: null, isArchived: repo?.isDisabled === true, isFork: repo?.isFork === true}));
+  // Azure DevOps lists a project's repositories in one answer (no pages): past the cap, the rest are left unread, and it says so.
+  const repositories: ListedRepository[] = listed
+    .slice(0, DISCOVERY_MAX_REPOSITORIES)
+    .map((repo: {name?: unknown; isDisabled?: unknown; isFork?: unknown}) => ({name: repo?.name, description: null, isArchived: repo?.isDisabled === true, isFork: repo?.isFork === true}));
+  return {repositories, isCapped: listed.length > DISCOVERY_MAX_REPOSITORIES};
 }
 
 /** [84] The sign-in name (an email for a Microsoft account) of whoever pushed last, or null when nobody has. */

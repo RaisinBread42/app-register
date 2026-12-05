@@ -3,13 +3,14 @@ import {AZURE_DEVOPS_URL, GITHUB_API_URL} from '@/lib/constants';
 
 /**
  * Test-only: a fake GitHub organisation and Azure DevOps project for [84] "Find my applications". It lists the
- * repositories, answers each one's metadata, package.json and latest commit (or push), and records every call.
+ * repositories (GitHub in pages of `pageSize`, with a `rel="next"` Link while more follow), answers each one's
+ * metadata, package.json and latest commit (or push), and records every call.
  * Fictional organisations, repositories and people (example.test) only.
  */
 
 export type FakeRepository = {name: string; description?: string | null; archived?: boolean; fork?: boolean; author?: string | null; dependencies?: Record<string, string> | null};
 
-type Options = {listStatus?: number; brokenRepository?: string};
+type Options = {listStatus?: number; brokenRepository?: string; pageSize?: number};
 
 function packageJson(dependencies: Record<string, string>): string {
   return JSON.stringify({name: 'fictional', dependencies});
@@ -25,7 +26,11 @@ export function fakeCodeHosts(repositories: FakeRepository[], options: Options =
     if (url.origin === GITHUB_API_URL) {
       if (/^\/orgs\/[^/]+\/repos$/.test(path)) {
         if (options.listStatus) return Response.json({message: 'refused'}, {status: options.listStatus});
-        return Response.json(repositories.map((repo) => ({name: repo.name, description: repo.description ?? null, archived: Boolean(repo.archived), fork: Boolean(repo.fork), default_branch: 'main'})));
+        const listed = repositories.map((repo) => ({name: repo.name, description: repo.description ?? null, archived: Boolean(repo.archived), fork: Boolean(repo.fork), default_branch: 'main'}));
+        const size = options.pageSize ?? listed.length;
+        const page = Number(url.searchParams.get('page') ?? '1');
+        const hasNext = page * size < listed.length;
+        return Response.json(listed.slice((page - 1) * size, page * size), {headers: hasNext ? {link: `<${GITHUB_API_URL}${path}?page=${page + 1}>; rel="next"`} : {}});
       }
       const match = /^\/repos\/[^/]+\/([^/]+)(\/.*)?$/.exec(path);
       const repo = match ? byName.get(match[1]) : undefined;

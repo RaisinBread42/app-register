@@ -861,11 +861,12 @@ const schemas = {
     isOk: {type: 'boolean'},
     found: {type: 'integer', minimum: 0},
     proposed: {type: 'integer', minimum: 0, description: 'New candidates; one already proposed (or ignored) is not proposed again'},
+    isCapped: {type: 'boolean', description: 'The read stopped at the most repositories one organisation or project is read for, with more left unread'},
     error: {...nullable('string'), description: 'Why it could not be read: never read as "nothing found"'},
   }),
   DiscoverySource: strict({
     source: {type: 'string', enum: [...DISCOVERY_SOURCES]},
-    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories or SaaS apps found so far; null before the first read'}})},
+    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories listed by the last read, or SaaS apps found; null before the first read'}, isCapped: {type: 'boolean', description: 'The last read stopped at the cap with more left unread'}})},
   }),
   Candidate: strict({
     id: {...id, description: 'The proposal id'},

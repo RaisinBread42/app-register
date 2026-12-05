@@ -2,6 +2,7 @@
 
 import {useState} from 'react';
 import {useRouter} from 'next/navigation';
+import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
@@ -11,8 +12,8 @@ import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_KIND, LEFT_OUT_REASON, ROUTES, SYNC_SOURCE, type LeftOutReason, type SyncSource} from '@/lib/constants';
-import type {Candidate, Discovery} from '@/lib/ui/api-client';
+import {APP_KIND, DISCOVERY_SOURCE, LEFT_OUT_REASON, ROUTES, SYNC_SOURCE, type DiscoverySource, type LeftOutReason, type SyncSource} from '@/lib/constants';
+import type {Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
 import {timeAgo} from '@/lib/ui/register-view';
 import {addCandidatesAction} from '../../actions';
 import type {PersonOption} from '../../applications/AppForm';
@@ -46,6 +47,27 @@ const OWNER_WHY: Partial<Record<SyncSource, string>> = {[SYNC_SOURCE.github]: 'L
 function sourcesLine(rows: Candidate[]): string {
   const named = [...new Set(rows.map((row) => (row.location ? `${row.sourceLabel} (${row.location})` : row.sourceLabel)))];
   return named.length <= 1 ? (named[0] ?? '') : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
+}
+
+/** The code hosts whose read can stop at the cap. */
+const CODE_HOST_NAME: Partial<Record<DiscoverySource, string>> = {[DISCOVERY_SOURCE.github]: 'GitHub', [DISCOVERY_SOURCE.azureDevOps]: 'Azure DevOps'};
+
+/** A read that stopped at the cap says so plainly, with how many it read: never a silently cut list. */
+function CappedNotice({sources}: {sources: DiscoverySourceView[]}) {
+  const capped = sources.flatMap((source) =>
+    source.connections.filter((connection) => connection.isCapped).map((connection) => `${CODE_HOST_NAME[source.source] ?? ''} (${connection.name ?? ''}): read the first ${connection.found ?? 0}`),
+  );
+  if (capped.length === 0) {
+    return null;
+  }
+  return (
+    <Banner
+      status="warning"
+      title="Stopped at the cap: some repositories were not read"
+      description={`${capped.join(' · ')}. Applications in the repositories past that are not listed here: add them by hand or from a CSV file.`}
+      collapsible={false}
+    />
+  );
 }
 
 type Props = {discovery: Discovery; people: PersonOption[]; isAdmin: boolean; addKey: string; now: string};
@@ -85,6 +107,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
     return (
       <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
         <PageHeader title="Nothing waiting to add" description="Everything the sources found is in the register, or nothing was found yet." />
+        <CappedNotice sources={discovery.sources} />
         <Card>
           <EmptyState title="No applications to review" description="Connect a source and find your applications, or add one by hand from Applications." actions={back} />
         </Card>
@@ -95,6 +118,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
   return (
     <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
       <PageHeader title={`We found ${plural(rows.length, 'application')}`} description={`In ${sourcesLine(rows)}${latest ? ` · read ${timeAgo(latest, new Date(now))}` : ''}`} />
+      <CappedNotice sources={discovery.sources} />
       <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
         <VStack gap={0}>
           <HStack gap={4} paddingInline={5} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">

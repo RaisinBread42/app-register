@@ -1,5 +1,5 @@
 {
-  "id": "f194c672-be49-49a2-b8b8-665d00c87c84",
+  "id": "e40608fc-2d68-4fcb-801c-11f73e94de3f",
   "prevId": "fb0f180b-bea8-4d70-a98f-1fbdab4489a6",
   "version": "7",
   "dialect": "postgresql",
@@ -6320,6 +6320,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "discovery_read_count": {
+          "name": "discovery_read_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_discovery_capped": {
+          "name": "is_discovery_capped",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",

@@ -1762,8 +1762,12 @@ export const CHANGES_WINDOW_DAYS = 7;
 // [84] Connect sources and bulk review
 /** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
 export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp];
-/** Most repositories one organisation or project is read for (one page of the code host's list). */
-export const DISCOVERY_MAX_REPOSITORIES = 100;
+/** Repositories asked for per page of a code host's list. */
+export const DISCOVERY_PAGE_SIZE = 100;
+/** Most pages of one organisation's or project's list read (the same cap as [86]'s Azure read); past it the review says so. */
+export const DISCOVERY_MAX_PAGES = 10;
+/** Most repositories one organisation or project is read for: past this the read stops, and says it stopped. */
+export const DISCOVERY_MAX_REPOSITORIES = DISCOVERY_PAGE_SIZE * DISCOVERY_MAX_PAGES;
 /** Longest repository description kept; a longer one is cut. */
 export const REPOSITORY_DESCRIPTION_MAX_LENGTH = 200;
 /** Most candidates one "Add N applications" adds. */

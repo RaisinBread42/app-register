@@ -30,7 +30,7 @@ import {isAzureRepositoryName, latestPusherEmail, listAzureRepositories, readAzu
 import {isRepositoryName, latestCommitEmail, listOrganizationRepositories, readRepository} from '@/lib/github';
 import {cleanText} from '@/lib/monitoring/feed-values';
 import {open} from '@/lib/secret-box';
-import {SourceReadError, type ListedRepository} from '@/lib/source-read';
+import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib/source-read';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {decideProposal, propose} from './change-log';
@@ -50,10 +50,13 @@ import {syncRepository} from './source-sync';
  */
 
 /** What one connection of a source found when it was read, or why it could not be read (never "nothing found"). */
-export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; error: string | null};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; error: string | null};
 
-/** A source as "Where are your apps?" shows it: its connections (an organisation and how many repositories it found). */
-export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null}[]};
+/**
+ * A source as "Where are your apps?" shows it: its connections (an organisation, how many repositories its last read
+ * listed, and whether that read stopped at the cap with more left unread).
+ */
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean}[]};
 
 export type CandidateView = {
   /** The proposal's id: what "Add" sends. */
@@ -90,7 +93,7 @@ type RepositoryDetail = {packageCount: number | null; ownerEmail: string | null;
 const CODE_HOST: Record<
   SourceProvider,
   {
-    list: (connection: Connection, token: string, send: typeof fetch) => Promise<ListedRepository[]>;
+    list: (connection: Connection, token: string, send: typeof fetch) => Promise<RepositoryList>;
     isName: (connection: Connection, name: string) => boolean;
     read: (connection: Connection, name: string, token: string, send: typeof fetch) => Promise<{manifest: {text: string} | null}>;
     author: (connection: Connection, name: string, token: string, send: typeof fetch) => Promise<string | null>;
@@ -174,26 +177,37 @@ async function discoverConnection(db: AppDatabase, workspaceId: string, connecti
   const name = locationOf(connection.organization ?? '', connection.project);
   try {
     const token = open({ciphertext: connection.secretCiphertext, iv: connection.secretIv, tag: connection.secretTag});
-    const found = checkedRepositories(connection, await CODE_HOST[connection.provider].list(connection, token, send));
+    const listed = await CODE_HOST[connection.provider].list(connection, token, send);
+    const found = checkedRepositories(connection, listed.repositories);
     const details = await mapWithLimit(found, (repo) => readDetail(connection, repo, token, send));
-    const proposed = await db.transaction((tx) => writeFound(tx, workspaceId, connection, found, details, now));
+    const proposed = await db.transaction((tx) => writeFound(tx, workspaceId, connection, found, details, listed.isCapped, now));
     return proposed === null
-      ? {source, name, isOk: false, found: 0, proposed: 0, error: 'The token was revoked while it was being read: nothing was written'}
-      : {source, name, isOk: true, found: found.length, proposed, error: null};
+      ? {source, name, isOk: false, found: 0, proposed: 0, isCapped: false, error: 'The token was revoked while it was being read: nothing was written'}
+      : {source, name, isOk: true, found: found.length, proposed, isCapped: listed.isCapped, error: null};
   } catch (error: unknown) {
-    return {source, name, isOk: false, found: 0, proposed: 0, error: safeMessage(error)};
+    return {source, name, isOk: false, found: 0, proposed: 0, isCapped: false, error: safeMessage(error)};
   }
 }
 
 /**
  * Keeps each repository found and proposes it as an application, unless the register already has it (an active app by
  * that name, or one linked to it). The guessed owner is only an active person whose email is exactly the author's.
+ * The connection keeps how many it read, and whether the read stopped at the cap, for the review to say so.
  */
-async function writeFound(tx: AppDatabase, workspaceId: string, connection: Connection, found: FoundRepository[], details: RepositoryDetail[], now: Date): Promise<number | null> {
+async function writeFound(
+  tx: AppDatabase,
+  workspaceId: string,
+  connection: Connection,
+  found: FoundRepository[],
+  details: RepositoryDetail[],
+  isCapped: boolean,
+  now: Date,
+): Promise<number | null> {
   const [current] = await tx.select({revokedAt: sourceCredentials.revokedAt}).from(sourceCredentials).where(eq(sourceCredentials.id, connection.id)).for('no key update');
   if (!current || current.revokedAt) {
     return null;
   }
+  await tx.update(sourceCredentials).set({discoveryReadCount: found.length, isDiscoveryCapped: isCapped}).where(eq(sourceCredentials.id, connection.id));
   const active = await tx.select({id: people.id, email: people.email}).from(people).where(and(eq(people.workspaceId, workspaceId), eq(people.status, PERSON_STATUS.active)));
   const personByEmail = new Map(active.map((person) => [person.email, person.id]));
   const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
@@ -265,7 +279,7 @@ const discoverAzureDevOps: Discover = async (db, workspaceId, send, now) => {
 /** [87] Entra ID's read already proposes each new SaaS app. */
 const discoverEntra: Discover = async (db, workspaceId, send, now) => {
   const read = await syncEntra(db, workspaceId, send, now);
-  return read ? [{source: SYNC_SOURCE.entraId, name: null, isOk: read.isOk, found: read.apps, proposed: read.proposed, error: read.isOk ? null : read.error}] : [];
+  return read ? [{source: SYNC_SOURCE.entraId, name: null, isOk: read.isOk, found: read.apps, proposed: read.proposed, isCapped: false, error: read.isOk ? null : read.error}] : [];
 };
 
 const DISCOVERERS: Discover[] = [discoverGitHub, discoverAzureDevOps, discoverEntra];
@@ -283,19 +297,14 @@ export async function findApplications(db: AppDatabase, workspaceId: string, sen
 async function listSources(db: AppDatabase, workspaceId: string): Promise<DiscoverySourceView[]> {
   const codeHost = async (provider: SourceProvider) => {
     const connections = await connectionsOf(db, workspaceId, provider);
-    return Promise.all(
-      connections.map(async (connection) => {
-        const [{n}] = await db.select({n: count()}).from(discoveredRepositories).where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.credentialId, connection.id)));
-        return {name: locationOf(connection.organization ?? '', connection.project), found: n > 0 ? n : null};
-      }),
-    );
+    return connections.map((connection) => ({name: locationOf(connection.organization ?? '', connection.project), found: connection.discoveryReadCount, isCapped: connection.isDiscoveryCapped}));
   };
   const [entra] = await db.select({id: entraConnections.id}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)));
   const [{entraFound}] = await db.select({entraFound: count()}).from(entraApps).where(eq(entraApps.workspaceId, workspaceId));
   return [
     {source: DISCOVERY_SOURCE.github, connections: await codeHost(SOURCE_PROVIDER.github)},
     {source: DISCOVERY_SOURCE.azureDevOps, connections: await codeHost(SOURCE_PROVIDER.azureDevOps)},
-    {source: DISCOVERY_SOURCE.entraId, connections: entra ? [{name: null, found: entraFound > 0 ? entraFound : null}] : []},
+    {source: DISCOVERY_SOURCE.entraId, connections: entra ? [{name: null, found: entraFound > 0 ? entraFound : null, isCapped: false}] : []},
     {source: DISCOVERY_SOURCE.csv, connections: []},
     {source: DISCOVERY_SOURCE.aiAgent, connections: []},
   ];

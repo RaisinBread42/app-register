@@ -1,13 +1,15 @@
 -- Hand-written inverse of drizzle/0039_discovery.sql. Run by hand (psql -f), never in UAT without a backup.
 -- Roll back newest first: run this before the rollback of 0038.
 -- Drops the [84] discovered repositories (what the bulk review showed): their rows are lost, so export them first, and
--- run "Find my applications" again afterwards. The organisation and project of each token are dropped too (an Admin types
+-- run "Find my applications" again afterwards. The organisation, project and last read count of each token are dropped too (an Admin types
 -- them again after migrating). Proposals of a repository stay as rows; the kind check is narrowed for new rows only.
 BEGIN;
 
 DROP TABLE IF EXISTS "discovered_repositories";
 ALTER TABLE "source_credentials" DROP COLUMN IF EXISTS "organization";
 ALTER TABLE "source_credentials" DROP COLUMN IF EXISTS "project";
+ALTER TABLE "source_credentials" DROP COLUMN IF EXISTS "discovery_read_count";
+ALTER TABLE "source_credentials" DROP COLUMN IF EXISTS "is_discovery_capped";
 
 ALTER TABLE "proposals" DROP CONSTRAINT IF EXISTS "proposals_kind_allowed";
 ALTER TABLE "proposals" ADD CONSTRAINT "proposals_kind_allowed" CHECK ("proposals"."kind" in ('third_party_service', 'saas_app')) NOT VALID;
@@ -18,6 +20,6 @@ ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("
 -- Forget the migration (hash = sha256 of 0039_discovery.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '719482d248c245a657585a3488411b3130b11a2097dd7bf53ff87a86b09783cb';
+WHERE "hash" = 'b0d01294805c61120dba9e3f9fc52230af0f283896242aeb43587326a48bc1d6';
 
 COMMIT;
