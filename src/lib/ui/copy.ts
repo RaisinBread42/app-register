@@ -147,6 +147,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeReopened]: "reopened",
   [AUDIT_ACTION.appArchived]: "archived",
   [AUDIT_ACTION.appUnarchived]: "unarchived",
+  [AUDIT_ACTION.appAddedFromSource]: "added from what a source found:",
   [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
   [AUDIT_ACTION.noticeSummariesChanged]: "turned generated notice summaries",
   [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",

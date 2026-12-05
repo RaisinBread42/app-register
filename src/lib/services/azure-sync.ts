@@ -9,6 +9,7 @@ import {
   CHANGE_KIND,
   DELIVERY_ERROR_MAX_LENGTH,
   PROPOSAL_KIND,
+  PROPOSAL_STATUS,
   SYNC_SOURCE,
   type AzureResourceKind,
 } from '@/lib/constants';
@@ -151,7 +152,10 @@ export async function connectAzure(db: AppDatabase, workspaceId: string, input: 
   }
   const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastAttemptAt: null, lastError: null};
   await db.transaction(async (tx) => {
-    // The workspace row first, so two first connects at once take turns: the second finds the first, and replaces it.
+    // LOCK ORDER (change-log.ts): an existing connection row before the workspace row, as a read takes it before the
+    // proposals and resources an add holds while it waits for the workspace row.
+    await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
+    // Then the workspace row, so two first connects at once take turns: the second finds the first, and replaces it.
     await tx.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.id, workspaceId)).for('no key update');
     const [existing] = await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
     // [83] A new connection is a connected source; replacing the secret of this one adds nothing.
@@ -190,7 +194,17 @@ export async function linkAzureResource(db: AppDatabase, workspaceId: string, re
     throw new ValidationError('appId: the id of an active application');
   }
   await db.transaction(async (tx) => {
-    const [resource] = isUuid(resourceId)
+    // LOCK ORDER (change-log.ts): the resource's open proposals by id, then its row, as an accept of its group locks them.
+    const [named] = isUuid(resourceId) ? await tx.select({resourceId: azureResources.resourceId}).from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.id, resourceId))) : [];
+    if (named) {
+      await tx
+        .select({id: proposals.id})
+        .from(proposals)
+        .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure), eq(proposals.subjectKey, named.resourceId), eq(proposals.status, PROPOSAL_STATUS.open)))
+        .orderBy(asc(proposals.id))
+        .for('no key update');
+    }
+    const [resource] = named
       ? await tx.select().from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.id, resourceId))).for('no key update')
       : [];
     if (!resource) {
@@ -272,7 +286,16 @@ function proposalFor(resource: AzureResourceRead, subscriptionName: string | nul
 async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, now: Date): Promise<Omit<AzureSyncResult, 'isOk' | 'error'>> {
   const targets = await matchTargets(tx, workspaceId);
   const subscriptionName = new Map(read.subscriptions.map((subscription) => [subscription.id, subscription.name]));
-  const known = new Map((await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId))).map((row) => [row.resourceId, row]));
+  // The workspace's open Azure proposals, then its resource rows, each by id, before anything is updated (LOCK ORDER in
+  // change-log.ts): an accept or an "Add N applications" meanwhile is waited for, never deadlocked with.
+  await tx
+    .select({id: proposals.id})
+    .from(proposals)
+    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure), eq(proposals.status, PROPOSAL_STATUS.open)))
+    .orderBy(asc(proposals.id))
+    .for('no key update');
+  const stored = await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId)).orderBy(asc(azureResources.id)).for('no key update');
+  const known = new Map(stored.map((row) => [row.resourceId, row]));
   const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
   const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
   const facts: FactInput[] = [];

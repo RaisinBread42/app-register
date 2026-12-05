@@ -14,6 +14,7 @@ import {getRelationship} from '@/lib/services/relationships';
 import {getProposal} from '@/lib/services/change-log';
 import {getEntraConnection} from '@/lib/services/entra-sync';
 import {getAzureConnection} from '@/lib/services/azure-sync';
+import {addedWithoutRepository} from '@/lib/services/discovery';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getShareLink} from '@/lib/services/share-links';
@@ -69,6 +70,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
     case RESOURCE_KIND.appImport:
     case RESOURCE_KIND.accessImport:
       return {import: resource.counts};
+    case RESOURCE_KIND.discoveryAdd:
+      return {import: resource.counts, withoutRepository: await addedWithoutRepository(db, workspaceId)};
     case RESOURCE_KIND.apiKey: {
       const apiKey = (await listApiKeys(db, workspaceId)).find((row) => row.id === resource.id);
       if (!apiKey) {

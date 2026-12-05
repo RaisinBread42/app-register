@@ -68,6 +68,8 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.contractDecided]: HISTORY_CHANGE.decision,
   [AUDIT_ACTION.appArchived]: HISTORY_CHANGE.archive,
   [AUDIT_ACTION.appUnarchived]: HISTORY_CHANGE.archive,
+  // [84] Joining the register, like coming back from the archive.
+  [AUDIT_ACTION.appAddedFromSource]: HISTORY_CHANGE.archive,
   [AUDIT_ACTION.appOwnerChanged]: HISTORY_CHANGE.owner,
   [AUDIT_ACTION.appBackupOwnerChanged]: HISTORY_CHANGE.owner,
   [AUDIT_ACTION.alertAcknowledged]: HISTORY_CHANGE.reminder,

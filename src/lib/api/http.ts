@@ -184,6 +184,17 @@ export async function handle(
   }
 }
 
+/**
+ * [84] Whether the caller has an Admin's full rights, as an Admin-only route lets through: an Admin signed in themselves,
+ * or an unrestricted key. A Member, an AI agent and a restricted key do not.
+ */
+export function hasAdminRights({scopes, session}: Pick<ApiContext, 'scopes' | 'session'>): boolean {
+  if (scopes !== null) {
+    return false;
+  }
+  return !session || (session.role === MEMBER_ROLE.admin && !session.agentName);
+}
+
 /** [81] The session of a person signed in themselves: an API key or an AI agent's session is refused (403). */
 export function signedInPerson(session: ApiContext['session']): NonNullable<ApiContext['session']> {
   if (!session || session.agentName) {
