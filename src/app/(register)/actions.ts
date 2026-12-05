@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
@@ -224,6 +224,13 @@ export async function createApiKeyAction(
   });
   revalidatePath(ROUTES.settings);
   return {...result, apiKey};
+}
+
+/** [85] Accepts or ignores a proposal from New this week; accepting records it on the application. */
+export async function decideProposalAction(idempotencyKey: string, id: string, decision: ProposalDecision): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().decideProposal(idempotencyKey, id, decision));
+  refreshApps();
+  return result;
 }
 
 export async function revokeApiKeyAction(idempotencyKey: string, id: string): Promise<ActionResult> {

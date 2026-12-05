@@ -239,6 +239,13 @@
       "when": 1796212398774,
       "tag": "0033_source_credential_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796458415462,
+      "tag": "0034_sync_engine",
+      "breakpoints": true
     }
   ]
 }

@@ -69,6 +69,9 @@ import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/rou
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
+import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
+import * as changesRoute from '@/app/api/changes/route';
+import * as proposalDecisionRoute from '@/app/api/proposals/[id]/decision/route';
 import * as appAccessRoute from '@/app/api/apps/[id]/access/route';
 import * as appAccessRemoveRoute from '@/app/api/apps/[id]/access/[accessId]/remove/route';
 import * as accessImportRoute from '@/app/api/access/import/route';
@@ -165,6 +168,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sources/sync': sourcesSyncRoute,
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
+  '/api/apps/{id}/deploy-reports': appDeployReportsRoute,
+  '/api/changes': changesRoute,
+  '/api/proposals/{id}/decision': proposalDecisionRoute,
   '/api/apps/{id}/access': appAccessRoute,
   '/api/apps/{id}/access/{accessId}/remove': appAccessRemoveRoute,
   '/api/access/import/dry-run': accessImportDryRunRoute,

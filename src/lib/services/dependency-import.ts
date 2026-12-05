@@ -1,9 +1,10 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, type ChangeKind} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
 import {lockActiveApp} from './app-scope';
+import {recordPackageChanges, type ChangeSource} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
 import {clearFoundAdvisories} from './dependency-advisories';
 import {UNCHECKED} from './dependency-health';
@@ -68,6 +69,21 @@ export function parsePackageFile(text: string): ImportedPackage[] {
   return [...packages.values()];
 }
 
+/** [85] One package that an import or a deploy report added, removed or moved to another version. */
+export type PackageChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
+
+export type ApplyOptions = {
+  /** An add-only import (an AI agent's, [59]) removes nothing. */
+  isAddOnly?: boolean;
+  /**
+   * [85] A deploy report lists what runs, not what builds it: it never marks a package as a dev dependency or not, and
+   * never removes a dev dependency (a repository read keeps those up to date).
+   */
+  isRuntimeOnly?: boolean;
+  /** [85] Who said so: the facts of what changed are recorded in the change log, with the build when a deploy did. */
+  changeSource?: ChangeSource;
+};
+
 /**
  * Makes an app's dependencies match a package file, by name (case-insensitive):
  * new names are added, known names get the file's version, and names the file no
@@ -82,53 +98,80 @@ export async function importDependencies(
   workspaceId: string,
   appId: string,
   fileText: string,
-  options: {isAddOnly?: boolean} = {},
+  options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
   await recordDriftBeforeEdit(db, workspaceId, appId);
-
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
-    const packages = parsePackageFile(fileText);
-    const existing = await tx
-      .select()
-      .from(appDependencies)
-      .where(and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)))
-      .for('update');
-    const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
-
-    for (const {name, currentVersion, isDev} of packages) {
-      const known = byName.get(name.toLowerCase());
-      byName.delete(name.toLowerCase());
-      if (!known) {
-        await tx
-          .insert(appDependencies)
-          .values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import});
-        summary.added++;
-      } else if (known.currentVersion !== currentVersion) {
-        // What monitoring found was about the old version.
-        await tx
-          .update(appDependencies)
-          .set({currentVersion, isDev, ...UNCHECKED})
-          .where(eq(appDependencies.id, known.id));
-        await clearFoundAdvisories(tx, known);
-        summary.updated++;
-      } else {
-        if (known.isDev !== isDev) {
-          await tx.update(appDependencies).set({isDev}).where(eq(appDependencies.id, known.id));
-        }
-        summary.unchanged++;
-      }
-    }
-
-    // An add-only import ([59], an AI agent's) keeps what the file leaves out.
-    const gone = options.isAddOnly ? [] : [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import).map((row) => row.id);
-    if (gone.length > 0) {
-      await tx.delete(appDependencies).where(inArray(appDependencies.id, gone));
-    }
-    summary.removed = gone.length;
+    return (await applyPackages(tx, workspaceId, appId, parsePackageFile(fileText), options)).summary;
   });
-  return summary;
+}
+
+/**
+ * Applies a list of packages to an app whose row the caller already holds (`lockActiveApp`), and answers what changed.
+ * With `changeSource`, each change is a fact in the change log and a new package of a known vendor is a proposal.
+ */
+export async function applyPackages(
+  tx: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  packages: ImportedPackage[],
+  options: ApplyOptions = {},
+): Promise<{summary: ImportSummary; changes: PackageChange[]}> {
+  const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
+  const changes: PackageChange[] = [];
+  const existing = await tx
+    .select()
+    .from(appDependencies)
+    .where(and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)))
+    .for('update');
+  const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
+
+  for (const {name, currentVersion, isDev} of packages) {
+    const known = byName.get(name.toLowerCase());
+    byName.delete(name.toLowerCase());
+    const devFlag = options.isRuntimeOnly && known ? known.isDev : isDev;
+    if (!known) {
+      await tx
+        .insert(appDependencies)
+        .values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import});
+      summary.added++;
+      changes.push({kind: CHANGE_KIND.packageAdded, name, from: null, to: currentVersion});
+    } else if (known.currentVersion !== currentVersion) {
+      // What monitoring found was about the old version.
+      await tx
+        .update(appDependencies)
+        .set({currentVersion, isDev: devFlag, ...UNCHECKED})
+        .where(eq(appDependencies.id, known.id));
+      await clearFoundAdvisories(tx, known);
+      summary.updated++;
+      changes.push({kind: CHANGE_KIND.packageChanged, name: known.name, from: known.currentVersion, to: currentVersion});
+    } else {
+      if (known.isDev !== devFlag) {
+        await tx.update(appDependencies).set({isDev: devFlag}).where(eq(appDependencies.id, known.id));
+      }
+      summary.unchanged++;
+    }
+  }
+
+  // An add-only import ([59], an AI agent's) keeps what the file leaves out; a deploy report keeps dev dependencies.
+  const gone = options.isAddOnly
+    ? []
+    : [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import && !(options.isRuntimeOnly && row.isDev));
+  if (gone.length > 0) {
+    await tx.delete(appDependencies).where(
+      inArray(
+        appDependencies.id,
+        gone.map((row) => row.id),
+      ),
+    );
+  }
+  summary.removed = gone.length;
+  changes.push(...gone.map((row) => ({kind: CHANGE_KIND.packageRemoved, name: row.name, from: row.currentVersion, to: null})));
+  if (options.changeSource) {
+    await recordPackageChanges(tx, workspaceId, appId, changes, options.changeSource);
+  }
+  return {summary, changes};
 }
 
 /**

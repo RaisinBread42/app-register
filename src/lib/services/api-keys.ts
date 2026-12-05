@@ -5,7 +5,9 @@ import {
   API_KEY_PREFIX,
   API_KEY_SCOPE_LABEL,
   API_KEY_STATUS,
+  API_KEY_SCOPES,
   APPLICATIONS_REGISTER_SCOPES,
+  DEPLOY_REPORT_SCOPES,
   type ApiKeyScope,
   type ApiKeyStatus,
 } from '@/lib/constants';
@@ -236,15 +238,18 @@ function scopeLabelFor(scopes: readonly ApiKeyScope[]): string {
   if (scopes.length === 0) {
     return API_KEY_SCOPE_LABEL.fullAccess;
   }
-  const wanted = new Set(APPLICATIONS_REGISTER_SCOPES);
-  if (scopes.length === wanted.size && scopes.every((scope) => wanted.has(scope))) {
+  const isExactly = (wanted: readonly ApiKeyScope[]) => scopes.length === wanted.length && scopes.every((scope) => wanted.includes(scope));
+  if (isExactly(APPLICATIONS_REGISTER_SCOPES)) {
     return API_KEY_SCOPE_LABEL.applicationsRegister;
+  }
+  if (isExactly(DEPLOY_REPORT_SCOPES)) {
+    return API_KEY_SCOPE_LABEL.deployReports;
   }
   return scopes.slice().sort().join(', ');
 }
 
 function assertKnownScopes(scopes: readonly ApiKeyScope[]): void {
-  const allowed = new Set<string>(APPLICATIONS_REGISTER_SCOPES);
+  const allowed = new Set<string>(API_KEY_SCOPES);
   for (const scope of scopes) {
     if (!allowed.has(scope)) {
       throw new ValidationError(`Unknown API key scope: ${scope}`);

@@ -13,7 +13,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {API_KEY_STATUS, type ApiKeyStatus} from '@/lib/constants';
+import {API_KEY_PURPOSE, API_KEY_STATUS, type ApiKeyStatus} from '@/lib/constants';
 import type {ApiKey} from '@/lib/ui/api-client';
 import {NOT_SET} from '@/lib/ui/copy';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
@@ -57,6 +57,7 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
   const [name, setName] = useState('');
   const [expiresOn, setExpiresOn] = useState('');
   const [noExpiry, setNoExpiry] = useState(true);
+  const [isDeployKey, setIsDeployKey] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const create = useAction();
@@ -66,6 +67,7 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
     setName('');
     setExpiresOn('');
     setNoExpiry(true);
+    setIsDeployKey(false);
     setCreatedKey(null);
     create.clearError();
     setIsCreating(true);
@@ -77,6 +79,7 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
         createApiKeyAction(createKey, {
           name,
           expiresOn: noExpiry ? null : expiresOn || null,
+          purpose: isDeployKey ? API_KEY_PURPOSE.deploys : API_KEY_PURPOSE.register,
         }),
       (result) => {
         if (result.apiKey?.key) {
@@ -217,9 +220,16 @@ export function ApiKeysSection({apiKeys, createKey, revokeKeys}: Props) {
               isRequired
             />
           )}
+          <CheckboxInput
+            label="Deploy key for a CI pipeline"
+            description="It can only report what a build deployed (the App Register deploy report step)."
+            value={isDeployKey}
+            onChange={setIsDeployKey}
+          />
           <Text type="supporting" color="secondary">
-            This key can create, read and update apps, add or import dependencies, and read or update hosting. It
-            cannot manage people, alerts, monitoring refresh or other keys.
+            {isDeployKey
+              ? 'This key can only post deploy reports: it cannot read or change anything else in the register.'
+              : 'This key can create, read and update apps, add or import dependencies, and read or update hosting. It cannot manage people, alerts, monitoring refresh or other keys.'}
           </Text>
         </FormLayout>
       </EditDialog>

@@ -78,6 +78,17 @@ import {
   type RelationshipTarget,
   type RelationshipVerification,
   SCORING_VERSIONS,
+  CHANGE_KINDS,
+  PACKAGE_ECOSYSTEMS,
+  PROPOSAL_KINDS,
+  PROPOSAL_STATUS,
+  PROPOSAL_STATUSES,
+  SYNC_SOURCES,
+  type ChangeKind,
+  type PackageEcosystem,
+  type ProposalKind,
+  type ProposalStatus,
+  type SyncSource,
   type AdvisorySeverity,
   type AdvisorySource,
   type AgentConnectionStatus,
@@ -1381,6 +1392,107 @@ export const idempotencyKeys = pgTable(
     ),
     // Expiry sweep: keys older than the TTL.
     index('idempotency_keys_created_idx').on(t.createdAt),
+  ],
+);
+
+/**
+ * [85] A deploy report a CI pipeline posted for an application: one row per build, so the same build sent twice is
+ * recorded once and changes nothing the second time. The packages it listed are applied to `app_dependencies`, and
+ * what changed is in `change_log_entries`.
+ */
+export const deployReports = pgTable(
+  'deploy_reports',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    buildId: text('build_id').notNull(),
+    environment: text('environment').notNull(),
+    commitSha: text('commit_sha').notNull(),
+    packageCount: integer('package_count').notNull(),
+    receivedAt: timestamp('received_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('deploy_reports_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('deploy_reports_app_build_unique').on(t.workspaceId, t.appId, t.buildId),
+    foreignKey({name: 'deploy_reports_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [85] The change log: facts a source recorded about an application, applied for you (nothing to decide). Each says
+ * what changed (`kind`, `subject`), from what to what, which source said so and when, and the build when a deploy did.
+ * Append-only by use: no service updates or deletes a row.
+ */
+export const changeLogEntries = pgTable(
+  'change_log_entries',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    source: text('source').$type<SyncSource>().notNull(),
+    kind: text('kind').$type<ChangeKind>().notNull(),
+    /** What changed: a package name, or the component of a resolved notice. */
+    subject: text('subject').notNull(),
+    ecosystem: text('ecosystem').$type<PackageEcosystem>(),
+    fromValue: text('from_value'),
+    toValue: text('to_value'),
+    /** The build that brought it, when a deploy did; `deploy_report_id` names its report. */
+    buildId: text('build_id'),
+    deployReportId: uuid('deploy_report_id'),
+    /** For a resolved notice: which one. */
+    noticeId: uuid('notice_id'),
+    occurredAt: timestamp('occurred_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'change_log_entries_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'change_log_entries_report_fk', columns: [t.deployReportId, t.workspaceId], foreignColumns: [deployReports.id, deployReports.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'change_log_entries_notice_fk', columns: [t.noticeId, t.workspaceId], foreignColumns: [notices.id, notices.workspaceId]}).onDelete('cascade'),
+    check('change_log_entries_source_allowed', oneOf(t.source, SYNC_SOURCES)),
+    check('change_log_entries_kind_allowed', oneOf(t.kind, CHANGE_KINDS)),
+    check('change_log_entries_ecosystem_allowed', oneOf(t.ecosystem, PACKAGE_ECOSYSTEMS)),
+    index('change_log_entries_workspace_time_idx').on(t.workspaceId, t.occurredAt),
+  ],
+);
+
+/**
+ * [85] A judgement a source will not make for you, such as a new third-party service: open until a person accepts or
+ * ignores it, with who decided and when. One per application, kind and subject, ever: an ignored one is not proposed
+ * again. `subject_key` is the stable key (a vendor's), `subject_name` and `subject_detail` what is shown, and `evidence`
+ * what the source saw (a package name).
+ */
+export const proposals = pgTable(
+  'proposals',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    source: text('source').$type<SyncSource>().notNull(),
+    kind: text('kind').$type<ProposalKind>().notNull(),
+    subjectKey: text('subject_key').notNull(),
+    subjectName: text('subject_name').notNull(),
+    subjectDetail: text('subject_detail'),
+    evidence: text('evidence').notNull(),
+    buildId: text('build_id'),
+    status: text('status').$type<ProposalStatus>().notNull().default(PROPOSAL_STATUS.open),
+    decidedBy: text('decided_by'),
+    decidedByUserId: uuid('decided_by_user_id').references(() => users.id),
+    decidedByKeyId: uuid('decided_by_key_id'),
+    decidedAt: timestamp('decided_at', {withTimezone: true}),
+    proposedAt: timestamp('proposed_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('proposals_app_subject_unique').on(t.workspaceId, t.appId, t.kind, t.subjectKey),
+    foreignKey({name: 'proposals_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    check('proposals_source_allowed', oneOf(t.source, SYNC_SOURCES)),
+    check('proposals_kind_allowed', oneOf(t.kind, PROPOSAL_KINDS)),
+    check('proposals_status_allowed', oneOf(t.status, PROPOSAL_STATUSES)),
+    check('proposals_decided_shape', sql`(${t.status} = ${sql.raw(`'${PROPOSAL_STATUS.open}'`)}) = (${t.decidedAt} is null)`),
+    index('proposals_workspace_status_idx').on(t.workspaceId, t.status),
   ],
 );
 

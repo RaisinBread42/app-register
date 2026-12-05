@@ -61,6 +61,12 @@ import {
   type MemberRole,
   type AgentDecision,
   type AgentPickupStatus,
+  type ApiKeyPurpose,
+  type ChangeKind,
+  type ProposalDecision,
+  type ProposalKind,
+  type ProposalStatus,
+  type SyncSource,
 } from '@/lib/constants';
 
 /**
@@ -325,7 +331,38 @@ export type ApiKey = {
   key?: string | null;
 };
 
-export type ApiKeyInput = {name: string; expiresOn?: string | null};
+export type ApiKeyInput = {name: string; expiresOn?: string | null; purpose?: ApiKeyPurpose};
+/** [85] New this week, as `GET /api/changes` answers it. */
+export type Proposal = {
+  id: string;
+  app: AppRef;
+  source: SyncSource;
+  sourceLabel: string;
+  kind: ProposalKind;
+  subjectName: string;
+  subjectDetail: string | null;
+  evidence: string;
+  buildId: string | null;
+  status: ProposalStatus;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  proposedAt: string;
+};
+export type ChangeFact = {
+  id: string;
+  app: AppRef;
+  source: SyncSource;
+  sourceLabel: string;
+  kind: ChangeKind;
+  subject: string;
+  fromValue: string | null;
+  toValue: string | null;
+  buildId: string | null;
+  environment: string | null;
+  occurredAt: string;
+};
+export type ResolvedChange = ChangeFact & {notice: {id: string; title: string; severity: NoticeSeverity; externalId: string | null; sourceName: string}};
+export type Changes = {since: string; proposals: Proposal[]; facts: ChangeFact[]; factCount: number; resolved: ResolvedChange[]; lastChangeAt: string | null};
 
 /** [59] An AI agent's request to connect, as the approval page shows it. */
 export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean; workspaceName: string | null};
@@ -739,6 +776,13 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async createApiKey(idempotencyKey: string, input: ApiKeyInput): Promise<ApiKey> {
       return (await post<{apiKey: ApiKey}>(API_ROUTES.apiKeys, idempotencyKey, input)).apiKey;
+    },
+    /** [85] New this week: open proposals, the facts recorded and the notices a deploy resolved. */
+    async listChanges(): Promise<Changes> {
+      return (await get<{changes: Changes}>(API_ROUTES.changes)).changes;
+    },
+    async decideProposal(idempotencyKey: string, id: string, decision: ProposalDecision): Promise<Proposal> {
+      return (await post<{proposal: Proposal}>(`${API_ROUTES.proposals}/${segment(id)}/${API_SUB_ROUTE.decision}`, idempotencyKey, {decision})).proposal;
     },
     async revokeApiKey(idempotencyKey: string, id: string): Promise<ApiKey> {
       return (await post<{apiKey: ApiKey}>(`${API_ROUTES.apiKeys}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).apiKey;

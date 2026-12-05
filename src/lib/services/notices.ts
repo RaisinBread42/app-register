@@ -309,6 +309,9 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
   });
 }
 
+/** [85] A match a sync closed because the app no longer has what it matched (an archived app's are not counted). */
+export type ResolvedMatch = {noticeId: string; component: string};
+
 /**
  * Brings one app's notices in line with what is stored about it: new notices and
  * matches are added, existing ones updated (last seen, severity, wording), and matches
@@ -318,7 +321,7 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
  *
  * Syncs in one workspace run one at a time (a transaction-level advisory lock): notices
  * are shared between apps, so two at once could deadlock or both miss the last open match.
- * Runs in its own (sub)transaction, so a failure rolls back only the sync.
+ * Runs in its own (sub)transaction, so a failure rolls back only the sync. Answers the matches it resolved ([85]).
  */
 export async function syncAppNotices(
   db: AppDatabase,
@@ -326,15 +329,15 @@ export async function syncAppNotices(
   appId: string,
   now = new Date(),
   today = todayIso(),
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<ResolvedMatch[]> {
+  return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`notices:${workspaceId}`}))`);
     const [app] = await tx
       .select({id: apps.id, name: apps.name, archivedAt: apps.archivedAt})
       .from(apps)
       .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
     if (!app) {
-      return;
+      return [];
     }
     const derived = app.archivedAt
       ? []
@@ -396,13 +399,14 @@ export async function syncAppNotices(
           ),
         ),
       )
-      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
+      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
     // An archived app's notices close because of the archiving (its own event), not because a source stopped.
     for (const row of app.archivedAt ? [] : resolved) {
       const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: null, toValue: row.severity, snoozedUntil: null, note: row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
     await markResolvedUpstream(tx, workspaceId, [...new Set(resolved.map((row) => row.noticeId))], now);
+    return app.archivedAt ? [] : resolved.map(({noticeId, component}) => ({noticeId, component}));
   });
 }
 
