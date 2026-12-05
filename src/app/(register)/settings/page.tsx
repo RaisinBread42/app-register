@@ -17,6 +17,7 @@ import {fullAllowance} from '@/lib/ui/plan-limits';
 import {NotificationsSection} from './NotificationsSection';
 import {NoticeSummariesSection} from './NoticeSummariesSection';
 import {ScoringSection} from './ScoringSection';
+import {SharingSection} from './SharingSection';
 import {SettingsView} from './SettingsView';
 import {UsersSection} from './UsersSection';
 import {WorkspaceSection} from './WorkspaceSection';
@@ -48,6 +49,10 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
         keys={{rename: crypto.randomUUID(), invite: crypto.randomUUID(), revoke: keysFor(invitations)}}
       />
     );
+  }
+  if (section === SETTINGS_SECTION.sharing) {
+    const shareLinks = await client.listShareLinks();
+    return <SharingSection shareLinks={shareLinks} keys={{create: crypto.randomUUID(), revoke: keysFor(shareLinks)}} />;
   }
   if (section === SETTINGS_SECTION.users) {
     const users = await client.listUsers();

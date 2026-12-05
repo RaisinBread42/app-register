@@ -20,7 +20,6 @@ import {
   appRoute,
   appTabRoute,
   COMING_UP_TONE,
-  DATE_KIND,
   MATCH_STATUS,
   MEMBER_ROLE,
   NOTICE_CATEGORY,
@@ -37,6 +36,7 @@ import {iconVersions} from '@/lib/ui/app-icon';
 import {
   calmHeading,
   comingUpTag,
+  dateKindWords,
   freshnessLine,
   freshSourcesNote,
   heroFoot,
@@ -95,8 +95,6 @@ const SNOOZED_LINK = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, stat
 /** The mockup's display number: half again the theme's display-1 size, for the one number that answers the page. */
 const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-/** What a coming date is, in words: "notice deadline", "renewal, auto-renews" or "renewal". */
-const dateKindWords = (row: DateRowData) => (row.kind === DATE_KIND.notice ? 'notice deadline' : row.isAutoRenew ? 'renewal, auto-renews' : 'renewal');
 
 /**
  * [77] The Overview answers one question: what needs you today (docs/design/screens.md). The answer leads, as a count

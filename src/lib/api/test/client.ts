@@ -89,6 +89,9 @@ import * as workspaceRoute from '@/app/api/workspace/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
 import * as workspaceInvitationsRoute from '@/app/api/workspace/invitations/route';
 import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations/[id]/revoke/route';
+import * as shareLinksRoute from '@/app/api/share-links/route';
+import * as shareLinkRevokeRoute from '@/app/api/share-links/[id]/revoke/route';
+import * as sharedRoute from '@/app/api/shared/[token]/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -155,6 +158,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/workspace/plan': workspacePlanRoute,
   '/api/workspace/invitations': workspaceInvitationsRoute,
   '/api/workspace/invitations/{id}/revoke': workspaceInvitationRevokeRoute,
+  '/api/share-links': shareLinksRoute,
+  '/api/share-links/{id}/revoke': shareLinkRevokeRoute,
+  '/api/shared/{token}': sharedRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/retention/apply': retentionRoute,

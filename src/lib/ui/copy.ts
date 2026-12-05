@@ -111,6 +111,16 @@ export const NOTICE_CATEGORY_LABEL: Record<NoticeCategory, string> = {
   [NOTICE_CATEGORY.deadline]: "Deadline",
 };
 
+/** [90] What a share link's public page says for a notice a person entered or recorded, in place of their own words. */
+export const SHARED_NOTICE_WORDS: Record<NoticeCategory, string> = {
+  [NOTICE_CATEGORY.security]: "Security advisory recorded by hand",
+  [NOTICE_CATEGORY.lifecycle]: "End of support recorded by hand",
+  [NOTICE_CATEGORY.outage]: "Provider incident recorded by hand",
+  [NOTICE_CATEGORY.licensing]: "Licensing change entered by hand",
+  [NOTICE_CATEGORY.pricing]: "Pricing change entered by hand",
+  [NOTICE_CATEGORY.deadline]: "Licence renewal due: decide whether to renew",
+};
+
 /** [77] What kind of thing needs someone, as counted words ("2 security advisories · 1 renewal decision"): one and many. */
 export const NOTICE_KIND_PHRASE: Record<NoticeCategory, [string, string]> = {
   [NOTICE_CATEGORY.security]: ["security advisory", "security advisories"],
@@ -173,6 +183,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.invitationCreated]: "invited someone to",
   [AUDIT_ACTION.invitationRevoked]: "revoked an invitation to",
   [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",
+  [AUDIT_ACTION.shareLinkCreated]: "made a read-only share link to",
+  [AUDIT_ACTION.shareLinkRevoked]: "revoked a share link to",
 };
 
 /** [34] What was decided at a cancellation deadline. */
