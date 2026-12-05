@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
@@ -30,6 +30,7 @@ import {
   type PlannedEmail,
   type DependencyImport,
   type PersonInput,
+  type LegalEntityInput,
   type StatusChangeInput,
   type UndoTarget,
 } from '@/lib/ui/api-client';
@@ -668,5 +669,45 @@ export async function markAccessRemovedAction(idempotencyKey: string, appId: str
 export async function handOverAction(idempotencyKey: string, personId: string, input: HandOverInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().handOver(idempotencyKey, personId, input));
   refreshApps();
+  return result;
+}
+
+/** [93] Every Governance › CIMA page shows the entity and its roles. */
+function refreshCima() {
+  revalidatePath(ROUTES.governanceCima, 'layout');
+}
+
+/** [93] Admin: adds a CIMA legal entity, with its compliance owner when one is named. */
+export async function createLegalEntityAction(idempotencyKey: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createLegalEntity(idempotencyKey, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] The compliance owner or an Admin changes a legal entity's profile. */
+export async function updateLegalEntityAction(idempotencyKey: string, id: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateLegalEntity(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: archives a legal entity; its records stay readable. */
+export async function archiveLegalEntityAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().archiveLegalEntity(idempotencyKey, id));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: gives a member of the workspace a role on a legal entity. */
+export async function grantEntityRoleAction(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().grantEntityRole(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: removes someone's role on a legal entity; it stops granting anything at once. */
+export async function removeEntityRoleAction(idempotencyKey: string, id: string, roleId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeEntityRole(idempotencyKey, id, roleId));
+  refreshCima();
   return result;
 }

@@ -109,6 +109,11 @@ import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations
 import * as shareLinksRoute from '@/app/api/share-links/route';
 import * as shareLinkRevokeRoute from '@/app/api/share-links/[id]/revoke/route';
 import * as sharedRoute from '@/app/api/shared/[token]/route';
+import * as cimaEntitiesRoute from '@/app/api/cima/entities/route';
+import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
+import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
+import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
+import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -179,6 +184,11 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/share-links': shareLinksRoute,
   '/api/share-links/{id}/revoke': shareLinkRevokeRoute,
   '/api/shared/{token}': sharedRoute,
+  '/api/cima/entities': cimaEntitiesRoute,
+  '/api/cima/entities/{id}': cimaEntityRoute,
+  '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
+  '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
+  '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/retention/apply': retentionRoute,

@@ -65,6 +65,10 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.azureResources,
   // [84] The repositories the code hosts listed for the bulk review (no secrets).
   schema.discoveredRepositories,
+  // [93] CIMA legal entities, their reporting contacts and who holds which role on each.
+  schema.legalEntities,
+  schema.legalEntityContacts,
+  schema.legalEntityRoles,
 ];
 
 /** Columns that are secrets: never exported. */

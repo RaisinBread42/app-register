@@ -51,6 +51,8 @@ export const ROUTES = {
   /** [84] "Where are your apps?": connect the sources, then review what they found and add it in one go. */
   getStarted: '/get-started',
   getStartedReview: '/get-started/review',
+  /** [93] Governance › CIMA: the legal entities the person can see; each entity's tabs are under `/governance/cima/:id`. */
+  governanceCima: '/governance/cima',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -402,6 +404,11 @@ export const API_ROUTES = {
   discoveryAdd: `${API_PATH_PREFIX}/discovery/add`,
   /** [84] `POST …/candidates/:id/link`: links a candidate to the application of its name already in the register. */
   discoveryCandidates: `${API_PATH_PREFIX}/discovery/candidates`,
+  /**
+   * [93] CIMA legal entities: `GET` those the caller can see, `POST` adds one (Admin only). Everything about one entity
+   * is under `/:id` (`/archive`, `/roles`, `/roles/:roleId/remove`), so every route can check the caller's entity role.
+   */
+  cimaEntities: `${API_PATH_PREFIX}/cima/entities`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -474,6 +481,8 @@ export const API_SUB_ROUTE = {
   /** [80] `GET /api/apps/:id/icon` serves the stored icon; `POST .../icon/refresh` fetches it again; `POST .../icon/initials` clears it. */
   icon: 'icon',
   initials: 'initials',
+  /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
+  roles: 'roles',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -789,6 +798,13 @@ export const AUDIT_ACTION = {
   shareLinkRevoked: 'share_link.revoked',
   /** [84] An application was added from what a source found (to: the source; the note names what it found there). */
   appAddedFromSource: 'app.added_from_source',
+  /** [93] A CIMA legal entity was added (to: its licence type), its profile changed (the note names the fields), or it was archived. */
+  entityCreated: 'cima.entity_created',
+  entityChanged: 'cima.entity_changed',
+  entityArchived: 'cima.entity_archived',
+  /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
+  entityRoleGranted: 'cima.role_granted',
+  entityRoleRemoved: 'cima.role_removed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -804,6 +820,9 @@ export const AUDIT_SUBJECT = {
   invitation: 'workspace_invitation',
   /** [90] A read-only share link to the workspace summary. */
   shareLink: 'share_link',
+  /** [93] A CIMA legal entity, and someone's role on one. */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1438,6 +1457,9 @@ export const RESOURCE_KIND = {
   azureConnection: 'azure_connection',
   /** [84] "Add N applications": replayed from its counts, with the apps still added without their repository. */
   discoveryAdd: 'discovery_add',
+  /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -1949,3 +1971,89 @@ export const AZURE_NAME_MAX_LENGTH = 260;
 export const AZURE_ID_MAX_LENGTH = 1000;
 /** Most unlinked resources the Azure card lists by name; the rest are counted. */
 export const AZURE_UNLINKED_SHOWN = 20;
+
+// [93] CIMA readiness: legal entities and entity roles (spec F01, §4 and §5; decisions C1, C2 and C9)
+/** The licence a legal entity holds. An investment fund is a mutual fund or a private fund: R1 3.1 footnote 1 treats them apart. */
+export const LICENCE_TYPE = {
+  corporateServices: 'corporate_services',
+  banking: 'banking',
+  mutualFund: 'mutual_fund',
+  privateFund: 'private_fund',
+  insurance: 'insurance',
+  vasp: 'vasp',
+  other: 'other',
+} as const;
+export const LICENCE_TYPES = Object.values(LICENCE_TYPE);
+export type LicenceType = (typeof LICENCE_TYPES)[number];
+/** Whether CIMA regulates the entity. Null until someone records it, and then it shows as a gap. */
+export const REGULATED_STATUS = {regulated: 'regulated', applying: 'applying', notRegulated: 'not_regulated'} as const;
+export const REGULATED_STATUSES = Object.values(REGULATED_STATUS);
+export type RegulatedStatus = (typeof REGULATED_STATUSES)[number];
+/** The entity's own risk profile. Null until someone records it, and then it shows as a gap. */
+export const ENTITY_RISK_PROFILE = {low: 'low', medium: 'medium', high: 'high'} as const;
+export const ENTITY_RISK_PROFILES = Object.values(ENTITY_RISK_PROFILE);
+export type EntityRiskProfile = (typeof ENTITY_RISK_PROFILES)[number];
+/** C9: a new legal entity's time zone. */
+export const DEFAULT_ENTITY_TIME_ZONE = 'America/Cayman';
+export const LEGAL_NAME_MAX_LENGTH = 200;
+export const GOVERNING_BODY_MAX_LENGTH = 200;
+/** Most reporting contacts one entity names. */
+export const ENTITY_CONTACTS_MAX = 20;
+
+/** C2: the roles a signed-in person can have on one legal entity. A workspace Admin is the tenant admin of every entity (C1). */
+export const ENTITY_ROLE = {
+  complianceOwner: 'compliance_owner',
+  contributor: 'contributor',
+  independentReviewer: 'independent_reviewer',
+  readOnlyAuditor: 'read_only_auditor',
+} as const;
+export const ENTITY_ROLES = Object.values(ENTITY_ROLE);
+export type EntityRole = (typeof ENTITY_ROLES)[number];
+
+/**
+ * [93] S02: what a CIMA route does to a legal entity's records. Every CIMA route names one in `handle()` (`entity`), and
+ * the server checks the caller's role against ENTITY_ACTION_ROLES. `manage` is the compliance owner's alone: changing the
+ * entity's profile and settings, and publishing control packs. What only a tenant admin may do (add or archive an entity,
+ * give or remove roles) is `isAdminOnly` as well.
+ */
+export const ENTITY_ACTION = {read: 'read', record: 'record', approve: 'approve', manage: 'manage'} as const;
+export const ENTITY_ACTIONS = Object.values(ENTITY_ACTION);
+export type EntityAction = (typeof ENTITY_ACTIONS)[number];
+/** Which entity roles may do each action. A read-only auditor only reads; a contributor records but never approves or publishes. */
+export const ENTITY_ACTION_ROLES: Record<EntityAction, readonly EntityRole[]> = {
+  [ENTITY_ACTION.read]: ENTITY_ROLES,
+  [ENTITY_ACTION.record]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.contributor],
+  [ENTITY_ACTION.approve]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.independentReviewer],
+  [ENTITY_ACTION.manage]: [ENTITY_ROLE.complianceOwner],
+};
+/** Whether a tenant admin, or someone with `role` on the entity (null: none), may do `action`. The server and the pages share it. */
+export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTenantAdmin: boolean): boolean {
+  return isTenantAdmin || (role !== null && ENTITY_ACTION_ROLES[action].includes(role));
+}
+/**
+ * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
+ * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
+ */
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+
+/** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
+export const CIMA_TAB = {
+  overview: 'overview',
+  controls: 'controls',
+  assets: 'assets',
+  providers: 'providers',
+  contracts: 'contracts',
+  risks: 'risks',
+  calendar: 'calendar',
+  incidents: 'incidents',
+  evidence: 'evidence',
+  reports: 'reports',
+  settings: 'settings',
+} as const;
+export const CIMA_TABS = Object.values(CIMA_TAB);
+export type CimaTab = (typeof CIMA_TABS)[number];
+/** `/governance/cima/:id` (Overview) or `/governance/cima/:id/:tab`; the id is encoded so it can never leave its path segment. */
+export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): string {
+  const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
+  return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
+}
