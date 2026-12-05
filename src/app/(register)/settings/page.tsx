@@ -7,6 +7,7 @@ import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
 import {AgentConnectionsSection} from './AgentConnectionsSection';
 import {ApiKeysSection} from './ApiKeysSection';
+import {AzureSection} from './AzureSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
@@ -104,7 +105,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
   }
   // [42] Tokens are an Admin's to manage.
   // [83] The plan only decides whether the upgrade card shows: if it cannot be read, the tokens show without it.
-  const [{credentials, isKeySet}, plan, entra] = await Promise.all([client.listSourceCredentials(), client.getPlan().catch(() => null), client.getEntraConnection()]);
+  const [{credentials, isKeySet}, {azure}, plan, apps, entra] = await Promise.all([client.listSourceCredentials(), client.getAzure(), client.getPlan().catch(() => null), client.listApps(), client.getEntraConnection()]);
   const fullSources = fullAllowance(plan, PLAN_ALLOWANCE.sources);
   return (
     <VStack gap={6}>
@@ -122,6 +123,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
           revokeKeys={keysFor(credentials)}
         />
       ))}
+      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={crypto.randomUUID()} apps={apps.map(({id, name}) => ({id, name}))} />
       <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} isFull={fullSources !== null} keys={{connect: crypto.randomUUID(), disconnect: crypto.randomUUID()}} />
     </VStack>
   );

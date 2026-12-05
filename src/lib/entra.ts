@@ -9,7 +9,7 @@ import {
   MICROSOFT_GRAPH_URL,
 } from '@/lib/constants';
 import {cleanText} from '@/lib/monitoring/feed-values';
-import {parseJson, SourceReadError, timedGet, timedPost} from '@/lib/source-read';
+import {parseJson, SourceReadError, timedGet, timedRequest} from '@/lib/source-read';
 
 /**
  * [87] The only calls App Register makes to Microsoft, all read-only, as an app registration with client credentials:
@@ -58,7 +58,12 @@ export async function entraToken(settings: EntraSettings, send: typeof fetch = f
     throw new SourceReadError('The tenant id and client id must be the GUIDs shown on the app registration');
   }
   const form = new URLSearchParams({client_id: settings.clientId, client_secret: settings.clientSecret, scope: MICROSOFT_GRAPH_SCOPE, grant_type: 'client_credentials'});
-  const answer = await timedPost(`${ENTRA_LOGIN_URL}/${settings.tenantId}/oauth2/v2.0/token`, form, send, LOGIN_HOST);
+  const answer = await timedRequest(
+    `${ENTRA_LOGIN_URL}/${settings.tenantId}/oauth2/v2.0/token`,
+    {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'}, body: form.toString()},
+    send,
+    LOGIN_HOST,
+  );
   if (answer.response.status !== HTTP_STATUS.ok) {
     // Microsoft's error text can echo the client id; only the status is kept.
     throw new SourceReadError(`Microsoft sign-in refused the app registration (${answer.response.status}): check the tenant id, client id and client secret, and that the secret has not expired`);

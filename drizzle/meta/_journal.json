@@ -271,8 +271,15 @@
     {
       "idx": 38,
       "version": "7",
-      "when": 1796477720087,
-      "tag": "0038_entra_connector",
+      "when": 1796465933979,
+      "tag": "0038_azure_connector",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796478722772,
+      "tag": "0039_entra_connector",
       "breakpoints": true
     }
   ]

@@ -26,6 +26,7 @@ import {vendorOfPackage} from '@/lib/package-vendors';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
+import {acceptAzureProposal} from './azure-resources';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -274,6 +275,9 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
     await tx.update(entraApps).set({appId}).where(and(eq(entraApps.workspaceId, workspaceId), eq(entraApps.entraAppId, proposal.subjectKey), isNull(entraApps.appId)));
     await tx.update(proposals).set({appId}).where(eq(proposals.id, proposal.id));
   },
+  /** [86] The Azure resource is linked to the app; for an environment, the app lists it too. */
+  [PROPOSAL_KIND.azureLink]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, false),
+  [PROPOSAL_KIND.azureEnvironment]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, true),
 };
 
 /** The owner a person named, else the active person in People with the decider's email; a 400 when there is neither. */
@@ -437,13 +441,13 @@ export async function factsBetween(db: AppDatabase, workspaceId: string, appIds:
 }
 
 /** [40] Open proposals for some applications, for the weekly digest. */
-export async function openProposalsFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<{appId: string; subjectName: string; evidence: string; proposedAt: Date}[]> {
+export async function openProposalsFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<{appId: string; kind: ProposalKind; subjectName: string; subjectDetail: string | null; evidence: string; proposedAt: Date}[]> {
   if (appIds.length === 0) {
     return [];
   }
   return db
     // `inArray` keeps only proposals of these applications, so app_id is never null here.
-    .select({appId: sql<string>`${proposals.appId}`, subjectName: proposals.subjectName, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
+    .select({appId: sql<string>`${proposals.appId}`, kind: proposals.kind, subjectName: proposals.subjectName, subjectDetail: proposals.subjectDetail, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.appId, appIds), eq(proposals.status, PROPOSAL_STATUS.open)))
     .orderBy(proposals.proposedAt);

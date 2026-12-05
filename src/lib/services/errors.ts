@@ -16,6 +16,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** The request no longer fits what is stored (something changed it meanwhile): the API answers 409. */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}
+
 /** An Idempotency-Key reused for a different request: the API answers 422. */
 export class IdempotencyConflictError extends Error {
   constructor(message: string) {

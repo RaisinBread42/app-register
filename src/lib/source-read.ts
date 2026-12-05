@@ -24,19 +24,22 @@ export type TimedAnswer = {response: Response; body: () => Promise<string | null
  * not followed. The body is read up to `maxBytes` (the import limit unless said): null when it is longer.
  */
 export function timedGet(url: string, headers: Record<string, string>, send: Fetch, hostName: string, maxBytes = DEPENDENCY_IMPORT_MAX_BYTES): Promise<TimedAnswer> {
-  return timedCall(url, {headers}, send, hostName, maxBytes);
+  return timedRequest(url, {headers}, send, hostName, maxBytes);
 }
 
-/** [87] `timedGet` for a form POST (a client-credentials token request), with the same limits. */
-export function timedPost(url: string, form: URLSearchParams, send: Fetch, hostName: string): Promise<TimedAnswer> {
-  return timedCall(url, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'}, body: form.toString()}, send, hostName, DEPENDENCY_IMPORT_MAX_BYTES);
-}
-
-async function timedCall(url: string, init: {method?: string; headers: Record<string, string>; body?: string}, send: Fetch, hostName: string, maxBytes: number): Promise<TimedAnswer> {
-  const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
+/** [86] The same for a POST with a body (Microsoft sign-in, Resource Graph): read-only calls that take their question as a body. */
+export async function timedRequest(
+  url: string,
+  request: {method?: string; headers: Record<string, string>; body?: string},
+  send: Fetch,
+  hostName: string,
+  maxBytes = DEPENDENCY_IMPORT_MAX_BYTES,
+  timeoutMs = SOURCE_TIMEOUT_MS,
+): Promise<TimedAnswer> {
+  const signal = AbortSignal.timeout(timeoutMs);
   const timedOut = new SourceReadError(`${hostName} did not answer in time`);
   try {
-    const response = await send(url, {...init, redirect: 'manual', signal});
+    const response = await send(url, {...request, redirect: 'manual', signal});
     const body = async () => {
       const read = readTextUpTo(response, maxBytes, signal);
       // The reader stops when the signal fires; a stream that ignores it is raced against the same limit.

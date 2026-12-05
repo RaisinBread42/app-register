@@ -39,6 +39,7 @@ import {
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
+  type AzureResourceKind,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -463,6 +464,22 @@ export type EntraConnection = {
   updatedAt: string;
 };
 export type EntraSync = {isOk: boolean; apps: number | null; proposed: number; facts: number; isCounted: boolean; error: string | null};
+/** [86] The workspace's Azure connection and what its reads found; never the secret. */
+export type AzureConnection = {
+  tenantId: string;
+  clientId: string;
+  hint: string;
+  connectedAt: string;
+  updatedAt: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  subscriptionCount: number | null;
+  skippedCount: number | null;
+  resourceCount: number;
+  linkedCount: number;
+  unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
+};
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
@@ -940,6 +957,22 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [41] Every record of the workspace, as the bytes of a ZIP file. */
     async exportWorkspace(): Promise<ArrayBuffer> {
       return request<ArrayBuffer>(HTTP_METHOD.get, API_ROUTES.workspaceExport, {isFileAnswer: true});
+    },
+    /** [86] The Azure connection (null when not connected), and whether a secret can be stored at all. */
+    async getAzure(): Promise<{azure: AzureConnection | null; isKeySet: boolean}> {
+      return get(API_ROUTES.azureSettings);
+    },
+    async connectAzure(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<AzureConnection> {
+      return (await post<{azure: AzureConnection}>(API_ROUTES.azureSettings, idempotencyKey, input)).azure;
+    },
+    async disconnectAzure(): Promise<void> {
+      await remove(API_ROUTES.azureSettings);
+    },
+    async linkAzureResource(resourceId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.azureResources}/${encodeURIComponent(resourceId)}/link`, {body: {appId}});
+    },
+    async syncAzure(): Promise<{isOk: boolean; error: string | null}> {
+      return (await request<{azure: {isOk: boolean; error: string | null}}>(HTTP_METHOD.post, API_ROUTES.azureSync)).azure;
     },
     async listSourceCredentials(): Promise<{credentials: SourceCredential[]; isKeySet: boolean}> {
       return get(API_ROUTES.sourceCredentials);

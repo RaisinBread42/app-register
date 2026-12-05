@@ -16,6 +16,7 @@ import {authenticateApiKey} from '@/lib/services/api-keys';
 import {recordAgentChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
 import {
+  ConflictError,
   errorCode,
   ForbiddenError,
   IdempotencyConflictError,
@@ -326,6 +327,9 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof RateLimitedError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.tooManyRequests, headers: {[API_HEADER.retryAfter]: String(error.retryAfterSeconds)}});
+  }
+  if (error instanceof ConflictError) {
+    return Response.json({error: error.message}, {status: HTTP_STATUS.conflict});
   }
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});
