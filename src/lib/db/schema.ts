@@ -36,6 +36,11 @@ import {
   COUNTED_RESOURCE_KINDS,
   DEFAULT_CONTRACT_TIME_ZONE,
   DEFAULT_DIGEST_TIME_ZONE,
+  DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_RISK_PROFILES,
+  ENTITY_ROLES,
+  LICENCE_TYPES,
+  REGULATED_STATUSES,
   DEFAULT_SCORING_VERSION,
   DELIVERY_ERROR_MAX_LENGTH,
   DELIVERY_STATUS,
@@ -101,6 +106,10 @@ import {
   type DeliveryStatus,
   type EmailProvider,
   type EndOfSupportSource,
+  type EntityRiskProfile,
+  type EntityRole,
+  type LicenceType,
+  type RegulatedStatus,
   type HealthDimension,
   type HealthStatus,
   type IncidentImpact,
@@ -1817,6 +1826,81 @@ export const discoveredRepositories = pgTable(
     check('discovered_repositories_provider_allowed', oneOf(t.provider, SOURCE_PROVIDERS)),
     check('discovered_repositories_left_out_allowed', oneOf(t.leftOutReason, LEFT_OUT_REASONS)),
     check('discovered_repositories_package_count_not_negative', sql`${t.packageCount} >= 0`),
+  ],
+);
+
+/**
+ * [93] A legal entity the workspace keeps CIMA readiness records for, with its regulatory profile (spec F01, C1). Every
+ * CIMA record belongs to a workspace and one of these, and only a workspace Admin or someone with a role on it
+ * (legal_entity_roles) sees it. A value nobody has recorded yet is null and shows as a gap. Archived, never deleted.
+ */
+export const legalEntities = pgTable(
+  'legal_entities',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    legalName: text('legal_name').notNull(),
+    licenceType: text('licence_type').$type<LicenceType>().notNull(),
+    regulatedStatus: text('regulated_status').$type<RegulatedStatus>(),
+    /** C9: the IANA time zone its dates and deadlines are worked out in. */
+    timeZone: text('time_zone').notNull().default(DEFAULT_ENTITY_TIME_ZONE),
+    riskProfile: text('risk_profile').$type<EntityRiskProfile>(),
+    governingBody: text('governing_body'),
+    archivedAt: timestamp('archived_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('legal_entities_id_workspace_unique').on(t.id, t.workspaceId),
+    check('legal_entities_legal_name_not_blank', sql`btrim(${t.legalName}) <> ''`),
+    check('legal_entities_licence_type_allowed', oneOf(t.licenceType, LICENCE_TYPES)),
+    check('legal_entities_regulated_status_allowed', oneOf(t.regulatedStatus, REGULATED_STATUSES)),
+    check('legal_entities_risk_profile_allowed', oneOf(t.riskProfile, ENTITY_RISK_PROFILES)),
+    index('legal_entities_workspace_idx').on(t.workspaceId),
+  ],
+);
+
+/** [93] The people (from People) a legal entity names as its reporting contacts: one row each. */
+export const legalEntityContacts = pgTable(
+  'legal_entity_contacts',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    personId: uuid('person_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'legal_entity_contacts_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    // Removing demo data deletes its people (D14); a contact is only a link to one.
+    foreignKey({name: 'legal_entity_contacts_person_fk', columns: [t.personId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('cascade'),
+    unique('legal_entity_contacts_entity_person_unique').on(t.entityId, t.personId),
+  ],
+);
+
+/**
+ * [93] A signed-in person's role on one legal entity (C2). Nobody but a workspace Admin sees an entity's CIMA data
+ * without one, and a role grants nothing once its holder is no longer a member of the workspace. At most one active role
+ * per person and entity. Removed, never deleted: the row stays as history.
+ */
+export const legalEntityRoles = pgTable(
+  'legal_entity_roles',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    role: text('role').$type<EntityRole>().notNull(),
+    createdAt: createdAt(),
+    removedAt: timestamp('removed_at', {withTimezone: true}),
+  },
+  (t) => [
+    foreignKey({name: 'legal_entity_roles_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('legal_entity_roles_role_allowed', oneOf(t.role, ENTITY_ROLES)),
+    uniqueIndex('legal_entity_roles_one_active_per_user').on(t.entityId, t.userId).where(sql`${t.removedAt} is null`),
+    index('legal_entity_roles_user_idx').on(t.workspaceId, t.userId),
   ],
 );
 

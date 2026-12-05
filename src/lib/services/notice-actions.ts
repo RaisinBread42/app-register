@@ -1,8 +1,9 @@
-import {and, desc, eq, inArray, isNull, lt, lte, sql} from 'drizzle-orm';
+import {and, desc, eq, inArray, isNull, lt, lte, notInArray, sql} from 'drizzle-orm';
 import {alias, type AnyPgColumn} from 'drizzle-orm/pg-core';
 import {
   ACTION_NOTE_MAX_LENGTH,
   AUDIT_ACTION,
+  CIMA_AUDIT_SUBJECTS,
   AUDIT_PAGE_DEFAULT,
   AUDIT_PAGE_MAX,
   AUDIT_SUBJECT,
@@ -313,6 +314,7 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
         query.matchId ? eq(auditEvents.subjectId, query.matchId) : undefined,
         beforeSeq !== null ? lt(auditEvents.seq, beforeSeq) : undefined,
         isOfRemainingRecords,
+        isRegisterEvent,
       ),
     )
     .orderBy(desc(auditEvents.seq))
@@ -326,6 +328,12 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
  */
 export const isOfRemainingRecords = sql`(${auditEvents.appId} is null or exists (select 1 from ${apps} as kept_app where kept_app.id = ${auditEvents.appId}))
   and (${auditEvents.noticeId} is null or exists (select 1 from ${notices} as kept_notice where kept_notice.id = ${auditEvents.noticeId}))`;
+
+/**
+ * [93] Not a CIMA record's event: every member of the workspace reads the register's activity and Governance › History,
+ * but a legal entity's events are read only behind its role check (CIMA_AUDIT_SUBJECTS).
+ */
+export const isRegisterEvent = notInArray(auditEvents.subjectKind, [...CIMA_AUDIT_SUBJECTS]);
 
 const fromPerson = alias(people, 'from_person');
 const toPerson = alias(people, 'to_person');

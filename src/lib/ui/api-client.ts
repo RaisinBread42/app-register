@@ -73,6 +73,10 @@ import {
   type ProposalStatus,
   type SyncSource,
   type StackCheckFinding,
+  type EntityRiskProfile,
+  type EntityRole,
+  type LicenceType,
+  type RegulatedStatus,
 } from '@/lib/constants';
 
 /**
@@ -683,6 +687,34 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
+/** [93] A CIMA legal entity, as `LegalEntity` in the OpenAPI spec. A null value is a gap nobody has recorded yet. */
+export type LegalEntity = {
+  id: string;
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContacts: PersonRef[];
+  complianceOwners: PersonRef[];
+  myRole: EntityRole | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [93] What a form sends for a legal entity's profile; a new one may also name its compliance owner. */
+export type LegalEntityInput = {
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContactIds: string[];
+  complianceOwnerUserId?: string | null;
+};
+export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -948,6 +980,31 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [83] The workspace's plan and its limits, for the upgrade card. */
     async getPlan(): Promise<PlanUsage> {
       return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
+    },
+    /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
+    async listLegalEntities(): Promise<LegalEntity[]> {
+      return (await get<{entities: LegalEntity[]}>(API_ROUTES.cimaEntities)).entities;
+    },
+    async getLegalEntity(id: string): Promise<LegalEntity> {
+      return (await get<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`)).entity;
+    },
+    async createLegalEntity(idempotencyKey: string, input: LegalEntityInput): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(API_ROUTES.cimaEntities, idempotencyKey, input)).entity;
+    },
+    async updateLegalEntity(idempotencyKey: string, id: string, input: Omit<LegalEntityInput, 'complianceOwnerUserId'>): Promise<LegalEntity> {
+      return (await patch<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`, idempotencyKey, input)).entity;
+    },
+    async archiveLegalEntity(idempotencyKey: string, id: string): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.archive}`, idempotencyKey)).entity;
+    },
+    async listEntityRoles(id: string): Promise<EntityRoleGrant[]> {
+      return (await get<{roles: EntityRoleGrant[]}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`)).roles;
+    },
+    async grantEntityRole(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`, idempotencyKey, input)).role;
+    },
+    async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
     },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {

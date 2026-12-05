@@ -143,6 +143,14 @@ import {
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_VIEW_RATE_LIMIT,
+  DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_CONTACTS_MAX,
+  ENTITY_RISK_PROFILES,
+  ENTITY_ROLES,
+  GOVERNING_BODY_MAX_LENGTH,
+  LEGAL_NAME_MAX_LENGTH,
+  LICENCE_TYPES,
+  REGULATED_STATUSES,
 } from '@/lib/constants';
 
 /**
@@ -260,6 +268,23 @@ const changeFactProperties: Record<string, Schema> = {
 const environments: Schema = {type: 'array', items: {type: 'string', enum: [...APP_ENVIRONMENTS]}, uniqueItems: true};
 
 const personRef = strict({id, name: text});
+
+/** [93] A legal entity's profile fields, as a request sends them. */
+const entityProfileInput = {
+  legalName: {type: 'string', minLength: 1, maxLength: LEGAL_NAME_MAX_LENGTH},
+  licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+  regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null (or left out) until known: shown as a gap'},
+  timeZone: {...text, description: `An IANA time zone; ${DEFAULT_ENTITY_TIME_ZONE} when left out`},
+  riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null (or left out) until known: shown as a gap'},
+  governingBody: {...nullable('string', {maxLength: GOVERNING_BODY_MAX_LENGTH}), description: 'One line, such as "Board of directors"'},
+  reportingContactIds: {type: 'array', items: id, maxItems: ENTITY_CONTACTS_MAX, description: 'Active people from People'},
+};
+/** [93] A route about one legal entity: anyone with a role that allows it, or a tenant admin; no role reads as an unknown id. */
+const entityErrors = {
+  ...errors,
+  403: json(ref('Error'), 'Your role on this legal entity does not allow that, an Admin-only change by a Member, an AI agent, or a restricted API key'),
+  404: json(ref('Error'), 'Unknown id, an id from another workspace, or a legal entity you hold no role on'),
+};
 
 const appProperties = {
   id,
@@ -600,6 +625,28 @@ const schemas = {
     token: {...nullable('string'), description: 'Only in the answer that made the link; stored only as its SHA-256 hash, so it can never be shown again'},
     url: {...nullable('string'), description: 'The public page the link opens; only in the answer that made it'},
   }, ['token', 'url']),
+  LegalEntity: strict({
+    id,
+    legalName: text,
+    licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+    regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null until recorded: a gap'},
+    timeZone: {...text, description: `IANA time zone, ${DEFAULT_ENTITY_TIME_ZONE} by default`},
+    riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null until recorded: a gap'},
+    governingBody: {...nullable('string'), description: 'Null until recorded: a gap'},
+    reportingContacts: {type: 'array', items: personRef, description: 'From People, by name only'},
+    complianceOwners: {type: 'array', items: personRef, description: 'The people holding the compliance owner role, by name only; none is a gap'},
+    myRole: {type: ['string', 'null'], enum: [...ENTITY_ROLES, null], description: "The caller's role on the entity; null for a tenant admin (a workspace Admin or an API key) without one"},
+    archivedAt: nullable('string', {format: 'date-time'}),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  EntityRole: strict({
+    id,
+    user: {...personRef, description: 'The member of the workspace who holds it, by name only'},
+    role: {type: 'string', enum: [...ENTITY_ROLES]},
+    createdAt: timestamp,
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped granting anything; null while active'},
+  }),
   SharedSummary: strict({
     workspaceName: text,
     sharedBy: {...text, description: 'The only person named: owners are initials, and no email is ever included'},
@@ -2366,6 +2413,58 @@ export const openApiSpec = {
           429: json(ref('Error'), 'Too many requests from this address: try again after Retry-After seconds'),
           500: errors[500],
         },
+      },
+    },
+    '/api/cima/entities': {
+      get: {
+        summary: '[93] The CIMA legal entities the caller can see, active first: every one for a workspace Admin (the tenant admin) or an API key, else only those the caller holds a role on. Never an AI agent or a restricted key',
+        responses: {200: json(strict({entities: {type: 'array', items: ref('LegalEntity')}}), 'Legal entities'), 401: errors[401], 403: entityErrors[403], 500: errors[500]},
+      },
+      post: {
+        summary: `[93] Add a legal entity (Admin only); an audit event. The time zone is ${DEFAULT_ENTITY_TIME_ZONE} unless given; complianceOwnerUserId, a member of the workspace, gets the compliance owner role. Nothing is switched on because the entity is in Cayman`,
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...entityProfileInput, complianceOwnerUserId: id}, ['legalName', 'licenceType'])}}},
+        responses: {201: json(strict({entity: ref('LegalEntity')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}': {
+      get: {
+        summary: '[93] One legal entity: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Legal entity'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: "[93] Change the entity's profile (its compliance owner or a tenant admin); only the fields sent change. An audit event naming the fields; an archived entity is a 400",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(entityProfileInput)}}},
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/archive': {
+      post: {
+        summary: '[93] Archive the legal entity (Admin only): it stays, read-only, with its history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Archived'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles': {
+      get: {
+        summary: '[93] Who holds which role on the legal entity, by name: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({roles: {type: 'array', items: ref('EntityRole')}}), 'Roles'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[93] Give a member of the workspace a role on the legal entity (Admin only); an audit event. One active role per person: remove it first to change it',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({userId: id, role: {type: 'string', enum: [...ENTITY_ROLES]}}, ['userId', 'role'])}}},
+        responses: {201: json(strict({role: ref('EntityRole')}), 'Given'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles/{roleId}/remove': {
+      post: {
+        summary: '[93] Remove a role (Admin only): it stops granting anything at once and stays as history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), pathId('roleId', 'Role id'), idempotencyKey],
+        responses: {200: json(strict({role: ref('EntityRole')}), 'Removed'), ...entityErrors},
       },
     },
     '/api/workspaces': {

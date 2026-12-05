@@ -62,7 +62,10 @@ export function RegisterShell({
             {item('Overview', ROUTES.home, OverviewIcon, navCount(counts.today, true))}
             {item('Applications', ROUTES.applications, AppsIcon, navCount(counts.apps))}
             {item('Notices', ROUTES.notices, NoticesIcon, navCount(counts.notices))}
-            {item('Governance', ROUTES.governance, GovernanceIcon)}
+            {/* [93] Governance › CIMA sits under Governance; Governance stays selected only for its own pages. */}
+            <SideNavItem label="Governance" href={ROUTES.governance} icon={GovernanceIcon} isSelected={isUnder(pathname, ROUTES.governance) && !isUnder(pathname, ROUTES.governanceCima)}>
+              <SideNavItem label="CIMA" href={ROUTES.governanceCima} isSelected={isUnder(pathname, ROUTES.governanceCima)} />
+            </SideNavItem>
           </SideNavSection>
           <SidebarRule />
           <SideNavSection title="Admin" isHeaderHidden>
