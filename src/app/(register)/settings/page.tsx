@@ -7,6 +7,7 @@ import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
 import {AgentConnectionsSection} from './AgentConnectionsSection';
 import {ApiKeysSection} from './ApiKeysSection';
+import {AzureSection} from './AzureSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
@@ -100,7 +101,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return sources;
   }
   // [42] Tokens are an Admin's to manage.
-  const {credentials, isKeySet} = await client.listSourceCredentials();
+  const [{credentials, isKeySet}, {azure}] = await Promise.all([client.listSourceCredentials(), client.getAzure()]);
   return (
     <VStack gap={6}>
       {sources}
@@ -115,6 +116,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
           revokeKeys={keysFor(credentials)}
         />
       ))}
+      <AzureSection azure={azure} isKeySet={isKeySet} connectKey={crypto.randomUUID()} />
     </VStack>
   );
 }

@@ -22,11 +22,16 @@ export type TimedAnswer = {response: Response; body: () => Promise<string | null
  * One GET with SOURCE_TIMEOUT_MS for the answer and its body (a body that keeps dripping is cut off too); redirects are
  * not followed. The body is read up to the import limit: null when it is longer.
  */
-export async function timedGet(url: string, headers: Record<string, string>, send: typeof fetch, hostName: string): Promise<TimedAnswer> {
+export function timedGet(url: string, headers: Record<string, string>, send: typeof fetch, hostName: string): Promise<TimedAnswer> {
+  return timedRequest(url, {headers}, send, hostName);
+}
+
+/** [86] The same for a POST with a body (Microsoft sign-in, Resource Graph): read-only calls that take their question as a body. */
+export async function timedRequest(url: string, request: {method?: string; headers: Record<string, string>; body?: string}, send: typeof fetch, hostName: string): Promise<TimedAnswer> {
   const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
   const timedOut = new SourceReadError(`${hostName} did not answer in time`);
   try {
-    const response = await send(url, {headers, redirect: 'manual', signal});
+    const response = await send(url, {...request, redirect: 'manual', signal});
     const body = async () => {
       const read = readTextUpTo(response, DEPENDENCY_IMPORT_MAX_BYTES, signal);
       // The reader stops when the signal fires; a stream that ignores it is raced against the same limit.

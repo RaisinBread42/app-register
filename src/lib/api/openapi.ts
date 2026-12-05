@@ -107,6 +107,8 @@ import {
   HAND_OVER_ITEMS,
   API_KEY_PURPOSES,
   CHANGE_KINDS,
+  AZURE_RESOURCE_KINDS,
+  AZURE_UNLINKED_SHOWN,
   CHANGES_WINDOW_DAYS,
   DEPLOY_FIELD_MAX_LENGTH,
   DEPLOY_REPORT_MAX_BYTES,
@@ -779,6 +781,33 @@ const schemas = {
     repositories: {type: 'integer', description: 'How many linked repositories use it'},
     createdAt: timestamp,
     updatedAt: timestamp,
+  }),
+  AzureConnection: strict({
+    tenantId: id,
+    clientId: id,
+    hint: {...text, description: 'The last four characters of the client secret; the secret itself is never answered'},
+    connectedAt: timestamp,
+    updatedAt: timestamp,
+    lastAttemptAt: nullable('string', {format: 'date-time'}),
+    lastSuccessAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that worked'},
+    lastError: {...nullable('string'), description: 'Why the last read failed, and how to fix it'},
+    subscriptionCount: {...nullable('integer'), description: 'Subscriptions the last good read could see'},
+    resourceCount: {type: 'integer'},
+    linkedCount: {type: 'integer', description: 'Resources linked to an app, by its tag or by a person'},
+    unlinked: {
+      type: 'array',
+      maxItems: AZURE_UNLINKED_SHOWN,
+      items: strict({name: text, kind: {type: 'string', enum: [...AZURE_RESOURCE_KINDS]}, subscriptionName: nullable('string')}),
+    },
+  }),
+  AzureSync: strict({
+    isOk: {type: 'boolean'},
+    error: {...nullable('string'), description: 'Why the read failed, and how to fix it'},
+    resources: {type: 'integer'},
+    linked: {type: 'integer'},
+    proposed: {type: 'integer', description: 'New proposals: link a resource to an app, or add it as an environment'},
+    facts: {type: 'integer', description: 'Runtime changes recorded in the change log'},
+    skipped: {type: 'integer', description: 'Rows whose values were not ones Azure could have'},
   }),
   Repository: strict({
     appId: id,
@@ -1925,7 +1954,35 @@ export const openApiSpec = {
     '/api/sources/sync': {
       post: {
         summary: '[42] The daily job reads every linked repository of an active application (Admin only). Safe to repeat',
-        responses: {200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}})}), 'Synced'), 401: errors[401], 403: errors[403], 500: errors[500]},
+        responses: {
+          200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}), azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'}}), 'Synced'),
+          401: errors[401],
+          403: errors[403],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/sources/azure/sync': {
+      post: {
+        summary: '[86] Read Azure now (Admin only): Resource Graph across every subscription the service principal can see. 404 when Azure is not connected. Safe to repeat',
+        responses: {200: json(strict({azure: ref('AzureSync')}), 'Read'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/settings/azure': {
+      get: {
+        summary: '[86] The Azure connection and what its reads found, or null; never the client secret (Admin only)',
+        responses: {200: json(strict({azure: {oneOf: [ref('AzureConnection'), {type: 'null'}]}, isKeySet: {type: 'boolean', description: 'Whether CREDENTIALS_KEY is set, so a secret can be stored'}}), 'Azure'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary:
+          '[86] Connect Azure with a service principal that holds the Reader role only, or replace it (Admin only). The client secret is encrypted before it is stored and never answered again; Azure is read once it is saved. 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key',
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({tenantId: id, clientId: id, clientSecret: text}, ['tenantId', 'clientId', 'clientSecret'])}}},
+        responses: {200: json(strict({azure: ref('AzureConnection')}), 'Connected'), 400: errors[400], 401: errors[401], 403: errors[403], 422: errors[422], 500: errors[500]},
+      },
+      delete: {
+        summary: '[86] Disconnect Azure (Admin only): the connection and its secret are deleted; the resources read, their links and the facts recorded stay',
+        responses: {204: {description: 'Disconnected'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/workspace': {

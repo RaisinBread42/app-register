@@ -3,6 +3,7 @@ import {
   ALERT_RECIPIENTS_MAX,
   AUDIT_ACTION,
   CHANGE_KIND,
+  PROPOSAL_KIND,
   DIGEST_CHANGES_PER_APP,
   AUDIT_SUBJECT,
   DELIVERY_ERROR_MAX_LENGTH,
@@ -311,13 +312,25 @@ export function digestContent(facts: RunFacts, personId: string, week: DigestWee
     staleSources: facts.stale.map((source) => ({name: source.name, appNames: source.appNames.filter((name) => myNames.has(name))})).filter((source) => source.appNames.length > 0),
     handled: myMatches.filter((match) => match.status === MATCH_STATUS.handled && isInWeek(match.statusChangedAt, week, timeZone)).map(asNotice),
     newThisWeek: [
-      ...facts.proposals.filter((proposal) => nameOf.has(proposal.appId) && isInWeek(proposal.proposedAt, week, timeZone)).map((proposal) => ({appName: nameOf.get(proposal.appId)!, text: `add ${proposal.subjectName} as a third-party service? (${proposal.evidence} arrived; decide in ${PRODUCT_NAME})`})),
+      ...facts.proposals.filter((proposal) => nameOf.has(proposal.appId) && isInWeek(proposal.proposedAt, week, timeZone)).map((proposal) => ({appName: nameOf.get(proposal.appId)!, text: proposalLine(proposal)})),
       ...mine.flatMap((app) => {
         const changes = facts.changes.filter((change) => change.appId === app.id && isInWeek(change.occurredAt, week, timeZone));
         return changes.length ? [{appName: app.name, text: changesLine(changes)}] : [];
       }),
     ],
   };
+}
+
+/** [85] A proposal to decide, in a few words; [86] an Azure resource names what it is. */
+function proposalLine(proposal: ProposalFact): string {
+  switch (proposal.kind) {
+    case PROPOSAL_KIND.thirdPartyService:
+      return `add ${proposal.subjectName} as a third-party service? (${proposal.evidence} arrived; decide in ${PRODUCT_NAME})`;
+    case PROPOSAL_KIND.azureEnvironment:
+      return `add the Azure ${proposal.subjectDetail} ${proposal.subjectName} as an environment? (decide in ${PRODUCT_NAME})`;
+    case PROPOSAL_KIND.azureLink:
+      return `link the Azure ${proposal.subjectDetail} ${proposal.subjectName}? (decide in ${PRODUCT_NAME})`;
+  }
 }
 
 /** [85] What changed on one application in the week, in a few words each: "added twilio 5.3.0, xlsx 0.20.3 → 0.20.4". */
@@ -332,6 +345,8 @@ function changesLine(changes: ChangeFact[]): string {
         return `${change.subject} ${change.fromValue} → ${change.toValue}`;
       case CHANGE_KIND.noticeResolved:
         return `a notice on ${change.subject} closed by build ${change.buildId}`;
+      case CHANGE_KIND.runtimeChanged:
+        return `${change.subject} runtime ${change.fromValue} → ${change.toValue}`;
     }
   });
   const shown = words.slice(0, DIGEST_CHANGES_PER_APP).join(', ');

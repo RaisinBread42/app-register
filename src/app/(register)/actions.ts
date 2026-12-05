@@ -520,6 +520,27 @@ export async function revokeSourceCredentialAction(idempotencyKey: string, id: s
   return result;
 }
 
+/** [86] Connect Azure, or replace its service principal (Admin only); Azure is read once it is saved. */
+export async function connectAzureAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectAzure(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function disconnectAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectAzure());
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [86] Read Azure now; a failure shows on the Azure card, not as an error. */
+export async function syncAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncAzure());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
 /** [42] Link an application to a repository (Admin only) and read it at once. */
 export async function linkRepositoryAction(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().linkRepository(appId, input));

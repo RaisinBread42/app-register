@@ -88,6 +88,7 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.personDataRemoved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.workspaceExported]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.sourceCredentialChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.azureConnectionChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.workspaceCreated]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.workspaceRenamed]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.invitationCreated]: HISTORY_CHANGE.workspace,
