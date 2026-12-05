@@ -8,7 +8,7 @@ was measured, what was changed, and what is still over budget.
 | Step | Budget | Measured 30 Nov 2026 | Status |
 | --- | --- | --- | --- |
 | Local gate (`bash scripts/gate.sh`) | 3 min | 5.8 min (peak memory 4.2 GB of 16) | Over |
-| CI on a PR, wall clock | 4 min | 4.0 min (5–6 min by 5 Dec; 3.7 min after [108]; 4.1–4.7 min late on 5 Dec) | Over until [114] is measured |
+| CI on a PR, wall clock | 4 min | 3.2 min after [114] (4.6 min while another PR's CI held the runners; 4.1–4.7 min before) | Under, when runners are free |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
 
@@ -73,9 +73,13 @@ the next feature.
   runner and 4 min on another, so balancing four shards still left one near 4.8 min. Six shards of about 340 s of
   recorded work each (two CI runs' times, averaged) keep a slow runner's shard under the budget.
 - **Local gate:** unchanged. It runs every unit test in one `vitest run`, without shards.
-- **Result:** to be measured on this PR's first two CI runs. Expected about 3.3 min, plus any wait for a free runner
-  (one e2e shard waited 72 s while four PRs ran CI at once). The new check adds about 15 s to the checks job, which is
-  not the long pole.
+- **Result** (six unit shards, two runs):
+  - Run 47581551047, with no other CI running: 3.2 min. Unit shards took 2.1–3.0 min, and e2e 2.8–3.2 min.
+  - Run 47581901302: 4.6 min wall clock, while another PR's CI held the runners. Its jobs started up to 69 s late, and
+    the longest took 3.7 min (e2e shard 1); the unit shards took 1.8–3.1 min.
+  - The unit shards are no longer the long pole; e2e is. The cost is two more jobs per run (14 instead of 12).
+  - When several PRs run CI at once, the plan's limit of concurrent jobs makes some wait for a runner. That wait
+    counts against the 4-minute budget.
 
 ### Refreshing the recorded run times
 
