@@ -76,6 +76,9 @@ const ADMIN_ONLY: [string, string][] = [
   ['GET', '/api/workspace/invitations'],
   ['POST', '/api/workspace/invitations'],
   ['POST', '/api/workspace/invitations/{id}/revoke'],
+  ['GET', '/api/share-links'],
+  ['POST', '/api/share-links'],
+  ['POST', '/api/share-links/{id}/revoke'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

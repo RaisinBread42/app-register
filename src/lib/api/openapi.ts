@@ -105,6 +105,9 @@ import {
   ACCESS_NOTE_MAX_LENGTH,
   ACCESS_SOURCES,
   HAND_OVER_ITEMS,
+  SHARE_LINK_DEFAULT_DAYS,
+  SHARE_LINK_MAX_DAYS,
+  SHARE_VIEW_RATE_LIMIT,
 } from '@/lib/constants';
 
 /**
@@ -482,6 +485,31 @@ const schemas = {
     expiresAt: {...timestamp, description: `${INVITATION_DAYS} days after it was made; after that it is never accepted`},
     acceptedAt: nullable('string', {format: 'date-time'}),
     revokedAt: nullable('string', {format: 'date-time'}),
+  }),
+  ShareLink: strict({
+    id,
+    createdBy: {...text, description: 'The Admin who made it, by name: the shared page says "Shared by" them'},
+    createdAt: timestamp,
+    expiresAt: {...timestamp, description: `${SHARE_LINK_DEFAULT_DAYS} days after it was made unless chosen otherwise, never more than ${SHARE_LINK_MAX_DAYS}`},
+    revokedAt: nullable('string', {format: 'date-time'}),
+    token: {...nullable('string'), description: 'Only in the answer that made the link; stored only as its SHA-256 hash, so it can never be shown again'},
+    url: {...nullable('string'), description: 'The public page the link opens; only in the answer that made it'},
+  }, ['token', 'url']),
+  SharedSummary: strict({
+    workspaceName: text,
+    sharedBy: {...text, description: 'The only person named: owners are initials, and no email is ever included'},
+    expiresAt: timestamp,
+    asOf: timestamp,
+    appCount: {type: 'integer', minimum: 0},
+    checked: nullable('string'),
+    attention: strict({
+      items: {type: 'array', items: strict({appId: id, appName: text, why: text, pill: strict({label: text, variant: text}), ownerInitials: text})},
+      kinds: text,
+      isLoud: {type: 'boolean'},
+    }),
+    dates: {type: 'array', items: strict({key: text, date: text, appName: text, what: text, tag: strict({label: text, tone: text})})},
+    portfolio: strict({total: {type: 'integer'}, healthy: {type: 'integer'}, attention: {type: 'integer'}, notMonitored: {type: 'integer'}}),
+    sourcesNote: nullable('string'),
   }),
   WorkspaceUser: strict({
     id,
@@ -1796,6 +1824,38 @@ export const openApiSpec = {
         summary: '[81] Revoke an open invitation (Admin only): it can never be accepted; an audit event. A repeat changes nothing; an accepted invitation is a 400',
         parameters: [pathId('id', 'Invitation id'), idempotencyKey],
         responses: {200: json(strict({invitation: ref('Invitation')}), 'Revoked'), ...errors},
+      },
+    },
+    '/api/share-links': {
+      get: {
+        summary: '[90] The read-only share links that still work (not revoked, not expired), each with its maker and expiry (Admin only)',
+        responses: {200: json(strict({shareLinks: {type: 'array', items: ref('ShareLink')}}), 'Share links'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary: `[90] Make a read-only share link to the workspace summary (an Admin signed in themselves; not an API key or an AI agent). It expires after expiresInDays (default ${SHARE_LINK_DEFAULT_DAYS}, at most ${SHARE_LINK_MAX_DAYS}); the token and url are only in this answer; an audit event`,
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({expiresInDays: {type: 'integer', minimum: 1, maximum: SHARE_LINK_MAX_DAYS}})}}},
+        responses: {201: json(strict({shareLink: ref('ShareLink')}), 'Made'), ...errors},
+      },
+    },
+    '/api/share-links/{id}/revoke': {
+      post: {
+        summary: '[90] Revoke a share link (Admin only): it stops working at once; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Share link id'), idempotencyKey],
+        responses: {200: json(strict({shareLink: ref('ShareLink')}), 'Revoked'), ...errors},
+      },
+    },
+    '/api/shared/{token}': {
+      get: {
+        summary: `[90] The read-only workspace summary a share link opens (no token needed): Overview counts, applications needing attention, coming dates and portfolio health, with owners as initials and no email. An expired, revoked or unknown token is the same 404. At most ${SHARE_VIEW_RATE_LIMIT} requests a minute per visitor address`,
+        security: [],
+        parameters: [pathId('token', 'The share link token')],
+        responses: {
+          200: json(strict({summary: ref('SharedSummary')}), 'Summary'),
+          404: json(ref('Error'), 'This link is no longer available (expired, revoked or unknown)'),
+          429: json(ref('Error'), 'Too many requests from this address: try again after Retry-After seconds'),
+          500: errors[500],
+        },
       },
     },
     '/api/workspaces': {
