@@ -98,6 +98,7 @@ import * as agentRequestDecision from '@/app/api/agent-connections/requests/[cod
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
+import * as mcpRoute from '@/app/api/mcp/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
 import * as workspaceInvitationsRoute from '@/app/api/workspace/invitations/route';
 import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations/[id]/revoke/route';
@@ -166,6 +167,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/digests/dry-run': digestsDryRunRoute,
   '/api/digests/send': digestsSendRoute,
   '/api/workspace/export': workspaceExportRoute,
+  '/api/mcp': mcpRoute,
   '/api/workspace': workspaceRoute,
   '/api/workspace/plan': workspacePlanRoute,
   '/api/workspace/invitations': workspaceInvitationsRoute,
