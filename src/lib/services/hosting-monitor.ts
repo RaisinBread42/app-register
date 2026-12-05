@@ -40,7 +40,8 @@ export type RefreshOptions = {
   scoreCause?: ScoreCause | null;
 };
 
-export type RefreshSummary = {apps: number; hosting: number; failedSources: string[]};
+/** `notRead`: [110] rows the daily job call's deadline left unchecked; they keep what they had. */
+export type RefreshSummary = {apps: number; hosting: number; failedSources: string[]; notRead: number};
 
 const REASON_MAX_LENGTH = 80;
 
@@ -83,12 +84,12 @@ export async function refreshWorkspaceHostingHealth(
   options: RefreshOptions = {},
 ): Promise<RefreshSummary> {
   const rows = await loadHosting(db, and(eq(appHosting.workspaceId, workspaceId), inArray(appHosting.appId, activeAppIds(db, workspaceId))));
-  const {stored, failedSources} = await checkRows(db, workspaceId, rows, options);
+  const {stored, failedSources, notRead} = await checkRows(db, workspaceId, rows, options);
   const appIds = [...new Set(stored.map((row) => row.appId))];
   for (const appId of appIds) {
     await syncAppNoticesSafely(db, workspaceId, appId, causeOf(options), options.now);
   }
-  return {apps: appIds.length, hosting: stored.length, failedSources};
+  return {apps: appIds.length, hosting: stored.length, failedSources, notRead};
 }
 
 type Failure = {error: string};
@@ -98,13 +99,16 @@ type Result<T> = {value: T} | Failure;
 const isFailure = (outcome: object): outcome is Failure => 'error' in outcome;
 type Lookup = {product: string; version: string};
 
-/** Checks the rows and stores what it finds. Returns the rows it stored an answer on, and the sources that failed, each named once. */
+/**
+ * Checks the rows and stores what it finds. Returns the rows it stored an answer on, the sources that failed, each
+ * named once, and how many rows ran out of time before all their sources were asked.
+ */
 async function checkRows(
   db: AppDatabase,
   workspaceId: string,
   rows: HostingRecord[],
   options: RefreshOptions,
-): Promise<{stored: HostingRecord[]; failedSources: string[]}> {
+): Promise<{stored: HostingRecord[]; failedSources: string[]; notRead: number}> {
   const {fetchText = createFetchText(), now = new Date()} = options;
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
   const feeds = uniqueByUrl(rows.flatMap(statusFeed));
@@ -119,7 +123,8 @@ async function checkRows(
   const stored: HostingRecord[] = [];
   const failed = new Set<string>();
   // Rows whose sources were all asked in time; the rest are left as they were.
-  for (const row of rows.filter((row) => sourceUrls(row).every((url) => answers.has(url)))) {
+  const asked = rows.filter((row) => sourceUrls(row).every((url) => answers.has(url)));
+  for (const row of asked) {
     const errors: string[] = [];
     const found = {
       ...endOfSupport(row, answers, errors),
@@ -134,7 +139,7 @@ async function checkRows(
       errors.forEach((error) => failed.add(error));
     }
   }
-  return {stored, failedSources: [...failed]};
+  return {stored, failedSources: [...failed], notRead: rows.length - asked.length};
 }
 
 type EndOfSupportFound = Pick<HostingRecord, 'endOfSupportOn' | 'endOfSupportSource' | 'isVersionInexact'>;

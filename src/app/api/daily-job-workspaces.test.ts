@@ -12,6 +12,8 @@ import {
   ENV,
   GITHUB_API_URL,
   MEMBER_ROLE,
+  NPM_REGISTRY_URL,
+  SOURCE_NOT_READ,
   SOURCE_PROVIDER,
 } from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
@@ -29,6 +31,8 @@ import {createWorkspace} from '@/lib/services/workspaces';
 let t: TestDb;
 /** AC3: workspaces whose health refresh throws, as a database error or an unexpected answer would. */
 const failing = vi.hoisted(() => new Set<string>());
+/** [110] Workspaces whose health refresh, once done, leaves the clock (Date only, faked) `jumpMs` later. */
+const slow = vi.hoisted(() => ({ids: new Set<string>(), jumpMs: 0}));
 
 vi.mock('@/lib/db/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/db/client')>()),
@@ -44,7 +48,11 @@ vi.mock('@/lib/services/monitoring', async (importOriginal) => {
         // The kind of message a database error carries: it quotes the row, here an email.
         throw new Error('duplicate key value (riley@example.test) violates unique constraint');
       }
-      return actual.refreshWorkspaceHealth(...args);
+      const refreshed = await actual.refreshWorkspaceHealth(...args);
+      if (slow.ids.has(args[1])) {
+        vi.setSystemTime(Date.now() + slow.jumpMs);
+      }
+      return refreshed;
     },
   };
 });
@@ -61,6 +69,7 @@ const DAILY_JOB_PATHS = ['/api/sources/sync', '/api/monitoring/refresh', '/api/n
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const PEOPLE_AND_PLACES = ['Morgan', 'Blake', 'Avery', 'Riley', '@example.test', 'Harbour Client', 'Default'];
+const HOSTING = {provider: 'Vercel', service: 'Hosting', runtime: 'Node.js', runtimeVersion: '24'};
 
 /** A fake GitHub that reads Northwind's repository and does not know the client's; every path asked for is kept. */
 function fakeGitHub() {
@@ -88,6 +97,8 @@ describe('[110] the nightly job reads every workspace', () => {
   let averyId: string;
   let portalId: string;
   let homeCredentialId: string;
+  let rileyId: string;
+  let clientPortalId: string;
 
   /** [110] The injected clock: Date only is faked, and it jumps to the call's deadline as GitHub answers `path`. */
   function reachDeadlineAfter(path: string) {
@@ -122,8 +133,9 @@ describe('[110] the nightly job reads every workspace', () => {
     client = (await createWorkspace(t.db, first.userId, 'Harbour Client')).id;
     await addUser(t.db, client, {name: 'Blake Admin', email: 'blake@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
     blakeSession = (await signIn(t.db, {email: 'blake@example.test', password: PASSWORD})).token;
-    const riley = await createPerson(t.db, client, {name: 'Riley Owner', email: 'riley@example.test'});
-    const clientPortal = await createApp(t.db, client, {name: 'Client Portal', kind: APP_KIND.inHouse, ownerId: riley.id});
+    rileyId = (await createPerson(t.db, client, {name: 'Riley Owner', email: 'riley@example.test'})).id;
+    const clientPortal = await createApp(t.db, client, {name: 'Client Portal', kind: APP_KIND.inHouse, ownerId: rileyId});
+    clientPortalId = clientPortal.id;
     const clientToken = await addCredential(t.db, client, {provider: SOURCE_PROVIDER.github, label: 'Client read-only', token: 'fictional_token_0123456789_harbour'}, SYSTEM_ACTOR);
     await linkRepository(t.db, client, clientPortal.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'client-portal', credentialId: clientToken.id});
     github.asked.length = 0;
@@ -131,6 +143,7 @@ describe('[110] the nightly job reads every workspace', () => {
 
   afterEach(() => {
     failing.clear();
+    slow.ids.clear();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -207,7 +220,7 @@ describe('[110] the nightly job reads every workspace', () => {
     expect(byWorkspace(send.body)[client]).toMatchObject({isOk: true});
   }, 60_000);
 
-  it('[110] past the call\'s deadline no further workspace is started: each one left is NotReached (503), and the call answers 500', async () => {
+  it('[110] past the call\'s deadline no further workspace is started: each one left is NotReached (503), the call answers 500, and the retry starts with it', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     // The clock reaches the deadline as GitHub answers the default workspace's last read; the client's comes after it.
     reachDeadlineAfter('/repos/octo-org/portal/contents/package.json?ref=main');
@@ -219,6 +232,82 @@ describe('[110] the nightly job reads every workspace', () => {
     });
     expect(github.asked).not.toContain('/repos/octo-org/client-portal');
     expect(logged).toHaveBeenCalledWith(expect.any(String), {notReached: 1});
+    // The job's retry (replicaRetryLimit: 1) takes the least recently read workspace first: the client's, never read.
+    const retry = await callApi(jobKey, 'POST', '/api/sources/sync');
+    expect(retry.status).toBe(200);
+    expect(retry.body.workspaces.map((run: WorkspaceRun) => [run.workspaceId, run.isOk])).toEqual([
+      [client, true],
+      [home, true],
+    ]);
+  }, 60_000);
+
+  it('[110] a retry continues where the deadline stopped: the health refresh takes the least recently checked workspace first', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // One hosting row each, checked as it is added: the default workspace's first, so it is the least recently checked.
+    for (const [workspaceId, appId] of [
+      [home, portalId],
+      [client, clientPortalId],
+    ]) {
+      const key = (await createApiKey(t.db, workspaceId, 'Hosting scripts')).key;
+      expect((await callApi(key, 'POST', `/api/apps/${appId}/hosting`, {body: HOSTING})).status).toBe(201);
+    }
+    vi.useFakeTimers({toFake: ['Date']});
+    // The default workspace's refresh takes the whole call.
+    slow.ids.add(home);
+    slow.jumpMs = DAILY_JOB_CALL_DEADLINE_MS;
+    const order = (body: {workspaces: WorkspaceRun[]}) => body.workspaces.map((run) => [run.workspaceId, run.isOk]);
+    const first = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(first.status).toBe(500);
+    expect(order(first.body)).toEqual([
+      [home, true],
+      [client, false],
+    ]);
+    // The retry reaches the client's workspace first, and still finishes the default one after it.
+    const retry = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(retry.status).toBe(200);
+    expect(order(retry.body)).toEqual([
+      [client, true],
+      [home, true],
+    ]);
+  }, 60_000);
+
+  it('[110] work the deadline skipped never looks done: the health refresh says what it did not check, and the job reads that workspace as NotReached', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
+    const api = (method: string, url: string, body?: unknown) => callApi(clientKey, method, url, {body});
+    const bookings = await createApp(t.db, client, {name: 'Client Bookings', kind: APP_KIND.inHouse, ownerId: rileyId});
+    for (const [appId, name] of [
+      [clientPortalId, 'quill-forms'],
+      [bookings.id, 'harbour-forms'],
+    ]) {
+      expect((await api('POST', `/api/apps/${appId}/dependencies`, {name, currentVersion: '3.9.0'})).status).toBe(201);
+    }
+    expect((await api('POST', `/api/apps/${clientPortalId}/hosting`, HOSTING)).status).toBe(201);
+    const checkedAt = async () => (await api('GET', `/api/apps/${clientPortalId}/hosting`)).body.hosting[0].healthCheckedAt;
+    const before = await checkedAt();
+    vi.useFakeTimers({toFake: ['Date']});
+    /** The clock reaches the deadline as npm is asked about the first package: the other app and the hosting check never start. */
+    const reachDeadlineAtNpm = () => {
+      let isReached = false;
+      vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+        if (String(input).startsWith(NPM_REGISTRY_URL) && !isReached) {
+          isReached = true;
+          vi.setSystemTime(Date.now() + DAILY_JOB_CALL_DEADLINE_MS);
+        }
+        return github.send(input, init);
+      }) as typeof fetch);
+    };
+    reachDeadlineAtNpm();
+    const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(job.status).toBe(500);
+    expect(byWorkspace(job.body)[client]).toEqual({isOk: false, status: 503, error: DAILY_JOB_NOT_REACHED, message: expect.stringContaining('refresh.hosting')});
+    expect(byWorkspace(job.body)[client].message).toContain('refresh.dependencies (1)');
+    expect(await checkedAt(), 'the hosting row was never checked').toBe(before);
+    // A workspace's own call still answers 200, and shows what it did not check.
+    reachDeadlineAtNpm();
+    const own = await api('POST', '/api/monitoring/refresh');
+    expect(own.status).toBe(200);
+    expect(own.body.refresh).toMatchObject({dependencies: {notRead: 1}, hosting: SOURCE_NOT_READ});
   }, 60_000);
 
   it('[110] inside a workspace, a read that would start after the deadline does not start, and the reads before it are kept', async () => {

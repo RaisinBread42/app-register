@@ -7,6 +7,7 @@ import {
   DAILY_JOB_NOT_REACHED,
   DAILY_JOB_SCOPE,
   ENV,
+  SOURCE_NOT_READ,
   HTTP_STATUS,
   IDEMPOTENT_METHODS,
   HTTP_METHOD,
@@ -126,6 +127,8 @@ export type HandleOptions = {
    * (`ApiContext.deadline`), after which it starts no further workspace and no further outbound read.
    */
   isDailyJob?: boolean;
+  /** [110] The order the operator's run takes the workspaces in (oldest first unless said): stalest first resumes a cut run. */
+  workspaceOrder?: (db: AppDatabase) => Promise<string[]>;
 };
 
 /**
@@ -148,7 +151,8 @@ export async function handle(
     const deadline = options.isDailyJob ? new Date(Date.now() + DAILY_JOB_CALL_DEADLINE_MS) : undefined;
     if (deadline && (await isOperatorCredential(db, request))) {
       const body = await readBody(request, options.maxBodyBytes);
-      return toResponse(await forEveryWorkspace(db, deadline, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null, deadline})));
+      const workspaceIds = await (options.workspaceOrder ?? listWorkspaceIds)(db);
+      return toResponse(await forEveryWorkspace(workspaceIds, deadline, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null, deadline})));
     }
     const auth = await authenticate(db, request);
     assertScope(auth.scopes, options.requiredScope);
@@ -310,20 +314,46 @@ type WorkspaceRun =
 const NOT_REACHED_MESSAGE = 'Not started: the call reached its deadline first';
 
 /**
- * [110] Runs a daily job call's work for every workspace, one after another, oldest first. An error in one is logged by
- * workspace id, name and code only, and the others still run. Once `deadline` has passed no further workspace is
- * started: each left reads `NotReached` (503). The answer is 500 when any workspace failed or was not reached, so the
- * job fails visibly. It says `scope: all` and how many workspaces it covered, so the job's log shows the operator path.
+ * [110] Where an answer says the call's deadline left work undone: each "notRead" marker by its path, and each
+ * `notRead` count above 0 by its parent's path with the count (the count's key has the marker's name).
  */
-async function forEveryWorkspace(db: AppDatabase, deadline: Date, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
+function notReadIn(value: unknown, path: string): string[] {
+  if (value === SOURCE_NOT_READ) {
+    return [path];
+  }
+  if (typeof value !== 'object' || value === null) {
+    return [];
+  }
+  return Object.entries(value).flatMap(([key, inner]) => {
+    if (key === SOURCE_NOT_READ) {
+      return typeof inner === 'number' && inner > 0 ? [`${path} (${inner})`] : [];
+    }
+    return notReadIn(inner, path === '' ? key : `${path}.${key}`);
+  });
+}
+
+/**
+ * [110] Runs a daily job call's work for each workspace in `workspaceIds`, one after another. An error in one is logged
+ * by workspace id, name and code only, and the others still run. Once `deadline` has passed no further workspace is
+ * started, and a workspace whose answer says the deadline left work undone is not done either: both read `NotReached`
+ * (503). The answer is 500 when any workspace failed or was not reached, so the job fails visibly. It says
+ * `scope: all` and how many workspaces it covered, so the job's log shows the operator path.
+ */
+async function forEveryWorkspace(workspaceIds: string[], deadline: Date, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
   const runs: WorkspaceRun[] = [];
-  for (const workspaceId of await listWorkspaceIds(db)) {
+  for (const workspaceId of workspaceIds) {
     if (timeLeft(deadline) === 0) {
       runs.push({workspaceId, isOk: false, status: HTTP_STATUS.serviceUnavailable, error: DAILY_JOB_NOT_REACHED, message: NOT_REACHED_MESSAGE});
       continue;
     }
     try {
-      runs.push({workspaceId, isOk: true, answer: (await work(workspaceId)).body});
+      const answer = (await work(workspaceId)).body;
+      const notRead = notReadIn(answer, '');
+      runs.push(
+        notRead.length === 0
+          ? {workspaceId, isOk: true, answer}
+          : {workspaceId, isOk: false, status: HTTP_STATUS.serviceUnavailable, error: DAILY_JOB_NOT_REACHED, message: `Stopped by the call's deadline: ${notRead.join(', ')}`},
+      );
     } catch (error) {
       const {name = 'Error'} = (error ?? {}) as {name?: string};
       console.error('Daily job failed for a workspace', {workspaceId, name, code: errorCode(error)});

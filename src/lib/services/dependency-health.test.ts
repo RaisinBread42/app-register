@@ -76,7 +76,7 @@ describe('dependency monitoring', () => {
     const {fetch} = fakeRegistry(REGISTRY);
 
     const summary = await refreshWorkspaceDependencyHealth(t.db, t.workspaceId, createPackageSources(fetch));
-    expect(summary).toEqual({apps: 2, checked: 2, notFound: 0, unavailable: 0, advisories: 2});
+    expect(summary).toEqual({apps: 2, checked: 2, notFound: 0, unavailable: 0, advisories: 2, notRead: 0});
     expect((await byName(billing))['tally-ui'].latestVersion).toBe('2.4.9');
     expect((await byName(retired))['tally-ui'].checkedAt).toBeNull();
   });

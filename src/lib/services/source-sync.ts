@@ -1,8 +1,8 @@
-import {and, asc, count, eq, isNull} from 'drizzle-orm';
+import {and, asc, count, eq, isNull, sql} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
+import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
 import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, readRepository} from '@/lib/github';
 import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
@@ -12,6 +12,7 @@ import {importDependencies} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
+import {listWorkspaceIdsStalestFirst} from './workspaces';
 
 /**
  * [42][43] Read-only sync from GitHub and Azure DevOps (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
@@ -319,6 +320,24 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     console.error('repository sync failed', {appId, name, code});
     return fail(`The sync failed (${code ? `database error ${code}` : name})`);
   }
+}
+
+/**
+ * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
+ * repositories of active apps, the Azure connection and a connected Entra ID. A repository's row is written on every
+ * read, so once it has a result (a sync time or an error) its updated_at is its last read.
+ */
+export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
+  return listWorkspaceIdsStalestFirst(
+    db,
+    sql`select ${appRepositories.workspaceId} as workspace_id,
+          case when ${appRepositories.syncedAt} is null and ${appRepositories.syncError} is null then null else ${appRepositories.updatedAt} end as done_at
+        from ${appRepositories} join ${apps} on ${apps.id} = ${appRepositories.appId} and ${apps.archivedAt} is null
+        union all
+        select ${azureConnections.workspaceId}, ${azureConnections.lastAttemptAt} from ${azureConnections}
+        union all
+        select ${entraConnections.workspaceId}, ${entraConnections.lastAttemptAt} from ${entraConnections} where ${entraConnections.disconnectedAt} is null`,
+  );
 }
 
 /**

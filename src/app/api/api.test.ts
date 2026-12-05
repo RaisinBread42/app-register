@@ -344,7 +344,7 @@ describe('JSON API', () => {
     expect(one.status).toBe(200);
     expect(one.body.hosting).toHaveLength(2);
     const all = await api('POST', '/api/monitoring/hosting/refresh', {idempotencyKey: null});
-    expect(all.body).toEqual({refresh: {apps: 1, hosting: 2, failedSources: []}});
+    expect(all.body).toEqual({refresh: {apps: 1, hosting: 2, failedSources: [], notRead: 0}});
     expect(feeds.requested.length).toBeGreaterThan(0);
 
     const catalog = await api('GET', '/api/hosting/catalog');
@@ -386,8 +386,8 @@ describe('JSON API', () => {
     expect(refreshed.status).toBe(200);
     expect(refreshed.body).toEqual({
       refresh: {
-        dependencies: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1},
-        hosting: {apps: 1, hosting: 1, failedSources: []},
+        dependencies: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1, notRead: 0},
+        hosting: {apps: 1, hosting: 1, failedSources: [], notRead: 0},
       },
     });
     expect((await api('POST', '/api/monitoring/refresh', {idempotencyKey: null, key: null})).status).toBe(401);
@@ -518,7 +518,7 @@ describe('JSON API', () => {
     expect((await api('POST', '/api/apps/not-a-uuid/hosting/refresh', {idempotencyKey: null})).status).toBe(404);
     await api('POST', `/api/apps/${app.id}/archive`);
     expect((await api('POST', `/api/apps/${app.id}/hosting/refresh`, {idempotencyKey: null})).status).toBe(404);
-    expect((await api('POST', '/api/monitoring/hosting/refresh', {idempotencyKey: null})).body).toEqual({refresh: {apps: 0, hosting: 0, failedSources: []}});
+    expect((await api('POST', '/api/monitoring/hosting/refresh', {idempotencyKey: null})).body).toEqual({refresh: {apps: 0, hosting: 0, failedSources: [], notRead: 0}});
   });
 
   it('a provider, service, region or runtime longer than 100 characters, or a version longer than 50, gets 400 when added or edited', async () => {
@@ -749,7 +749,7 @@ describe('JSON API', () => {
     const one = await api('POST', `/api/apps/${app.id}/dependencies/refresh`, {idempotencyKey: null});
     expect(one.body).toEqual({refresh: {checked: 1, notFound: 0, unavailable: 0, advisories: 1}});
     const all = await api('POST', '/api/monitoring/dependencies/refresh', {idempotencyKey: null});
-    expect(all.body).toEqual({refresh: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1}});
+    expect(all.body).toEqual({refresh: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1, notRead: 0}});
     expect((await api('GET', `/api/apps/${app.id}/dependencies`)).body.dependencies[0]).toMatchObject({latestVersion: '5.0.2', checkError: null});
   });
 

@@ -1253,7 +1253,10 @@ export const DAILY_JOB_SCOPE = {all: 'all'} as const;
 export const DAILY_JOB_CALL_DEADLINE_MS = 240_000;
 /** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
 export const DAILY_JOB_NOT_REACHED = 'NotReached';
-/** [110] A source the daily job call's deadline stopped before its read could start or go on: it keeps what it had. */
+/**
+ * [110] A source the daily job call's deadline stopped before its read could start or go on: it keeps what it had.
+ * Also the name of an answer's count of such sources or rows.
+ */
 export const SOURCE_NOT_READ = 'notRead';
 
 /** HTTP status codes the API answers with and the UI reacts to. */

@@ -164,6 +164,7 @@ describe('hosting check', () => {
       apps: 1,
       hosting: 3,
       failedSources: expect.arrayContaining(['Cloudflare status could not be reached (HTTP 503)', 'endoflife.date sent an unexpected format']),
+      notRead: 0,
     });
   });
 
@@ -238,7 +239,7 @@ describe('hosting check', () => {
 
     const summary = await refreshWorkspaceHostingHealth(t.db, t.workspaceId, {fetchText});
 
-    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: []});
+    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: [], notRead: 0});
     expect((await listHosting(t.db, otherWorkspace, theirApp))[0].healthCheckedAt).toBeNull();
     expect((await listHosting(t.db, t.workspaceId, retired))[0].healthCheckedAt).toBeNull();
     await expect(refreshHostingHealth(t.db, t.workspaceId, theirApp, {fetchText})).rejects.toThrow('App not found');
@@ -322,7 +323,7 @@ describe('hosting check', () => {
 
     const summary = await refreshWorkspaceHostingHealth(t.db, t.workspaceId, {fetchText});
 
-    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: []});
+    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: [], notRead: 0});
     expect((await listHosting(t.db, t.workspaceId, second))[0]).toMatchObject({healthCheckedAt: null, healthError: null});
     expect((await listHosting(t.db, t.workspaceId, appId))[0].healthCheckedAt).not.toBeNull();
   });

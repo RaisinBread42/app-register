@@ -206,8 +206,8 @@ export async function refreshDependencyHealth(
   return summary;
 }
 
-/** What one app's check did, what the sources answered, and the notice matches it closed. */
-type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[]};
+/** What one app's check did, what the sources answered, the notice matches it closed, and [110] how many packages it ran out of time for. */
+type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[]; leftOut: number};
 
 /** Checks one app's dependencies and stores the answers; what the run learnt about each source is left to the caller to record. */
 async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId: string, options: RefreshOptions): Promise<AppCheck> {
@@ -225,7 +225,7 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
     await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
   }
   const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
-  return {summary: summarize(results), outcomes, resolved};
+  return {summary: summarize(results), outcomes, resolved, leftOut: rows.length - results.length};
 }
 
 /**
@@ -273,7 +273,7 @@ export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, app
  * Refreshes every active app in the workspace, one app at a time. The daily job
  * calls this. An app archived while it runs is skipped. [110] Past the daily job
  * call's `deadline` no further app is checked, and within one no further package:
- * what was not checked keeps what it had.
+ * what was not checked keeps what it had, and `notRead` counts those apps.
  */
 export async function refreshWorkspaceDependencyHealth(
   db: AppDatabase,
@@ -281,17 +281,18 @@ export async function refreshWorkspaceDependencyHealth(
   sources: PackageSources = createPackageSources(),
   scoreCause: ScoreCause | null = SCORE_CAUSE.dependencyCheck,
   deadline?: Date,
-): Promise<RefreshSummary & {apps: number}> {
+): Promise<RefreshSummary & {apps: number; notRead: number}> {
   const withDependencies = await db
     .selectDistinct({id: apps.id})
     .from(apps)
     .innerJoin(appDependencies, eq(appDependencies.appId, apps.id))
     .where(activeAppsIn(workspaceId));
-  const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0};
+  const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0, notRead: 0};
   const outcomes: SourceOutcome[] = [];
-  for (const app of withDependencies) {
+  for (const [index, app] of withDependencies.entries()) {
     const budgetMs = timeLeft(deadline);
     if (budgetMs === 0) {
+      total.notRead += withDependencies.length - index;
       break;
     }
     const checked = await checkUnlessGone(db, workspaceId, app.id, {sources, scoreCause, budgetMs});
@@ -303,6 +304,7 @@ export async function refreshWorkspaceDependencyHealth(
       total.notFound += summary.notFound;
       total.unavailable += summary.unavailable;
       total.advisories += summary.advisories;
+      total.notRead += checked.leftOut > 0 ? 1 : 0;
     }
   }
   // One record for the whole run: an app's failure is not wiped out by the next app's answer.

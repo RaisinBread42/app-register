@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, gt, isNull, lte, sql} from 'drizzle-orm';
+import {and, asc, desc, eq, gt, isNull, lte, sql, type SQL} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -47,6 +47,17 @@ export async function getWorkspace(db: AppDatabase, workspaceId: string): Promis
 /** [110] Every workspace's id, oldest first: the daily job's operator call works through them one at a time. */
 export async function listWorkspaceIds(db: AppDatabase): Promise<string[]> {
   const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * [110] Every workspace's id for a daily job call that a deadline may cut short: the workspace whose least recent time
+ * in `times` (rows of `workspace_id` and `done_at`) is oldest goes first, so the next call continues where it stopped.
+ * A null `done_at` (never done) counts as the oldest of all, as does a workspace with no rows. Ties go oldest workspace first.
+ */
+export async function listWorkspaceIdsStalestFirst(db: AppDatabase, times: SQL): Promise<string[]> {
+  const stalest = sql`(select min(coalesce(times.done_at, '-infinity')) from (${times}) as times where times.workspace_id = ${workspaces.id})`;
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(sql`${stalest} asc nulls first`, asc(workspaces.createdAt), asc(workspaces.id));
   return rows.map((row) => row.id);
 }
 

@@ -213,7 +213,7 @@ function dailyJob(answer: Schema, description: string) {
     workspaceCount: {...count, description: 'How many workspaces it ran for'},
     workspaces: {
       type: 'array',
-      description: 'One entry per workspace, oldest first, by id only',
+      description: 'One entry per workspace, by id only, in the order the call took them: least recently read or checked first for the sources sync and the health refresh, oldest first otherwise',
       items: {
         oneOf: [
           strict({workspaceId: id, isOk: {const: true}, answer}),
@@ -221,8 +221,11 @@ function dailyJob(answer: Schema, description: string) {
             workspaceId: id,
             isOk: {const: false},
             status: {type: 'integer', description: 'The status this workspace\'s own call would have answered; 503 when it was not reached'},
-            error: {...text, description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline passed before this workspace's turn`},
-            message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one)'},
+            error: {
+              ...text,
+              description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline came before this workspace's turn or stopped part of its work`,
+            },
+            message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one), or what the deadline stopped'},
           }),
         ],
       },
@@ -722,7 +725,11 @@ const schemas = {
     removed: {...count, description: 'Imported earlier and no longer in the file'},
   }),
   DependencyRefresh: strict(refreshCounts),
-  WorkspaceDependencyRefresh: strict({apps: {...count, description: 'Active apps with dependencies'}, ...refreshCounts}),
+  WorkspaceDependencyRefresh: strict({
+    apps: {...count, description: 'Active apps with dependencies'},
+    ...refreshCounts,
+    notRead: {...count, description: '[110] Apps the daily job call\'s deadline stopped before every package was asked: they keep what they had'},
+  }),
   PackageFile: {
     type: 'object',
     description:
@@ -753,6 +760,7 @@ const schemas = {
     apps: {...count, description: 'Active apps a hosting answer was stored for'},
     hosting: {...count, description: 'Hosting rows an answer was stored on'},
     failedSources: {type: 'array', items: text, description: 'Sources that could not be read, each named once'},
+    notRead: {...count, description: '[110] Hosting rows the daily job call\'s deadline left unchecked: they keep what they had'},
   }),
   HostingCatalog: strict({
     providers: {
@@ -1727,7 +1735,10 @@ export const openApiSpec = {
         responses: {
           ...dailyJob(
             strict({
-              refresh: strict({dependencies: ref('WorkspaceDependencyRefresh'), hosting: ref('WorkspaceHostingRefresh')}),
+              refresh: strict({
+                dependencies: ref('WorkspaceDependencyRefresh'),
+                hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check'},
+              }),
             }),
             'Checked',
           ),
