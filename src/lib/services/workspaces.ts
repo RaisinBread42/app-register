@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, gt, isNull, lte, sql} from 'drizzle-orm';
+import {and, asc, count, desc, eq, gt, isNotNull, isNull, lte, min, sql, type SQL} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -6,11 +6,13 @@ import {
   DEFAULT_WORKSPACE_SLUG,
   INVITATION_DAYS,
   MEMBER_ROLE,
+  MS_PER_SECOND,
+  MY_INVITATIONS_MAX,
   PLAN,
   WORKSPACE_CREATE_RATE_LIMIT,
+  WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
   WORKSPACE_CREATE_RATE_WINDOW_MS,
   WORKSPACE_CREATE_UNKNOWN_ADDRESS,
-  WORKSPACE_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_FALLBACK,
   type AuditAction,
   type AuditSubject,
@@ -21,9 +23,10 @@ import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, memberships, userSessions, users, workspaceInvitations, workspaces} from '@/lib/db/schema';
 import {actorColumns, userActor, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, RateLimitedError, ValidationError, isUniqueViolation} from './errors';
-import {atMost, requiredText, validEmail, validRole} from './validation';
+import {validEmail, validRole} from './validation';
 import {INVITATIONS_NEED_COGNITO, areInvitationsOn} from '@/lib/invitations-mode';
 import {createRateLimiter, rateLimitKey} from '@/lib/rate-limit';
+import {workspaceNameProblem} from '@/lib/workspace-name';
 
 /** Creates the default workspace if missing and returns its id. Safe to run repeatedly. */
 export async function ensureDefaultWorkspace(db: AppDatabase): Promise<string> {
@@ -78,11 +81,14 @@ export async function hasDemoData(db: AppDatabase, workspaceId: string): Promise
  * Admin renames the workspace and invites people by email. An email an Admin types is not proof of who owns it, so an
  * invitation becomes a membership only for an account whose email an identity provider verified ([82]: Cognito), never
  * at a password sign-in, and inviting needs Cognito sign-in. Invitations expire after INVITATION_DAYS. Every change is
- * an audit event. [111] Someone new with Cognito starts their own workspace, so creating one is rate limited.
+ * an audit event. [111] Someone new with Cognito starts their own workspace, so creating one is rate limited; and since
+ * anyone can now be an Admin and invite any email, an invitation becomes a membership only when its invitee joins it.
  */
 
 /** A workspace as its member sees it in the switcher. */
 export type MyWorkspace = {id: string; name: string; role: MemberRole};
+/** [111] An open invitation, as its invitee is offered it: which workspace, and as what. No email, no inviter. */
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole};
 /** An invitation, as Settings › Workspace lists it (Admins only: it holds an email). It expires at `expiresAt`. */
 export type InvitationView = {
   id: string;
@@ -105,34 +111,58 @@ const INVITATION_MS = INVITATION_DAYS * DAY_MS;
 const SLUG_SEPARATORS = /[^a-z0-9]+/g;
 const SLUG_EDGE_DASHES = /^-+|-+$/g;
 const SLUG_SUFFIX_LENGTH = 8;
-/** [111] Line breaks and other control characters: a name is one line of plain text. */
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 const TOO_MANY_WORKSPACES = 'Too many workspaces were started from here in the last hour. Please try again later.';
+const BUSY_STARTING_WORKSPACES = 'Many new workspaces were started in the last hour, so starting one is paused. Please try again later.';
 
-/** A workspace's name: required, one line, at most WORKSPACE_NAME_MAX_LENGTH characters. */
+/** A workspace's name, trimmed, by the one rule in `workspace-name.ts`; a 400 saying why when it is not one. */
 export function workspaceName(value: unknown): string {
-  const name = atMost(requiredText(value, 'name'), WORKSPACE_NAME_MAX_LENGTH, 'name');
-  if (CONTROL_CHARACTERS.test(name)) {
-    throw new ValidationError('The name must be one line of text');
+  const problem = workspaceNameProblem(value);
+  if (problem) {
+    throw new ValidationError(problem);
   }
-  return name;
+  return (value as string).trim();
 }
 
-const allowCreationBy = createRateLimiter(WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_WINDOW_MS);
+/** [111] Workspaces started from each visitor address, in this server's memory: addresses are never stored. */
 const allowCreationFrom = createRateLimiter(WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_WINDOW_MS);
 
 /**
- * [111] Counts one workspace creation by this person and from this visitor address (the last X-Forwarded-For entry; an
- * IPv6 /64 counts as one), and refuses it (429) past WORKSPACE_CREATE_RATE_LIMIT of either in the window, so sign-ups
- * cannot make workspaces in bulk. Requests whose address cannot be read share one count. Kept in this server's memory.
+ * [111] Called just before a workspace is made, so only workspaces actually made count (a refused name or a repeated
+ * request costs nothing). Refuses it (429) when, in the last window, everyone together made
+ * WORKSPACE_CREATE_RATE_LIMIT_TOTAL (bulk sign-up; as [91], everyone's count comes first), or this person made
+ * WORKSPACE_CREATE_RATE_LIMIT: both counted from the workspaces themselves, so every server copy shares them. Then it
+ * counts the workspace against the visitor's address (the last X-Forwarded-For entry; an IPv6 /64 counts as one;
+ * requests whose address cannot be read share one count), up to WORKSPACE_CREATE_RATE_LIMIT.
  */
-export function countWorkspaceCreation(userId: string, visitor: string | null, now = new Date()): void {
-  const counts = [allowCreationBy(userId, now.getTime()), allowCreationFrom(visitor ? rateLimitKey(visitor) : WORKSPACE_CREATE_UNKNOWN_ADDRESS, now.getTime())];
-  const refused = counts.filter((count) => !count.isAllowed);
-  if (refused.length > 0) {
-    console.warn('Workspace creation refused: rate limited', {userId});
-    throw new RateLimitedError(TOO_MANY_WORKSPACES, Math.max(...refused.map((count) => count.retryAfterSeconds)));
+async function refuseTooManyWorkspaces(tx: AppDatabase, userId: string, visitor: string | null, now: Date): Promise<void> {
+  const everyone = await madeInWindow(tx, now);
+  if (everyone.made >= WORKSPACE_CREATE_RATE_LIMIT_TOTAL) {
+    throw refusedCreation(userId, BUSY_STARTING_WORKSPACES, everyone.retryAfterSeconds);
   }
+  const theirs = await madeInWindow(tx, now, eq(workspaces.createdByUserId, userId));
+  if (theirs.made >= WORKSPACE_CREATE_RATE_LIMIT) {
+    throw refusedCreation(userId, TOO_MANY_WORKSPACES, theirs.retryAfterSeconds);
+  }
+  const fromAddress = allowCreationFrom(visitor ? rateLimitKey(visitor) : WORKSPACE_CREATE_UNKNOWN_ADDRESS, now.getTime());
+  if (!fromAddress.isAllowed) {
+    throw refusedCreation(userId, TOO_MANY_WORKSPACES, fromAddress.retryAfterSeconds);
+  }
+}
+
+/** A 429 for a refused workspace creation, logged by the person's id only. */
+function refusedCreation(userId: string, message: string, retryAfterSeconds: number): RateLimitedError {
+  console.warn('Workspace creation refused: rate limited', {userId});
+  return new RateLimitedError(message, retryAfterSeconds);
+}
+
+/** How many workspaces (all, or `whose`) were made in the window before `now`, and the seconds until the first of them leaves it. */
+async function madeInWindow(tx: AppDatabase, now: Date, whose?: SQL): Promise<{made: number; retryAfterSeconds: number}> {
+  const [row] = await tx
+    .select({made: count(), oldest: min(workspaces.createdAt)})
+    .from(workspaces)
+    .where(and(gt(workspaces.createdAt, new Date(now.getTime() - WORKSPACE_CREATE_RATE_WINDOW_MS)), whose));
+  const leavesAt = (row.oldest ?? now).getTime() + WORKSPACE_CREATE_RATE_WINDOW_MS;
+  return {made: row.made, retryAfterSeconds: Math.max(1, Math.ceil((leavesAt - now.getTime()) / MS_PER_SECOND))};
 }
 
 /** The slug a name gives: lower case, a-z and 0-9 with dashes between. A name with neither gets a fixed word. */
@@ -144,9 +174,17 @@ function slugFor(name: string): string {
 /**
  * Creates a workspace with the person as its Admin, and makes it their last-used one, so they land in it. With a
  * `creationKey` (the request's Idempotency-Key) it runs at most once per person and key: a repeat answers with the
- * workspace the first run made, wherever the person's session is now.
+ * workspace the first run made, wherever the person's session is now. [111] Within the rate limit, for the person and
+ * for `visitor` (their address, when known), with every auth provider.
  */
-export async function createWorkspace(db: AppDatabase, userId: string, name: unknown, creationKey: string | null = null, now = new Date()): Promise<MyWorkspace> {
+export async function createWorkspace(
+  db: AppDatabase,
+  userId: string,
+  name: unknown,
+  creationKey: string | null = null,
+  now = new Date(),
+  visitor: string | null = null,
+): Promise<MyWorkspace> {
   const cleanName = workspaceName(name);
   return db.transaction(async (tx) => {
     const [user] = await tx.select({name: users.name}).from(users).where(eq(users.id, userId));
@@ -165,10 +203,11 @@ export async function createWorkspace(db: AppDatabase, userId: string, name: unk
         return earlier;
       }
     }
+    await refuseTooManyWorkspaces(tx, userId, visitor, now);
     const id = newId();
     const base = slugFor(cleanName);
     // [83] A new workspace starts on the free plan.
-    const row = {id, name: cleanName, createdByUserId: userId, creationKey, plan: PLAN.free};
+    const row = {id, name: cleanName, createdByUserId: userId, creationKey, plan: PLAN.free, createdAt: now};
     const [inserted] = await tx.insert(workspaces).values({...row, slug: base}).onConflictDoNothing({target: workspaces.slug}).returning({id: workspaces.id});
     if (!inserted) {
       // The slug is taken: a short random part keeps it unique without asking the person for another name.
@@ -352,39 +391,57 @@ export async function revokeInvitation(db: AppDatabase, workspaceId: string, inv
 }
 
 /**
- * Turns the open, unexpired invitations for this email into memberships. [82]'s sign-in callback calls it with the
- * email Cognito verified, after setting the account's `email_verified_at`; password sign-in never calls it. Only the
- * account whose own email it is, with that email verified, can accept; any other pair accepts nothing. A revoked or
- * expired invitation never becomes a membership. Every accepted invitation is an audit event. Returns the workspaces joined.
+ * [111] The open, unexpired invitations to this person's own email, oldest first, at most MY_INVITATIONS_MAX: only with
+ * invitations on, and only once an identity provider verified the email, since before that it proves nothing about who
+ * reads them. Each names the workspace and the role, never who else is in it.
  */
-export async function acceptPendingInvitations(db: AppDatabase, userId: string, email: string, now = new Date()): Promise<string[]> {
-  const address = email.trim().toLowerCase();
+export async function listMyInvitations(db: AppDatabase, userId: string, now = new Date()): Promise<MyInvitation[]> {
+  if (!areInvitationsOn()) {
+    return [];
+  }
+  return db
+    .select({id: workspaceInvitations.id, workspaceName: workspaces.name, role: workspaceInvitations.role})
+    .from(workspaceInvitations)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
+    .innerJoin(users, eq(users.email, workspaceInvitations.email))
+    .where(and(eq(users.id, userId), isNotNull(users.emailVerifiedAt), isOpen(), gt(workspaceInvitations.createdAt, expiredBefore(now))))
+    .orderBy(asc(workspaceInvitations.createdAt), asc(workspaceInvitations.id))
+    .limit(MY_INVITATIONS_MAX);
+}
+
+/**
+ * [111] The invitee joins one workspace by choosing its invitation (never on sign-in alone: anyone can sign up and invite
+ * any email). Only an open, unexpired invitation to this account's own email, once an identity provider verified that
+ * email, with invitations on; anything else (someone else's, used, revoked, expired or made up) is the same 404, so the
+ * answer tells nothing. The membership becomes their last-used one, so they land in it; accepting is an audit event.
+ */
+export async function acceptInvitation(db: AppDatabase, userId: string, invitationId: string, now = new Date()): Promise<MyWorkspace> {
+  if (!areInvitationsOn()) {
+    throw new ValidationError(INVITATIONS_NEED_COGNITO);
+  }
   return db.transaction(async (tx) => {
     const [user] = await tx.select({name: users.name, email: users.email, emailVerifiedAt: users.emailVerifiedAt}).from(users).where(eq(users.id, userId));
-    if (!user || user.email !== address || !user.emailVerifiedAt) {
-      return [];
+    const [invitation] =
+      user?.emailVerifiedAt && isUuid(invitationId)
+        ? await tx
+            .select({workspaceId: workspaceInvitations.workspaceId, role: workspaceInvitations.role})
+            .from(workspaceInvitations)
+            .where(and(eq(workspaceInvitations.id, invitationId), eq(workspaceInvitations.email, user.email), isOpen(), gt(workspaceInvitations.createdAt, expiredBefore(now))))
+            .for('update')
+        : [];
+    if (!invitation) {
+      throw new NotFoundError(INVITATION_NOT_FOUND);
     }
-    const open = await tx
-      .select({id: workspaceInvitations.id, workspaceId: workspaceInvitations.workspaceId, role: workspaceInvitations.role})
-      .from(workspaceInvitations)
-      .where(and(eq(workspaceInvitations.email, address), isOpen(), gt(workspaceInvitations.createdAt, expiredBefore(now))))
-      .orderBy(asc(workspaceInvitations.createdAt))
-      .for('update');
-    const actor = userActor(user.name, userId);
-    const joined: string[] = [];
-    for (const invitation of open) {
-      await tx.update(workspaceInvitations).set({acceptedAt: now}).where(eq(workspaceInvitations.id, invitation.id));
-      const [added] = await tx
-        .insert(memberships)
-        .values({id: newId(), workspaceId: invitation.workspaceId, userId, role: invitation.role})
-        .onConflictDoNothing()
-        .returning({id: memberships.id});
-      await recordWorkspaceEvent(tx, invitation.workspaceId, AUDIT_ACTION.invitationAccepted, actor, AUDIT_SUBJECT.invitation, invitation.id, null, invitation.role, now);
-      if (added) {
-        joined.push(invitation.workspaceId);
-      }
-    }
-    return joined;
+    await tx.update(workspaceInvitations).set({acceptedAt: now}).where(eq(workspaceInvitations.id, invitationId));
+    await tx.insert(memberships).values({id: newId(), workspaceId: invitation.workspaceId, userId, role: invitation.role}).onConflictDoNothing();
+    const [joined] = await tx
+      .update(memberships)
+      .set({lastUsedAt: now})
+      .where(and(eq(memberships.workspaceId, invitation.workspaceId), eq(memberships.userId, userId)))
+      .returning({role: memberships.role});
+    await recordWorkspaceEvent(tx, invitation.workspaceId, AUDIT_ACTION.invitationAccepted, userActor(user.name, userId), AUDIT_SUBJECT.invitation, invitationId, null, invitation.role, now);
+    const {name} = await getWorkspace(tx, invitation.workspaceId);
+    return {id: invitation.workspaceId, name, role: joined.role};
   });
 }
 

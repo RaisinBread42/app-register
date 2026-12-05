@@ -1,4 +1,5 @@
 import {PG_ERROR_CODE, type PlanLimitErrorCode, type SignInError} from '@/lib/constants';
+import type {MyInvitation} from './workspaces';
 
 /** Bad input from the caller: the API answers 400 with the message. */
 export class ValidationError extends Error {
@@ -69,13 +70,15 @@ export class RateLimitedError extends Error {
 
 /**
  * [82] A Cognito sign-in refused for a reason the person can act on: the API answers 403 with the message, a `code`
- * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own).
+ * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own) and [111]
+ * their open invitations, to join with a click.
  */
 export class SignInRefusedError extends ForbiddenError {
   constructor(
     message: string,
     readonly code: SignInError,
     readonly email: string | null = null,
+    readonly invitations: MyInvitation[] = [],
   ) {
     super(message);
     this.name = 'SignInRefusedError';

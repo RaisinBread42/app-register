@@ -1,6 +1,6 @@
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API_HEADER, APP_KIND, ENV, MEMBER_ROLE, PLAN, WORKSPACE_CREATE_RATE_LIMIT} from '@/lib/constants';
+import {API_HEADER, APP_KIND, ENV, MEMBER_ROLE, PLAN, WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_LIMIT_TOTAL} from '@/lib/constants';
 import {callApi as callApiOnce, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {workspaces} from '@/lib/db/schema';
@@ -21,8 +21,9 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 
 /**
  * [111] Sign-up through the API, against a fake Cognito (PGlite; answers checked against the OpenAPI spec): workspace
- * creation is rate limited (AC3), nobody unauthenticated creates one, and someone with no workspace reaches no
- * workspace's data before they start their own. Fictional people, example.test and documentation addresses only.
+ * creation is rate limited (AC3), invitations are joined only with the invitee's click (AC2), nobody unauthenticated
+ * creates a workspace, and someone with no workspace reaches no workspace's data before they start or join one.
+ * Fictional people, example.test and documentation addresses only.
  */
 
 const PASSWORD = 'a long enough password';
@@ -61,15 +62,17 @@ describe('[111] sign-up through the API', () => {
     vi.unstubAllGlobals();
   });
 
-  /** Someone new signs in with Cognito from `address`, naming a workspace to start or not. */
-  function signUp(who: string, address: string, workspaceName?: string) {
+  /** Someone signs in with Cognito from `address`, choosing an invitation to join or a workspace to start, or neither. */
+  function signUp(who: string, address: string, workspaceName?: unknown, invitationId?: string) {
     const code = `code-${newId()}`;
     const nonce = `nonce-${newId()}`;
     cognito.issue(code, VERIFIER, signedToken(idClaims({sub: `sub-${who}`, email: `${who}@example.test`, nonce})));
-    return callApi('', 'POST', '/api/sessions/cognito', {key: null, headers: from(address), body: {code, codeVerifier: VERIFIER, nonce, workspaceName}});
+    return callApi('', 'POST', '/api/sessions/cognito', {key: null, headers: from(address), body: {code, codeVerifier: VERIFIER, nonce, workspaceName, invitationId}});
   }
 
   const workspaceCount = async () => (await t.db.select({id: workspaces.id}).from(workspaces)).length;
+  const createAsMorgan = (address: string, name: unknown, idempotencyKey?: string) =>
+    callApi(morganToken, 'POST', '/api/workspaces', {headers: from(address), body: {name}, idempotencyKey});
 
   it('AC3: workspace creation is rate limited per person and per visitor address (the last X-Forwarded-For entry), with a 429 and Retry-After', async () => {
     // Per address: sign-ups from one address, whatever the client puts before it.
@@ -81,15 +84,55 @@ describe('[111] sign-up through the API', () => {
     expect(Number(fromSameAddress.headers.get(API_HEADER.retryAfter))).toBeGreaterThan(0);
     expect((await signUp('sasha', '198.51.100.31', 'Sasha Consulting')).status).toBe(201);
 
-    // Per person: a signed-in Admin making workspaces from different addresses.
+    // Per person: a signed-in Admin making workspaces from different addresses, with local sign-in too ([111] AC4).
+    vi.stubEnv(ENV.authProvider, 'local');
     for (let index = 0; index < WORKSPACE_CREATE_RATE_LIMIT; index += 1) {
-      expect((await callApi(morganToken, 'POST', '/api/workspaces', {headers: from(`198.51.100.${40 + index}`), body: {name: `Client ${index}`}})).status).toBe(201);
+      expect((await createAsMorgan(`198.51.100.${40 + index}`, `Client ${index}`)).status).toBe(201);
     }
     const before = await workspaceCount();
-    const oneMore = await callApi(morganToken, 'POST', '/api/workspaces', {headers: from('198.51.100.99'), body: {name: 'One too many'}});
+    const oneMore = await createAsMorgan('198.51.100.99', 'One too many');
     expect(oneMore.status).toBe(429);
     expect(oneMore.body.error).toMatch(/Too many workspaces/);
     expect(await workspaceCount()).toBe(before);
+  });
+
+  it('only workspaces actually made count: refused names (a line separator too) and a repeated request cost nothing, and a repeat at the limit answers with the first', async () => {
+    for (const name of ['   ', 'Acme\tLtd', 'Acme\u2028Ltd', 'Acme\u2029Ltd', 'A'.repeat(81)]) {
+      for (const attempt of [1, 2]) {
+        expect((await createAsMorgan(`198.51.100.${attempt}`, name)).status).toBe(400);
+      }
+    }
+    for (let index = 0; index < WORKSPACE_CREATE_RATE_LIMIT - 1; index += 1) {
+      expect((await createAsMorgan(`198.51.100.${40 + index}`, `Client ${index}`)).status).toBe(201);
+    }
+    const key = newId();
+    const tenth = await createAsMorgan('198.51.100.60', 'Tenth', key);
+    expect(tenth.status).toBe(201);
+
+    // The browser sends the same Create again (a lost answer): the first workspace, not a 429, and nothing new.
+    const before = await workspaceCount();
+    const repeat = await createAsMorgan('198.51.100.61', 'Tenth', key);
+    expect([repeat.status, repeat.body.workspace.id, await workspaceCount()]).toEqual([201, tenth.body.workspace.id, before]);
+    expect((await createAsMorgan('198.51.100.62', 'Eleventh')).status).toBe(429);
+  });
+
+  it(`at most ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} new workspaces an hour from everyone together (bulk sign-up), then the same 429 for anyone, from anywhere`, async () => {
+    const recently = new Date(Date.now() - 10 * 60_000);
+    const bulk = Array.from({length: WORKSPACE_CREATE_RATE_LIMIT_TOTAL - (await workspaceCount())}, (_, index) => ({
+      id: newId(),
+      name: `Bulk ${index}`,
+      slug: `bulk-${index}`,
+      createdAt: recently,
+    }));
+    await t.db.insert(workspaces).values(bulk);
+
+    const signUpRefused = await signUp('casey', '203.0.113.77', 'Casey Consulting');
+    const createRefused = await createAsMorgan('203.0.113.78', 'Contoso North');
+
+    expect([signUpRefused.status, createRefused.status]).toEqual([429, 429]);
+    expect(Number(signUpRefused.headers.get(API_HEADER.retryAfter))).toBeGreaterThan(0);
+    expect(createRefused.body.error).toMatch(/try again later/);
+    expect(await workspaceCount()).toBe(WORKSPACE_CREATE_RATE_LIMIT_TOTAL);
   });
 
   it('security: nobody unauthenticated creates a workspace: no token, an API key, or a Cognito code that does not verify', async () => {
@@ -115,7 +158,7 @@ describe('[111] sign-up through the API', () => {
 
     const noWorkspace = await signUp('quinn', '198.51.100.50');
     expect(noWorkspace.status).toBe(403);
-    expect(noWorkspace.body).toEqual({error: expect.stringMatching(/not in any workspace yet/), code: 'no-workspace', email: 'quinn@example.test'});
+    expect(noWorkspace.body).toEqual({error: expect.stringMatching(/not in any workspace yet/), code: 'no-workspace', email: 'quinn@example.test', invitations: []});
     expect(noWorkspace.body.token).toBeUndefined();
 
     const started = await signUp('quinn', '198.51.100.50', 'Contoso');
@@ -129,5 +172,52 @@ describe('[111] sign-up through the API', () => {
     expect((await callApi(token, 'GET', '/api/apps')).body.apps).toEqual([]);
     expect((await callApi(token, 'GET', '/api/workspaces')).body.workspaces).toEqual([{id: started.body.workspace.id, name: 'Contoso', role: MEMBER_ROLE.admin}]);
     expect((await callApi(token, 'POST', `/api/workspaces/${contosoId}/switch`)).status).toBe(404);
+  });
+
+  it('security (ADV111-8): a stranger who signs up and invites someone does not get them by their signing in; they join only with their own click', async () => {
+    const mallory = await signUp('mallory', '198.51.100.66', 'Northwind IT (official)');
+    expect(mallory.status).toBe(201);
+    const invited = await callApi(mallory.body.token, 'POST', '/api/workspace/invitations', {body: {email: 'casey@example.test', role: MEMBER_ROLE.admin}});
+    expect(invited.status).toBe(201);
+
+    // Casey signs up on their own, never having heard of Mallory: offered the invitation, in nothing.
+    const casey = await signUp('casey', '198.51.100.67');
+    const malloryMembers = async () => JSON.stringify((await callApi(mallory.body.token, 'GET', '/api/users')).body);
+
+    expect(casey.status).toBe(403);
+    expect(casey.body.invitations).toEqual([{id: invited.body.invitation.id, workspaceName: 'Northwind IT (official)', role: MEMBER_ROLE.admin}]);
+    expect(casey.body.token).toBeUndefined();
+    expect(await malloryMembers()).not.toContain('casey@example.test');
+
+    // Only Casey's Join (the invitation riding Casey's next sign-in) puts Casey there.
+    const joined = await signUp('casey', '198.51.100.67', undefined, invited.body.invitation.id);
+    expect([joined.status, joined.body.workspace.name]).toEqual([201, 'Northwind IT (official)']);
+    expect(await malloryMembers()).toContain('casey@example.test');
+  });
+
+  it('AC2: someone who already has a workspace sees a new invitation and joins it with one click; nobody else can use it, nor a used or revoked one', async () => {
+    const quinn = (await signUp('quinn', '198.51.100.70', 'Quinn Consulting')).body.token as string;
+    const riley = (await signUp('riley', '198.51.100.71', 'Riley Consulting')).body.token as string;
+    const forQuinn = (await callApi(morganToken, 'POST', '/api/workspace/invitations', {body: {email: 'quinn@example.test', role: MEMBER_ROLE.member}})).body.invitation;
+    const revoked = (await callApi(morganToken, 'POST', '/api/workspace/invitations', {body: {email: 'riley@example.test', role: MEMBER_ROLE.admin}})).body.invitation;
+    await callApi(morganToken, 'POST', `/api/workspace/invitations/${revoked.id}/revoke`);
+    const apiKey = (await createApiKey(t.db, contosoId, 'Script')).key;
+    const accept = (token: string, id: string) => callApi(token, 'POST', `/api/invitations/${id}/accept`);
+
+    // Offered only to its invitee; nothing is joined until they choose it.
+    expect((await callApi(quinn, 'GET', '/api/invitations')).body.invitations).toEqual([{id: forQuinn.id, workspaceName: 'Contoso', role: MEMBER_ROLE.member}]);
+    expect((await callApi(riley, 'GET', '/api/invitations')).body.invitations).toEqual([]);
+    expect((await callApi(quinn, 'GET', '/api/workspaces')).body.workspaces).toHaveLength(1);
+    // Someone else's, a revoked one, a made-up one, or with an API key: refused, and nothing is joined.
+    expect([(await accept(riley, forQuinn.id)).status, (await accept(riley, revoked.id)).status, (await accept(riley, newId())).status]).toEqual([404, 404, 404]);
+    expect((await accept(apiKey, forQuinn.id)).status).toBe(403);
+
+    const joined = await accept(quinn, forQuinn.id);
+    expect([joined.status, joined.body.workspace]).toEqual([200, {id: contosoId, name: 'Contoso'}]);
+    expect((await callApi(quinn, 'POST', `/api/workspaces/${contosoId}/switch`)).body.workspace.name).toBe('Contoso');
+    expect((await callApi(quinn, 'GET', '/api/sessions/current')).body.user.role).toBe(MEMBER_ROLE.member);
+    // Used: no longer offered, and joining again is the same 404.
+    expect((await callApi(quinn, 'GET', '/api/invitations')).body.invitations).toEqual([]);
+    expect((await accept(quinn, forQuinn.id)).status).toBe(404);
   });
 });

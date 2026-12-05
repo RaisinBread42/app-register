@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {describe, expect, it, vi} from 'vitest';
-import {ROUTES} from '@/lib/constants';
+import {MEMBER_ROLE, ROUTES} from '@/lib/constants';
 import {cognitoConfig} from '@/lib/auth-provider';
 import {TEST_COGNITO} from '@/lib/services/test/fake-cognito';
 import {ApiError, type CognitoSessionStart} from './api-client';
@@ -99,19 +99,21 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
     expect((await refused.outcome).destination).toBe(`${ROUTES.signIn}?error=failed`);
   });
 
-  it('someone in no workspace yet gets no session; the sign-in page names the email they signed in with', async () => {
+  it('someone in no workspace yet gets no session; the sign-in page names the email they signed in with, and [111] their invitations', async () => {
     const {flow} = startCognitoSignIn(TEST_COGNITO, '/');
-    const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'quinn@example.test')));
+    const invitations = [{id: 'i1', workspaceName: 'Contoso', role: MEMBER_ROLE.member}];
+    const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'quinn@example.test', invitations)));
 
     expect(await callback(flow, {code: 'c', state: flow.state}, reject).outcome).toEqual({
       session: null,
       destination: `${ROUTES.signIn}?error=no-workspace`,
       signedInAs: 'quinn@example.test',
+      invitations,
     });
   });
 
   it('[111] starting a workspace past the rate limit (429) reads as such, with no session', async () => {
-    const {flow} = startCognitoSignIn(TEST_COGNITO, '/', 'Northwind Traders');
+    const {flow} = startCognitoSignIn(TEST_COGNITO, '/', {workspaceName: 'Northwind Traders'});
     const limited = vi.fn(async () => Promise.reject(new ApiError(429, 'Too many workspaces')));
 
     expect(await callback(flow, {code: 'c', state: flow.state}, limited).outcome).toEqual({session: null, destination: `${ROUTES.signIn}?error=too-many-workspaces`});
@@ -121,7 +123,7 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
   it.each(['https://evil.example.test/', '//evil.example.test/x', '/\\evil.example.test', 'javascript:alert(1)'])(
     'never sends the browser off this site after signing in: next = %s',
     async (next) => {
-      const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next, workspaceName: ''})) as CognitoFlow;
+      const flow = readFlowCookie(flowCookieValue({state: 's', nonce: 'n', verifier: 'v', next, invitationId: '', workspaceName: ''})) as CognitoFlow;
       const {outcome} = callback(flow, {code: 'c', state: 's'});
 
       expect((await outcome).destination).toBe(ROUTES.home);

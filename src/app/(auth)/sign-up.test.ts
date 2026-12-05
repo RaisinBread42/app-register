@@ -1,18 +1,21 @@
 import {eq} from 'drizzle-orm';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {COGNITO_FLOW_COOKIE, ENV, MEMBER_ROLE, PLAN, ROUTES, SIGN_IN_ERROR, UI_QUERY} from '@/lib/constants';
+import {COGNITO_FLOW_COOKIE, ENV, MEMBER_ROLE, PLAN, ROUTES, SIGN_IN_ERROR, UI_QUERY, WORKSPACE_CREATE_RATE_LIMIT} from '@/lib/constants';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
+import {newId} from '@/lib/db/ids';
 import {workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {authenticateSession} from '@/lib/services/sessions';
+import {userActor} from '@/lib/services/actor';
+import {authenticateSession, signIn} from '@/lib/services/sessions';
 import {fakeCognito, idClaims, signedToken, TEST_COGNITO, type FakeCognito} from '@/lib/services/test/fake-cognito';
 import {createFirstAdmin} from '@/lib/services/users';
-import {publicApiClient} from '@/lib/ui/api-client';
-import {finishCognitoSignIn, type CognitoSignInRequest} from '@/lib/ui/cognito-callback';
+import {inviteMember} from '@/lib/services/workspaces';
+import {publicApiClient, type CognitoSignInRequest} from '@/lib/ui/api-client';
+import {finishCognitoSignIn} from '@/lib/ui/cognito-callback';
 import {readFlowCookie, startCognitoSignIn, type CognitoFlow} from '@/lib/ui/cognito-flow';
 import {keepSignedInAs, takeCognitoFlow} from '@/lib/ui/session-cookie';
-import {startOwnWorkspaceAction} from './actions';
+import {joinInvitedWorkspaceAction, startOwnWorkspaceAction} from './actions';
 import SignInPage from './sign-in/page';
 
 let t: TestDb;
@@ -33,8 +36,9 @@ vi.mock('next/headers', () => ({
 
 /**
  * [111] Sign-up in the browser's steps, minus the browser: the sign-in page offers someone in no workspace "Create your
- * workspace" (AC1), the name travels through a fresh Cognito sign-in to the API, local sign-in is unchanged (AC4), and
- * the page's words (AC5). Real route handlers on PGlite, a fake Cognito. Fictional people and example.test only.
+ * workspace" (AC1), or first Join for each invitation (AC2); the choice travels through a fresh Cognito sign-in to the
+ * API; local sign-in has no sign-up and the same name rule and limits (AC4); the page's words (AC5). Real route
+ * handlers on PGlite, a fake Cognito. Fictional people and example.test only.
  */
 
 const APP_URL = 'http://register.test';
@@ -47,10 +51,13 @@ const COGNITO_ENV = {
   [ENV.appPublicUrl]: 'https://app-register.example.test',
 };
 const QUINN = {sub: 'cognito-sub-quinn', email: 'quinn@example.test'};
+const PASSWORD = 'a long enough password';
 /** Trust claims the product never makes (the guard in personal-data.test.ts). */
 const TRUST_CLAIM = /audited|certified|certification|accredited|SOC ?2|ISO ?27001/i;
 
 let cognito: FakeCognito;
+let contosoId: string;
+let morganId: string;
 
 /** The page as text, tags removed. */
 async function signInPage(query: Record<string, string> = {}): Promise<string> {
@@ -79,7 +86,8 @@ const signInThroughApi = (input: CognitoSignInRequest) => publicApiClient().sign
 beforeEach(async () => {
   t = await createTestDb();
   jar.clear();
-  await createFirstAdmin(t.db, {setupPassword: 'setup', name: 'Morgan Admin', email: 'morgan@example.test', password: 'a long enough password'}, 'setup');
+  ({workspaceId: contosoId, userId: morganId} = await createFirstAdmin(t.db, {setupPassword: 'setup', name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, 'setup'));
+  await t.db.update(workspaces).set({name: 'Contoso'}).where(eq(workspaces.id, contosoId));
   cognito = fakeCognito();
   vi.stubEnv(ENV.appUrl, APP_URL);
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (url.startsWith(APP_URL) ? fetchFromRoutes(url, init) : cognito.fetch(url, init ?? {})));
@@ -91,19 +99,27 @@ afterEach(() => {
 });
 
 const useCognito = () => Object.entries(COGNITO_ENV).forEach(([name, value]) => vi.stubEnv(name, value));
+const workspaceCount = async () => (await t.db.select({id: workspaces.id}).from(workspaces)).length;
+
+/** Quinn's first Cognito sign-in: in no workspace, so the callback keeps the email and invitations for the sign-in page. */
+async function signInInNoWorkspace() {
+  const flow = startCognitoSignIn(TEST_COGNITO, ROUTES.home).flow;
+  const outcome = await finishCognitoSignIn(flow, cognitoReturns(flow), signInThroughApi);
+  await keepSignedInAs(outcome.signedInAs ?? '', outcome.invitations);
+  return outcome;
+}
 
 describe('[111] sign-up on the sign-in page', () => {
   it('AC1: someone signed in with Cognito in no workspace is offered "Create your workspace", and Create makes them its Admin, on the free plan, landing on its Overview', async () => {
     useCognito();
-    const first = startCognitoSignIn(TEST_COGNITO, ROUTES.home).flow;
-    const noWorkspace = await finishCognitoSignIn(first, cognitoReturns(first), signInThroughApi);
-    expect(noWorkspace).toEqual({session: null, destination: `${ROUTES.signIn}?error=${SIGN_IN_ERROR.noWorkspace}`, signedInAs: QUINN.email});
-    await keepSignedInAs(QUINN.email);
+    const noWorkspace = await signInInNoWorkspace();
+    expect(noWorkspace).toEqual({session: null, destination: `${ROUTES.signIn}?error=${SIGN_IN_ERROR.noWorkspace}`, signedInAs: QUINN.email, invitations: []});
 
     const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
     expect(page).toContain('Create your workspace');
     expect(page).toContain(`You're signed in as ${QUINN.email}`);
     expect(page).toContain('Workspace name');
+    expect(page).not.toContain('Join');
     expect(page).not.toContain('Ask an Admin to invite you');
 
     // Create: the name goes with a fresh Cognito sign-in, which comes straight back.
@@ -119,8 +135,43 @@ describe('[111] sign-up on the sign-in page', () => {
     expect(own).toEqual({name: 'Northwind Traders', plan: PLAN.free});
   });
 
-  it('AC4: with AUTH_PROVIDER=local nothing changes: the password form, no sign-up words or form, and no way to start a workspace signed out', async () => {
-    const before = (await t.db.select({id: workspaces.id}).from(workspaces)).length;
+  it('AC2: someone invited sees the invitation first, with Join as the one primary action, and joins with one click instead of creating a workspace', async () => {
+    useCognito();
+    const invitationId = await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId));
+    const before = await workspaceCount();
+    await signInInNoWorkspace();
+
+    const html = renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace})}));
+    const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
+    expect(page).toContain("You're invited");
+    expect(page.indexOf('Join Contoso')).toBeLessThan(page.indexOf('Workspace name'));
+    expect(page).toContain("You're invited as Member.");
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+    expect(html.indexOf('data-variant="primary"')).toBeLessThan(html.indexOf('Join Contoso'));
+
+    // Join: the invitation goes with a fresh Cognito sign-in, which comes straight back into Contoso.
+    expect(await redirectOf(() => joinInvitedWorkspaceAction(invitationId))).toMatch(`https://${TEST_COGNITO.domain}/oauth2/authorize?`);
+    const flow = (await takeCognitoFlow()) as CognitoFlow;
+    expect(flow).toMatchObject({next: ROUTES.home, invitationId, workspaceName: ''});
+    const joined = await finishCognitoSignIn(flow, cognitoReturns(flow), signInThroughApi);
+
+    expect(joined.destination).toBe(ROUTES.home);
+    expect(await authenticateSession(t.db, joined.session?.token ?? '')).toMatchObject({workspaceId: contosoId, role: MEMBER_ROLE.member});
+    expect(await workspaceCount()).toBe(before);
+  });
+
+  it('a name the API refuses (a pasted tab, a line separator, too long) is refused on the form with its reason, before going to Cognito', async () => {
+    useCognito();
+
+    for (const name of ['Northwind\tTraders', 'Northwind\u2028Traders', 'N'.repeat(81)]) {
+      expect(await startOwnWorkspaceAction(name)).toEqual({ok: false, error: expect.stringMatching(/one line|longer than 80/)});
+    }
+    expect(await joinInvitedWorkspaceAction('not-an-invitation')).toEqual({ok: false, error: expect.any(String)});
+    expect(jar.has(COGNITO_FLOW_COOKIE)).toBe(false);
+  });
+
+  it('AC4: with AUTH_PROVIDER=local there is no public sign-up, and the name rule and creation limits are the same as with Cognito', async () => {
+    const before = await workspaceCount();
 
     const queries: Record<string, string>[] = [{}, {[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace}];
     for (const query of queries) {
@@ -133,7 +184,15 @@ describe('[111] sign-up on the sign-in page', () => {
     expect(jar.has(COGNITO_FLOW_COOKIE)).toBe(false);
     const viaApi = await callApi('', 'POST', '/api/sessions/cognito', {key: null, body: {code: 'c', codeVerifier: 'v', nonce: 'n', workspaceName: 'Northwind Traders'}});
     expect(viaApi.status).toBe(404);
-    expect((await t.db.select({id: workspaces.id}).from(workspaces)).length).toBe(before);
+    expect(await workspaceCount()).toBe(before);
+
+    // Signed in with a password, the same name rule and the same limit as with Cognito.
+    const morgan = (await signIn(t.db, {email: 'morgan@example.test', password: PASSWORD})).token;
+    expect((await callApi(morgan, 'POST', '/api/workspaces', {body: {name: 'Acme\tLtd'}})).status).toBe(400);
+    const recently = new Date(Date.now() - 60_000);
+    const made = Array.from({length: WORKSPACE_CREATE_RATE_LIMIT}, (_, index) => ({id: newId(), name: `Client ${index}`, slug: `client-${index}`, createdByUserId: morganId, createdAt: recently}));
+    await t.db.insert(workspaces).values(made);
+    expect((await callApi(morgan, 'POST', '/api/workspaces', {body: {name: 'One too many'}})).status).toBe(429);
   });
 
   it('AC5: the sign-in page says anyone can sign up and start a free workspace, and claims no certification', async () => {

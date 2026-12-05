@@ -585,13 +585,17 @@ export type HistoryPage = {
 /** [50] The history filters as the API takes them; empty ones are left out. */
 export type HistoryApiQuery = {period?: string; from?: string; to?: string; appId?: string; ownerId?: string; change?: string; before?: string};
 
-/** A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code` and `email`: a refused Cognito sign-in's. */
+/**
+ * A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code` and `email`: a refused Cognito
+ * sign-in's; [111] `invitations`: the open invitations of someone it signed in who is in no workspace yet.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly code: string | null = null,
     readonly email: string | null = null,
+    readonly invitations: MyInvitation[] = [],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -638,6 +642,8 @@ export type StackCheck = {
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
 /** [82] After a Cognito sign-in: the session, in the person's starting workspace. */
 export type CognitoSessionStart = {token: string; expiresAt: string; workspace: {id: string; name: string}};
+/** [111] What the callback sends: the code, its verifier and nonce, and what the person chose (join or start). */
+export type CognitoSignInRequest = {code: string; codeVerifier: string; nonce: string; invitationId?: string; workspaceName?: string};
 export type WorkspaceUser = {id: string; name: string; email: string; role: MemberRole; createdAt: string};
 export type NewUserInput = {name: string; email: string; password: string; role: MemberRole};
 /** [81] A workspace, one the signed-in person belongs to (with their role there), and an invitation to join one. */
@@ -645,6 +651,8 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
+/** [111] One of the signed-in person's own open invitations: which workspace, and as what. */
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -713,7 +721,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     }
     if (!response.ok) {
       const text = (value: unknown) => (typeof value === 'string' ? value : null);
-      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.email));
+      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.email), Array.isArray(json.invitations) ? json.invitations : []);
     }
     return json as T;
   }
@@ -735,7 +743,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
      * [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. [111] `workspaceName`
      * starts the person's own workspace if they are in none; the visitor's address goes along for its rate limit only.
      */
-    async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string; workspaceName?: string}, visitor: string | null = null): Promise<CognitoSessionStart> {
+    async signInWithCognito(input: CognitoSignInRequest, visitor: string | null = null): Promise<CognitoSessionStart> {
       return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input, headers: visitorHeaders(visitor)});
     },
     /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
@@ -901,6 +909,14 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [111] The visitor's address goes along for the rate limit only. */
     async createWorkspace(idempotencyKey: string, name: string, visitor: string | null = null): Promise<Workspace> {
       return (await request<{workspace: Workspace}>(HTTP_METHOD.post, API_ROUTES.workspaces, {idempotencyKey, body: {name}, headers: visitorHeaders(visitor)})).workspace;
+    },
+    /** [111] The signed-in person's own open invitations, to join. */
+    async listMyInvitations(): Promise<MyInvitation[]> {
+      return (await get<{invitations: MyInvitation[]}>(API_ROUTES.invitations)).invitations;
+    },
+    /** [111] Joins the workspace of one of the person's own open invitations; a repeat is a 404, so no Idempotency-Key. */
+    async acceptInvitation(id: string): Promise<Workspace> {
+      return (await request<{workspace: Workspace}>(HTTP_METHOD.post, `${API_ROUTES.invitations}/${segment(id)}/${API_SUB_ROUTE.accept}`)).workspace;
     },
     /** [81] Moves this session to another of the person's workspaces; safe to repeat, so no Idempotency-Key. */
     async switchWorkspace(id: string): Promise<Workspace> {

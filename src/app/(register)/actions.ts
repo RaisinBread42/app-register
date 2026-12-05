@@ -295,6 +295,19 @@ export async function createWorkspaceAction(idempotencyKey: string, name: string
   redirect(ROUTES.home);
 }
 
+/** [111] Joins the workspace of one of the person's open invitations, moves this session there and opens its Overview. */
+export async function joinInvitationAction(invitationId: string): Promise<ActionResult> {
+  const result = await runAction(async () => {
+    const workspace = await apiClient().acceptInvitation(invitationId);
+    await apiClient().switchWorkspace(workspace.id);
+  });
+  if (!result.ok) {
+    return result;
+  }
+  revalidatePath(ROUTES.home, 'layout');
+  redirect(ROUTES.home);
+}
+
 /** [81] Moves this session to another of the person's workspaces and opens its Overview. */
 export async function switchWorkspaceAction(id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().switchWorkspace(id));

@@ -6,9 +6,12 @@ import {auditEvents, users, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {userActor} from './actor';
 import {createFirstAdmin, listUsers} from './users';
-import {acceptPendingInvitations, createWorkspace, inviteMember, listInvitations, listMyWorkspaces, revokeInvitation} from './workspaces';
+import {acceptInvitation, createWorkspace, inviteMember, listInvitations, listMyInvitations, listMyWorkspaces, revokeInvitation} from './workspaces';
 
-/** [81] Invitations and workspace creation, in the service. Fictional names and example.test addresses only. */
+/**
+ * [81] Invitations and workspace creation, in the service. [111] An invitation becomes a membership only when its
+ * invitee joins it. Fictional names and example.test addresses only.
+ */
 
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
@@ -39,24 +42,28 @@ describe('[81] workspace invitations', () => {
     return id;
   }
 
-  it('an invitation is accepted only by the account whose own email it is, and only once that email is verified', async () => {
-    await inviteMember(t.db, workspaceId, {email: 'sam@example.test', role: MEMBER_ROLE.member}, admin);
+  it('security [111]: an invitation is joined only by the account whose own email it is, once that email is verified, and only once', async () => {
+    const invitationId = await inviteMember(t.db, workspaceId, {email: 'sam@example.test', role: MEMBER_ROLE.member}, admin);
     const eve = await newAccount('Eve Other', 'eve@example.test');
-    // Eve claims Sam's email, and an unknown user id claims it too: neither joins.
-    expect(await acceptPendingInvitations(t.db, eve, 'sam@example.test')).toEqual([]);
-    expect(await acceptPendingInvitations(t.db, newId(), 'sam@example.test')).toEqual([]);
+    // Eve uses Sam's invitation, and so does an unknown user id: the same 404, and neither joins.
+    await expect(acceptInvitation(t.db, eve, invitationId)).rejects.toThrow('Invitation not found');
+    await expect(acceptInvitation(t.db, newId(), invitationId)).rejects.toThrow('Invitation not found');
+    expect(await listMyInvitations(t.db, eve)).toEqual([]);
     expect(await listMyWorkspaces(t.db, eve)).toEqual([]);
-    // A password account with that email (made by any Admin) proves nothing: it never accepts.
+    // A password account with that email (made by any Admin) proves nothing: it is neither offered nor let in.
     const unverified = await newAccount('Sam Newcomer', 'sam@example.test', false);
-    expect(await acceptPendingInvitations(t.db, unverified, 'sam@example.test')).toEqual([]);
+    expect(await listMyInvitations(t.db, unverified)).toEqual([]);
+    await expect(acceptInvitation(t.db, unverified, invitationId)).rejects.toThrow('Invitation not found');
     expect(await listInvitations(t.db, workspaceId)).toHaveLength(1);
-    // Once Cognito verified it, it accepts, as an audit event.
+    // Once Cognito verified it, Sam is offered it and joins it, as an audit event.
     await t.db.update(users).set({emailVerifiedAt: new Date()}).where(eq(users.id, unverified));
-    expect(await acceptPendingInvitations(t.db, unverified, ' SAM@example.test ')).toEqual([workspaceId]);
+    expect(await listMyInvitations(t.db, unverified)).toEqual([{id: invitationId, workspaceName: expect.any(String), role: MEMBER_ROLE.member}]);
+    expect(await acceptInvitation(t.db, unverified, invitationId)).toMatchObject({id: workspaceId, role: MEMBER_ROLE.member});
     expect((await listUsers(t.db, workspaceId)).map((user) => user.name)).toEqual(['Morgan Admin', 'Sam Newcomer']);
     expect(await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.invitationAccepted))).toHaveLength(1);
-    // Accepting again changes nothing.
-    expect(await acceptPendingInvitations(t.db, unverified, 'sam@example.test')).toEqual([]);
+    // Used: it is no longer offered, and joining with it again is the same 404.
+    expect(await listMyInvitations(t.db, unverified)).toEqual([]);
+    await expect(acceptInvitation(t.db, unverified, invitationId)).rejects.toThrow('Invitation not found');
   });
 
   it('a revoked invitation is never accepted, and revoking is an audit event that names no email', async () => {
@@ -64,7 +71,7 @@ describe('[81] workspace invitations', () => {
     await revokeInvitation(t.db, workspaceId, invitationId, admin);
     await revokeInvitation(t.db, workspaceId, invitationId, admin);
     const sam = await newAccount('Sam Newcomer', 'sam@example.test');
-    expect(await acceptPendingInvitations(t.db, sam, 'sam@example.test')).toEqual([]);
+    await expect(acceptInvitation(t.db, sam, invitationId)).rejects.toThrow('Invitation not found');
     expect(await listMyWorkspaces(t.db, sam)).toEqual([]);
     const events = await t.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
     expect(events.filter((event) => event.action === AUDIT_ACTION.invitationRevoked)).toHaveLength(1);
@@ -81,7 +88,7 @@ describe('[81] workspace invitations', () => {
     const [listed] = await listInvitations(t.db, workspaceId);
     expect(listed.expiresAt).toEqual(new Date(made.getTime() + INVITATION_DAYS * DAY_MS));
     const sam = await newAccount('Sam Newcomer', 'sam@example.test');
-    expect(await acceptPendingInvitations(t.db, sam, 'sam@example.test', later)).toEqual([]);
+    await expect(acceptInvitation(t.db, sam, first, later)).rejects.toThrow('Invitation not found');
     const second = await inviteMember(t.db, workspaceId, {email: 'sam@example.test', role: MEMBER_ROLE.member}, admin, later);
     expect((await listInvitations(t.db, workspaceId)).map((row) => row.id)).toEqual([second]);
     expect(second).not.toBe(first);
@@ -92,7 +99,7 @@ describe('[81] workspace invitations', () => {
     const invitationId = await inviteMember(t.db, other.id, {email: 'sam@example.test', role: MEMBER_ROLE.member}, admin);
     await expect(revokeInvitation(t.db, workspaceId, invitationId, admin)).rejects.toThrow(/not found/);
     const sam = await newAccount('Sam Newcomer', 'sam@example.test');
-    await acceptPendingInvitations(t.db, sam, 'sam@example.test');
+    await acceptInvitation(t.db, sam, invitationId);
     await expect(revokeInvitation(t.db, other.id, invitationId, admin)).rejects.toThrow(/already accepted/);
   });
 

@@ -11,9 +11,18 @@ import {useAction} from '../../../(register)/_components/use-action';
 
 /**
  * [81] The new workspace's name; Enter or Create runs `create`, which opens the new workspace's Overview. `children`: the
- * quiet way out under the button. [111] The same form starts someone's own workspace from the sign-in page.
+ * quiet way out under the button. [111] The same form starts someone's own workspace from the sign-in page, where Create
+ * is not the primary action when they have an invitation to join (`isPrimary` false).
  */
-export function CreateWorkspaceForm({create, children}: {create: (name: string) => Promise<ActionResult>; children: React.ReactNode}) {
+export function CreateWorkspaceForm({
+  create,
+  isPrimary = true,
+  children,
+}: {
+  create: (name: string) => Promise<ActionResult>;
+  isPrimary?: boolean;
+  children: React.ReactNode;
+}) {
   const [name, setName] = useState('');
   const action = useAction();
   const submit = () => name.trim() !== '' && action.run(() => create(name));
@@ -29,7 +38,7 @@ export function CreateWorkspaceForm({create, children}: {create: (name: string) 
         isRequired
         size="lg"
       />
-      <Button label="Create" variant="primary" size="lg" isLoading={action.isPending} isDisabled={name.trim() === ''} onClick={submit} />
+      <Button label="Create" variant={isPrimary ? 'primary' : 'secondary'} size="lg" isLoading={action.isPending} isDisabled={name.trim() === ''} onClick={submit} />
       {children}
     </VStack>
   );
