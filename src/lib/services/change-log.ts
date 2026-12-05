@@ -1,5 +1,5 @@
 import {and, asc, desc, eq, gte, inArray, isNull, notInArray, or, sql} from 'drizzle-orm';
-import {nameKey, resourceBaseName} from '@/lib/azure';
+import {resourceBaseName} from '@/lib/azure';
 import {
   APP_KIND,
   AUDIT_ACTION,
@@ -30,7 +30,7 @@ import {vendorOfPackage} from '@/lib/package-vendors';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
-import {acceptAzureProposal, candidateNameKey, linkAzureCandidate} from './azure-resources';
+import {acceptAzureProposal, candidateNameKey, isCandidateApp, linkAzureCandidate} from './azure-resources';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -344,16 +344,19 @@ const AZURE_SUBJECT_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.azureLink, P
  * (`writeFound` and the Azure candidate step in `discovery.ts`), [86]'s Azure read, connect and "Link to…"
  * (`azure-sync.ts`), and [87]'s Entra ID read and connect (`entra-sync.ts`).
  *
- * Locks the proposals with these ids, and every open Azure candidate (one statement, so a group is never read before it is
- * locked), then the rows the decided ones name. Answers the decided ones by id: the asked ids found in the workspace, and
+ * Locks the proposals with these ids, and, when one of them is an Azure candidate, every open Azure candidate (one
+ * statement, so a group is never read before it is locked), then the rows the decided ones name. Answers the decided ones by id: the asked ids found in the workspace, and
  * the open Azure candidates in an asked candidate's group. Only these are decided or linked.
  */
 export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: string[]): Promise<Proposal[]> {
+  // A proposal's kind never changes, so this unlocked read decides safely whether a group is locked too.
+  const asked = await tx.select({kind: proposals.kind}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, ids)));
+  const isAzureAsked = asked.some((row) => row.kind === PROPOSAL_KIND.azureApp);
   const openAzure = and(eq(proposals.kind, PROPOSAL_KIND.azureApp), eq(proposals.status, PROPOSAL_STATUS.open), isNull(proposals.appId));
   const all = await tx
     .select()
     .from(proposals)
-    .where(and(eq(proposals.workspaceId, workspaceId), or(inArray(proposals.id, ids), openAzure)))
+    .where(and(eq(proposals.workspaceId, workspaceId), isAzureAsked ? or(inArray(proposals.id, ids), openAzure) : inArray(proposals.id, ids)))
     .orderBy(asc(proposals.id))
     .for('no key update');
   const groupKeys = new Set(all.filter((row) => ids.includes(row.id) && row.kind === PROPOSAL_KIND.azureApp).map((row) => candidateNameKey(row)));
@@ -380,13 +383,12 @@ export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: 
 }
 
 /**
- * [87][84] The application a new-app proposal becomes: the active one already there with its name key (the first by name),
+ * [87][84] The application a new-app proposal becomes: the active one already there (`isCandidateApp`, the first by name),
  * else a new one owned by `ownerId` (or the decider), with an audit event. The proposal then names it.
  */
 async function appForCandidate(tx: AppDatabase, workspaceId: string, proposal: Proposal, values: {kind: string; description?: string | null}, actor: Actor, input: DecisionInput): Promise<string> {
-  const key = candidateNameKey(proposal);
   const active = await tx.select({id: apps.id, name: apps.name}).from(apps).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name), asc(apps.id));
-  const existing = active.find((app) => nameKey(app.name) === key);
+  const existing = active.find((app) => isCandidateApp(proposal, app.name));
   if (existing) {
     await tx.update(proposals).set({appId: existing.id}).where(eq(proposals.id, proposal.id));
     return existing.id;

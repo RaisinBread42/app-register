@@ -230,10 +230,13 @@ describe('[84] Connect sources and bulk review', () => {
     expect((await candidate('harbour-bookings')).packageCount).toBe(3);
   });
 
-  it('edge: a repository already in the register by name is not proposed, and a revoked token finds nothing new', async () => {
+  // Changed by the lead's decision (round 4, was "not proposed"): offered, then refused with advice naming the app.
+  it('edge: a repository an app in the register has the name of is offered, and adding it says how to link it to that app; a revoked token finds nothing new', async () => {
     await createApp(t.db, t.workspaceId, {name: 'Harbour-Bookings', kind: APP_KIND.inHouse, ownerId: priya});
     const [outcome] = await found();
-    expect(outcome).toMatchObject({found: 6, proposed: 5});
+    expect(outcome).toMatchObject({found: 6, proposed: 6});
+    const refused = await addCandidates(t.db, t.workspaceId, {items: [{id: (await candidate('harbour-bookings')).id, ownerId: priya}]}, ACTOR).then(() => null, (error: Error) => error.message);
+    expect(refused).toBe("Harbour-Bookings already has this name: untick this row, then link this repository on Harbour-Bookings's Dependencies tab, and it leaves this list.");
     const [credential] = (await getDiscovery(t.db, t.workspaceId)).sources[0].connections;
     expect(credential.found).toBe(6);
     const [token] = await t.db.select().from(sourceCredentials);

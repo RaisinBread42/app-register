@@ -34,14 +34,29 @@ export async function acceptAzureProposal(tx: AppDatabase, workspaceId: string, 
   }
 }
 
+/** What the name rules below read of a proposal. */
+type NamedProposal = Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>;
+
 /**
  * [84] A candidate's name key, [86]'s rule for one application: an Azure resource's name without its naming prefix and
  * environment suffix, any other name as letters and digits ("Fleet Telemetry", "fleet-telemetry" and
  * "app-fleet-telemetry-prod" share "fleettelemetry"). An app's own key is `nameKey(app.name)`. The Azure groups, the
- * add's duplicate and name checks, and an accept's match to an app already there all compare on it.
+ * add's duplicate check, and (but for a SaaS app, `isCandidateApp`) the match to an app already there compare on it.
  */
-export function candidateNameKey(proposal: Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>): string {
+export function candidateNameKey(proposal: NamedProposal): string {
   return proposal.kind === PROPOSAL_KIND.azureApp ? resourceNameKey(proposal.subjectName) : nameKey(proposal.subjectName);
+}
+
+/**
+ * [84] Whether this active application is the one a candidate would join: a SaaS app by [87]'s rule (the same name,
+ * ignoring case, as Entra ID's read links it), any other by its name key. The add's register check and an accept's match
+ * both use it, so they never disagree.
+ */
+export function isCandidateApp(proposal: NamedProposal, appName: string): boolean {
+  if (proposal.kind === PROPOSAL_KIND.saasApp) {
+    return appName.toLowerCase() === proposal.subjectName.toLowerCase();
+  }
+  return nameKey(appName) === candidateNameKey(proposal);
 }
 
 /** [84] An open new-app candidate about an Azure resource that is still unlinked, with that resource. */

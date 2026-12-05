@@ -104,8 +104,8 @@ describe('[84] adversarial 3: Azure groups and the name checks', () => {
     );
 
     // The lead's decision (round 3, changed from "one app"): ticked rows that share a [86] name key get the same
-    // all-or-nothing 400 as two rows of one name, with advice that can be followed; never two apps of one key.
-    expect(refused).toMatch(/^Two ticked rows are both named '(Fleet Telemetry|fleet-telemetry)' and '(Fleet Telemetry|fleet-telemetry)'\. Untick one\. To monitor this (repository|Azure resource) too, add an application with another name from Applications and link this (repository|Azure resource) to it\.$/);
+    // all-or-nothing 400 as two rows of one name; never two apps of one key. Round 4: generic advice, no second app.
+    expect(refused).toMatch(/^Two ticked rows are both named '(Fleet Telemetry|fleet-telemetry)' and '(Fleet Telemetry|fleet-telemetry)'\. Untick one of them\.$/);
     expect({appsForKey: (await appsWithKey('fleettelemetry')).length, stillInReview: (await getDiscovery(t.db, t.workspaceId)).candidates.length}).toEqual({appsForKey: 0, stillInReview: 2});
   });
 });

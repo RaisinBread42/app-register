@@ -49,12 +49,11 @@ describe('[84] adversarial 2: find and add', () => {
 
     // The lead's decision (round 2, changed from "reported in withoutRepository"): a row named like an active application
     // is refused, all or nothing, with advice that can be followed; never joined to that app and silently left unlinked.
-    expect(second).toBe(
-      "An application named 'portal' already exists. Untick this row. To monitor this repository too, add an application with another name from Applications and link this repository to it.",
-    );
+    // Round 4 changed the advice: it names the app and links there, never a second app.
+    expect(second).toBe("portal already has this name: untick this row, then link this repository on portal's Dependencies tab, and it leaves this list.");
     const links = await t.db.select({project: appRepositories.project}).from(appRepositories).innerJoin(apps, eq(apps.id, appRepositories.appId)).where(eq(apps.name, 'portal'));
     expect(links).toEqual([{project: 'Alpha'}]);
-    // Beta's repository is still waiting in the review, to be added under another name.
+    // Beta's repository is still waiting in the review.
     expect((await getDiscovery(t.db, t.workspaceId)).candidates.map((row) => row.location)).toEqual(['contoso / Beta']);
   });
 });
