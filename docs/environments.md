@@ -22,7 +22,7 @@ Variable **names** only, never values.
 | `APP_URL` | Address the UI server calls for `/api/*` (loopback in UAT) | Host env |
 | `APP_PUBLIC_URL` | Public base URL for links in outbound email and in the AI agent guide and approval links ([59]); email falls back to `APP_URL`, agent links to the address the request came in on, when unset | Host env |
 | `APP_REGISTER_API_KEY` | A full-access bearer key for the daily job and scripts. The UI no longer uses it: it acts with each signed-in user's session ([37]). Create it with `npm run api-key:create -- "Jobs"` | Host secrets |
-| `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
+| `CREDENTIALS_KEY` | ([42]) 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt source tokens (GitHub, Azure DevOps) and the Azure client secret ([86]) at rest (D11). Without it no token can be added. Changing it makes stored tokens unreadable: add them again | Host secrets |
 | `AUTH_PROVIDER` | ([82]) `local` (the default: email and password, [37]) or `cognito` (AWS Cognito managed login). With `cognito`, password sign-in, password change, first-run setup and adding a user with a starting password are off (404); API keys and agent connections are unchanged. Any other value is `local` | Host env; UAT: Bicep `authProvider` |
 | `COGNITO_REGION` | ([82]) The Cognito user pool's AWS region, e.g. `eu-west-2` | Host env; UAT: Bicep `cognitoRegion` |
 | `COGNITO_USER_POOL_ID` | ([82]) The user pool id, e.g. `eu-west-2_AbC123` (not a secret) | Host env; UAT: Bicep `cognitoUserPoolId` |
@@ -65,11 +65,32 @@ Sessions last 7 days or until sign-out; removing someone's access ends their ses
 
 Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces. Sign-up on Cognito is open, but only people in a workspace (invited by an Admin) can use App Register.
 
+## Connecting Azure ([86])
+
+The Azure connector needs no environment variable of its own: each workspace's Admin enters a service principal in Settings › Monitoring sources › Azure subscriptions, and its client secret is stored encrypted under `CREDENTIALS_KEY` (which must be set). The server must reach `login.microsoftonline.com` and `management.azure.com` over HTTPS; it calls no other Azure host. Until the product owner makes an app registration, the connector is built and tested against a fake Azure only.
+
+Steps for the product owner (in the Azure portal, once per tenant):
+
+1. **App registration.** Microsoft Entra ID › App registrations › New registration. Name it e.g. `App Register (read-only)`, single tenant, no redirect URI. From its Overview, copy the **Directory (tenant) ID** and the **Application (client) ID**. It needs no API permissions (remove the default `User.Read` if you like): Resource Graph is read through Azure RBAC, not Microsoft Graph.
+2. **Client secret.** On the registration: Certificates & secrets › New client secret. Choose an expiry (6 or 12 months) and put a reminder in the register for it. Copy the secret's **Value** at once (not its Secret ID): Azure shows it only now.
+3. **Reader role, and nothing else.** For each subscription App Register should read (or once on a management group above them): Access control (IAM) › Add role assignment › **Reader** › members: the app registration. Do not give it Contributor or any other role: App Register only reads. Role assignments can take a few minutes to apply.
+4. **Connect.** In App Register, Settings › Monitoring sources › Azure subscriptions › Connect Azure: paste the tenant id, client id and secret value. Azure is read at once, and then every night by the daily job (`POST /api/sources/sync`).
+5. **Optional tags.** Tag a resource `app-register` with the application's exact name (or its id) to link it at once; tag `environment` or `env` (`production`, `staging`, `dev` …) when the name does not end with it. Tag names match in any case. Untagged resources whose container image names a linked repository, or whose name matches an application, are proposed in New this week (one proposal per resource; once ignored, never again). Any other resource can be linked by hand: Link to… on the Azure card's "Not linked" table.
+
+What a failed read says, and its fix: an expired secret (add a new secret, then Replace secret in Settings), a refused secret (paste the Value, not the Secret ID), an unknown client or tenant id, no subscription visible (give the Reader role), no access to Resource Graph (Reader role), or Azure taking longer than the read's 120 s (Read now to try again; the daily job gives each call 280 s, so this keeps it inside). A failure keeps what was read before and shows on the Azure card; it is never shown as "nothing found". Rows whose values Azure could not have are skipped, and the card counts them.
+
+Follow-ups, not yet done:
+- Confirm the runtime path on one real Resource Graph row: App Service stacks are read from `properties.siteConfig.linuxFxVersion`, then from `LinuxFxVersion` / `WindowsFxVersion` in `properties.siteProperties.properties`. Both shapes are faked in tests; neither has been seen on a real tenant yet.
+- Resources Azure stops listing are kept with their last-seen time; they are not marked removed yet.
+- Resources nothing points at get no proposal (proposals need an app); [84]'s bulk review is to turn them into candidate applications.
+
+To stop: Disconnect in Settings deletes the stored secret; then delete the secret (or the whole registration) in Azure.
+
 ## Deploy flow
 
 PR merged to `main` → CI gate green → human deploys/promotes UAT → human promotes PROD.
 
-The Deploy UAT workflow only builds the image and updates the app's container. Changes to `infra/main.bicep` (the daily job's calls and time limit, new secrets such as `CREDENTIALS_KEY`) take effect only when a person applies the template again. Since [40]–[42] that job also syncs GitHub repositories, sends the weekly digest and applies retention, and the app needs `credentialsKey` for GitHub tokens.
+The Deploy UAT workflow only builds the image and updates the app's container. Changes to `infra/main.bicep` (the daily job's calls and time limit, new secrets such as `CREDENTIALS_KEY`) take effect only when a person applies the template again. Since [40]–[42] that job also syncs GitHub repositories (and, since [86], reads Azure for workspaces that connected it, through the same `/api/sources/sync` call), sends the weekly digest and applies retention, and the app needs `credentialsKey` for GitHub tokens.
 
 ## Test accounts (UAT)
 

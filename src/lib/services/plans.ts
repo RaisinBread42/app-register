@@ -2,7 +2,7 @@ import {and, count, eq, isNull} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, FREE_PLAN_LIMIT, PLAN, PLAN_LIMIT_ERROR, PLANS, type Plan} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, auditEvents, sourceCredentials, workspaces} from '@/lib/db/schema';
+import {apps, auditEvents, azureConnections, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {NotFoundError, PlanLimitError, ValidationError} from './errors';
@@ -44,10 +44,11 @@ async function countActiveApps(db: AppDatabase, workspaceId: string): Promise<nu
   return row.n;
 }
 
-/** Connected sources: the workspace's code-host tokens that are not revoked. */
+/** Connected sources: the workspace's code-host tokens that are not revoked, and [86] its Azure connection. */
 async function countConnectedSources(db: AppDatabase, workspaceId: string): Promise<number> {
-  const [row] = await db.select({n: count()}).from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), isNull(sourceCredentials.revokedAt)));
-  return row.n;
+  const [tokens] = await db.select({n: count()}).from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), isNull(sourceCredentials.revokedAt)));
+  const [azure] = await db.select({n: count()}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId));
+  return tokens.n + azure.n;
 }
 
 function limitOf(plan: Plan, freeLimit: number): number | null {

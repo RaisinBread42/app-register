@@ -12,6 +12,7 @@ import {getUser} from '@/lib/services/users';
 import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
 import {getProposal} from '@/lib/services/change-log';
+import {getAzureConnection} from '@/lib/services/azure-sync';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getShareLink} from '@/lib/services/share-links';
@@ -54,6 +55,13 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {workspace: await getWorkspace(db, resource.id)};
     case RESOURCE_KIND.invitation:
       return {invitation: await getInvitation(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.azureConnection: {
+      const azure = await getAzureConnection(db, workspaceId);
+      if (!azure) {
+        throw new NotFoundError('Azure is not connected');
+      }
+      return {azure};
+    }
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:
