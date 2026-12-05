@@ -1,5 +1,5 @@
 import {and, asc, eq, isNull} from 'drizzle-orm';
-import {resourceNameKey} from '@/lib/azure';
+import {nameKey, resourceNameKey} from '@/lib/azure';
 import {AZURE_LINK, PROPOSAL_KIND, PROPOSAL_STATUS, SYNC_SOURCE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appEnvironments, azureResources, proposals} from '@/lib/db/schema';
@@ -34,6 +34,16 @@ export async function acceptAzureProposal(tx: AppDatabase, workspaceId: string, 
   }
 }
 
+/**
+ * [84] A candidate's name key, [86]'s rule for one application: an Azure resource's name without its naming prefix and
+ * environment suffix, any other name as letters and digits ("Fleet Telemetry", "fleet-telemetry" and
+ * "app-fleet-telemetry-prod" share "fleettelemetry"). An app's own key is `nameKey(app.name)`. The Azure groups, the
+ * add's duplicate and name checks, and an accept's match to an app already there all compare on it.
+ */
+export function candidateNameKey(proposal: Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>): string {
+  return proposal.kind === PROPOSAL_KIND.azureApp ? resourceNameKey(proposal.subjectName) : nameKey(proposal.subjectName);
+}
+
 /** [84] An open new-app candidate about an Azure resource that is still unlinked, with that resource. */
 export type AzureCandidate = {proposal: typeof proposals.$inferSelect; resource: typeof azureResources.$inferSelect};
 
@@ -63,16 +73,10 @@ export async function openAzureCandidates(db: AppDatabase, workspaceId: string):
 export function groupAzureCandidates(candidates: AzureCandidate[]): AzureCandidate[][] {
   const groups = new Map<string, AzureCandidate[]>();
   for (const candidate of candidates) {
-    const key = resourceNameKey(candidate.resource.name);
+    const key = candidateNameKey(candidate.proposal);
     groups.set(key, [...(groups.get(key) ?? []), candidate]);
   }
   return [...groups.values()];
-}
-
-/** [84] The open candidates in the same group as this proposal (itself among them while it is open). */
-export async function azureCandidateGroup(db: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect): Promise<AzureCandidate[]> {
-  const key = resourceNameKey(proposal.subjectName);
-  return (await openAzureCandidates(db, workspaceId)).filter((candidate) => resourceNameKey(candidate.resource.name) === key);
 }
 
 /**

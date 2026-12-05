@@ -1,5 +1,5 @@
 import {and, asc, desc, eq, gte, inArray, isNull, notInArray, or, sql} from 'drizzle-orm';
-import {resourceBaseName, resourceNameKey} from '@/lib/azure';
+import {nameKey, resourceBaseName} from '@/lib/azure';
 import {
   APP_KIND,
   AUDIT_ACTION,
@@ -30,7 +30,7 @@ import {vendorOfPackage} from '@/lib/package-vendors';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
-import {acceptAzureProposal, azureCandidateGroup, linkAzureCandidate, openAzureCandidates} from './azure-resources';
+import {acceptAzureProposal, candidateNameKey, linkAzureCandidate} from './azure-resources';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -240,8 +240,13 @@ export async function recordPackageChanges(db: AppDatabase, workspaceId: string,
 /** [87] What a person may add to an answer: who owns a new SaaS app (else the person with the decider's email). */
 export type DecisionInput = {ownerId?: unknown};
 
-/** What accepting each kind of proposal records, with the closest existing model. */
-const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, actor: Actor, input: DecisionInput) => Promise<void>> = {
+type Proposal = typeof proposals.$inferSelect;
+
+/**
+ * What accepting each kind of proposal records, with the closest existing model. `group`: the proposals decided with it,
+ * itself among them (an Azure candidate's locked group; only itself for any other kind).
+ */
+const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, proposal: Proposal, actor: Actor, input: DecisionInput, group: Proposal[]) => Promise<void>> = {
   /** [44] A relationship to a named service; one already recorded (by hand, since) is kept as it is. */
   [PROPOSAL_KIND.thirdPartyService]: async (tx, workspaceId, proposal, actor) => {
     if (!proposal.appId) {
@@ -302,54 +307,57 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
   [PROPOSAL_KIND.azureLink]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, false),
   [PROPOSAL_KIND.azureEnvironment]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, true),
   /**
-   * [84] An in-house app named for the group (or the active one already there by that name) with every resource of the
-   * group linked to it, and their environments listed.
+   * [84] An in-house app named for the group (or the active one already there with its name key) with every resource of
+   * the locked group linked to it, and their environments listed.
    */
-  [PROPOSAL_KIND.azureApp]: async (tx, workspaceId, proposal, actor, input) => {
-    const others = (await azureCandidateGroup(tx, workspaceId, proposal)).map((candidate) => candidate.proposal).filter((other) => other.id !== proposal.id);
+  [PROPOSAL_KIND.azureApp]: async (tx, workspaceId, proposal, actor, input, group) => {
     const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse}, actor, input);
-    for (const member of [proposal, ...others]) {
+    for (const member of group) {
       await linkAzureCandidate(tx, workspaceId, member, appId);
     }
-    if (others.length > 0) {
-      await tx.update(proposals).set({appId}).where(inArray(proposals.id, others.map((other) => other.id)));
-    }
+    await tx.update(proposals).set({appId}).where(inArray(proposals.id, group.map((member) => member.id)));
   },
 };
 
 /** [84] The name of the application a candidate becomes: an Azure group's base name ("fleet-telemetry"), else its own. */
-export function candidateAppName(proposal: Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>): string {
+export function candidateAppName(proposal: Pick<Proposal, 'kind' | 'subjectName'>): string {
   return proposal.kind === PROPOSAL_KIND.azureApp ? resourceBaseName(proposal.subjectName) : proposal.subjectName;
+}
+
+/** Whether a locked proposal is an open Azure candidate of this name key. */
+function isOpenAzureCandidate(row: Proposal, key: string): boolean {
+  return row.kind === PROPOSAL_KIND.azureApp && row.status === PROPOSAL_STATUS.open && row.appId === null && candidateNameKey(row) === key;
 }
 
 /** The proposals whose subject is an Azure resource (its resource id). */
 const AZURE_SUBJECT_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.azureLink, PROPOSAL_KIND.azureEnvironment, PROPOSAL_KIND.azureApp];
 
 /**
- * LOCK ORDER. Every request that decides proposals, or reads a source that writes the rows they name, takes its row
- * locks in this one order, so two of them wait for each other and never deadlock:
- *   1. proposals, by id;
- *   2. the rows a proposal names: found repositories (`discovered_repositories`, by subject key: the unique key a find
- *      inserts them by) and Azure resources (`azure_resources`, by id);
- *   3. the workspace row (the plan check, `assertRoomForApps`).
- * A single accept and the bulk add take 1 and 2 here, up front, before anything else. A find (`writeFound` and the Azure
- * candidate step in `discovery.ts`), [86]'s Azure read (`azure-sync.ts`) and [87]'s Entra ID read (`entra-sync.ts`) lock
- * in the same order.
+ * LOCK ORDER. Every request that decides proposals, links what a source found, or reads a source that writes those rows,
+ * takes its row locks in this one order, so two of them wait for each other and never deadlock:
+ *   1. the source's connection row (`azure_connections`, `entra_connections`), when it touches one;
+ *   2. proposals, by id;
+ *   3. the rows a proposal names: found repositories (`discovered_repositories`, by subject key in byte order, `collate
+ *      "C"`: the unique key a find inserts them by) and Azure resources (`azure_resources`, by id);
+ *   4. the workspace row (the plan checks, `assertRoomForApps` and `assertRoomForSource`).
+ * A single accept and the bulk add take 2 and 3 here, up front, in one statement each. The others point here: a find
+ * (`writeFound` and the Azure candidate step in `discovery.ts`), [86]'s Azure read, connect and "Link to…"
+ * (`azure-sync.ts`), and [87]'s Entra ID read and connect (`entra-sync.ts`).
  *
- * Locks the proposals with these ids (an Azure candidate with its whole group), then the rows they name. Answers the
- * locked proposals, by id; an id not in the workspace is left out.
+ * Locks the proposals with these ids, and every open Azure candidate (one statement, so a group is never read before it is
+ * locked), then the rows the decided ones name. Answers the decided ones by id: the asked ids found in the workspace, and
+ * the open Azure candidates in an asked candidate's group. Only these are decided or linked.
  */
-export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: string[]): Promise<(typeof proposals.$inferSelect)[]> {
-  const asked = await tx.select().from(proposals).where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, ids)));
-  const groupKeys = new Set(asked.filter((row) => row.kind === PROPOSAL_KIND.azureApp).map((row) => resourceNameKey(row.subjectName)));
-  const groupIds =
-    groupKeys.size > 0 ? (await openAzureCandidates(tx, workspaceId)).filter((candidate) => groupKeys.has(resourceNameKey(candidate.resource.name))).map((candidate) => candidate.proposal.id) : [];
-  const locked = await tx
+export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: string[]): Promise<Proposal[]> {
+  const openAzure = and(eq(proposals.kind, PROPOSAL_KIND.azureApp), eq(proposals.status, PROPOSAL_STATUS.open), isNull(proposals.appId));
+  const all = await tx
     .select()
     .from(proposals)
-    .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, [...new Set([...ids, ...groupIds])])))
+    .where(and(eq(proposals.workspaceId, workspaceId), or(inArray(proposals.id, ids), openAzure)))
     .orderBy(asc(proposals.id))
     .for('no key update');
+  const groupKeys = new Set(all.filter((row) => ids.includes(row.id) && row.kind === PROPOSAL_KIND.azureApp).map((row) => candidateNameKey(row)));
+  const locked = all.filter((row) => ids.includes(row.id) || [...groupKeys].some((key) => isOpenAzureCandidate(row, key)));
   const repositoryKeys = locked.filter((row) => row.kind === PROPOSAL_KIND.repositoryApp).map((row) => row.subjectKey);
   if (repositoryKeys.length > 0) {
     await tx
@@ -372,14 +380,13 @@ export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: 
 }
 
 /**
- * [87][84] The application a new-app proposal becomes: the active one already there by its name, else a new one owned by
- * `ownerId` (or the decider), with an audit event. The proposal then names it.
+ * [87][84] The application a new-app proposal becomes: the active one already there with its name key (the first by name),
+ * else a new one owned by `ownerId` (or the decider), with an audit event. The proposal then names it.
  */
-async function appForCandidate(tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, values: {kind: string; description?: string | null}, actor: Actor, input: DecisionInput): Promise<string> {
-  const [existing] = await tx
-    .select({id: apps.id})
-    .from(apps)
-    .where(and(activeAppsIn(workspaceId), sql`lower(${apps.name}) = lower(${candidateAppName(proposal)})`));
+async function appForCandidate(tx: AppDatabase, workspaceId: string, proposal: Proposal, values: {kind: string; description?: string | null}, actor: Actor, input: DecisionInput): Promise<string> {
+  const key = candidateNameKey(proposal);
+  const active = await tx.select({id: apps.id, name: apps.name}).from(apps).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name), asc(apps.id));
+  const existing = active.find((app) => nameKey(app.name) === key);
   if (existing) {
     await tx.update(proposals).set({appId: existing.id}).where(eq(proposals.id, proposal.id));
     return existing.id;
@@ -431,27 +438,35 @@ export async function decideProposal(db: AppDatabase, workspaceId: string, propo
   const status = (decision as ProposalDecision) === PROPOSAL_DECISION.accept ? PROPOSAL_STATUS.accepted : PROPOSAL_STATUS.ignored;
   await db.transaction(async (tx) => {
     // Everything it will touch, locked up front (see LOCK ORDER).
-    const [row] = isUuid(proposalId) ? (await lockCandidates(tx, workspaceId, [proposalId])).filter((locked) => locked.id === proposalId) : [];
-    if (!row) {
-      throw new NotFoundError('Proposal not found');
-    }
-    if (row.status === status) {
-      return;
-    }
-    if (row.status !== PROPOSAL_STATUS.open) {
-      throw new ValidationError(`This proposal was already ${row.status} by ${row.decidedBy}`);
-    }
-    // [84] An Azure candidate is decided with its group: one application, accepted or ignored together.
-    const decidedIds = row.kind === PROPOSAL_KIND.azureApp ? [row.id, ...(await azureCandidateGroup(tx, workspaceId, row)).map((candidate) => candidate.proposal.id)] : [row.id];
-    if (status === PROPOSAL_STATUS.accepted) {
-      await ACCEPT[row.kind](tx, workspaceId, row, actor, input);
-    }
-    await tx
-      .update(proposals)
-      .set({status, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedByKeyId: actor.keyId, decidedAt: new Date()})
-      .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, [...new Set(decidedIds)])));
+    const locked = isUuid(proposalId) ? await lockCandidates(tx, workspaceId, [proposalId]) : [];
+    await decideLocked(tx, workspaceId, proposalId, locked, status, actor, input);
   });
   return getProposal(db, workspaceId, proposalId);
+}
+
+/**
+ * Decides one proposal of those `lockCandidates` locked, in the caller's transaction. [84] An Azure candidate is decided
+ * with its locked group: one application, accepted or ignored together.
+ */
+export async function decideLocked(tx: AppDatabase, workspaceId: string, proposalId: string, locked: Proposal[], status: ProposalStatus, actor: Actor, input: DecisionInput): Promise<void> {
+  const row = locked.find((proposal) => proposal.id === proposalId);
+  if (!row) {
+    throw new NotFoundError('Proposal not found');
+  }
+  if (row.status === status) {
+    return;
+  }
+  if (row.status !== PROPOSAL_STATUS.open) {
+    throw new ValidationError(`This proposal was already ${row.status} by ${row.decidedBy}. Refresh the page to see what is still waiting.`);
+  }
+  const group = row.kind === PROPOSAL_KIND.azureApp ? locked.filter((other) => isOpenAzureCandidate(other, candidateNameKey(row))) : [row];
+  if (status === PROPOSAL_STATUS.accepted) {
+    await ACCEPT[row.kind](tx, workspaceId, row, actor, input, group);
+  }
+  await tx
+    .update(proposals)
+    .set({status, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedByKeyId: actor.keyId, decidedAt: new Date()})
+    .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, group.map((member) => member.id))));
 }
 
 function proposalView(row: typeof proposals.$inferSelect, appName: string | null): ProposalView {

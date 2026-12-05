@@ -152,7 +152,10 @@ export async function connectAzure(db: AppDatabase, workspaceId: string, input: 
   }
   const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastAttemptAt: null, lastError: null};
   await db.transaction(async (tx) => {
-    // The workspace row first, so two first connects at once take turns: the second finds the first, and replaces it.
+    // LOCK ORDER (change-log.ts): an existing connection row before the workspace row, as a read takes it before the
+    // proposals and resources an add holds while it waits for the workspace row.
+    await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
+    // Then the workspace row, so two first connects at once take turns: the second finds the first, and replaces it.
     await tx.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.id, workspaceId)).for('no key update');
     const [existing] = await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
     // [83] A new connection is a connected source; replacing the secret of this one adds nothing.
@@ -191,7 +194,17 @@ export async function linkAzureResource(db: AppDatabase, workspaceId: string, re
     throw new ValidationError('appId: the id of an active application');
   }
   await db.transaction(async (tx) => {
-    const [resource] = isUuid(resourceId)
+    // LOCK ORDER (change-log.ts): the resource's open proposals by id, then its row, as an accept of its group locks them.
+    const [named] = isUuid(resourceId) ? await tx.select({resourceId: azureResources.resourceId}).from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.id, resourceId))) : [];
+    if (named) {
+      await tx
+        .select({id: proposals.id})
+        .from(proposals)
+        .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure), eq(proposals.subjectKey, named.resourceId), eq(proposals.status, PROPOSAL_STATUS.open)))
+        .orderBy(asc(proposals.id))
+        .for('no key update');
+    }
+    const [resource] = named
       ? await tx.select().from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.id, resourceId))).for('no key update')
       : [];
     if (!resource) {
@@ -275,12 +288,15 @@ async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, 
   const subscriptionName = new Map(read.subscriptions.map((subscription) => [subscription.id, subscription.name]));
   // The workspace's open Azure proposals, then its resource rows, each by id, before anything is updated (LOCK ORDER in
   // change-log.ts): an accept or an "Add N applications" meanwhile is waited for, never deadlocked with.
-  await tx
-    .select({id: proposals.id})
+  const open = await tx
+    .select({kind: proposals.kind, subjectKey: proposals.subjectKey})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure), eq(proposals.status, PROPOSAL_STATUS.open)))
     .orderBy(asc(proposals.id))
     .for('no key update');
+  // [84] A resource still waiting as a new-application candidate whose name now matches an app (added by hand meanwhile)
+  // is that app's: its candidate is closed and the link proposed instead.
+  const candidates = new Set(open.filter((proposal) => proposal.kind === PROPOSAL_KIND.azureApp).map((proposal) => proposal.subjectKey));
   const stored = await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId)).orderBy(asc(azureResources.id)).for('no key update');
   const known = new Map(stored.map((row) => [row.resourceId, row]));
   const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
@@ -322,8 +338,13 @@ async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, 
     if (isSameApp && row.runtime && resource.runtime && row.runtime !== resource.runtime) {
       facts.push({appId: link.appId!, source: SYNC_SOURCE.azure, kind: CHANGE_KIND.runtimeChanged, subject: resource.name, fromValue: row.runtime, toValue: resource.runtime, occurredAt: now});
     }
-    // One proposal per resource: none while one is open, and never again once one was ignored (or accepted).
-    const proposal = link.appId === null && !askedAbout.has(resource.resourceId) ? proposalFor(resource, values.subscriptionName, targets, now) : null;
+    // One proposal per resource: none while one is open, and never again once one was ignored (or accepted); an open
+    // new-application candidate gives way to the link.
+    const isCandidate = candidates.has(resource.resourceId);
+    const proposal = link.appId === null && (!askedAbout.has(resource.resourceId) || isCandidate) ? proposalFor(resource, values.subscriptionName, targets, now) : null;
+    if (proposal && isCandidate) {
+      await closeOpenProposals(tx, workspaceId, resource.resourceId, SYSTEM_ACTOR, now);
+    }
     if (proposal && (await propose(tx, workspaceId, proposal))) {
       proposed += 1;
     }

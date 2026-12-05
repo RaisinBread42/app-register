@@ -147,7 +147,19 @@ export async function connectEntra(db: AppDatabase, workspaceId: string, input: 
   const secret = validSecret(input.clientSecret);
   const sealed = sealSecret(secret);
   await db.transaction(async (tx) => {
-    const [before] = await tx.select({tenantId: entraConnections.tenantId, disconnectedAt: entraConnections.disconnectedAt}).from(entraConnections).where(eq(entraConnections.workspaceId, workspaceId));
+    // LOCK ORDER (change-log.ts): the connection row, then the open SaaS proposals by id (another tenant ignores them),
+    // then the workspace row for the plan check, as an accept holds its proposal while it waits for the workspace row.
+    const [before] = await tx
+      .select({tenantId: entraConnections.tenantId, disconnectedAt: entraConnections.disconnectedAt})
+      .from(entraConnections)
+      .where(eq(entraConnections.workspaceId, workspaceId))
+      .for('no key update');
+    await tx
+      .select({id: proposals.id})
+      .from(proposals)
+      .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, PROPOSAL_KIND.saasApp), eq(proposals.status, PROPOSAL_STATUS.open)))
+      .orderBy(asc(proposals.id))
+      .for('no key update');
     // [83] A new connection is a connected source; replacing the secret of a live one adds nothing.
     if (!before || before.disconnectedAt) {
       await assertRoomForSource(tx, workspaceId);

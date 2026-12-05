@@ -11,7 +11,6 @@ import {
   DISCOVERY_SOURCE,
   LEFT_OUT_REASON,
   PERSON_STATUS,
-  PROPOSAL_DECISION,
   PROPOSAL_KIND,
   PROPOSAL_STATUS,
   REPOSITORY_DESCRIPTION_MAX_LENGTH,
@@ -32,7 +31,7 @@ import {
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, azureConnections, azureResources, discoveredRepositories, entraApps, entraConnections, people, proposals, sourceCredentials} from '@/lib/db/schema';
-import {resourceBaseName, resourceNameKey} from '@/lib/azure';
+import {nameKey, resourceBaseName, resourceNameKey} from '@/lib/azure';
 import {isAzureRepositoryName, latestPusherEmail, listAzureRepositories, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, latestCommitEmail, listOrganizationRepositories, readRepository} from '@/lib/github';
 import {cleanText} from '@/lib/monitoring/feed-values';
@@ -40,9 +39,9 @@ import {open} from '@/lib/secret-box';
 import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib/source-read';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
-import {groupAzureCandidates, openAzureCandidates, type AzureCandidate} from './azure-resources';
+import {candidateNameKey, groupAzureCandidates, openAzureCandidates, type AzureCandidate} from './azure-resources';
 import {syncAzure} from './azure-sync';
-import {candidateAppName, decideProposal, lockCandidates, propose} from './change-log';
+import {candidateAppName, decideLocked, lockCandidates, propose} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -214,7 +213,8 @@ async function discoverConnection(db: AppDatabase, workspaceId: string, connecti
  * ever). That last check runs after the found row is written, so under the row lock an add of it also takes: a find
  * during an add waits for it, then sees its decision. The guessed owner is only an active person whose email is exactly
  * the author's. The connection keeps how many it read, and whether the read stopped at the cap, for the review to say so.
- * The rows are written in subject-key order, the order an add locks them in (LOCK ORDER in change-log.ts).
+ * The rows are written in subject-key order by UTF-8 bytes, as Postgres's `collate "C"` sorts: the order an add locks
+ * them in (LOCK ORDER in change-log.ts).
  */
 async function writeFound(
   tx: AppDatabase,
@@ -235,7 +235,7 @@ async function writeFound(
   const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
   const linked = await tx.select().from(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.provider, connection.provider)));
   const linkedKeys = new Set(linked.map((repo) => subjectKeyOf({...connection, organization: repo.owner, project: repo.project}, repo.name)));
-  const inKeyOrder = found.map((repo, index) => ({repo, detail: details[index], subjectKey: subjectKeyOf(connection, repo.name)})).sort((a, b) => (a.subjectKey < b.subjectKey ? -1 : 1));
+  const inKeyOrder = found.map((repo, index) => ({repo, detail: details[index], subjectKey: subjectKeyOf(connection, repo.name)})).sort((a, b) => Buffer.compare(Buffer.from(a.subjectKey), Buffer.from(b.subjectKey)));
   let proposed = 0;
   for (const {repo, detail, subjectKey} of inKeyOrder) {
     const values = {
@@ -340,7 +340,7 @@ async function proposeAzureCandidates(tx: AppDatabase, workspaceId: string, now:
   const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
   const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
   // [86]'s name key: a resource whose group already has an app is [86]'s to propose linking, not a new application.
-  const registerKeys = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => resourceNameKey(app.name)));
+  const registerKeys = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => nameKey(app.name)));
   let proposed = 0;
   for (const resource of unlinked) {
     if (askedAbout.has(resource.resourceId) || registerKeys.has(resourceNameKey(resource.name))) {
@@ -483,7 +483,11 @@ async function listCandidates(db: AppDatabase, workspaceId: string): Promise<Can
     resources: [],
     foundAt: found?.lastSeenAt ?? proposal.proposedAt,
   }));
-  const azure = groupAzureCandidates(await openAzureCandidates(db, workspaceId)).map(azureCandidateView);
+  // An Azure group whose name key an active app has is [86]'s to link to that app, not a new application.
+  const registerKeys = new Set((await db.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => nameKey(app.name)));
+  const azure = groupAzureCandidates(await openAzureCandidates(db, workspaceId))
+    .filter(([first]) => !registerKeys.has(candidateNameKey(first.proposal)))
+    .map(azureCandidateView);
   return [...others, ...azure].sort((a, b) => reviewOrder(a).localeCompare(reviewOrder(b)));
 }
 
@@ -514,40 +518,63 @@ export async function addedWithoutRepository(db: AppDatabase, workspaceId: strin
 const CANDIDATE_NOUN: Partial<Record<ProposalKind, string>> = {
   [PROPOSAL_KIND.repositoryApp]: 'repository',
   [PROPOSAL_KIND.azureApp]: 'Azure resource',
-  [PROPOSAL_KIND.saasApp]: 'SaaS app',
 };
 
-/** What a person can do with a second source of one name: monitor it under another name, linked by hand. */
+/**
+ * What a person can do with a second source of one application: monitor it under another name, linked by hand. A SaaS
+ * app is never linked by hand: Microsoft Entra ID's next read links it to the application with its name.
+ */
 function anotherNameAdvice(kind: ProposalKind): string {
+  if (kind === PROPOSAL_KIND.saasApp) {
+    return 'The next Microsoft Entra ID read links a SaaS app to the application with its name.';
+  }
   const noun = CANDIDATE_NOUN[kind] ?? 'source';
   return `To monitor this ${noun} too, add an application with another name from Applications and link this ${noun} to it.`;
 }
 
-type NamedRow = {name: string; proposal: {kind: ProposalKind}};
+type NamedRow = {name: string; proposal: Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>};
 
-/** "Two ticked rows are both named 'portal'": one app per name, so a clash is refused before anything is added. */
+/** "'portal'", or "'Fleet Telemetry' and 'fleet-telemetry'" when the names of one application are written differently. */
+function namesOf(rows: NamedRow[]): string {
+  const names = [...new Set(rows.map((row) => row.name))];
+  return names.map((name) => `'${name}'`).join(' and ');
+}
+
+/**
+ * "Two ticked rows are both named 'portal'": one app per [86] name key, so a clash is refused before anything is added.
+ * The advice is for the row to untick: a SaaS app's when there is one (Entra ID links it later), else the second row's.
+ */
 function assertDistinctNames(rows: NamedRow[]): void {
-  const byName = new Map<string, NamedRow[]>();
+  const byKey = new Map<string, NamedRow[]>();
   for (const row of rows) {
-    const key = row.name.toLowerCase();
-    byName.set(key, [...(byName.get(key) ?? []), row]);
+    const key = candidateNameKey(row.proposal);
+    byKey.set(key, [...(byKey.get(key) ?? []), row]);
   }
-  const clashes = [...byName.values()].filter((same) => same.length > 1);
+  const clashes = [...byKey.values()].filter((same) => same.length > 1);
   if (clashes.length > 0) {
-    const named = clashes.map((same) => `${same.length === 2 ? 'Two ticked rows are both' : `${same.length} ticked rows are`} named '${same[0].name}'`).join('; ');
-    throw new ValidationError(`${named}. Untick one. ${anotherNameAdvice(clashes[0][1].proposal.kind)}`);
+    const named = clashes.map((same) => `${same.length === 2 ? 'Two ticked rows are both' : `${same.length} ticked rows are`} named ${namesOf(same)}`).join('; ');
+    const untick = clashes[0].find((row) => row.proposal.kind === PROPOSAL_KIND.saasApp) ?? clashes[0][1];
+    throw new ValidationError(`${named}. Untick one. ${anotherNameAdvice(untick.proposal.kind)}`);
   }
 }
 
 /**
- * A ticked row named like an active application is refused: adding it would join that app, which keeps its own
- * repository, so this one would never be read. One sentence per row, saying what to do instead.
+ * A ticked row with the [86] name key of an active application is refused: adding it would join that app, which keeps
+ * its own repository, so this one would never be read. One sentence per row, saying what to do instead. Run under the
+ * workspace lock (after the plan check), so two adds at once cannot both pass it.
  */
 async function assertNotInRegister(tx: AppDatabase, workspaceId: string, rows: NamedRow[]): Promise<void> {
-  const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
-  const taken = rows.filter(({name}) => registerNames.has(name.toLowerCase()));
+  const register = new Map((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name))).map((app) => [nameKey(app.name), app.name]));
+  const taken = rows.flatMap((row) => {
+    const app = register.get(candidateNameKey(row.proposal));
+    return app === undefined ? [] : [{row, app}];
+  });
   if (taken.length > 0) {
-    throw new ValidationError(taken.map(({name, proposal}) => `An application named '${name}' already exists. Untick this row. ${anotherNameAdvice(proposal.kind)}`).join(' '));
+    throw new ValidationError(
+      taken
+        .map(({row, app}) => `${app.toLowerCase() === row.name.toLowerCase() ? '' : `'${row.name}': `}An application named '${app}' already exists. Untick this row. ${anotherNameAdvice(row.proposal.kind)}`)
+        .join(' '),
+    );
   }
 }
 
@@ -604,8 +631,9 @@ export async function addCandidates(
 ): Promise<{counts: ImportSummary; appIds: string[]; withoutRepository: AddedWithoutRepository[]}> {
   const items = validItems(input.items);
   return db.transaction(async (tx) => {
-    const locked = new Map((await lockCandidates(tx, workspaceId, items.map((item) => item.id))).map((row) => [row.id, row]));
-    const rows = items.map((item) => ({...item, proposal: locked.get(item.id)}));
+    const locked = await lockCandidates(tx, workspaceId, items.map((item) => item.id));
+    const byId = new Map(locked.map((row) => [row.id, row]));
+    const rows = items.map((item) => ({...item, proposal: byId.get(item.id)}));
     if (rows.some(({proposal}) => !proposal || !CANDIDATE_KINDS.includes(proposal.kind))) {
       throw new NotFoundError('Candidate not found');
     }
@@ -614,8 +642,8 @@ export async function addCandidates(
     const toAdd = rows
       .map((row) => ({...row, proposal: row.proposal!, name: candidateAppName(row.proposal!)}))
       .filter(({proposal}) => proposal.status !== PROPOSAL_STATUS.accepted)
-      .filter(({proposal, name}) => {
-        const group = proposal.kind === PROPOSAL_KIND.azureApp ? resourceNameKey(name) : proposal.id;
+      .filter(({proposal}) => {
+        const group = proposal.kind === PROPOSAL_KIND.azureApp ? candidateNameKey(proposal) : proposal.id;
         return !groups.has(group) && Boolean(groups.add(group));
       });
     const guesses = await guessedOwners(
@@ -629,12 +657,14 @@ export async function addCandidates(
       throw new ValidationError(`Choose an owner for ${ownerless.join(', ')}`);
     }
     assertDistinctNames(owned);
-    await assertNotInRegister(tx, workspaceId, owned);
+    // The name check reads the register under the workspace lock the plan check takes (LOCK ORDER in change-log.ts).
     await assertRoomForApps(tx, workspaceId, owned.length);
+    await assertNotInRegister(tx, workspaceId, owned);
     const appIds: string[] = [];
     for (const {id, ownerId} of owned) {
-      const decided = await decideProposal(tx, workspaceId, id, PROPOSAL_DECISION.accept, actor, {ownerId});
-      appIds.push(decided.app!.id);
+      await decideLocked(tx, workspaceId, id, locked, PROPOSAL_STATUS.accepted, actor, {ownerId});
+      const [decided] = await tx.select({appId: proposals.appId}).from(proposals).where(eq(proposals.id, id));
+      appIds.push(decided.appId!);
     }
     return {counts: {added: owned.length, updated: 0, unchanged: items.length - owned.length, removed: 0}, appIds, withoutRepository: await addedWithoutRepository(tx, workspaceId, appIds)};
   });
