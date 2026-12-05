@@ -323,7 +323,7 @@ export function candidateAppName(proposal: Pick<typeof proposals.$inferSelect, '
 }
 
 /** The proposals whose subject is an Azure resource (its resource id). */
-const AZURE_RESOURCE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.azureLink, PROPOSAL_KIND.azureEnvironment, PROPOSAL_KIND.azureApp];
+const AZURE_SUBJECT_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.azureLink, PROPOSAL_KIND.azureEnvironment, PROPOSAL_KIND.azureApp];
 
 /**
  * LOCK ORDER. Every request that decides proposals, or reads a source that writes the rows they name, takes its row
@@ -359,7 +359,7 @@ export async function lockCandidates(tx: AppDatabase, workspaceId: string, ids: 
       .orderBy(sql`${discoveredRepositories.subjectKey} collate "C"`)
       .for('no key update');
   }
-  const resourceIds = locked.filter((row) => AZURE_RESOURCE_KINDS.includes(row.kind)).map((row) => row.subjectKey);
+  const resourceIds = locked.filter((row) => AZURE_SUBJECT_KINDS.includes(row.kind)).map((row) => row.subjectKey);
   if (resourceIds.length > 0) {
     await tx
       .select({id: azureResources.id})

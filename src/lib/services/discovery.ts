@@ -3,6 +3,7 @@ import {
   APP_KIND,
   AZURE_RESOURCE_KIND,
   AZURE_RESOURCE_KIND_LABEL,
+  AZURE_RESOURCE_KINDS,
   CANDIDATE_KINDS,
   CANDIDATE_LEFT_OUT_REASON,
   DELIVERY_ERROR_MAX_LENGTH,
@@ -413,24 +414,30 @@ function resourceLocation(resource: AzureCandidate['resource']): string {
   return resource.subscriptionName ? locationOf(resource.subscriptionName, resource.resourceGroup) : resource.resourceGroup;
 }
 
-/** One review row per Azure group: named for the group, its resources listed, unticked when it is only databases. */
+/**
+ * One review row per Azure group: named for the group, its resources listed, unticked when it is only databases. The
+ * group comes in proposal-id order (random), so every list shown is put in a fixed order: kinds in [86]'s order
+ * (AZURE_RESOURCE_KINDS), resources and locations by name.
+ */
 function azureCandidateView(group: AzureCandidate[]): CandidateView {
   const [first] = group;
-  const labels = [...new Set(group.map(({resource}) => AZURE_RESOURCE_KIND_LABEL[resource.kind]))];
+  const kinds = new Set(group.map(({resource}) => resource.kind));
+  const labels = AZURE_RESOURCE_KINDS.filter((kind) => kinds.has(kind)).map((kind) => AZURE_RESOURCE_KIND_LABEL[kind]);
+  const byName = [...group].sort((a, b) => a.resource.name.localeCompare(b.resource.name));
   return {
     id: first.proposal.id,
     name: resourceBaseName(first.resource.name),
     kind: APP_KIND.inHouse,
     source: SYNC_SOURCE.azure,
     sourceLabel: CANDIDATE_SOURCE_LABEL[SYNC_SOURCE.azure] ?? SYNC_SOURCE_LABEL[SYNC_SOURCE.azure],
-    location: [...new Set(group.map(({resource}) => resourceLocation(resource)))].join(', '),
+    location: [...new Set(group.map(({resource}) => resourceLocation(resource)))].sort((a, b) => a.localeCompare(b)).join(', '),
     description: null,
     leftOutReason: group.every(({resource}) => resource.kind === AZURE_RESOURCE_KIND.database) ? CANDIDATE_LEFT_OUT_REASON.onlyDatabases : null,
     guessedOwner: null,
     packageCount: null,
     detail: labels.join(', '),
     readError: null,
-    resources: group.map(({resource}) => ({name: resource.name, kind: AZURE_RESOURCE_KIND_LABEL[resource.kind], environment: resource.environment})),
+    resources: byName.map(({resource}) => ({name: resource.name, kind: AZURE_RESOURCE_KIND_LABEL[resource.kind], environment: resource.environment})),
     foundAt: group.reduce((latest, {resource}) => (resource.lastSeenAt > latest ? resource.lastSeenAt : latest), first.resource.lastSeenAt),
   };
 }
