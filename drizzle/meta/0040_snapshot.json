@@ -1,5 +1,5 @@
 {
-  "id": "6c33b27c-b529-4310-a71e-bfeab17cf4d2",
+  "id": "01184671-640c-4953-a8ee-57225f31194d",
   "prevId": "c7c541d8-dff6-46dd-9bc0-5bd87c1a34e1",
   "version": "7",
   "dialect": "postgresql",
@@ -5867,7 +5867,7 @@
         },
         "proposals_kind_allowed": {
           "name": "proposals_kind_allowed",
-          "value": "\"proposals\".\"kind\" in ('third_party_service', 'saas_app', 'azure_link', 'azure_environment', 'repository_app')"
+          "value": "\"proposals\".\"kind\" in ('third_party_service', 'saas_app', 'azure_link', 'azure_environment', 'repository_app', 'azure_resource_app')"
         },
         "proposals_status_allowed": {
           "name": "proposals_status_allowed",

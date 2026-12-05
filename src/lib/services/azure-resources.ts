@@ -3,7 +3,7 @@ import {AZURE_LINK, PROPOSAL_STATUS, SYNC_SOURCE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appEnvironments, azureResources, proposals} from '@/lib/db/schema';
 import type {Actor} from './actor';
-import {ConflictError} from './errors';
+import {ConflictError, NotFoundError} from './errors';
 
 /**
  * [86] What accepting an Azure proposal records (one line each in `ACCEPT` in `change-log.ts`): the resource is linked to
@@ -31,6 +31,25 @@ export async function acceptAzureProposal(tx: AppDatabase, workspaceId: string, 
   if (isEnvironment && resource.environment) {
     await tx.insert(appEnvironments).values({workspaceId, appId, environment: resource.environment}).onConflictDoNothing();
   }
+}
+
+/**
+ * [84] What accepting a new-app proposal about an Azure resource records: the resource is linked to the new app (by a
+ * person). A resource linked to another app meanwhile is refused with a 409, so no app is added for it.
+ */
+export async function linkAzureCandidate(tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, appId: string): Promise<void> {
+  const [resource] = await tx
+    .select()
+    .from(azureResources)
+    .where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.resourceId, proposal.subjectKey)))
+    .for('no key update');
+  if (!resource) {
+    throw new NotFoundError(`${proposal.subjectName} is no longer listed by Azure`);
+  }
+  if (resource.appId !== null && resource.appId !== appId) {
+    throw new ConflictError(`${resource.name} is linked to another application now: this proposal no longer applies`);
+  }
+  await tx.update(azureResources).set({appId, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
 }
 
 /** Once a resource is linked, its open proposals no longer apply: they are closed as ignored, by whoever linked it. */

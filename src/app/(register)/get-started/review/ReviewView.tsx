@@ -33,9 +33,10 @@ function leftOutWords(reason: LeftOutReason, row: Candidate): string {
   return 'Looks like a test repository';
 }
 
-/** The packages or resources found: never "none" when they could not be read. */
+/** The packages or resources found: never "none" when they could not be read. An Azure resource says its kind. */
 function foundWords(row: Candidate): string {
   if (row.kind === APP_KIND.saas) return row.detail ?? 'SaaS app';
+  if (row.source === SYNC_SOURCE.azure) return row.detail ?? 'Azure resource';
   if (row.readError) return `Could not read: ${row.readError}`;
   return row.packageCount === null ? 'No package.json at the root' : plural(row.packageCount, 'package');
 }

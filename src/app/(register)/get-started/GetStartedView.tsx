@@ -22,24 +22,28 @@ import {PageHeader} from '../_components/PageHeader';
 import {useAction} from '../_components/use-action';
 import {ImportApplicationsDialog} from '../applications/ImportApplicationsDialog';
 
-/** What each source is called and reads, in one line (AC1: read-only). [86] Azure subscriptions joins when it is built. */
+/** What each source is called and reads, in one line (AC1: read-only). */
 const SOURCE_COPY: Record<DiscoverySource, {name: string; icon: string; reads: string}> = {
   [DISCOVERY_SOURCE.github]: {name: 'GitHub organisation', icon: 'Git Hub', reads: 'Reads repositories, their package files and latest commit. Read-only.'},
   [DISCOVERY_SOURCE.azureDevOps]: {name: 'Azure DevOps', icon: 'Azure DevOps', reads: 'Reads a project’s repositories, their package files and latest push. Read-only.'},
+  [DISCOVERY_SOURCE.azure]: {name: 'Azure subscriptions', icon: 'Azure', reads: 'Reads the App Services, Function Apps, Container Apps and databases your subscriptions run. Read-only.'},
   [DISCOVERY_SOURCE.entraId]: {name: 'Microsoft Entra ID', icon: 'Entra ID', reads: 'Reads the SaaS apps your staff sign in to, and how many people use each. Read-only.'},
   [DISCOVERY_SOURCE.csv]: {name: 'Spreadsheet (CSV)', icon: 'Spreadsheet', reads: 'Reads the applications you already keep in a spreadsheet. Nothing is sent back.'},
   [DISCOVERY_SOURCE.aiAgent]: {name: 'Ask your AI assistant', icon: 'AI', reads: 'Your assistant connects after you approve it, and adds what it knows about with you.'},
 };
 
 /** Where an Admin connects each source that needs one: its Settings section. */
-const CONNECTABLE: readonly DiscoverySource[] = [DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.entraId];
+const CONNECTABLE: readonly DiscoverySource[] = [DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.azure, DISCOVERY_SOURCE.entraId];
 
-/** "harbour-digital · 41 repositories", "23 SaaS apps", "… · first 1000 repositories" at the cap, or just the name before the first read. */
+/** "harbour-digital · 41 repositories", "23 SaaS apps", "12 resources", "… · first 1000 repositories" at the cap, or just the name before the first read. */
 function connectedLine(source: DiscoverySource, {name, found, isCapped}: {name: string | null; found: number | null; isCapped: boolean}): string {
-  const what = source === DISCOVERY_SOURCE.entraId ? 'SaaS apps' : 'repositories';
+  const what = CONNECTED_WHAT[source] ?? 'repositories';
   const count = found === null ? null : `${isCapped ? 'first ' : ''}${found} ${what}`;
   return [name, count].filter(Boolean).join(' · ') || 'Connected';
 }
+
+/** What a connection counts, when it is not repositories. */
+const CONNECTED_WHAT: Partial<Record<DiscoverySource, string>> = {[DISCOVERY_SOURCE.entraId]: 'SaaS apps', [DISCOVERY_SOURCE.azure]: 'resources'};
 
 type Props = {sources: DiscoverySourceView[]; isAdmin: boolean; importKey: string};
 

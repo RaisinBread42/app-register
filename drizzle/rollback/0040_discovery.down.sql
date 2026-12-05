@@ -2,7 +2,7 @@
 -- Roll back newest first: run this before the rollback of 0039.
 -- Drops the [84] discovered repositories (what the bulk review showed): their rows are lost, so export them first, and
 -- run "Find my applications" again afterwards. The organisation, project and last read count of each token are dropped too (an Admin types
--- them again after migrating). Proposals of a repository stay as rows; the kind check is narrowed for new rows only.
+-- them again after migrating). Proposals of a repository or an Azure resource stay as rows; the kind check is narrowed for new rows only.
 BEGIN;
 
 DROP TABLE IF EXISTS "discovered_repositories";
@@ -20,6 +20,6 @@ ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("
 -- Forget the migration (hash = sha256 of 0040_discovery.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '20d9c6718185755ba4350c875d9b294ffaa92906a6c5b1602cea337084c88a1b';
+WHERE "hash" = 'db996cd2c7658f76c6ace2f880b624d155fe727094caab12d81a72f69105762f';
 
 COMMIT;

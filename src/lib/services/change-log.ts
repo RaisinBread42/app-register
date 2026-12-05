@@ -1,4 +1,4 @@
-import {and, desc, eq, gte, inArray, isNull, ne, or, sql} from 'drizzle-orm';
+import {and, desc, eq, gte, inArray, isNull, notInArray, or, sql} from 'drizzle-orm';
 import {
   APP_KIND,
   AUDIT_ACTION,
@@ -10,6 +10,7 @@ import {
   PROPOSAL_DECISIONS,
   PROPOSAL_KIND,
   PROPOSAL_STATUS,
+  REVIEW_ONLY_KINDS,
   RELATIONSHIP_TARGET,
   RELATIONSHIP_VERIFICATION,
   SYNC_SOURCE_LABEL,
@@ -28,7 +29,7 @@ import {vendorOfPackage} from '@/lib/package-vendors';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
-import {acceptAzureProposal} from './azure-resources';
+import {acceptAzureProposal, linkAzureCandidate} from './azure-resources';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -298,6 +299,11 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
   /** [86] The Azure resource is linked to the app; for an environment, the app lists it too. */
   [PROPOSAL_KIND.azureLink]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, false),
   [PROPOSAL_KIND.azureEnvironment]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, true),
+  /** [84] An in-house app (or the active one already there by that name) with the Azure resource linked to it. */
+  [PROPOSAL_KIND.azureApp]: async (tx, workspaceId, proposal, actor, input) => {
+    const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse}, actor, input);
+    await linkAzureCandidate(tx, workspaceId, proposal, appId);
+  },
 };
 
 /**
@@ -421,13 +427,13 @@ export async function listChanges(db: AppDatabase, workspaceId: string, now = ne
     .from(proposals)
     .leftJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
     // [87] A new SaaS app's proposal is about no application yet; any other is shown while its app is active.
-    // [84] A repository found by "Find my applications" waits in that review instead: an organisation can list a hundred.
+    // [84] A repository or Azure resource found by "Find my applications" waits in that review instead: a source can list hundreds.
     .where(
       and(
         or(isNull(proposals.appId), activeAppsIn(workspaceId)),
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.status, PROPOSAL_STATUS.open),
-        ne(proposals.kind, PROPOSAL_KIND.repositoryApp),
+        notInArray(proposals.kind, [...REVIEW_ONLY_KINDS]),
       ),
     )
     .orderBy(desc(proposals.proposedAt), desc(proposals.createdAt));

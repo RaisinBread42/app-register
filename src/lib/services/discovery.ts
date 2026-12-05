@@ -1,6 +1,7 @@
 import {and, asc, count, eq, inArray, isNull, sql} from 'drizzle-orm';
 import {
   APP_KIND,
+  AZURE_RESOURCE_KIND_LABEL,
   CANDIDATE_KINDS,
   DELIVERY_ERROR_MAX_LENGTH,
   DISCOVERY_MAX_ADD,
@@ -25,7 +26,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRepositories, apps, discoveredRepositories, entraApps, entraConnections, people, proposals, sourceCredentials} from '@/lib/db/schema';
+import {appRepositories, apps, azureConnections, azureResources, discoveredRepositories, entraApps, entraConnections, people, proposals, sourceCredentials} from '@/lib/db/schema';
 import {isAzureRepositoryName, latestPusherEmail, listAzureRepositories, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, latestCommitEmail, listOrganizationRepositories, readRepository} from '@/lib/github';
 import {cleanText} from '@/lib/monitoring/feed-values';
@@ -33,6 +34,7 @@ import {open} from '@/lib/secret-box';
 import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib/source-read';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
+import {syncAzure} from './azure-sync';
 import {decideProposal, propose} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
@@ -45,7 +47,8 @@ import {syncRepository} from './source-sync';
 /**
  * [84] "Where are your apps?": the workspace's connected sources find its applications, and a person adds the ones they
  * tick in one go. Each source adds candidates through one function in DISCOVERERS; a candidate is a proposal about no
- * application yet ([85], as [87] made it), so the review, adding and ignoring are the sync engine's. Adding goes through
+ * application yet ([85], as [87] made it), so the review, adding and ignoring are the sync engine's. Azure subscriptions
+ * ([86]) add each unlinked resource that matches no application. Adding goes through
  * `createApp` (the free plan's limit, [83]) and is all or nothing, as a CSV import is.
  */
 
@@ -112,6 +115,9 @@ const CODE_HOST: Record<
     author: (connection, name, token, send) => latestPusherEmail(connection.organization ?? '', connection.project ?? '', name, token, send),
   },
 };
+
+/** Where the review says a candidate was found, when it is not the source's own name. */
+const CANDIDATE_SOURCE_LABEL: Partial<Record<SyncSource, string>> = {[SYNC_SOURCE.azure]: 'Azure subscriptions'};
 
 /** "harbour-digital", or "contoso / Portal" for an Azure DevOps project. */
 function locationOf(organization: string, project: string | null): string {
@@ -259,7 +265,7 @@ async function connectionsOf(db: AppDatabase, workspaceId: string, provider: Sou
     .orderBy(asc(sourceCredentials.createdAt));
 }
 
-/** One small function per source. [86] Azure subscriptions adds one more here. */
+/** One small function per source. */
 const discoverGitHub: Discover = async (db, workspaceId, send, now) => {
   const outcomes: DiscoveryOutcome[] = [];
   for (const connection of await connectionsOf(db, workspaceId, SOURCE_PROVIDER.github)) {
@@ -276,13 +282,55 @@ const discoverAzureDevOps: Discover = async (db, workspaceId, send, now) => {
   return outcomes;
 };
 
+/**
+ * [86] Azure's read links what its tag names and asks about what matches an app. [84] Then each other unlinked resource
+ * (no proposal about it ever, and no active app by its name) is a candidate: one proposal per resource, never asked again.
+ */
+const discoverAzure: Discover = async (db, workspaceId, send, now) => {
+  const read = await syncAzure(db, workspaceId, send, now);
+  if (!read) {
+    return [];
+  }
+  if (!read.isOk) {
+    return [{source: SYNC_SOURCE.azure, name: null, isOk: false, found: 0, proposed: 0, isCapped: false, error: read.error}];
+  }
+  const proposed = await db.transaction((tx) => proposeAzureCandidates(tx, workspaceId, now));
+  return [{source: SYNC_SOURCE.azure, name: null, isOk: true, found: read.resources, proposed, isCapped: false, error: null}];
+};
+
+async function proposeAzureCandidates(tx: AppDatabase, workspaceId: string, now: Date): Promise<number> {
+  const unlinked = await tx.select().from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), isNull(azureResources.appId)));
+  const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
+  const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
+  const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
+  let proposed = 0;
+  for (const resource of unlinked) {
+    if (askedAbout.has(resource.resourceId) || registerNames.has(resource.name.toLowerCase())) {
+      continue;
+    }
+    const label = AZURE_RESOURCE_KIND_LABEL[resource.kind];
+    const isNew = await propose(tx, workspaceId, {
+      appId: null,
+      source: SYNC_SOURCE.azure,
+      kind: PROPOSAL_KIND.azureApp,
+      subjectKey: resource.resourceId,
+      subjectName: resource.name,
+      subjectDetail: label,
+      evidence: `Azure ${label} in resource group ${resource.resourceGroup}${resource.subscriptionName ? `, subscription ${resource.subscriptionName}` : ''}`,
+      proposedAt: now,
+    });
+    proposed += isNew ? 1 : 0;
+  }
+  return proposed;
+}
+
 /** [87] Entra ID's read already proposes each new SaaS app. */
 const discoverEntra: Discover = async (db, workspaceId, send, now) => {
   const read = await syncEntra(db, workspaceId, send, now);
   return read ? [{source: SYNC_SOURCE.entraId, name: null, isOk: read.isOk, found: read.apps ?? 0, proposed: read.proposed, isCapped: false, error: read.isOk ? null : read.error}] : [];
 };
 
-const DISCOVERERS: Discover[] = [discoverGitHub, discoverAzureDevOps, discoverEntra];
+const DISCOVERERS: Discover[] = [discoverGitHub, discoverAzureDevOps, discoverAzure, discoverEntra];
 
 /** "Find my applications": reads every connected source, one after another. Each outcome says what it found or why not. */
 export async function findApplications(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch, now = new Date()): Promise<DiscoveryOutcome[]> {
@@ -299,11 +347,14 @@ async function listSources(db: AppDatabase, workspaceId: string): Promise<Discov
     const connections = await connectionsOf(db, workspaceId, provider);
     return connections.map((connection) => ({name: locationOf(connection.organization ?? '', connection.project), found: connection.discoveryReadCount, isCapped: connection.isDiscoveryCapped}));
   };
+  const [azure] = await db.select({lastSuccessAt: azureConnections.lastSuccessAt}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId));
+  const [{azureFound}] = await db.select({azureFound: count()}).from(azureResources).where(eq(azureResources.workspaceId, workspaceId));
   const [entra] = await db.select({id: entraConnections.id}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)));
   const [{entraFound}] = await db.select({entraFound: count()}).from(entraApps).where(eq(entraApps.workspaceId, workspaceId));
   return [
     {source: DISCOVERY_SOURCE.github, connections: await codeHost(SOURCE_PROVIDER.github)},
     {source: DISCOVERY_SOURCE.azureDevOps, connections: await codeHost(SOURCE_PROVIDER.azureDevOps)},
+    {source: DISCOVERY_SOURCE.azure, connections: azure ? [{name: null, found: azure.lastSuccessAt ? azureFound : null, isCapped: false}] : []},
     {source: DISCOVERY_SOURCE.entraId, connections: entra ? [{name: null, found: entraFound > 0 ? entraFound : null, isCapped: false}] : []},
     {source: DISCOVERY_SOURCE.csv, connections: []},
     {source: DISCOVERY_SOURCE.aiAgent, connections: []},
@@ -324,7 +375,7 @@ async function listCandidates(db: AppDatabase, workspaceId: string): Promise<Can
     name: proposal.subjectName,
     kind: proposal.kind === PROPOSAL_KIND.saasApp ? APP_KIND.saas : APP_KIND.inHouse,
     source: proposal.source,
-    sourceLabel: SYNC_SOURCE_LABEL[proposal.source],
+    sourceLabel: CANDIDATE_SOURCE_LABEL[proposal.source] ?? SYNC_SOURCE_LABEL[proposal.source],
     location: found ? locationOf(found.owner, found.project) : null,
     description: found ? found.description : null,
     leftOutReason: found?.leftOutReason ?? null,

@@ -15,7 +15,7 @@ test('an Admin connects a GitHub organisation, finds applications, and a source 
   await page.goto('/');
   await page.getByRole('link', {name: /Add your applications/}).click();
   await expect(page.getByRole('heading', {name: 'Where are your apps?'})).toBeVisible();
-  for (const source of ['GitHub organisation', 'Azure DevOps', 'Microsoft Entra ID', 'Spreadsheet (CSV)', 'Ask your AI assistant']) {
+  for (const source of ['GitHub organisation', 'Azure DevOps', 'Azure subscriptions', 'Microsoft Entra ID', 'Spreadsheet (CSV)', 'Ask your AI assistant']) {
     await expect(page.getByRole('heading', {name: source})).toBeVisible();
   }
   await expect(page.getByRole('button', {name: 'Find my applications in 0 sources'})).toBeDisabled();

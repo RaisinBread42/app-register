@@ -1768,6 +1768,8 @@ export const PROPOSAL_KIND = {
   azureEnvironment: 'azure_environment',
   /** [84] A repository of a connected GitHub organisation or Azure DevOps project: accepting adds an in-house app linked to it. */
   repositoryApp: 'repository_app',
+  /** [84] An Azure resource no tag links that matches no app: accepting adds an in-house app linked to it. */
+  azureApp: 'azure_resource_app',
 } as const;
 export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
@@ -1800,7 +1802,9 @@ export const DIGEST_CHANGES_PER_APP = 10;
 export const CHANGES_WINDOW_DAYS = 7;
 // [84] Connect sources and bulk review
 /** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
-export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp];
+export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/** [84] Candidates that wait in the bulk review instead of New this week: a source can find hundreds of them. */
+export const REVIEW_ONLY_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
 /** Repositories asked for per page of a code host's list. */
 export const DISCOVERY_PAGE_SIZE = 100;
 /** Most pages of one organisation's or project's list read (the same cap as [86]'s Azure read); past it the review says so. */
@@ -1818,7 +1822,7 @@ export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
 /** A repository name that reads as tests or a sandbox: one of these words between separators. */
 export const TEST_REPOSITORY_PATTERN = /(^|[-_.])(test|tests|testing|sandbox)([-_.]|$)/i;
 /** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */
-export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
+export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
 export const DISCOVERY_SOURCES = Object.values(DISCOVERY_SOURCE);
 export type DiscoverySource = (typeof DISCOVERY_SOURCES)[number];
 // [91] The free public stack check

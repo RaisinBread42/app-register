@@ -335,6 +335,7 @@ function proposalLine(proposal: ProposalFact): string {
       return `link the Azure ${proposal.subjectDetail} ${proposal.subjectName}? (decide in ${PRODUCT_NAME})`;
     case PROPOSAL_KIND.saasApp:
     case PROPOSAL_KIND.repositoryApp:
+    case PROPOSAL_KIND.azureApp:
       return `add ${proposal.subjectName} to the register? (decide in ${PRODUCT_NAME})`;
   }
 }

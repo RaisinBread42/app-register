@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   APP_KIND,
   AUDIT_ACTION,
+  AZURE_LINK,
   AZURE_DEVOPS_URL,
   DISCOVERY_MAX_PAGES,
   DISCOVERY_MAX_REPOSITORIES,
@@ -13,22 +14,25 @@ import {
   PERSON_STATUS,
   PLAN,
   PLAN_LIMIT_ERROR,
+  PROPOSAL_DECISION,
   PROPOSAL_KIND,
   PROPOSAL_STATUS,
   SOURCE_PROVIDER,
   SYNC_SOURCE,
 } from '@/lib/constants';
-import {appRepositories, apps, auditEvents, people, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
+import {appRepositories, apps, auditEvents, azureResources, people, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {listAzureRepositories} from '@/lib/azure-devops';
 import {createApp} from './apps';
-import {listChanges} from './change-log';
+import {connectAzure} from './azure-sync';
+import {decideProposal, listChanges} from './change-log';
 import {addCandidates, afterAdding, findApplications, getDiscovery} from './discovery';
 import {PlanLimitError} from './errors';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
 import {addCredential, revokeCredential} from './source-sync';
+import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_TENANT, siteRow} from './test/fake-azure';
 import {fakeCodeHosts, type FakeRepository} from './test/fake-code-hosts';
 
 /** [84] Connect sources and bulk review, against a fake GitHub organisation and Azure DevOps project. Fictional data only. */
@@ -69,12 +73,12 @@ describe('[84] Connect sources and bulk review', () => {
   };
   const candidate = async (name: string) => (await getDiscovery(t.db, t.workspaceId)).candidates.find((row) => row.name === name)!;
 
-  it('AC1: "Where are your apps?" offers GitHub, Azure DevOps, Entra ID, a spreadsheet and an AI assistant, and says which are connected; Azure subscriptions is not offered until it is built', async () => {
+  it('AC1: "Where are your apps?" offers GitHub, Azure DevOps, Azure subscriptions, Entra ID, a spreadsheet and an AI assistant, and says which are connected', async () => {
     // A token for linking only (no organisation) does not connect an organisation.
     await addCredential(t.db, t.workspaceId, {provider: SOURCE_PROVIDER.github, label: 'Linking only', token: TOKEN}, ACTOR);
     await connectGitHub();
     const {sources} = await getDiscovery(t.db, t.workspaceId);
-    expect(sources.map((source) => source.source)).toEqual([DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.entraId, DISCOVERY_SOURCE.csv, DISCOVERY_SOURCE.aiAgent]);
+    expect(sources.map((source) => source.source)).toEqual([DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.azure, DISCOVERY_SOURCE.entraId, DISCOVERY_SOURCE.csv, DISCOVERY_SOURCE.aiAgent]);
     expect(sources[0].connections).toEqual([{name: 'harbour-digital', found: null, isCapped: false}]);
     expect(sources.slice(1).every((source) => source.connections.length === 0)).toBe(true);
     await expect(addCredential(t.db, t.workspaceId, {provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso', token: TOKEN, organization: 'contoso'}, ACTOR)).rejects.toThrow(/project/);
@@ -221,6 +225,43 @@ describe('[84] Connect sources and bulk review', () => {
     const [token] = await t.db.select().from(sourceCredentials);
     await revokeCredential(t.db, t.workspaceId, token.id, ACTOR);
     expect(await findApplications(t.db, t.workspaceId, fakeCodeHosts(HARBOUR).send, NOW)).toEqual([]);
+  });
+
+  it('AC1/AC2: a connected Azure subscription offers each unlinked resource that matches no app, found in Azure subscriptions with its kind; adding links it to the new app with an audit event', async () => {
+    await connectAzure(t.db, t.workspaceId, {tenantId: FAKE_TENANT, clientId: FAKE_CLIENT, clientSecret: FAKE_SECRET}, ACTOR);
+    expect((await getDiscovery(t.db, t.workspaceId)).sources.find((source) => source.source === DISCOVERY_SOURCE.azure)!.connections).toEqual([{name: null, found: null, isCapped: false}]);
+    const azure = fakeAzure({resources: [siteRow('fleet-telemetry', {group: 'rg-fleet'})]});
+    expect(await findApplications(t.db, t.workspaceId, azure.send, NOW)).toEqual([{source: SYNC_SOURCE.azure, name: null, isOk: true, found: 1, proposed: 1, isCapped: false, error: null}]);
+    const fleet = await candidate('fleet-telemetry');
+    expect(fleet).toMatchObject({kind: APP_KIND.inHouse, source: SYNC_SOURCE.azure, sourceLabel: 'Azure subscriptions', detail: 'App Service', guessedOwner: null});
+    // It waits in the review, not in New this week.
+    expect((await listChanges(t.db, t.workspaceId, NOW)).proposals).toEqual([]);
+
+    const {appIds} = await addCandidates(t.db, t.workspaceId, {items: [{id: fleet.id, ownerId: priya}]}, ACTOR);
+    const [resource] = await t.db.select().from(azureResources);
+    expect(resource).toMatchObject({appId: appIds[0], linkedBy: AZURE_LINK.person});
+    const [app] = await t.db.select().from(apps).where(eq(apps.id, appIds[0]));
+    expect(app).toMatchObject({name: 'fleet-telemetry', kind: APP_KIND.inHouse, ownerId: priya});
+    expect(await t.db.select({action: auditEvents.action, toValue: auditEvents.toValue}).from(auditEvents).where(eq(auditEvents.subjectId, appIds[0]))).toEqual([{action: AUDIT_ACTION.appAddedFromSource, toValue: 'Azure'}]);
+    expect((await findApplications(t.db, t.workspaceId, azure.send, NOW))[0].proposed).toBe(0);
+  });
+
+  it('edge: an Azure resource already linked by its tag, or already proposed for an app, is not a candidate; one ignored is never asked again', async () => {
+    await createApp(t.db, t.workspaceId, {name: 'Quay Tracker', kind: APP_KIND.inHouse, ownerId: priya});
+    await connectAzure(t.db, t.workspaceId, {tenantId: FAKE_TENANT, clientId: FAKE_CLIENT, clientSecret: FAKE_SECRET}, ACTOR);
+    const estate = [siteRow('quay-tracker-prod', {appTag: 'Quay Tracker'}), siteRow('quay-tracker-staging'), siteRow('fleet-telemetry')];
+    const azure = fakeAzure({resources: estate});
+    await findApplications(t.db, t.workspaceId, azure.send, NOW);
+    // The tag linked one; [86] asked to add the staging one to Quay Tracker as an environment; only the one matching nothing is a candidate.
+    expect((await t.db.select({kind: proposals.kind, subjectName: proposals.subjectName}).from(proposals)).map((row) => `${row.kind} ${row.subjectName}`).sort()).toEqual([
+      `${PROPOSAL_KIND.azureEnvironment} quay-tracker-staging`,
+      `${PROPOSAL_KIND.azureApp} fleet-telemetry`,
+    ].sort());
+    const [fleet] = (await getDiscovery(t.db, t.workspaceId)).candidates;
+    expect(fleet.name).toBe('fleet-telemetry');
+    await decideProposal(t.db, t.workspaceId, fleet.id, PROPOSAL_DECISION.ignore, ACTOR);
+    expect((await findApplications(t.db, t.workspaceId, azure.send, NOW))[0].proposed).toBe(0);
+    expect((await getDiscovery(t.db, t.workspaceId)).candidates).toEqual([]);
   });
 
   it('security: outside data is checked: a repository name a code host could not have is left out, and a description loses its control characters and is cut', async () => {
