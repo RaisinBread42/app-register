@@ -9,7 +9,7 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {ENTRA_SIGN_IN_WINDOW_DAYS} from '@/lib/constants';
+import {ENTRA_SIGN_IN_WINDOW_DAYS, FREE_PLAN_LIMIT} from '@/lib/constants';
 import type {EntraConnection} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {connectEntraAction, disconnectEntraAction, syncEntraAction} from '../actions';
@@ -21,6 +21,8 @@ import {useAction} from '../_components/use-action';
 type Props = {
   connection: EntraConnection | null;
   isKeySet: boolean;
+  /** [83] The free plan's connected sources are all used: Connect waits for the paid plan (the upgrade card says so). */
+  isFull?: boolean;
   /** Fresh keys for each open of the connect dialog and for disconnecting. */
   keys: {connect: string; disconnect: string};
 };
@@ -30,7 +32,7 @@ type Props = {
  * needs before anything is connected; once connected, the last read (a failure shows as stale, never as nothing found),
  * Check now, a new secret, or disconnecting.
  */
-export function EntraSection({connection, isKeySet, keys}: Props) {
+export function EntraSection({connection, isKeySet, isFull = false, keys}: Props) {
   const isConnected = connection?.isConnected ?? false;
   const [isEditing, setIsEditing] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
@@ -57,7 +59,14 @@ export function EntraSection({connection, isKeySet, keys}: Props) {
       subtitle="Read-only. The SaaS apps your staff sign in to with the company account, and how many people use each. A new app waits for your OK in New this week."
       action={
         isKeySet && !isConnected ? (
-          <Button label="Connect" variant="primary" size="sm" onClick={open} />
+          <Button
+            label="Connect"
+            variant={isFull ? 'secondary' : 'primary'}
+            size="sm"
+            isDisabled={isFull}
+            tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
+            onClick={open}
+          />
         ) : isConnected ? (
           <Button label="Check now" variant="secondary" size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
         ) : undefined

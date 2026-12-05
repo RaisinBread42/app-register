@@ -22,6 +22,7 @@ import {SourceReadError} from '@/lib/source-read';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {propose, recordFacts, type FactInput} from './change-log';
+import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 
 /**
@@ -137,6 +138,11 @@ export async function connectEntra(db: AppDatabase, workspaceId: string, input: 
   const sealed = sealSecret(secret);
   const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastError: null, disconnectedAt: null};
   await db.transaction(async (tx) => {
+    // [83] A new connection is a connected source; replacing the secret of a live one adds nothing.
+    const [live] = await tx.select({id: entraConnections.id}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)));
+    if (!live) {
+      await assertRoomForSource(tx, workspaceId);
+    }
     await tx
       .insert(entraConnections)
       .values({id: newId(), workspaceId, ...values})

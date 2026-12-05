@@ -35,6 +35,7 @@ import {
   type HistoryChange,
   type IconFailure,
   type ImportRowAction,
+  type Plan,
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
@@ -68,6 +69,7 @@ import {
   type ProposalKind,
   type ProposalStatus,
   type SyncSource,
+  type StackCheckFinding,
 } from '@/lib/constants';
 
 /**
@@ -541,7 +543,11 @@ export type ImportPlan = {
   counts: Record<ImportRowAction, number>;
   newPeople: string[];
   planHash: string;
+  /** [83] How many more active applications the plan has room for; null when it has no limit. */
+  appsRoom: number | null;
 };
+/** [83] The workspace's plan and how much of each limit it uses (OpenAPI `PlanUsage`); a null limit is none. */
+export type PlanUsage = {plan: Plan; apps: {used: number; limit: number | null}; sources: {used: number; limit: number | null}};
 /** [39] What a committed import did: `added` created, `updated`, `unchanged` skipped rows. */
 export type AppImportCounts = {added: number; updated: number; unchanged: number; removed: number};
 
@@ -587,6 +593,29 @@ export type ApiClientConfig = {
 /** [37] Who is signed in, and a fresh sign-in's token (kept in an httpOnly cookie by the UI). */
 export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
 export type CurrentSession = {user: SignedInUser | null; workspace: {id: string; name: string}};
+/** [91] One finding of the free stack check, and a result as the API answers it. */
+export type StackFinding = {
+  kind: StackCheckFinding;
+  subject: string;
+  version: string;
+  label: string | null;
+  severity: AdvisorySeverity | null;
+  advisoryId: string | null;
+  summary: string | null;
+  endOfSupportOn: string | null;
+  latestVersion: string | null;
+  sourceUrl: string;
+};
+export type StackCheckPackage = {name: string; version: string; isDev: boolean; isOnNpm: boolean; isVersionChecked: boolean; hasLowAdvisories: boolean};
+export type StackCheck = {
+  projectName: string | null;
+  nodeVersion: string | null;
+  checkedAt: string;
+  expiresAt: string;
+  packages: StackCheckPackage[];
+  findings: StackFinding[];
+};
+
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
 /** [82] After a Cognito sign-in: the session, in the person's starting workspace. */
 export type CognitoSessionStart = {token: string; expiresAt: string; workspace: {id: string; name: string}};
@@ -611,6 +640,14 @@ function segment(id: string): string {
   return id;
 }
 const appPath = (id: string) => `${API_ROUTES.apps}/${segment(id)}`;
+/** [91] A share token is base64url: letters, digits, `-` and `_`, and nothing that could step into another path. */
+const TOKEN_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const stackCheckPath = (token: string) => {
+  if (!TOKEN_SEGMENT.test(token)) {
+    throw new ApiError(HTTP_STATUS.notFound, 'Not found');
+  }
+  return `${API_ROUTES.stackChecks}/${token}`;
+};
 
 export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnauthorized}: ApiClientConfig) {
   /** `body` is sent as JSON; `text` is sent as it is (a file that already is JSON). */
@@ -676,6 +713,17 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. */
     async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string}): Promise<CognitoSessionStart> {
       return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input});
+    },
+    /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
+    async runStackCheck(input: string, visitorAddress: string): Promise<{token: string; check: StackCheck}> {
+      return request(HTTP_METHOD.post, API_ROUTES.stackChecks, {text: input, headers: {[API_HEADER.forwardedFor]: visitorAddress}});
+    },
+    async getStackCheck(token: string): Promise<StackCheck> {
+      return (await get<{check: StackCheck}>(stackCheckPath(token))).check;
+    },
+    /** [91] Keep watching a checked stack: it becomes an application of the signed-in person's workspace. */
+    async keepStackCheck(idempotencyKey: string, token: string): Promise<AppDetail> {
+      return (await post<{app: AppDetail}>(`${stackCheckPath(token)}/${API_SUB_ROUTE.application}`, idempotencyKey)).app;
     },
     async isSetupNeeded(): Promise<boolean> {
       return (await get<{isNeeded: boolean}>(API_ROUTES.setup)).isNeeded;
@@ -806,8 +854,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listChanges(): Promise<Changes> {
       return (await get<{changes: Changes}>(API_ROUTES.changes)).changes;
     },
-    async decideProposal(idempotencyKey: string, id: string, decision: ProposalDecision): Promise<Proposal> {
-      return (await post<{proposal: Proposal}>(`${API_ROUTES.proposals}/${segment(id)}/${API_SUB_ROUTE.decision}`, idempotencyKey, {decision})).proposal;
+    /** [87] `ownerId`: who owns a new SaaS app being accepted. */
+    async decideProposal(idempotencyKey: string, id: string, decision: ProposalDecision, ownerId?: string): Promise<Proposal> {
+      return (await post<{proposal: Proposal}>(`${API_ROUTES.proposals}/${segment(id)}/${API_SUB_ROUTE.decision}`, idempotencyKey, {decision, ...(ownerId ? {ownerId} : {})})).proposal;
     },
     async revokeApiKey(idempotencyKey: string, id: string): Promise<ApiKey> {
       return (await post<{apiKey: ApiKey}>(`${API_ROUTES.apiKeys}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).apiKey;
@@ -834,6 +883,14 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async renameWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
       return (await patch<{workspace: Workspace}>(API_ROUTES.workspace, idempotencyKey, {name})).workspace;
+    },
+    /** [81] The workspace this session works in. */
+    async getWorkspace(): Promise<Workspace> {
+      return (await get<{workspace: Workspace}>(API_ROUTES.workspace)).workspace;
+    },
+    /** [83] The workspace's plan and its limits, for the upgrade card. */
+    async getPlan(): Promise<PlanUsage> {
+      return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
     },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {

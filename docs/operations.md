@@ -10,7 +10,7 @@ What an operator watches in UAT, where to see it, and what is logged. PROD is ou
   2. `POST /api/monitoring/refresh`: dependency and hosting checks.
   3. `POST /api/notice-alerts/send`: deadline reminders ([35]).
   4. `POST /api/digests/send`: the weekly digest, on its day ([40]).
-  5. `POST /api/retention/apply`: retention ([41]).
+  5. `POST /api/retention/apply`: retention ([41]), including the free stack check's expired results and earlier days' rate-limit counts and salts ([91]).
 
   Each call runs even when an earlier one failed. The job exits 1 if any of them did, so a failed run shows as failed.
 

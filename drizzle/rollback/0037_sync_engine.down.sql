@@ -1,5 +1,5 @@
 -- Hand-written inverse of drizzle/0037_sync_engine.sql. Run by hand (psql -f), never in UAT without a backup.
--- Roll back newest first: run this before the rollback of the migration before it (0036, or 0034 until 0035 and 0036 exist).
+-- Roll back newest first: run this before 0036's rollback.
 -- Drops the [85] sync engine tables (deploy reports, change log, proposals): their rows are lost, so export them first.
 -- Drops the deploy key's application and each package's deploy component.
 -- Narrows the scope and idempotency checks again (NOT VALID: new rows only). Deploy keys keep their scope row and

@@ -20,8 +20,10 @@ import {
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
+  PlanLimitError,
   RateLimitedError,
   SignInRefusedError,
+  SourceUnavailableError,
   UnauthorizedError,
   ValidationError,
 } from '@/lib/services/errors';
@@ -270,12 +272,16 @@ async function authenticate(
 }
 
 /**
- * [37] The few routes anyone may call without a token (signing in, first-run setup):
- * the body is read and errors are answered as everywhere else, with no workspace.
+ * [37] The few routes anyone may call without a token (signing in, first-run setup, [91] the free stack check):
+ * the body is read (up to `maxBodyBytes`) and errors are answered as everywhere else, with no workspace.
  */
-export async function handlePublic(request: Request, run: (context: {db: AppDatabase; body: string}) => Promise<ApiResult>): Promise<Response> {
+export async function handlePublic(
+  request: Request,
+  run: (context: {db: AppDatabase; body: string}) => Promise<ApiResult>,
+  maxBodyBytes = PUBLIC_BODY_MAX_BYTES,
+): Promise<Response> {
   try {
-    return toResponse(await run({db: getDb(), body: await readBody(request, PUBLIC_BODY_MAX_BYTES)}));
+    return toResponse(await run({db: getDb(), body: await readBody(request, maxBodyBytes)}));
   } catch (error) {
     return errorResponse(error);
   }
@@ -309,6 +315,9 @@ function errorResponse(error: unknown): Response {
   if (error instanceof SignInRefusedError) {
     return Response.json({error: error.message, code: error.code, ...(error.email ? {email: error.email} : {})}, {status: HTTP_STATUS.forbidden});
   }
+  if (error instanceof PlanLimitError) {
+    return Response.json({error: error.message, code: error.code}, {status: HTTP_STATUS.forbidden});
+  }
   if (error instanceof ForbiddenError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.forbidden});
   }
@@ -320,6 +329,9 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});
+  }
+  if (error instanceof SourceUnavailableError) {
+    return Response.json({error: error.message}, {status: HTTP_STATUS.serviceUnavailable});
   }
   // The name and the database code only: a failed query's message holds its SQL and values, which can be personal data.
   const {name} = (error ?? {}) as {name?: string};

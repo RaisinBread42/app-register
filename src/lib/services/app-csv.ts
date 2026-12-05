@@ -24,6 +24,7 @@ import {createApp, listActiveApps, updateApp, validateCreateAppInput, validateEn
 import type {ImportSummary} from './dependency-import';
 import {ValidationError} from './errors';
 import {createPerson, isValidEmail} from './people';
+import {appsRoom, assertRoomForApps, getPlanUsage} from './plans';
 import {assertNoDemoData, DEMO_DATA_NOT_EXPORTED} from './workspaces';
 
 /**
@@ -48,6 +49,8 @@ export type ImportPlan = {
   newPeople: string[];
   /** What the commit checks it is still applying. */
   planHash: string;
+  /** [83] How many more active applications the plan has room for; null when it has no limit. */
+  appsRoom: number | null;
 };
 
 /** A row's plan and what the commit writes: the fields the file gives (an update keeps the others) and when its target last changed. */
@@ -258,18 +261,18 @@ async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplic
   return {rows, newPeople, placeholders, planHash};
 }
 
-function summary(rows: PlannedRow[], newPeople: Map<string, string>, planHash: string): ImportPlan {
+function summary(rows: PlannedRow[], newPeople: Map<string, string>, planHash: string, room: number | null): ImportPlan {
   const counts = {create: 0, update: 0, skip: 0, error: 0} satisfies Record<ImportRowAction, number>;
   for (const row of rows) {
     counts[row.action] += 1;
   }
-  return {rows: rows.map(({line, name, action, appId, errors}) => ({line, name, action, appId, errors})), counts, newPeople: [...newPeople.values()], planHash};
+  return {rows: rows.map(({line, name, action, appId, errors}) => ({line, name, action, appId, errors})), counts, newPeople: [...newPeople.values()], planHash, appsRoom: room};
 }
 
 /** The dry run: what an import of this file would do, writing nothing. */
 export async function planAppImport(db: AppDatabase, workspaceId: string, text: string, onDuplicateValue: string | null | undefined): Promise<ImportPlan> {
   const {rows, newPeople, planHash} = await plan(db, workspaceId, text, onDuplicateOf(onDuplicateValue));
-  return summary(rows, newPeople, planHash);
+  return summary(rows, newPeople, planHash, appsRoom(await getPlanUsage(db, workspaceId)));
 }
 
 /**
@@ -296,6 +299,8 @@ export async function commitAppImport(
   if (failed.length > 0) {
     throw new ValidationError(`Fix the rows with errors first (lines ${failed.map((row) => row.line).join(', ')})`);
   }
+  // [83] All or nothing: an import that would cross the free plan's limit says how many fit and writes nothing.
+  await assertRoomForApps(tx, workspaceId, current.rows.filter((row) => row.action === IMPORT_ROW_ACTION.create).length);
   const idOf = new Map<string, string>();
   for (const [email, name] of current.newPeople) {
     idOf.set(current.placeholders.get(email)!, (await createPerson(tx, workspaceId, {name, email})).id);

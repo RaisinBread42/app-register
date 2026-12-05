@@ -14,11 +14,11 @@ import {setUpAction} from '../actions';
 const EMPTY: FirstAdminInput = {setupPassword: '', name: '', email: '', password: ''};
 
 /** [37] The first Admin: proved by the old shared password, then their own name, email and password. */
-export function SetupForm() {
+export function SetupForm({next}: {next: string | null}) {
   const [values, setValues] = useState(EMPTY);
   const action = useAction();
   const set = (key: keyof FirstAdminInput) => (value: string) => setValues((current) => ({...current, [key]: value}));
-  const submit = () => action.run(() => setUpAction(values));
+  const submit = () => action.run(() => setUpAction(values, next));
   return (
     <VStack gap={3} hAlign="stretch">
       <FormError error={action.error} />

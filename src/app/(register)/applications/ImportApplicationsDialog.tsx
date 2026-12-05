@@ -2,12 +2,14 @@
 
 import {useState} from 'react';
 import {FileInput} from '@astryxdesign/core/FileInput';
+import {Link} from '@astryxdesign/core/Link';
 import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_CSV_REQUIRED, BYTES_PER_MB, CSV_IMPORT_MAX_BYTES, CSV_IMPORT_MAX_ROWS, IMPORT_ROW_ACTION, ON_DUPLICATE, type ImportRowAction, type OnDuplicate} from '@/lib/constants';
+import {APP_CSV_REQUIRED, BYTES_PER_MB, CSV_IMPORT_MAX_BYTES, CSV_IMPORT_MAX_ROWS, IMPORT_ROW_ACTION, ON_DUPLICATE, ROUTES, type ImportRowAction, type OnDuplicate} from '@/lib/constants';
 import type {AppImportCounts, ImportPlan} from '@/lib/ui/api-client';
+import {importLimitSentence} from '@/lib/ui/plan-limits';
 import {dryRunAppImportAction, importAppsAction} from '../actions';
 import {EditDialog} from '../_components/EditDialog';
 import {FootNote} from '../_components/Cards';
@@ -50,7 +52,9 @@ export function ImportApplicationsDialog({isOpen, onClose, idempotencyKey, onImp
   const check = useAction();
   const commit = useAction();
   const toWrite = plan ? plan.counts.create + plan.counts.update : 0;
-  const canImport = plan !== null && plan.counts.error === 0 && toWrite > 0;
+  // [83] A file whose new rows do not fit the free plan is never imported in part: it says how many fit.
+  const overLimit = plan ? importLimitSentence(plan) : null;
+  const canImport = plan !== null && plan.counts.error === 0 && toWrite > 0 && overLimit === null;
 
   function reset() {
     setPlan(null);
@@ -140,6 +144,14 @@ export function ImportApplicationsDialog({isOpen, onClose, idempotencyKey, onImp
         <VStack gap={2}>
           <Text weight="bold">Check result</Text>
           <Text size="sm">{planSentence(plan)}</Text>
+          {overLimit && (
+            <Text size="sm">
+              {`${overLimit} `}
+              <Link href={ROUTES.pricing} weight="semibold">
+                See the paid plan
+              </Link>
+            </Text>
+          )}
           <Table
             aria-label="What each row of the file will do"
             data={plan.rows.map((row) => ({...row, id: String(row.line)}))}

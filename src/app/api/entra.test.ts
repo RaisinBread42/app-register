@@ -1,9 +1,11 @@
 import {randomBytes} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APPLICATIONS_REGISTER_SCOPES} from '@/lib/constants';
+import {APPLICATIONS_REGISTER_SCOPES, PLAN, PLAN_LIMIT_ERROR} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {OPERATOR_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
+import {setWorkspacePlan} from '@/lib/services/plans';
 import {CLIENT_ID, CLIENT_SECRET, FIGMA, fakeEntra, signIns, TENANT_APPS, TENANT_ID} from '@/lib/services/test/fake-entra';
 
 let t: TestDb;
@@ -50,5 +52,27 @@ describe('[87] Microsoft Entra ID API', () => {
     expect((await api('POST', '/api/sources/entra/sync')).body).toEqual({entra: null});
     const scoped = (await createApiKey(t.db, t.workspaceId, 'From Settings', {scopes: [...APPLICATIONS_REGISTER_SCOPES]})).key;
     expect((await callApi(scoped, 'GET', '/api/settings/entra')).status).toBe(403);
+  }, 60_000);
+
+  it('[83] on the free plan Entra ID is the one connected source: it is refused beside a token, a token is refused beside it, its secret can be replaced at the limit, and disconnecting makes room', async () => {
+    await setWorkspacePlan(t.db, t.workspaceId, PLAN.free, OPERATOR_ACTOR);
+    const credentials = {tenantId: TENANT_ID, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET};
+    const token = await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: 'github_pat_11FICTIONAL0000000000_abcdefghijklmnop'});
+    const refused = await api('POST', '/api/settings/entra', credentials);
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe(PLAN_LIMIT_ERROR.sources);
+    expect((await api('GET', '/api/settings/entra')).body.connection).toBeNull();
+
+    await api('POST', `/api/settings/source-credentials/${token.body.credential.id}/revoke`);
+    expect((await api('POST', '/api/settings/entra', credentials)).status).toBe(201);
+    const second = await api('POST', '/api/settings/source-credentials', {label: 'Second', token: 'github_pat_11FICTIONAL1111111111_abcdefghijklmnop'});
+    expect(second.status).toBe(403);
+    expect(second.body.code).toBe(PLAN_LIMIT_ERROR.sources);
+    const replaced = await api('POST', '/api/settings/entra', {...credentials, clientSecret: 'Fake~Secret.Value_replaced0123456789ABCD'});
+    expect(replaced.status).toBe(201);
+    expect(replaced.body.connection.hint).toBe('ABCD');
+
+    await api('POST', '/api/settings/entra/disconnect');
+    expect((await api('POST', '/api/settings/source-credentials', {label: 'Third', token: 'github_pat_11FICTIONAL2222222222_abcdefghijklmnop'})).status).toBe(201);
   }, 60_000);
 });

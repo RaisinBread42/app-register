@@ -250,14 +250,28 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1796461797041,
-      "tag": "0037_sync_engine",
+      "when": 1796461105484,
+      "tag": "0035_free_plan_limits",
       "breakpoints": true
     },
     {
       "idx": 36,
       "version": "7",
-      "when": 1796462308884,
+      "when": 1796462339382,
+      "tag": "0036_stack_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796462865400,
+      "tag": "0037_sync_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796464431972,
       "tag": "0038_entra_connector",
       "breakpoints": true
     }
