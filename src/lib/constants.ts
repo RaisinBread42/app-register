@@ -1240,6 +1240,12 @@ export const SETTING_STATE = {on: 'on', off: 'off'} as const;
 export const PDF_CONTENT_TYPE = 'application/pdf';
 export const NO_STORE = 'no-store';
 
+/**
+ * [110] What a daily job call covered, in its answer: `all` when the operator's job credential ran it for every workspace.
+ * An answer without `scope` covered the caller's own workspace only, as before.
+ */
+export const DAILY_JOB_SCOPE = {all: 'all'} as const;
+
 /** HTTP status codes the API answers with and the UI reacts to. */
 export const HTTP_STATUS = {
   ok: 200,

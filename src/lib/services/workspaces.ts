@@ -44,6 +44,12 @@ export async function getWorkspace(db: AppDatabase, workspaceId: string): Promis
   return row;
 }
 
+/** [110] Every workspace's id, oldest first: the daily job's operator call works through them one at a time. */
+export async function listWorkspaceIds(db: AppDatabase): Promise<string[]> {
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+  return rows.map((row) => row.id);
+}
+
 /** Why a new application or person is refused while demo data is loaded. */
 export const DEMO_DATA_ONLY = 'This workspace holds demo data: remove it first (on the Overview), so your own applications never mix with it.';
 

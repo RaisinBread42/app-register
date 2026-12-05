@@ -1,7 +1,10 @@
+import {createHash, timingSafeEqual} from 'node:crypto';
 import {readBytesUpTo} from '@/lib/capped-body';
 import {
   API_HEADER,
   BYTES_PER_MB,
+  DAILY_JOB_SCOPE,
+  ENV,
   HTTP_STATUS,
   IDEMPOTENT_METHODS,
   HTTP_METHOD,
@@ -11,10 +14,11 @@ import {
   type MemberRole,
 } from '@/lib/constants';
 import {getDb, type AppDatabase} from '@/lib/db/client';
-import {apiKeyActor, userActor, type Actor} from '@/lib/services/actor';
+import {apiKeyActor, SYSTEM_ACTOR, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
 import {recordAgentChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
+import {listWorkspaceIds} from '@/lib/services/workspaces';
 import {
   ConflictError,
   errorCode,
@@ -110,6 +114,12 @@ export type HandleOptions = {
    * route and every DELETE.
    */
   isRefusedToAgents?: boolean;
+  /**
+   * [110] One of the daily job's five calls (safe to repeat). The operator's job credential, the bearer equal to the
+   * server's own APP_REGISTER_API_KEY, runs it for every workspace, one at a time (`forEveryWorkspace`). Every other
+   * key and every session acts on its own workspace, as on any route.
+   */
+  isDailyJob?: boolean;
 };
 
 /**
@@ -119,6 +129,8 @@ export type HandleOptions = {
  * 3. POST and PATCH run at most once per Idempotency-Key; a repeat answers with the
  *    first status and the resource as it is now (`replayBody`);
  * 4. service errors become `{ error }` responses.
+ * [110] Except on the daily job's calls (`isDailyJob`), where the operator's job credential runs the work for every
+ * workspace instead.
  */
 export async function handle(
   request: Request,
@@ -127,6 +139,10 @@ export async function handle(
 ): Promise<Response> {
   try {
     const db = getDb();
+    if (options.isDailyJob && (await isOperatorCredential(db, request))) {
+      const body = await readBody(request, options.maxBodyBytes);
+      return toResponse(await forEveryWorkspace(db, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null})));
+    }
     const auth = await authenticate(db, request);
     assertScope(auth.scopes, options.requiredScope);
     if ((options.isAdminOnly || options.isAdminRole) && auth.session && auth.session.role !== MEMBER_ROLE.admin) {
@@ -253,6 +269,50 @@ export async function refuseSignedOut(request: Request): Promise<Response | null
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+/**
+ * [110] The operator's job credential: the bearer token equal to the server's own APP_REGISTER_API_KEY, compared in
+ * constant time, that is still an active full-access key, so revoking or expiring it stops this path too. Never while
+ * the server's value is unset or empty.
+ */
+async function isOperatorCredential(db: AppDatabase, request: Request): Promise<boolean> {
+  const expected = process.env[ENV.apiKey];
+  const match = BEARER_TOKEN.exec(request.headers.get(API_HEADER.authorization) ?? '');
+  if (!expected || !match || !sameSecret(match[1], expected)) {
+    return false;
+  }
+  return (await authenticateApiKey(db, match[1]))?.scopes === null;
+}
+
+/** Constant-time compare: hashing first makes both sides the same length. */
+function sameSecret(a: string, b: string): boolean {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(a), digest(b));
+}
+
+/** [110] One workspace's part of a daily job call, by id only: its own answer, or the name of the error that stopped it. */
+type WorkspaceRun = {workspaceId: string; isOk: true; answer: unknown} | {workspaceId: string; isOk: false; error: string};
+
+/**
+ * [110] Runs a daily job call's work for every workspace, one after another. An error in one is logged by workspace id,
+ * name and code only, and the others still run. The answer is 500 when any workspace failed, so the job fails visibly.
+ * It says `scope: all` and how many workspaces it covered, so the job's log shows the operator path was taken.
+ */
+async function forEveryWorkspace(db: AppDatabase, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
+  const runs: WorkspaceRun[] = [];
+  for (const workspaceId of await listWorkspaceIds(db)) {
+    try {
+      runs.push({workspaceId, isOk: true, answer: (await work(workspaceId)).body});
+    } catch (error) {
+      const {name = 'Error'} = (error ?? {}) as {name?: string};
+      console.error('Daily job failed for a workspace', {workspaceId, name, code: errorCode(error)});
+      runs.push({workspaceId, isOk: false, error: name});
+    }
+  }
+  const isAllOk = runs.every((run) => run.isOk);
+  const body = {scope: DAILY_JOB_SCOPE.all, workspaceCount: runs.length, workspaces: runs};
+  return {status: isAllOk ? HTTP_STATUS.ok : HTTP_STATUS.serverError, body};
 }
 
 /** The bearer token is a signed-in user's session ([37]) or an API key; either picks the workspace. */
