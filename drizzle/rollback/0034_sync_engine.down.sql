@@ -1,6 +1,7 @@
 -- Hand-written inverse of drizzle/0034_sync_engine.sql. Run by hand (psql -f), never in UAT without a backup.
 -- Roll back newest first: run this before 0033's rollback.
 -- Drops the [85] sync engine tables (deploy reports, change log, proposals): their rows are lost, so export them first.
+-- Drops the deploy key's application and each package's deploy component.
 -- Narrows the scope and idempotency checks again (NOT VALID: new rows only). Deploy keys keep their scope row and
 -- stop working once the code no longer knows the scope; revoke them in Settings first.
 BEGIN;
@@ -8,6 +9,9 @@ BEGIN;
 DROP TABLE IF EXISTS "change_log_entries";
 DROP TABLE IF EXISTS "proposals";
 DROP TABLE IF EXISTS "deploy_reports";
+ALTER TABLE "api_keys" DROP CONSTRAINT IF EXISTS "api_keys_app_fk";
+ALTER TABLE "api_keys" DROP COLUMN IF EXISTS "app_id";
+ALTER TABLE "app_dependencies" DROP COLUMN IF EXISTS "deploy_component";
 
 ALTER TABLE "api_key_scopes" DROP CONSTRAINT IF EXISTS "api_key_scopes_scope_allowed";
 ALTER TABLE "api_key_scopes" ADD CONSTRAINT "api_key_scopes_scope_allowed" CHECK ("api_key_scopes"."scope" in ('apps:read', 'apps:write', 'dependencies:read', 'dependencies:write', 'hosting:read', 'hosting:write')) NOT VALID;
@@ -17,6 +21,6 @@ ALTER TABLE "idempotency_keys" ADD CONSTRAINT "idempotency_keys_resource_kind_al
 -- Forget the migration (hash = sha256 of 0034_sync_engine.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '6d95244701782aa8d1747d847e18d4cb983609832c610d2cd6d7e99f7fce5dbf';
+WHERE "hash" = '1bbacac54401c75e1899af244916f37ebcf225c67af8feb6972be5111f886a4b';
 
 COMMIT;

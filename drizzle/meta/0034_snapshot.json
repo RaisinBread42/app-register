@@ -1,5 +1,5 @@
 {
-  "id": "d920307b-4450-4053-a57b-e5c619d41a1a",
+  "id": "20c7a9b8-5df9-4c14-b022-2af89df88dce",
   "prevId": "b6ab00ca-3c49-4937-be43-dc630095d2b6",
   "version": "7",
   "dialect": "postgresql",
@@ -569,6 +569,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "app_id": {
+          "name": "app_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -604,6 +610,21 @@
           ],
           "columnsTo": [
             "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "api_keys_app_fk": {
+          "name": "api_keys_app_fk",
+          "tableFrom": "api_keys",
+          "tableTo": "apps",
+          "columnsFrom": [
+            "app_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -1106,6 +1127,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "deploy_component": {
+          "name": "deploy_component",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "checked_at": {
           "name": "checked_at",
@@ -3433,6 +3460,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "component": {
+          "name": "component",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'main'"
+        },
         "commit_sha": {
           "name": "commit_sha",
           "type": "text",
@@ -3500,13 +3534,14 @@
             "workspace_id"
           ]
         },
-        "deploy_reports_app_build_unique": {
-          "name": "deploy_reports_app_build_unique",
+        "deploy_reports_app_build_environment_unique": {
+          "name": "deploy_reports_app_build_environment_unique",
           "nullsNotDistinct": false,
           "columns": [
             "workspace_id",
             "app_id",
-            "build_id"
+            "build_id",
+            "environment"
           ]
         }
       },

@@ -110,6 +110,8 @@ import {
   CHANGES_WINDOW_DAYS,
   DEPLOY_FIELD_MAX_LENGTH,
   DEPLOY_REPORT_MAX_BYTES,
+  DEPLOY_COMPONENT_DEFAULT,
+  DEPLOY_ENVIRONMENT_PRODUCTION,
   DEPLOY_REPORT_MAX_PACKAGES,
   PACKAGE_ECOSYSTEMS,
   PROPOSAL_DECISIONS,
@@ -645,12 +647,15 @@ const schemas = {
     revokedAt: nullable('string', {format: 'date-time'}),
     /** Present only on create; null on an Idempotency-Key replay. Never stored. */
     key: nullable('string'),
+    /** [85] The one application a deploy key reports for; null for every other key. */
+    appId: nullable('string', {format: 'uuid'}),
   }, ['key', 'revokedAt']),
   ApiKeyInput: input(
     {
       name: {type: 'string', maxLength: API_KEY_NAME_MAX_LENGTH},
       expiresOn: nullable('string', {format: 'date', description: 'YYYY-MM-DD; omit or null for no expiry'}),
       purpose: {type: 'string', enum: [...API_KEY_PURPOSES], description: '[85] register (default): the applications register; deploys: only POST /api/apps/{id}/deploy-reports, for a CI pipeline'},
+      appId: {type: 'string', format: 'uuid', description: '[85] Required with purpose deploys, refused otherwise: the one application the deploy key reports for'},
     },
     ['name'],
   ),
@@ -659,6 +664,7 @@ const schemas = {
     appId: id,
     buildId: text,
     environment: text,
+    component: text,
     commit: text,
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
@@ -1738,11 +1744,13 @@ export const openApiSpec = {
     },
     '/api/apps/{id}/deploy-reports': {
       post: {
-        summary: "[85] Report the packages a build deployed: compared with the app's packages, changes recorded as facts, notices of versions no longer in use closed",
+        summary: "[85] Report the packages a build deployed: compared with the app's packages and recorded as facts",
         description:
-          'Idempotent by buildId (per app): the same build again answers 200 with the first report and changes nothing, so no Idempotency-Key is needed. ' +
-          "A deploy key (purpose deploys, scope deploys:write), a full-access key or a signed-in session; an AI agent's report removes nothing. " +
-          `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, or a buildId, environment or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters. ` +
+          'Idempotent by buildId and environment (per app): the same report again answers 200 with the first one and changes nothing, so no Idempotency-Key is needed. ' +
+          "A deploy key for this application (purpose deploys, scope deploys:write; another application is a 404), a full-access key or a signed-in session; an AI agent's report removes nothing. " +
+          `Only a ${DEPLOY_ENVIRONMENT_PRODUCTION} report (the default) changes the app's packages; another environment's is recorded as facts only. A report removes only packages its component (default ${DEPLOY_COMPONENT_DEFAULT}) reported before. ` +
+          'A notice closes only when the check that follows finds its advisory no longer applies to the deployed version. ' +
+          `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters. ` +
           'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal.',
         parameters: [pathId('id', 'App id')],
         requestBody: {
@@ -1752,11 +1760,12 @@ export const openApiSpec = {
               schema: input(
                 {
                   buildId: text,
-                  environment: text,
+                  environment: {type: 'string', description: `Default ${DEPLOY_ENVIRONMENT_PRODUCTION}`},
+                  component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
                   packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
                 },
-                ['buildId', 'environment', 'commit', 'packages'],
+                ['buildId', 'commit', 'packages'],
               ),
             },
           },

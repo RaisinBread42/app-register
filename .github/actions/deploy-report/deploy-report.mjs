@@ -5,7 +5,9 @@
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
- * DEPLOY_BUILD_ID, DEPLOY_ENVIRONMENT, DEPLOY_COMMIT, and DEPLOY_LOCKFILE (default package-lock.json).
+ * DEPLOY_BUILD_ID, DEPLOY_ENVIRONMENT, DEPLOY_COMMIT, DEPLOY_COMPONENT (default main: which pipeline of the application
+ * this is, when several deploy it) and DEPLOY_LOCKFILE (default package-lock.json).
+ * The address must be https, so the key never travels in clear; http is accepted for localhost only, for tests.
  */
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -16,6 +18,20 @@ const MODULES_PREFIX = 'node_modules/';
 const RUNTIME_SECTIONS = ['dependencies', 'optionalDependencies'];
 const NPM = 'npm';
 const DEFAULT_LOCKFILE = 'package-lock.json';
+const DEFAULT_COMPONENT = 'main';
+const HTTPS = 'https:';
+const HTTP = 'http:';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+
+/** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
+export function registerUrl(url) {
+  const parsed = new URL(url);
+  const isLocal = parsed.protocol === HTTP && LOCAL_HOSTS.includes(parsed.hostname);
+  if (parsed.protocol !== HTTPS && !isLocal) {
+    throw new Error('APP_REGISTER_URL must start with https:// so the deploy key is never sent in clear');
+  }
+  return parsed.href.replace(/\/+$/, '');
+}
 
 /** The direct runtime dependencies a package-lock.json lists, each with the version installed. */
 export function packagesFromLockfile(text) {
@@ -34,12 +50,12 @@ export function packagesFromLockfile(text) {
 }
 
 /** Posts the report and answers App Register's summary of it; any answer other than 200 or 201 is an error. */
-export async function sendReport({url, apiKey, appId, buildId, environment, commit, packages}, send = fetch) {
-  const endpoint = `${url.replace(/\/+$/, '')}/api/apps/${encodeURIComponent(appId)}/deploy-reports`;
+export async function sendReport({url, apiKey, appId, buildId, environment, component = DEFAULT_COMPONENT, commit, packages}, send = fetch) {
+  const endpoint = `${registerUrl(url)}/api/apps/${encodeURIComponent(appId)}/deploy-reports`;
   const response = await send(endpoint, {
     method: 'POST',
     headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-    body: JSON.stringify({buildId, environment, commit, packages}),
+    body: JSON.stringify({buildId, environment, component, commit, packages}),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -63,11 +79,12 @@ async function main() {
     appId: required('APP_REGISTER_APP_ID'),
     buildId: required('DEPLOY_BUILD_ID'),
     environment: required('DEPLOY_ENVIRONMENT'),
+    component: process.env.DEPLOY_COMPONENT?.trim() || DEFAULT_COMPONENT,
     commit: required('DEPLOY_COMMIT'),
     packages: packagesFromLockfile(readFileSync(process.env.DEPLOY_LOCKFILE?.trim() || DEFAULT_LOCKFILE, 'utf8')),
   });
-  const {added, removed, changed, noticesResolved} = report.changes;
-  console.log(`App Register: build ${report.buildId} (${report.environment}): ${added} added, ${removed} removed, ${changed} changed, ${noticesResolved} notices resolved`);
+  const {added, removed, changed} = report.changes;
+  console.log(`App Register: build ${report.buildId} (${report.environment}, ${report.component}): ${added} added, ${removed} removed, ${changed} changed; notices are checked next`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

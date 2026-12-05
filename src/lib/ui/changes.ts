@@ -1,4 +1,4 @@
-import {CHANGE_KIND, SYNC_SOURCE} from '@/lib/constants';
+import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, SYNC_SOURCE} from '@/lib/constants';
 import type {ChangeFact, Proposal, ResolvedChange} from './api-client';
 import {NOTICE_SEVERITY_LABEL} from './copy';
 
@@ -22,9 +22,15 @@ export function groupFacts(facts: ChangeFact[]): FactGroup[] {
   return [...groups.values()];
 }
 
-/** What happened, after the app's name: "deployed build 412:" or "repository re-read:". */
+/**
+ * What happened, after the app's name: "deployed build 412:", "deployed build 900 to staging:" (what staging runs
+ * differently from production; it changed nothing) or "repository re-read:".
+ */
 export function groupHeadline(group: FactGroup): string {
-  return group.source === SYNC_SOURCE.deployReport ? `deployed build ${group.buildId}:` : 'repository re-read:';
+  if (group.source !== SYNC_SOURCE.deployReport) {
+    return 'repository re-read:';
+  }
+  return group.environment === DEPLOY_ENVIRONMENT_PRODUCTION ? `deployed build ${group.buildId}:` : `deployed build ${group.buildId} to ${group.environment}:`;
 }
 
 /** One fact in a few words, for its inline code chip: "added twilio 5.3.0" is said as the verb, then the chip. */

@@ -26,7 +26,7 @@ import {activeAppsIn, assertActiveApp} from './app-scope';
 import {replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
 import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
-import {syncAppNoticesSafely} from './notices';
+import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
 import {createPackageSources, isNpmPackageName, mapWithLimit, type PackageSources} from './package-sources';
 import {isExactVersion, versionLag} from './package-versions';
 import {recordSourceOutcomes, type SourceOutcome} from './source-checks';
@@ -205,7 +205,8 @@ export async function refreshDependencyHealth(
   return summary;
 }
 
-type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]};
+/** What one app's check did, what the sources answered, and the notice matches it closed. */
+type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[]};
 
 /** Checks one app's dependencies and stores the answers; what the run learnt about each source is left to the caller to record. */
 async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId: string, options: RefreshOptions): Promise<AppCheck> {
@@ -222,8 +223,8 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   for (const result of results) {
     await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
   }
-  await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
-  return {summary: summarize(results), outcomes};
+  const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
+  return {summary: summarize(results), outcomes, resolved};
 }
 
 /**
@@ -255,6 +256,16 @@ async function storeResult(tx: AppDatabase, workspaceId: string, result: CheckRe
  */
 export function checkAfterWrite(db: AppDatabase, workspaceId: string, appId: string, only?: string[]): Promise<RefreshSummary> {
   return refreshDependencyHealth(db, workspaceId, appId, {only, budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS, scoreCause: SCORE_CAUSE.dependencyEdit});
+}
+
+/**
+ * [85] The check after a production deploy report, as `checkAfterWrite`, answering the notice matches it closed: only
+ * this check, once it has asked the sources about the deployed versions, can say a notice no longer applies.
+ */
+export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, appId: string): Promise<ResolvedMatch[]> {
+  const {outcomes, resolved} = await checkAppDependencies(db, workspaceId, appId, {budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS, scoreCause: SCORE_CAUSE.dependencyEdit});
+  await recordSourceOutcomes(db, workspaceId, outcomes, new Date());
+  return resolved;
 }
 
 /**

@@ -27,7 +27,7 @@ export type DependencyInput = {
 };
 
 /** JSON shape of an app dependency in the API: the row plus its own status. */
-export type DependencyView = Omit<DependencyRecord, 'workspaceId'> & {status: HealthStatus};
+export type DependencyView = Omit<DependencyRecord, 'workspaceId' | 'deployComponent'> & {status: HealthStatus};
 
 const DEPENDENCY_NOT_FOUND = 'Dependency not found';
 

@@ -41,8 +41,9 @@ describe('[85] deploy reports API', () => {
     admin = (await signIn(t.db, {email: 'morgan@example.test', password: PASSWORD})).token;
     const owner = (await callApi(admin, 'POST', '/api/people', {body: {name: 'Avery Owner', email: OWNER_EMAIL}})).body.person;
     appId = (await callApi(admin, 'POST', '/api/apps', {body: {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: owner.id}})).body.app.id;
-    const created = await callApi(admin, 'POST', '/api/api-keys', {body: {name: 'Bookings pipeline', purpose: API_KEY_PURPOSE.deploys}});
-    expect(created.body.apiKey).toMatchObject({scopes: DEPLOY_REPORT_SCOPES, scopeLabel: 'Deploy reports'});
+    expect((await callApi(admin, 'POST', '/api/api-keys', {body: {name: 'Unbound pipeline', purpose: API_KEY_PURPOSE.deploys}})).status, 'a deploy key names its application').toBe(400);
+    const created = await callApi(admin, 'POST', '/api/api-keys', {body: {name: 'Bookings pipeline', purpose: API_KEY_PURPOSE.deploys, appId}});
+    expect(created.body.apiKey).toMatchObject({scopes: DEPLOY_REPORT_SCOPES, scopeLabel: 'Deploy reports', appId});
     deployKey = created.body.apiKey.key;
     // Another workspace in the same database.
     await t.db.insert(workspaces).values({id: newId(), name: 'Fabrikam', slug: 'fabrikam'});
@@ -85,6 +86,15 @@ describe('[85] deploy reports API', () => {
     const proposalId = (await callApi(admin, 'GET', '/api/changes')).body.changes.proposals[0].id;
     expect((await callApi(otherAdmin, 'POST', `/api/proposals/${proposalId}/decision`, {body: {decision: PROPOSAL_DECISION.accept}})).status).toBe(404);
     expect((await callApi(otherAdmin, 'GET', '/api/changes')).body.changes.proposals).toEqual([]);
+
+    // ADV85-2: a name outside npm's rule, or a version with whitespace, is refused at the door.
+    for (const bad of [npm('left pad', '1.3.0'), npm('left-pad\nInjected line', '1.3.0'), npm('left-pad', '1.3.0\nInjected line'), npm('left-pad', '1.3 .0')]) {
+      expect((await callApi(deployKey, 'POST', `/api/apps/${appId}/deploy-reports`, {body: report('9', [bad])})).status).toBe(400);
+    }
+    // A proposal is a person's judgement: an AI agent may list changes, not decide.
+    const agent = await connectAgent(admin);
+    expect((await callApi(agent, 'GET', '/api/changes')).status).toBe(200);
+    expect((await callApi(agent, 'POST', `/api/proposals/${proposalId}/decision`, {body: {decision: PROPOSAL_DECISION.accept}})).status).toBe(403);
   }, 60_000);
 
   it('security: no personal data in logs while reports are received, refused and decided', async () => {
@@ -140,8 +150,10 @@ describe('[85] deploy reports API', () => {
     });
     const packages = packagesFromLockfile(lockfile);
     expect(packages).toEqual([npm('express', '4.21.2'), npm('twilio', '5.3.0')]);
-    const sent = await sendReport({url: 'http://localhost/', apiKey: deployKey, appId, buildId: '20261205.3', environment: 'staging', commit: '9f2c4e1a7b', packages}, fetchFromRoutes as typeof fetch);
-    expect(sent).toMatchObject({buildId: '20261205.3', environment: 'staging', changes: {added: 2}});
+    const sent = await sendReport({url: 'http://localhost/', apiKey: deployKey, appId, buildId: '20261205.3', environment: 'staging', component: 'api', commit: '9f2c4e1a7b', packages}, fetchFromRoutes as typeof fetch);
+    expect(sent).toMatchObject({buildId: '20261205.3', environment: 'staging', component: 'api', changes: {added: 2}});
+    // The key goes in a header: never to a plain http address other than this machine.
+    await expect(sendReport({url: 'http://register.example.test', apiKey: deployKey, appId, buildId: '2', environment: 'production', commit: 'abc', packages}, fetchFromRoutes as typeof fetch)).rejects.toThrow(/https/);
     await expect(sendReport({url: 'http://localhost', apiKey: 'ar_not-a-real-key', appId, buildId: '1', environment: 'staging', commit: 'abc', packages}, fetchFromRoutes as typeof fetch)).rejects.toThrow(/answered 401/);
   }, 60_000);
 });

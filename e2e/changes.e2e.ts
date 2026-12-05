@@ -21,7 +21,9 @@ test('a deploy report shows on New this week: the new service needs an OK first,
   expect((await report('e2e-412', [{name: 'left-pad', version: '1.3.1'}, {name: 'twilio', version: '5.3.0'}])).status()).toBe(201);
   expect((await report('e2e-412', [{name: 'left-pad', version: '1.3.1'}, {name: 'twilio', version: '5.3.0'}])).status(), 'the same build again changes nothing').toBe(200);
 
-  await page.goto('/changes');
+  // The Overview is the way in: one link, with the count of what needs an OK.
+  await page.goto('/');
+  await page.getByRole('link', {name: /^New this week \(\d+\)$/}).click();
   await expect(page.getByRole('heading', {level: 1, name: 'New this week'})).toBeVisible();
   const proposals = page.getByRole('list', {name: 'Needs your OK'});
   await expect(proposals.getByText(/Add Twilio \(SMS and voice\) as a third-party service of/)).toBeVisible();

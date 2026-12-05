@@ -107,13 +107,24 @@ export const itemCount = (content: DigestContent) =>
   content.newNotices.length + content.deadlines.length + content.staleSources.length + content.handled.length + content.newThisWeek.length;
 
 /** The digest email for one person: plain text, their applications only, names only. */
+/** Line breaks and other control characters in a supplied value: each run becomes one space. */
+const LINE_BREAKS_AND_CONTROLS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+
+/**
+ * [85] A value people or machines supplied (a name, a title, a package from a deploy report) on one line of the email,
+ * so it can never add lines of its own.
+ */
+export function oneLine(value: string): string {
+  return value.replace(LINE_BREAKS_AND_CONTROLS, ' ');
+}
+
 export function digestMessage(content: DigestContent, person: {name: string; email: string}, from: string, appUrl?: string) {
   const range = `${formatDate(content.week.start)} to ${formatDate(content.week.end)}`;
   const count = itemCount(content);
   const soon = content.deadlines.filter((item) => item.withinDays === DIGEST_DEADLINE_WINDOWS_DAYS[0]).length;
   const headline = count === 0 ? 'nothing new' : [`${plural(content.newNotices.length, 'new notice')}`, `${plural(soon, 'deadline')} in ${DIGEST_DEADLINE_WINDOWS_DAYS[0]} days`].join(', ');
-  const lines = [`Hello ${person.name},`, '', `Your applications in the week of ${range} (${content.timeZone}).`];
-  const section = (title: string, items: string[], none: string) => lines.push('', `${title} (${items.length})`, ...(items.length ? items.map((item) => `- ${item}`) : [`- ${none}`]));
+  const lines = [`Hello ${oneLine(person.name)},`, '', `Your applications in the week of ${range} (${content.timeZone}).`];
+  const section = (title: string, items: string[], none: string) => lines.push('', `${title} (${items.length})`, ...(items.length ? items.map((item) => `- ${oneLine(item)}`) : [`- ${none}`]));
   section('New notices, or back in the queue', content.newNotices.map((notice) => `${NOTICE_SEVERITY_LABEL[notice.severity]}: ${notice.title} (${notice.appName})`), 'None this week.');
   let previous = 0;
   for (const days of DIGEST_DEADLINE_WINDOWS_DAYS) {

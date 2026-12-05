@@ -414,9 +414,10 @@ export async function syncAppNotices(
  * The sync as a follow-up to a write or a check: a failure is logged (by name only) and
  * never fails the write or the check that triggered it; the next sync tries again.
  */
-export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<void> {
+export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<ResolvedMatch[]> {
+  let resolved: ResolvedMatch[] = [];
   try {
-    await syncAppNotices(db, workspaceId, appId, now);
+    resolved = await syncAppNotices(db, workspaceId, appId, now);
   } catch (error) {
     console.error('Notice sync failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
@@ -425,6 +426,7 @@ export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string,
   if (cause !== null) {
     await recordScoreChangeSafely(db, workspaceId, appId, cause, now);
   }
+  return resolved;
 }
 
 /** Syncs every active app in the workspace (the daily job), one app at a time; one bad app never stops the rest. */

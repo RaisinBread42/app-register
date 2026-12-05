@@ -9,6 +9,7 @@ import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
+import {hasRecentProductionDeploy} from './deploy-reports';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 
 /**
@@ -279,8 +280,12 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
         return false;
       }
       if (read.manifest) {
-        // [85] What the re-read changed is recorded as facts, compared with what the app had; nothing else is overwritten.
-        await importDependencies(tx, workspaceId, appId, read.manifest.text, {changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now}});
+        // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
+        // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
+        await importDependencies(tx, workspaceId, appId, read.manifest.text, {
+          isNewPackagesOnly: await hasRecentProductionDeploy(tx, workspaceId, appId, now),
+          changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
+        });
       }
       await tx
         .update(appRepositories)

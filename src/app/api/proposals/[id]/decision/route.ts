@@ -7,6 +7,7 @@ type Context = {params: Promise<{id: string}>};
 /**
  * POST /api/proposals/:id/decision `{ decision: accept | ignore }` → `{ proposal }` ([85]): accepting records it (a new
  * third-party service becomes a relationship of the app); both keep who decided and when. Needs an Idempotency-Key.
+ * A proposal is a person's judgement: an AI agent may list changes but not decide (403).
  */
 export async function POST(request: Request, {params}: Context): Promise<Response> {
   const {id} = await params;
@@ -16,6 +17,6 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
       const proposal = await decideProposal(db, workspaceId, id, jsonObject<{decision?: unknown}>(body).decision, actor);
       return ok({proposal}, {kind: RESOURCE_KIND.proposal, id: proposal.id});
     },
-    {requiredScope: API_KEY_SCOPE.appsWrite},
+    {requiredScope: API_KEY_SCOPE.appsWrite, isRefusedToAgents: true},
   );
 }

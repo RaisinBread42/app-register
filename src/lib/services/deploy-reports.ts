@@ -1,30 +1,39 @@
-import {and, eq, sql} from 'drizzle-orm';
+import {and, eq, gte, inArray, sql} from 'drizzle-orm';
 import {
   CHANGE_KIND,
+  DEPLOY_COMPONENT_DEFAULT,
+  DEPLOY_ENVIRONMENT_PRODUCTION,
   DEPLOY_FIELD_MAX_LENGTH,
   DEPLOY_REPORT_MAX_PACKAGES,
+  DEPLOYS_ARE_TRUTH_DAYS,
+  MS_PER_DAY,
   PACKAGE_ECOSYSTEMS,
-  SCORE_CAUSE,
   SYNC_SOURCE,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {changeLogEntries, deployReports} from '@/lib/db/schema';
 import {lockActiveApp} from './app-scope';
-import {recordFacts} from './change-log';
+import {recordFacts, recordPackageFacts} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
-import {applyPackages, type ImportedPackage, type PackageChange} from './dependency-import';
-import {errorCode, NotFoundError, ValidationError} from './errors';
-import {syncAppNotices} from './notices';
-import {recordDriftBeforeEdit, recordScoreChangeSafely} from './score-history';
+import {checkAfterDeploy} from './dependency-health';
+import {applyPackages, comparePackages, type ImportedPackage} from './dependency-import';
+import {NotFoundError, ValidationError} from './errors';
+import {isNpmPackageName} from './package-sources';
+import {recordDriftBeforeEdit} from './score-history';
 import {isPlainObject} from './validation';
 
 /**
  * [85] Deploy reports: a CI pipeline posts the packages a build deployed (ecosystem, name, version) with its build id,
- * environment and commit. The report is compared with the app's packages, never written over them blindly: what was
- * added, removed or moved to another version is a fact in the change log, the app's packages are brought in line, and a
- * notice that matched a version the build no longer runs closes, with the build as its evidence. One report per app and
- * build: the same build sent again changes nothing and answers with the first report.
+ * environment, pipeline component and commit. The report is compared with the app's packages, never written over them
+ * blindly: what was added, removed or moved to another version is a fact in the change log.
+ * - Only a production report (one that names no environment is one) brings the app's packages in line; a report for
+ *   another environment is kept and its differences recorded as facts, but changes nothing.
+ * - A report removes only packages its own pipeline component reported before.
+ * - A deploy never closes a notice by itself: the follow-up check (`checkDeployedVersions`) asks the sources about the
+ *   deployed versions, and only a match it closes on a package the build changed or removed is recorded as resolved
+ *   by the build.
+ * One report per app, build and environment: the same one sent again changes nothing and answers with the first.
  */
 
 export type DeployReportView = {
@@ -32,6 +41,7 @@ export type DeployReportView = {
   appId: string;
   buildId: string;
   environment: string;
+  component: string;
   commit: string;
   packageCount: number;
   receivedAt: Date;
@@ -39,21 +49,45 @@ export type DeployReportView = {
   changes: {added: number; removed: number; changed: number; noticesResolved: number};
 };
 
-type ValidReport = {buildId: string; environment: string; commit: string; packages: ImportedPackage[]};
+type ValidReport = {buildId: string; environment: string; component: string; commit: string; packages: ImportedPackage[]};
 
-/** Printable text of 1 to DEPLOY_FIELD_MAX_LENGTH characters, with no control characters. */
-function field(value: unknown, label: string): string {
+/** Line breaks, tabs and other control characters (C0, DEL and C1). */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** Any whitespace or control character: a version has none. */
+const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
+
+/** Printable text of 1 to DEPLOY_FIELD_MAX_LENGTH characters, with no control characters; `fallback` when left out. */
+function field(value: unknown, label: string, fallback?: string): string {
+  if (value === undefined && fallback !== undefined) {
+    return fallback;
+  }
   const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || text.length > DEPLOY_FIELD_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(text)) {
-    throw new ValidationError(`${label}: 1 to ${DEPLOY_FIELD_MAX_LENGTH} characters`);
+  if (!text || text.length > DEPLOY_FIELD_MAX_LENGTH || CONTROL.test(text)) {
+    throw new ValidationError(`${label}: 1 to ${DEPLOY_FIELD_MAX_LENGTH} characters, with no line breaks or control characters`);
   }
   return text;
+}
+
+/** One listed package, held to npm's naming rule and to a version with no whitespace or control characters. */
+function reportedPackage(item: unknown): ImportedPackage {
+  if (!isPlainObject(item) || !(PACKAGE_ECOSYSTEMS as readonly unknown[]).includes(item.ecosystem)) {
+    throw new ValidationError(`Each package needs ecosystem (one of: ${PACKAGE_ECOSYSTEMS.join(', ')}), name and version`);
+  }
+  const name = dependencyName(item.name);
+  if (name !== item.name || !isNpmPackageName(name)) {
+    throw new ValidationError('Each package name must follow npm\'s naming rule, such as left-pad or @scope/name');
+  }
+  const currentVersion = dependencyVersion(item.version, `version of ${name}`);
+  if (currentVersion !== item.version || WHITESPACE_OR_CONTROL.test(currentVersion)) {
+    throw new ValidationError(`version of ${name}: no spaces, line breaks or control characters`);
+  }
+  return {name, currentVersion, isDev: false};
 }
 
 /** The report as sent, or a 400 naming what is wrong. An empty list is refused: it would read as every package removed. */
 export function validDeployReport(body: unknown): ValidReport {
   if (!isPlainObject(body)) {
-    throw new ValidationError('The report must be a JSON object with buildId, environment, commit and packages');
+    throw new ValidationError('The report must be a JSON object with buildId, commit and packages');
   }
   const {packages} = body;
   if (!Array.isArray(packages) || packages.length === 0) {
@@ -64,18 +98,20 @@ export function validDeployReport(body: unknown): ValidReport {
   }
   const byName = new Map<string, ImportedPackage>();
   for (const item of packages) {
-    if (!isPlainObject(item) || !(PACKAGE_ECOSYSTEMS as readonly unknown[]).includes(item.ecosystem)) {
-      throw new ValidationError(`Each package needs ecosystem (one of: ${PACKAGE_ECOSYSTEMS.join(', ')}), name and version`);
+    const reported = reportedPackage(item);
+    const known = byName.get(reported.name.toLowerCase());
+    if (known && known.currentVersion !== reported.currentVersion) {
+      throw new ValidationError(`"${reported.name}" is listed twice with different versions`);
     }
-    const name = dependencyName(item.name);
-    const currentVersion = dependencyVersion(item.version, `version of ${name}`);
-    const known = byName.get(name.toLowerCase());
-    if (known && known.currentVersion !== currentVersion) {
-      throw new ValidationError(`"${name}" is listed twice with different versions`);
-    }
-    byName.set(name.toLowerCase(), {name, currentVersion, isDev: false});
+    byName.set(reported.name.toLowerCase(), reported);
   }
-  return {buildId: field(body.buildId, 'buildId'), environment: field(body.environment, 'environment'), commit: field(body.commit, 'commit'), packages: [...byName.values()]};
+  return {
+    buildId: field(body.buildId, 'buildId'),
+    environment: field(body.environment, 'environment', DEPLOY_ENVIRONMENT_PRODUCTION),
+    component: field(body.component, 'component', DEPLOY_COMPONENT_DEFAULT),
+    commit: field(body.commit, 'commit'),
+    packages: [...byName.values()],
+  };
 }
 
 /**
@@ -94,58 +130,78 @@ export async function receiveDeployReport(
   if (!isUuid(appId)) {
     throw new NotFoundError('App not found');
   }
-  await recordDriftBeforeEdit(db, workspaceId, appId);
+  const isProduction = report.environment === DEPLOY_ENVIRONMENT_PRODUCTION;
+  if (isProduction) {
+    await recordDriftBeforeEdit(db, workspaceId, appId);
+  }
   const written = await db.transaction(async (tx) => {
-    // Reports of one app run one at a time, so the same build sent twice at once is recorded once.
+    // Reports of one app run one at a time, so the same report sent twice at once is recorded once.
     await lockActiveApp(tx, workspaceId, appId);
     const [existing] = await tx
       .select({id: deployReports.id})
       .from(deployReports)
-      .where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.appId, appId), eq(deployReports.buildId, report.buildId)));
+      .where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.appId, appId), eq(deployReports.buildId, report.buildId), eq(deployReports.environment, report.environment)));
     if (existing) {
-      return {id: existing.id, changes: null};
+      return {id: existing.id, isNew: false};
     }
     const id = newId();
-    await tx.insert(deployReports).values({id, workspaceId, appId, buildId: report.buildId, environment: report.environment, commitSha: report.commit, packageCount: report.packages.length, receivedAt: now});
-    const {changes} = await applyPackages(tx, workspaceId, appId, report.packages, {
-      isAddOnly: options.isAddOnly,
-      isRuntimeOnly: true,
-      changeSource: {source: SYNC_SOURCE.deployReport, buildId: report.buildId, deployReportId: id, occurredAt: now},
-    });
-    return {id, changes};
+    await tx.insert(deployReports).values({id, workspaceId, appId, buildId: report.buildId, environment: report.environment, component: report.component, commitSha: report.commit, packageCount: report.packages.length, receivedAt: now});
+    const deploy = {isAddOnly: options.isAddOnly, deployComponent: report.component};
+    const changeSource = {source: SYNC_SOURCE.deployReport, buildId: report.buildId, deployReportId: id, occurredAt: now};
+    if (isProduction) {
+      await applyPackages(tx, workspaceId, appId, report.packages, {...deploy, changeSource});
+    } else {
+      // Another environment: what it runs differently from production is recorded, and nothing changes.
+      await recordPackageFacts(tx, workspaceId, appId, await comparePackages(tx, workspaceId, appId, report.packages, deploy), changeSource);
+    }
+    return {id, isNew: true};
   });
-  if (written.changes) {
-    await closeNoticesOfOldVersions(db, workspaceId, appId, written.changes, {buildId: report.buildId, deployReportId: written.id, now});
-  }
-  return {report: await getDeployReport(db, workspaceId, written.id), isNew: written.changes !== null};
+  return {report: await getDeployReport(db, workspaceId, written.id), isNew: written.isNew};
 }
 
 /**
- * Brings the app's notices in line now that the build no longer runs some versions, and records each match that closed
- * on a package the build removed or changed as a fact naming the build. A failure is logged by name and leaves the
- * report as it is: the next check closes them.
+ * The check after a new production report: asks the sources about the app's versions, and records each notice match it
+ * closed on a package the build changed or removed as resolved by that build. A match still open (the new version is
+ * still affected, or the check ran out of time) records nothing. Another environment's report checks nothing.
  */
-async function closeNoticesOfOldVersions(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], build: {buildId: string; deployReportId: string; now: Date}): Promise<void> {
-  const moved = new Map(changes.filter((change) => change.kind !== CHANGE_KIND.packageAdded).map((change) => [change.name.toLowerCase(), change]));
-  if (moved.size === 0) {
+export async function checkDeployedVersions(db: AppDatabase, workspaceId: string, deployReportId: string): Promise<void> {
+  const report = await getDeployReport(db, workspaceId, deployReportId);
+  if (report.environment !== DEPLOY_ENVIRONMENT_PRODUCTION) {
     return;
   }
-  try {
-    const resolved = await syncAppNotices(db, workspaceId, appId, build.now);
-    await recordFacts(
-      db,
-      workspaceId,
-      resolved.flatMap(({noticeId, component}) => {
-        const change = moved.get(component.toLowerCase());
-        return change
-          ? [{appId, source: SYNC_SOURCE.deployReport, kind: CHANGE_KIND.noticeResolved, subject: change.name, fromValue: change.from, toValue: change.to, buildId: build.buildId, deployReportId: build.deployReportId, noticeId, occurredAt: build.now}]
-          : [];
-      }),
-    );
-  } catch (error) {
-    console.error('Deploy report notice sync failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
-  }
-  await recordScoreChangeSafely(db, workspaceId, appId, SCORE_CAUSE.dependencyEdit, build.now);
+  const resolved = await checkAfterDeploy(db, workspaceId, report.appId);
+  const moved = await db
+    .select()
+    .from(changeLogEntries)
+    .where(and(eq(changeLogEntries.workspaceId, workspaceId), eq(changeLogEntries.deployReportId, deployReportId), inArray(changeLogEntries.kind, [CHANGE_KIND.packageChanged, CHANGE_KIND.packageRemoved])));
+  const byName = new Map(moved.map((fact) => [fact.subject.toLowerCase(), fact]));
+  await recordFacts(
+    db,
+    workspaceId,
+    resolved.flatMap(({noticeId, component}) => {
+      const fact = byName.get(component.toLowerCase());
+      return fact
+        ? [{appId: report.appId, source: SYNC_SOURCE.deployReport, kind: CHANGE_KIND.noticeResolved, subject: fact.subject, fromValue: fact.fromValue, toValue: fact.toValue, buildId: report.buildId, deployReportId, noticeId, occurredAt: new Date()}]
+        : [];
+    }),
+  );
+}
+
+/** True when a production deploy reported on the app in the last DEPLOYS_ARE_TRUTH_DAYS days: deploys then say what runs. */
+export async function hasRecentProductionDeploy(db: AppDatabase, workspaceId: string, appId: string, now: Date): Promise<boolean> {
+  const [row] = await db
+    .select({id: deployReports.id})
+    .from(deployReports)
+    .where(
+      and(
+        eq(deployReports.workspaceId, workspaceId),
+        eq(deployReports.appId, appId),
+        eq(deployReports.environment, DEPLOY_ENVIRONMENT_PRODUCTION),
+        gte(deployReports.receivedAt, new Date(now.getTime() - DEPLOYS_ARE_TRUTH_DAYS * MS_PER_DAY)),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 export async function getDeployReport(db: AppDatabase, workspaceId: string, id: string): Promise<DeployReportView> {
@@ -164,6 +220,7 @@ export async function getDeployReport(db: AppDatabase, workspaceId: string, id: 
     appId: row.appId,
     buildId: row.buildId,
     environment: row.environment,
+    component: row.component,
     commit: row.commitSha,
     packageCount: row.packageCount,
     receivedAt: row.receivedAt,

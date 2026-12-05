@@ -1621,7 +1621,7 @@ export const CHANGE_KIND = {
   packageAdded: 'package_added',
   packageRemoved: 'package_removed',
   packageChanged: 'package_changed',
-  /** A notice's match closed because a deploy no longer runs the version it matched. */
+  /** A notice's match closed: after a production deploy, the check found the advisory no longer applies to what runs. */
   noticeResolved: 'notice_resolved',
 } as const;
 export const CHANGE_KINDS = Object.values(CHANGE_KIND);
@@ -1645,8 +1645,14 @@ export type PackageEcosystem = (typeof PACKAGE_ECOSYSTEMS)[number];
 export const DEPLOY_REPORT_MAX_PACKAGES = 5000;
 /** Largest deploy report body read. */
 export const DEPLOY_REPORT_MAX_BYTES = 2 * BYTES_PER_MB;
-/** Longest build id, environment or commit a deploy report may carry. */
+/** Longest build id, environment, component or commit a deploy report may carry. */
 export const DEPLOY_FIELD_MAX_LENGTH = 200;
+/** The environment whose deploy reports change an app's packages and notices; a report that names none is about it. */
+export const DEPLOY_ENVIRONMENT_PRODUCTION = APP_ENVIRONMENT.production;
+/** The pipeline component of a report that names none: an app deployed by one pipeline. */
+export const DEPLOY_COMPONENT_DEFAULT = 'main';
+/** While an app has a production deploy report this recent, the nightly repository re-read only adds packages it lacks. */
+export const DEPLOYS_ARE_TRUTH_DAYS = 30;
 /** [40] Most changes the weekly digest names for one application; the rest are counted. */
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */

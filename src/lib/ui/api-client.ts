@@ -329,9 +329,11 @@ export type ApiKey = {
   revokedAt: string | null;
   /** Only on create; null on an Idempotency-Key replay. */
   key?: string | null;
+  /** [85] The one application a deploy key reports for. */
+  appId: string | null;
 };
 
-export type ApiKeyInput = {name: string; expiresOn?: string | null; purpose?: ApiKeyPurpose};
+export type ApiKeyInput = {name: string; expiresOn?: string | null; purpose?: ApiKeyPurpose; appId?: string};
 /** [85] New this week, as `GET /api/changes` answers it. */
 export type Proposal = {
   id: string;

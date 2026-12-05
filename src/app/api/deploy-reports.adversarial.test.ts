@@ -44,7 +44,7 @@ describe('[85] adversarial: deploy reports', () => {
     admin = (await signIn(t.db, {email: 'morgan@example.test', password: PASSWORD})).token;
     const owner = (await callApi(admin, 'POST', '/api/people', {body: {name: 'Avery Owner', email: 'avery.owner@example.test'}})).body.person;
     appId = (await callApi(admin, 'POST', '/api/apps', {body: {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: owner.id}})).body.app.id;
-    deployKey = (await callApi(admin, 'POST', '/api/api-keys', {body: {name: 'Bookings pipeline', purpose: API_KEY_PURPOSE.deploys}})).body.apiKey.key;
+    deployKey = (await callApi(admin, 'POST', '/api/api-keys', {body: {name: 'Bookings pipeline', purpose: API_KEY_PURPOSE.deploys, appId}})).body.apiKey.key;
   });
 
   afterEach(() => vi.unstubAllGlobals());

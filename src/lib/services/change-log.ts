@@ -151,9 +151,9 @@ export async function propose(db: AppDatabase, workspaceId: string, input: Propo
   return created.length > 0;
 }
 
-/** The facts of what an import or a deploy changed, and a proposal for each new package of a known vendor. */
-export async function recordPackageChanges(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], from: ChangeSource): Promise<void> {
-  await recordFacts(
+/** The facts of what an import or a deploy changed. */
+export function recordPackageFacts(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], from: ChangeSource): Promise<void> {
+  return recordFacts(
     db,
     workspaceId,
     changes.map((change) => ({
@@ -169,6 +169,11 @@ export async function recordPackageChanges(db: AppDatabase, workspaceId: string,
       occurredAt: from.occurredAt,
     })),
   );
+}
+
+/** The facts of what an import or a deploy changed, and a proposal for each new package of a known vendor. */
+export async function recordPackageChanges(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], from: ChangeSource): Promise<void> {
+  await recordPackageFacts(db, workspaceId, appId, changes, from);
   const relationships = await listRelationships(db, workspaceId, appId);
   const recorded = new Set(relationships.dependsOn.map((row) => row.targetName.toLowerCase()));
   for (const change of changes.filter((row) => row.kind === CHANGE_KIND.packageAdded)) {

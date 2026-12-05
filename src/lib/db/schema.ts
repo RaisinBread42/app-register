@@ -28,6 +28,7 @@ import {
   DEPENDENCY_CHECK_ERRORS,
   DEPENDENCY_SOURCE,
   DEPENDENCY_SOURCES,
+  DEPLOY_COMPONENT_DEFAULT,
   END_OF_SUPPORT_SOURCE,
   HOSTING_CHECK_ERROR_MAX_LENGTH,
   END_OF_SUPPORT_SOURCES,
@@ -693,6 +694,8 @@ export const appDependencies = pgTable(
     /** `import` rows came from a package file and are removed when a later import no longer lists them. */
     source: text('source').notNull().default(DEPENDENCY_SOURCE.manual),
     isDev: boolean('is_dev').notNull().default(false),
+    /** [85] The pipeline component whose production deploy report last listed this package; a report removes only its own. */
+    deployComponent: text('deploy_component'),
     /** When monitoring last checked this row; null until the first check. */
     checkedAt: timestamp('checked_at', {withTimezone: true}),
     checkError: text('check_error'),
@@ -1327,12 +1330,15 @@ export const apiKeys = pgTable(
     expiresAt: timestamp('expires_at', {withTimezone: true}),
     lastUsedAt: timestamp('last_used_at', {withTimezone: true}),
     revokedAt: timestamp('revoked_at', {withTimezone: true}),
+    /** [85] A deploy key reports for this one application only; null for every other key. */
+    appId: uuid('app_id'),
     createdAt: createdAt(),
   },
   // Listing and revoking a workspace's keys.
   (t) => [
     index('api_keys_workspace_idx').on(t.workspaceId),
     unique('api_keys_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'api_keys_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
   ],
 );
 
@@ -1408,6 +1414,8 @@ export const deployReports = pgTable(
     appId: uuid('app_id').notNull(),
     buildId: text('build_id').notNull(),
     environment: text('environment').notNull(),
+    /** Which pipeline of the application sent it (several can deploy one app); `main` unless said. */
+    component: text('component').notNull().default(DEPLOY_COMPONENT_DEFAULT),
     commitSha: text('commit_sha').notNull(),
     packageCount: integer('package_count').notNull(),
     receivedAt: timestamp('received_at', {withTimezone: true}).notNull(),
@@ -1415,7 +1423,8 @@ export const deployReports = pgTable(
   },
   (t) => [
     unique('deploy_reports_id_workspace_unique').on(t.id, t.workspaceId),
-    unique('deploy_reports_app_build_unique').on(t.workspaceId, t.appId, t.buildId),
+    // One run deploys stage after stage under one build id: one report per app, build and environment.
+    unique('deploy_reports_app_build_environment_unique').on(t.workspaceId, t.appId, t.buildId, t.environment),
     foreignKey({name: 'deploy_reports_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
   ],
 );

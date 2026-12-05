@@ -136,6 +136,8 @@ const ROLLBACK_0032 = '0032_cognito_sign_in.down.sql';
 const ROLLBACK_0033 = '0033_source_credential_idempotency.down.sql';
 const ROLLBACK_0034 = '0034_sync_engine.down.sql';
 const TABLES_0034 = ['change_log_entries', 'deploy_reports', 'proposals'];
+/** [85] The deploy key's application. */
+const API_KEY_COLUMNS_0034 = ['app_id'];
 const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
@@ -831,16 +833,27 @@ describe('database schema', () => {
     expect(await columns()).toContain('notice_summaries_enabled');
   });
 
-  it('[85] migration 0034 only adds the deploy report, change log and proposal tables and widens two checks; its rollback drops just those and keeps every app and key', async () => {
+  it('[85] migration 0034 only adds the deploy report, change log and proposal tables, two nullable columns, and widens two checks; its rollback drops just those and keeps every app and key', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    const added = async () =>
+      (
+        await t.client.query<{column: string; is_nullable: string}>(
+          `select table_name || '.' || column_name as column, is_nullable from information_schema.columns where (table_name, column_name) in (('api_keys', 'app_id'), ('app_dependencies', 'deploy_component')) order by 1`,
+        )
+      ).rows;
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0034));
+    expect(await added()).toEqual([
+      {column: 'api_keys.app_id', is_nullable: 'YES'},
+      {column: 'app_dependencies.deploy_component', is_nullable: 'YES'},
+    ]);
     expect(await check('api_key_scopes_scope_allowed')).toContain("'deploys:write'");
     expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'proposal'");
     const appsBefore = (await t.client.query<{n: number}>(`select count(*)::int as n from apps`)).rows[0].n;
     await rollBackThrough(t, ROLLBACK_0034);
     expect((await tables()).filter((name) => TABLES_0034.includes(name))).toEqual([]);
     expect(await check('api_key_scopes_scope_allowed')).not.toContain("'deploys:write'");
+    expect(await added()).toEqual([]);
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from apps`)).rows[0].n).toBe(appsBefore);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0034));
@@ -1094,7 +1107,7 @@ describe('database schema', () => {
     const beforeTables = await tables();
 
     await rollBackThrough(t, ROLLBACK_0006);
-    expect(await columns()).toEqual(beforeColumns.filter((name) => !COLUMNS_0006.includes(name)));
+    expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0006, ...API_KEY_COLUMNS_0034].includes(name)));
     expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034].includes(name)));
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});

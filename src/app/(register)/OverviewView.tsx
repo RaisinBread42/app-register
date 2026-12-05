@@ -74,11 +74,33 @@ type Props = {
   addKey: string;
   /** [38] The first-run checklist and demo data state; null when it could not be read (the checklist is then left out). */
   onboarding: Onboarding | null;
+  /** [85] New this week, counted: proposals that need an OK and facts recorded. Null when it could not be read. */
+  changes: {proposals: number; facts: number} | null;
   importKey: string;
   today: string;
   /** The server's time, as ISO, so freshness reads the same on the server and in the browser. */
   now: string;
 };
+
+/**
+ * [85] The way to New this week: what deploys and repository reads proposed and recorded. Info, not a warning: a
+ * proposal waits for a decision but nothing is wrong. Left out when there is nothing new.
+ */
+function NewThisWeek({changes}: {changes: {proposals: number; facts: number}}) {
+  if (changes.proposals === 0 && changes.facts === 0) {
+    return null;
+  }
+  const title = changes.proposals > 0 ? `${plural(changes.proposals, 'change needs', 'changes need')} your OK` : `${plural(changes.facts, 'change was', 'changes were')} recorded this week`;
+  return (
+    <Banner
+      status="info"
+      title={title}
+      description="From deploy reports and repository reads: new services to confirm, and package versions recorded for you."
+      endContent={<CardLink label={changes.proposals > 0 ? `New this week (${changes.proposals})` : 'New this week'} href={ROUTES.changes} />}
+      collapsible={false}
+    />
+  );
+}
 
 /** [38] What the product does, in one sentence (spec Journey E step 17). */
 const VALUE_SENTENCE = 'App Register keeps every application your company buys or builds in one place, and tells you which ones need attention before a renewal, an outdated dependency or a security advisory catches you out.';
@@ -103,7 +125,7 @@ const dateKindWords = (row: DateRowData) => (row.kind === DATE_KIND.notice ? 'no
  * and the queue beside it, each item with its next step and only the first one primary; then the dates coming up and
  * a quiet portfolio side by side, and what happened recently. With nothing to do today it says so, and nothing is red.
  */
-export function OverviewView({apps, notices, sources, activity, people, addKey, onboarding, importKey, today, now}: Props) {
+export function OverviewView({apps, notices, sources, activity, people, addKey, onboarding, changes, importKey, today, now}: Props) {
   const [isAdding, setIsAdding] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const loadDemo = useAction();
@@ -148,6 +170,8 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
           )}
 
           {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
+
+          {changes && <NewThisWeek changes={changes} />}
 
           <HStack gap={6} wrap="wrap" vAlign="start">
             <VStack style={{flex: '3 1 22rem', minWidth: 0}}>

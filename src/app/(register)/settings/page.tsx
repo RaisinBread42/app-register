@@ -87,8 +87,8 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return <AgentConnectionsSection sessions={await client.listAgentSessions()} isAdmin={isAdmin} />;
   }
   if (section === SETTINGS_SECTION.apiKeys) {
-    const apiKeys = await client.listApiKeys();
-    return <ApiKeysSection apiKeys={apiKeys} createKey={crypto.randomUUID()} revokeKeys={keysFor(apiKeys)} />;
+    const [apiKeys, apps] = await Promise.all([client.listApiKeys(), client.listApps()]);
+    return <ApiKeysSection apiKeys={apiKeys} apps={apps.map(({id, name}) => ({id, name}))} createKey={crypto.randomUUID()} revokeKeys={keysFor(apiKeys)} />;
   }
   const sources = <MonitoringSourcesSection sources={await client.listMonitoringSources()} />;
   if (!isAdmin) {
