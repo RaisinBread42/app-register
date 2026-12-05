@@ -18,7 +18,7 @@ test('AC1: an MCP client connects to /api/mcp with an API key, lists the tools a
   await client.connect(new StreamableHTTPClientTransport(MCP_URL, {requestInit: {headers: {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`}}}));
   try {
     const {tools} = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(['current_workspace', 'list_applications', 'add_application', 'record_packages', 'record_access', 'list_notices']);
+    expect(tools.map((tool) => tool.name)).toEqual(['current_workspace', 'list_applications', 'add_application', 'record_packages', 'record_access', 'list_notices', 'list_people', 'add_person']);
     const workspace = await client.callTool({name: 'current_workspace', arguments: {}});
     const [content] = workspace.content as {type: string; text: string}[];
     expect(JSON.parse(content.text).workspace).toEqual({id: expect.any(String), name: expect.any(String)});

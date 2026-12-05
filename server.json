@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.RaisinBread42/app-register",
   "title": "App Register",
-  "description": "Read and update your App Register: applications, owners, packages, access and notices.",
+  "description": "App Register for AI assistants. Agent token: 60 min. With an API key, changes are the key's.",
   "version": "1.0.0",
   "repository": {
     "url": "https://github.com/RaisinBread42/app-register",
@@ -21,13 +21,13 @@
       "headers": [
         {
           "name": "Authorization",
-          "description": "Bearer, then your AI agent connection token or an App Register API key",
+          "description": "Bearer, then an AI agent connection token (it lasts 60 minutes) or an App Register API key",
           "value": "Bearer {token}",
           "isRequired": true,
           "isSecret": true,
           "variables": {
             "token": {
-              "description": "An AI agent connection token (approved in App Register) or an API key",
+              "description": "An AI agent connection token (60 minutes; changes recorded as the user via the agent) or an API key (changes recorded as the key's, not via an agent)",
               "isRequired": true,
               "isSecret": true
             }

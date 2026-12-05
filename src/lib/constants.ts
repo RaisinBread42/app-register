@@ -1209,7 +1209,11 @@ export const MCP_TOOL = {
   recordPackages: 'record_packages',
   recordAccess: 'record_access',
   listNotices: 'list_notices',
+  listPeople: 'list_people',
+  addPerson: 'add_person',
 } as const;
+/** [89] JSON-RPC 2.0's code for a request the server will not take (here: a batch, which MCP 2025-06-18 dropped). */
+export const JSON_RPC_INVALID_REQUEST = -32600;
 
 /**
  * [46] Generated notice summaries (D12: extractive only, no LLM). A notice whose source text is at least this long gets

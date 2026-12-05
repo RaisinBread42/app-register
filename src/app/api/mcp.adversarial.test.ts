@@ -1,7 +1,7 @@
 import {and, eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import * as mcpRoute from '@/app/api/mcp/route';
-import {API_KEY_SCOPE, APP_KIND, AUDIT_ACTION, MCP_ACCEPT, MCP_REQUEST_MAX_BYTES, MCP_TOOL, MEMBER_ROLE} from '@/lib/constants';
+import {API_KEY_SCOPE, APP_KIND, AUDIT_ACTION, JSON_RPC_INVALID_REQUEST, MCP_ACCEPT, MCP_REQUEST_MAX_BYTES, MCP_TOOL, MEMBER_ROLE} from '@/lib/constants';
 import {callApi as callApiOnce, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appAccess, appDependencies, apps, auditEvents, deployReports, workspaces} from '@/lib/db/schema';
@@ -115,8 +115,10 @@ describe('[89] MCP server: adversarial', () => {
       await tool(agent, MCP_TOOL.listApplications),
       await tool(agent, MCP_TOOL.listApplications, {state: 'archived'}),
       await tool(agent, MCP_TOOL.listNotices),
+      // [89] Lead's decision: the people tools; add_application's ownerId now points here.
+      await tool(agent, MCP_TOOL.listPeople),
     ];
-    // add_application says "ownerId is an existing person (an owner id from list_applications)": try every id any tool answered.
+    // add_application says "ownerId is a person's id from list_people": try every id any tool answered.
     const candidates = [...new Set(reads.flatMap((read) => read.text.match(UUID) ?? []))];
     const attempts = [];
     for (const candidate of candidates) {
@@ -169,9 +171,12 @@ describe('[89] MCP server: adversarial', () => {
     const app = await addApp(tokens.admin);
     const memberAgent = await connect(tokens.member);
     const access = (id: number, email: string) => toolCall(id, MCP_TOOL.recordAccess, {appId: app.id, email, name: 'Jordan Analyst'});
-    const refused = await raw(memberAgent, JSON.stringify([access(1, 'jordan@example.test'), access(2, 'sam@example.test')]));
-    expect(refused.status).toBe(200);
-    expect(refused.body.map((reply: {result: {isError: boolean; content: {text: string}[]}}) => [reply.result.isError, JSON.parse(reply.result.content[0].text).status])).toEqual([
+    // [89] Lead's decision: batches are refused whole (400), one message per request; each call alone is refused 403.
+    const batch = await raw(memberAgent, JSON.stringify([access(1, 'jordan@example.test'), access(2, 'sam@example.test')]));
+    expect(batch.status).toBe(400);
+    expect(batch.body.error.code).toBe(JSON_RPC_INVALID_REQUEST);
+    const alone = [await raw(memberAgent, JSON.stringify(access(1, 'jordan@example.test'))), await raw(memberAgent, JSON.stringify(access(2, 'sam@example.test')))];
+    expect(alone.map((reply) => [reply.body.result.isError, JSON.parse(reply.body.result.content[0].text).status])).toEqual([
       [true, 403],
       [true, 403],
     ]);

@@ -92,8 +92,13 @@ describe('[89] MCP server for AI assistants', () => {
     expect((await tool(key, MCP_TOOL.currentWorkspace)).answer.workspace.id).toBe(workspaceId);
   });
 
-  it('AC2: the tools mirror the agent guide: the workspace, list and add applications, record packages as a deploy report, record access and list notices', async () => {
+  it('AC2: the tools mirror the agent guide: the workspace, people, list and add applications, record packages as a deploy report, record access and list notices', async () => {
     const agent = await connect(tokens.admin);
+    // The guide's step 4.1: find the owner by email in People, and add someone new.
+    expect((await tool(agent, MCP_TOOL.listPeople)).answer).toEqual((await callApi(tokens.admin, 'GET', '/api/people')).body);
+    const blake = await tool(agent, MCP_TOOL.addPerson, {name: 'Blake Owner', email: 'blake@example.test'});
+    expect(blake.answer.person).toMatchObject({name: 'Blake Owner', email: 'blake@example.test'});
+    expect((await tool(agent, MCP_TOOL.listPeople)).answer.people.map((person: {email: string}) => person.email)).toEqual(['avery@example.test', 'blake@example.test']);
     const added = await tool(agent, MCP_TOOL.addApplication, {name: 'Customer Portal', kind: APP_KIND.inHouse, ownerId});
     expect(added.isError).toBe(false);
     const appId = added.answer.app.id as string;

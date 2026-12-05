@@ -2038,15 +2038,15 @@ export const openApiSpec = {
       post: {
         summary: '[89] App Register as an MCP server for AI assistants (Streamable HTTP, stateless, JSON answers)',
         description:
-          'The body is a JSON-RPC message (or a batch) of the Model Context Protocol: initialize, tools/list, tools/call. ' +
+          'The body is one JSON-RPC message of the Model Context Protocol (initialize, tools/list, tools/call); a batch is a 400. ' +
           `The tools are ${Object.values(MCP_TOOL).join(', ')}. Each tool call is made through its REST route with the same bearer token, so its rights, scopes and audit trail are that route's: ` +
-          "an AI agent's session ([59]) or an API key, bound to one workspace. A refused or failed call answers 200 with a tool result marked isError that keeps the route's status and error. " +
+          "an AI agent's session ([59]) or an API key, bound to one workspace. Every record_packages report sent here removes nothing, whatever the token. A refused or failed call answers 200 with a tool result marked isError that keeps the route's status and error. " +
           `Send Accept: ${MCP_ACCEPT}. 401 without a valid token, before anything is read; 406 without that Accept; 413 over ${MCP_REQUEST_MAX_BYTES / BYTES_PER_MB} MB; 415 for a body that is not JSON. There is no GET stream (405).`,
-        requestBody: {required: true, content: {'application/json': {schema: {type: jsonRpcTypes, description: 'A JSON-RPC 2.0 message or batch'}}}},
+        requestBody: {required: true, content: {'application/json': {schema: {type: jsonRpcTypes, description: 'One JSON-RPC 2.0 message'}}}},
         responses: {
           200: json(mcpMessage, 'The JSON-RPC answer (a tool result, or a JSON-RPC error)'),
           202: {description: 'Notifications only: nothing to answer'},
-          400: json(mcpMessage, 'Not a JSON-RPC message'),
+          400: json(mcpMessage, 'Not a JSON-RPC message, or a batch: send one message per request'),
           401: errors[401],
           406: json(mcpMessage, 'The client does not accept JSON and event streams'),
           413: json(mcpMessage, 'The body is too large'),
