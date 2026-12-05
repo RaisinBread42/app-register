@@ -7,6 +7,7 @@ import {drizzle} from 'drizzle-orm/pglite';
 import {migrate} from 'drizzle-orm/pglite/migrator';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {
+  ACTOR_SYSTEM_NAME,
   ADVISORY_SEVERITY,
   AUDIT_ACTION,
   CONTRACT_COPIED_BY,
@@ -19,6 +20,7 @@ import {
   OWNERSHIP_CHANGE_REASON,
   OWNERSHIP_ROLE,
   PERSON_STATUS,
+  PROPOSAL_STATUS,
   RESOURCE_KIND,
 } from '@/lib/constants';
 import {MIGRATIONS_FOLDER} from './client';
@@ -904,7 +906,7 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0039));
   });
 
-  it('[84] migration 0040 only adds the discovered repositories table, two nullable token columns, and widens the proposal and audit checks; its rollback drops just those and keeps every proposal and event', async () => {
+  it('[84] migration 0040 only adds the discovered repositories table and nullable token columns, and widens the proposal, audit and Idempotency-Key checks; its rollback marks open candidates ignored, drops just those, and keeps every proposal and event', async () => {
     const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'source_credentials'`)).rows.map((row) => row.column_name);
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
@@ -921,7 +923,8 @@ describe('database schema', () => {
     expect((await tables()).filter((name) => TABLES_0040.includes(name))).toEqual([]);
     expect(await columns()).not.toContain('organization');
     expect(await check('proposals_kind_allowed')).not.toContain("'repository_app'");
-    expect((await t.client.query<{n: number}>(`select count(*)::int as n from proposals`)).rows[0].n).toBe(1);
+    // The open candidate the old code cannot decide is kept, marked ignored by the system.
+    expect((await t.client.query<{status: string; decided_by: string}>(`select status, decided_by from proposals`)).rows).toEqual([{status: PROPOSAL_STATUS.ignored, decided_by: ACTOR_SYSTEM_NAME}]);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0040));
   });

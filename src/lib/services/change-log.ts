@@ -10,7 +10,7 @@ import {
   PROPOSAL_DECISIONS,
   PROPOSAL_KIND,
   PROPOSAL_STATUS,
-  REVIEW_ONLY_KINDS,
+  LINKING_CANDIDATE_KINDS,
   RELATIONSHIP_TARGET,
   RELATIONSHIP_VERIFICATION,
   SYNC_SOURCE_LABEL,
@@ -282,7 +282,9 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
       .select({found: discoveredRepositories, revokedAt: sourceCredentials.revokedAt})
       .from(discoveredRepositories)
       .innerJoin(sourceCredentials, and(eq(sourceCredentials.id, discoveredRepositories.credentialId), eq(sourceCredentials.workspaceId, discoveredRepositories.workspaceId)))
-      .where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.subjectKey, proposal.subjectKey)));
+      .where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.subjectKey, proposal.subjectKey)))
+      // The row lock a find takes before it asks about this repository: it waits for this decision, then sees it.
+      .for('no key update', {of: discoveredRepositories});
     if (!repo) {
       throw new ValidationError('This proposal names no repository');
     }
@@ -433,7 +435,7 @@ export async function listChanges(db: AppDatabase, workspaceId: string, now = ne
         or(isNull(proposals.appId), activeAppsIn(workspaceId)),
         eq(proposals.workspaceId, workspaceId),
         eq(proposals.status, PROPOSAL_STATUS.open),
-        notInArray(proposals.kind, [...REVIEW_ONLY_KINDS]),
+        notInArray(proposals.kind, [...LINKING_CANDIDATE_KINDS]),
       ),
     )
     .orderBy(desc(proposals.proposedAt), desc(proposals.createdAt));

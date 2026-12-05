@@ -62,7 +62,7 @@ describe('[84] Discovery API', () => {
     const people = await callApi(tokens.admin, 'POST', '/api/people', {body: {name: 'Morgan Admin', email: 'morgan@example.test'}});
     expect(people.status).toBe(201);
     const found = await callApi(tokens.admin, 'POST', '/api/discovery/find');
-    expect(found.body.outcomes).toEqual([{source: 'github', name: 'harbour-digital', isOk: true, found: 2, proposed: 2, isCapped: false, error: null}]);
+    expect(found.body.outcomes).toEqual([{source: 'github', name: 'harbour-digital', isOk: true, found: 2, proposed: 2, isCapped: false, total: null, error: null}]);
     return (await callApi(tokens.admin, 'GET', '/api/discovery')).body.candidates as {id: string; name: string; guessedOwner: {id: string} | null}[];
   };
 
@@ -82,7 +82,7 @@ describe('[84] Discovery API', () => {
     const key = newId();
     const added = await callApi(tokens.admin, 'POST', '/api/discovery/add', {body: {items}, idempotencyKey: key});
     expect(added.status).toBe(200);
-    expect(added.body).toEqual({import: {added: 2, updated: 0, unchanged: 0, removed: 0}});
+    expect(added.body).toEqual({import: {added: 2, updated: 0, unchanged: 0, removed: 0}, withoutRepository: []});
     expect((await callApi(tokens.admin, 'POST', '/api/discovery/add', {body: {items}, idempotencyKey: key})).body).toEqual(added.body);
     expect((await callApi(tokens.admin, 'GET', '/api/apps')).body.apps.map((app: {name: string}) => app.name).sort()).toEqual(['crew-rota', 'harbour-bookings']);
     expect((await callApi(tokens.admin, 'GET', '/api/discovery')).body.candidates).toEqual([]);

@@ -35,10 +35,10 @@ const SOURCE_COPY: Record<DiscoverySource, {name: string; icon: string; reads: s
 /** Where an Admin connects each source that needs one: its Settings section. */
 const CONNECTABLE: readonly DiscoverySource[] = [DISCOVERY_SOURCE.github, DISCOVERY_SOURCE.azureDevOps, DISCOVERY_SOURCE.azure, DISCOVERY_SOURCE.entraId];
 
-/** "harbour-digital · 41 repositories", "23 SaaS apps", "12 resources", "… · first 1000 repositories" at the cap, or just the name before the first read. */
-function connectedLine(source: DiscoverySource, {name, found, isCapped}: {name: string | null; found: number | null; isCapped: boolean}): string {
+/** "harbour-digital · 41 repositories", "23 SaaS apps", "12 resources", "… · first 100 of 150 repositories" at the cap, or just the name before the first read. */
+function connectedLine(source: DiscoverySource, {name, found, isCapped, total}: {name: string | null; found: number | null; isCapped: boolean; total: number | null}): string {
   const what = CONNECTED_WHAT[source] ?? 'repositories';
-  const count = found === null ? null : `${isCapped ? 'first ' : ''}${found} ${what}`;
+  const count = found === null ? null : isCapped ? `first ${found} of ${total ?? `more than ${found}`} ${what}` : `${found} ${what}`;
   return [name, count].filter(Boolean).join(' · ') || 'Connected';
 }
 

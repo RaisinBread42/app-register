@@ -1434,11 +1434,13 @@ export const RESOURCE_KIND = {
   shareLink: 'share_link',
   /** [86] The workspace's Azure connection (connected or its secret replaced); a replay never shows the secret. */
   azureConnection: 'azure_connection',
+  /** [84] "Add N applications": replayed from its counts, with the apps still added without their repository. */
+  discoveryAdd: 'discovery_add',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 /** Resource kinds whose replay is the counts stored with the key, not a row read again. */
-export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport] as const;
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport, RESOURCE_KIND.discoveryAdd] as const;
 export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
 export function isCounted(kind: string): kind is CountedResourceKind {
   return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);
@@ -1803,14 +1805,16 @@ export const CHANGES_WINDOW_DAYS = 7;
 // [84] Connect sources and bulk review
 /** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
 export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
-/** [84] Candidates that wait in the bulk review instead of New this week: a source can find hundreds of them. */
-export const REVIEW_ONLY_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
-/** Repositories asked for per page of a code host's list. */
-export const DISCOVERY_PAGE_SIZE = 100;
-/** Most pages of one organisation's or project's list read (the same cap as [86]'s Azure read); past it the review says so. */
-export const DISCOVERY_MAX_PAGES = 10;
-/** Most repositories one organisation or project is read for: past this the read stops, and says it stopped. */
-export const DISCOVERY_MAX_REPOSITORIES = DISCOVERY_PAGE_SIZE * DISCOVERY_MAX_PAGES;
+/**
+ * [84] Candidates whose accepting links a source to the new app (a repository, an Azure resource): only an Admin with
+ * full rights decides them (D18), and they wait in the bulk review instead of New this week (a source can find hundreds).
+ */
+export const LINKING_CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/**
+ * Most repositories one organisation or project is read for (one page of the code host's list): each costs 3 to 4 calls
+ * inside the find request. Past it the find and the review say "Read the first 100 of N repositories".
+ */
+export const DISCOVERY_MAX_REPOSITORIES = 100;
 /** Longest repository description kept; a longer one is cut. */
 export const REPOSITORY_DESCRIPTION_MAX_LENGTH = 200;
 /** Most candidates one "Add N applications" adds. */
@@ -1820,7 +1824,7 @@ export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'
 export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
 /** A repository name that reads as tests or a sandbox: one of these words between separators. */
-export const TEST_REPOSITORY_PATTERN = /(^|[-_.])(test|tests|testing|sandbox)([-_.]|$)/i;
+export const TEST_REPOSITORY_PATTERN = /(^|[-_. ])(test|tests|testing|sandbox)([-_. ]|$)/i;
 /** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */
 export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
 export const DISCOVERY_SOURCES = Object.values(DISCOVERY_SOURCE);

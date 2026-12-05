@@ -910,6 +910,8 @@ export const sourceCredentials = pgTable(
     discoveryReadCount: integer('discovery_read_count'),
     /** [84] The last read stopped at DISCOVERY_MAX_REPOSITORIES with more left unread: the review says so. */
     isDiscoveryCapped: boolean('is_discovery_capped').notNull().default(false),
+    /** [84] How many repositories the organisation or project has in all, when the code host says; null: not known. */
+    discoveryTotalCount: integer('discovery_total_count'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

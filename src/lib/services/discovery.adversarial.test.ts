@@ -54,7 +54,8 @@ describe('[84] adversarial: find and add', () => {
     ]);
   });
 
-  it('ADV84-07 AC3: two repositories of the same name in two connected organisations, both ticked: "Add 2 applications" adds two, each linked to its repository', async () => {
+  // Expected value changed to the lead's decision (5 Dec): two ticked rows of one name are refused, all or nothing, naming them.
+  it('ADV84-07 AC3: two repositories of the same name in two connected organisations, both ticked: the add refuses, adds nothing, and names the clash; "Found in" tells them apart', async () => {
     await connectGitHub('harbour-digital');
     await connectGitHub('fabrikam-labs');
     await findApplications(t.db, t.workspaceId, fakeCodeHosts([{name: 'portal', author: 'priya@example.test', dependencies: {react: '^19.0.0'}}]).send, NOW);
@@ -63,13 +64,16 @@ describe('[84] adversarial: find and add', () => {
       ['portal', 'fabrikam-labs'],
       ['portal', 'harbour-digital'],
     ]);
-    const result = await addCandidates(t.db, t.workspaceId, {items: candidates.map((row) => ({id: row.id}))}, ACTOR);
+    const refused = await addCandidates(t.db, t.workspaceId, {items: candidates.map((row) => ({id: row.id}))}, ACTOR).then(
+      () => null,
+      (error: Error) => error.message,
+    );
     const added = await t.db.select({id: apps.id}).from(apps);
     const linked = await t.db.select({owner: appRepositories.owner}).from(appRepositories);
-    expect({counted: result.counts.added, apps: added.length, linked: linked.map((row) => row.owner).sort()}).toEqual({
-      counted: 2,
-      apps: 2,
-      linked: ['fabrikam-labs', 'harbour-digital'],
+    expect({refused, apps: added.length, linked: linked.length}).toEqual({
+      refused: "Two ticked rows are both named 'portal'; untick one, add, then link the other repository from the app.",
+      apps: 0,
+      linked: 0,
     });
   }, 60_000);
 

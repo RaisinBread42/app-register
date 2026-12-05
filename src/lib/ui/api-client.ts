@@ -496,7 +496,9 @@ export type SourceCredential = {
   updatedAt: string;
 };
 /** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
-export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean}[]};
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean; total: number | null}[]};
+/** [84] An app added from a found repository that is not linked to it. */
+export type AddedWithoutRepository = {appId: string; app: string; repository: string};
 export type Candidate = {
   id: string;
   name: string;
@@ -512,8 +514,8 @@ export type Candidate = {
   readError: string | null;
   foundAt: string;
 };
-export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
-export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; error: string | null};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]; addedWithoutRepository: AddedWithoutRepository[]};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -1039,8 +1041,8 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return (await request<{outcomes: DiscoveryOutcome[]}>(HTTP_METHOD.post, API_ROUTES.discoveryFind)).outcomes;
     },
     /** [84] Adds the ticked candidates in one go: all or nothing. */
-    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportCounts> {
-      return (await post<{import: AppImportCounts}>(API_ROUTES.discoveryAdd, idempotencyKey, {items})).import;
+    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}> {
+      return post<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}>(API_ROUTES.discoveryAdd, idempotencyKey, {items});
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

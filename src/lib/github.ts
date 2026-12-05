@@ -1,6 +1,6 @@
-import {DISCOVERY_MAX_PAGES, DISCOVERY_PAGE_SIZE, GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {DISCOVERY_MAX_REPOSITORIES, GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
 import type {Fetch} from '@/lib/services/package-sources';
-import {parseJson, SourceReadError, timedGet, type ListedRepository, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
+import {parseJson, SourceReadError, timedGet, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
 
 /**
  * [42] The only calls App Register makes to GitHub, all read-only, with a fine-grained token (D11):
@@ -8,7 +8,7 @@ import {parseJson, SourceReadError, timedGet, type ListedRepository, type Reposi
  * 2. GET /repos/{owner}/{repo}/contents/{file}?ref={default branch}: the raw text of one agreed manifest file at the
  *    repository root (MANIFEST_FILES, in order), and nothing else. A file larger than the import limit is not read.
  * [84] And, for a connected organisation, finding its applications:
- * 3. GET /orgs/{org}/repos?page=N: its repositories (name, description, archived, fork), at most DISCOVERY_MAX_PAGES pages.
+ * 3. GET /orgs/{org}/repos: its repositories (name, description, archived or disabled, fork), one page of DISCOVERY_MAX_REPOSITORIES.
  * 4. GET /repos/{owner}/{repo}/commits?per_page=1: the latest commit's author email, only to match it to People.
  * Redirects are not followed (a moved repository is linked again by its new name), every call and its body have a time
  * limit, a classic token with write scopes is refused, and the token never appears in an error.
@@ -104,20 +104,7 @@ export async function listOrganizationRepositories(organization: string, token: 
   if (!isOrganizationName(organization)) {
     throw new SourceReadError('Not a GitHub organisation name');
   }
-  const repositories: ListedRepository[] = [];
-  for (let page = 1; page <= DISCOVERY_MAX_PAGES; page++) {
-    const {listed, hasNext} = await organizationPage(organization, page, token, send);
-    repositories.push(...listed);
-    if (!hasNext) {
-      return {repositories, isCapped: false};
-    }
-  }
-  return {repositories, isCapped: true};
-}
-
-/** One page of an organisation's repositories, and whether GitHub says another follows (a `rel="next"` Link). */
-async function organizationPage(organization: string, page: number, token: string, send: typeof fetch): Promise<{listed: ListedRepository[]; hasNext: boolean}> {
-  const {response, body} = await call(`/orgs/${encodeURIComponent(organization)}/repos?per_page=${DISCOVERY_PAGE_SIZE}&page=${page}&type=all&sort=full_name`, token, ACCEPT_JSON, send);
+  const {response, body} = await call(`/orgs/${encodeURIComponent(organization)}/repos?per_page=${DISCOVERY_MAX_REPOSITORIES}&type=all&sort=full_name`, token, ACCEPT_JSON, send);
   if (!response.ok) {
     throw response.status === HTTP_STATUS.notFound ? new SourceReadError('Organisation not found, or the token cannot read it') : failure(response.status);
   }
@@ -126,15 +113,16 @@ async function organizationPage(organization: string, page: number, token: strin
   if (!Array.isArray(listed)) {
     throw new SourceReadError('GitHub answered in an unexpected shape');
   }
-  return {
-    listed: listed.map((repo: {name?: unknown; description?: unknown; archived?: unknown; fork?: unknown}) => ({
-      name: repo?.name,
-      description: repo?.description,
-      isArchived: repo?.archived === true,
-      isFork: repo?.fork === true,
-    })),
-    hasNext: /rel="next"/.test(response.headers.get('link') ?? ''),
-  };
+  const repositories = listed.slice(0, DISCOVERY_MAX_REPOSITORIES).map((repo: {name?: unknown; description?: unknown; archived?: unknown; disabled?: unknown; fork?: unknown}) => ({
+    name: repo?.name,
+    description: repo?.description,
+    // A repository GitHub has disabled is left out as an archived one is.
+    isArchived: repo?.archived === true || repo?.disabled === true,
+    isFork: repo?.fork === true,
+  }));
+  // GitHub says only that another page follows (a `rel="next"` Link), not how many there are.
+  const isCapped = listed.length > DISCOVERY_MAX_REPOSITORIES || /rel="next"/.test(response.headers.get('link') ?? '');
+  return {repositories, isCapped, total: null};
 }
 
 /** [84] The email of the latest commit's author on the default branch, or null when it names none (an empty repository). */

@@ -117,7 +117,7 @@ export async function listAzureRepositories(organization: string, project: strin
   const repositories: ListedRepository[] = listed
     .slice(0, DISCOVERY_MAX_REPOSITORIES)
     .map((repo: {name?: unknown; isDisabled?: unknown; isFork?: unknown}) => ({name: repo?.name, description: null, isArchived: repo?.isDisabled === true, isFork: repo?.isFork === true}));
-  return {repositories, isCapped: listed.length > DISCOVERY_MAX_REPOSITORIES};
+  return {repositories, isCapped: listed.length > DISCOVERY_MAX_REPOSITORIES, total: listed.length};
 }
 
 /** [84] The sign-in name (an email for a Microsoft account) of whoever pushed last, or null when nobody has. */

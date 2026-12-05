@@ -13,7 +13,7 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_KIND, DISCOVERY_SOURCE, LEFT_OUT_REASON, ROUTES, SYNC_SOURCE, type DiscoverySource, type LeftOutReason, type SyncSource} from '@/lib/constants';
-import type {Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
+import type {AddedWithoutRepository, Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
 import {timeAgo} from '@/lib/ui/register-view';
 import {addCandidatesAction} from '../../actions';
 import type {PersonOption} from '../../applications/AppForm';
@@ -56,7 +56,12 @@ const CODE_HOST_NAME: Partial<Record<DiscoverySource, string>> = {[DISCOVERY_SOU
 /** A read that stopped at the cap says so plainly, with how many it read: never a silently cut list. */
 function CappedNotice({sources}: {sources: DiscoverySourceView[]}) {
   const capped = sources.flatMap((source) =>
-    source.connections.filter((connection) => connection.isCapped).map((connection) => `${CODE_HOST_NAME[source.source] ?? ''} (${connection.name ?? ''}): read the first ${connection.found ?? 0}`),
+    source.connections
+      .filter((connection) => connection.isCapped)
+      .map((connection) => {
+        const read = connection.found ?? 0;
+        return `${CODE_HOST_NAME[source.source] ?? ''} · ${connection.name ?? ''}: Read the first ${read} of ${connection.total ?? `more than ${read}`} repositories`;
+      }),
   );
   if (capped.length === 0) {
     return null;
@@ -64,8 +69,23 @@ function CappedNotice({sources}: {sources: DiscoverySourceView[]}) {
   return (
     <Banner
       status="warning"
-      title="Stopped at the cap: some repositories were not read"
-      description={`${capped.join(' · ')}. Applications in the repositories past that are not listed here: add them by hand or from a CSV file.`}
+      title="Some repositories were not read"
+      description={`${capped.join(' · ')}. The ones past that are not listed here: add them by hand or from a CSV file.`}
+      collapsible={false}
+    />
+  );
+}
+
+/** An app added from a found repository that is not linked to it is never silent: it says which, to link from the app. */
+function UnlinkedNotice({rows}: {rows: AddedWithoutRepository[]}) {
+  if (rows.length === 0) {
+    return null;
+  }
+  return (
+    <Banner
+      status="warning"
+      title={`Added without ${rows.length === 1 ? 'its repository' : 'their repositories'}`}
+      description={`${rows.map((row) => `${row.app} (${row.repository})`).join(' · ')}. Link each from the app's Dependencies tab.`}
       collapsible={false}
     />
   );
@@ -89,16 +109,19 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
       return next;
     });
   const left = rows.length - ticked.size;
+  /** The owner picked in the table, else the guess the picker starts with. */
+  const ownerOf = (row: Candidate) => owners[row.id] || row.guessedOwner?.id || '';
   const latest = rows.reduce<string | null>((at, row) => (at === null || row.foundAt > at ? row.foundAt : at), null);
   const submit = () => {
     const chosen = rows.filter((row) => ticked.has(row.id));
     // Every application needs an owner: a row with no guess waits for one picked in the table.
-    const ownerless = chosen.filter((row) => !row.guessedOwner && !owners[row.id]).map((row) => row.name);
+    const ownerless = chosen.filter((row) => !ownerOf(row)).map((row) => row.name);
     setMissing(ownerless.length > 0 ? `Choose an owner for ${ownerless.join(', ')}` : null);
     if (ownerless.length === 0) {
       add.run(
         () => addCandidatesAction(addKey, chosen.map((row) => ({id: row.id, ...(owners[row.id] ? {ownerId: owners[row.id]} : {})}))),
-        () => router.push(ROUTES.applications),
+        // An app added without its repository stays on this page, which says which; otherwise on to Applications.
+        ({withoutRepository = []}) => (withoutRepository.length > 0 ? router.refresh() : router.push(ROUTES.applications)),
       );
     }
   };
@@ -109,6 +132,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
       <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
         <PageHeader title="Nothing waiting to add" description="Everything the sources found is in the register, or nothing was found yet." />
         <CappedNotice sources={discovery.sources} />
+        <UnlinkedNotice rows={discovery.addedWithoutRepository} />
         <Card>
           <EmptyState title="No applications to review" description="Connect a source and find your applications, or add one by hand from Applications." actions={back} />
         </Card>
@@ -120,6 +144,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
     <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
       <PageHeader title={`We found ${plural(rows.length, 'application')}`} description={`In ${sourcesLine(rows)}${latest ? ` · read ${timeAgo(latest, new Date(now))}` : ''}`} />
       <CappedNotice sources={discovery.sources} />
+      <UnlinkedNotice rows={discovery.addedWithoutRepository} />
       <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
         <VStack gap={0}>
           <HStack gap={4} paddingInline={5} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">
@@ -164,32 +189,37 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
                   </HStack>
                 ),
               },
-              {key: 'where', header: 'Found in', width: column(1), renderCell: (row: Candidate) => <Text size="sm">{row.sourceLabel}</Text>},
+              {
+                key: 'where',
+                header: 'Found in',
+                width: column(1.2, 140),
+                renderCell: (row: Candidate) => <Text size="sm">{row.location ? `${row.sourceLabel} · ${row.location}` : row.sourceLabel}</Text>,
+              },
               {
                 key: 'owner',
                 header: 'Owner (our guess)',
                 width: column(1.4, 180),
-                renderCell: (row: Candidate) =>
-                  row.guessedOwner ? (
-                    <VStack gap={0}>
-                      <Text size="sm">{row.guessedOwner.name}</Text>
-                      <Text type="supporting" color="secondary">
-                        {OWNER_WHY[row.source] ?? ''}
-                      </Text>
-                    </VStack>
-                  ) : (
+                // Every row can change its owner before Add: a guess starts the picker, labelled as a guess.
+                renderCell: (row: Candidate) => (
+                  <VStack gap={0.5}>
                     <Selector
                       label={`Owner of ${row.name}`}
                       isLabelHidden
                       size="sm"
                       options={people}
-                      value={owners[row.id] || undefined}
+                      value={ownerOf(row) || undefined}
                       onChange={(value) => setOwners((previous) => ({...previous, [row.id]: value ?? ''}))}
                       hasSearch
                       isDisabled={!isAdmin}
                       placeholder="No owner yet"
                     />
-                  ),
+                    {row.guessedOwner && ownerOf(row) === row.guessedOwner.id && (
+                      <Text type="supporting" color="secondary">
+                        {`Our guess · ${OWNER_WHY[row.source] ?? 'from the source'}`}
+                      </Text>
+                    )}
+                  </VStack>
+                ),
               },
               {key: 'found', header: 'Packages or resources', width: column(1.6, 170), renderCell: (row: Candidate) => <Text size="sm" color="secondary">{foundWords(row)}</Text>},
             ]}

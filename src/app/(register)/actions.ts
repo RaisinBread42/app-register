@@ -11,6 +11,7 @@ import {
   apiClient,
   signOutApiClient,
   type ApiKey,
+  type AddedWithoutRepository,
   type AppImportCounts,
   type DiscoveryOutcome,
   type ImportPlan,
@@ -522,14 +523,15 @@ export async function findApplicationsAction(): Promise<ActionResult & {outcomes
 }
 
 /** [84] "Add N applications": the ticked candidates in one go, each with the owner picked or guessed. */
-export async function addCandidatesAction(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportResult> {
-  let counts: AppImportCounts | undefined;
+/** [84] "Add N applications": the counts, and the apps added without their repository (never silent: the review lists them). */
+export async function addCandidatesAction(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportResult & {withoutRepository?: AddedWithoutRepository[]}> {
+  let answer: {import: AppImportCounts; withoutRepository: AddedWithoutRepository[]} | undefined;
   const result = await runAction(async () => {
-    counts = await apiClient().addCandidates(idempotencyKey, items);
+    answer = await apiClient().addCandidates(idempotencyKey, items);
   });
   refreshApps();
   revalidatePath(ROUTES.getStartedReview);
-  return {...result, counts};
+  return {...result, counts: answer?.import, withoutRepository: answer?.withoutRepository};
 }
 
 export async function rotateSourceCredentialAction(idempotencyKey: string, id: string, token: string): Promise<ActionResult> {

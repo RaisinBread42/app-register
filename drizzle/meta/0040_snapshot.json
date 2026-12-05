@@ -1,5 +1,5 @@
 {
-  "id": "01184671-640c-4953-a8ee-57225f31194d",
+  "id": "69380a5e-c131-49aa-b135-aceb39fa465d",
   "prevId": "c7c541d8-dff6-46dd-9bc0-5bd87c1a34e1",
   "version": "7",
   "dialect": "postgresql",
@@ -4809,7 +4809,7 @@
       "checkConstraints": {
         "idempotency_keys_resource_kind_allowed": {
           "name": "idempotency_keys_resource_kind_allowed",
-          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over', 'workspace', 'workspace_invitation', 'source_credential', 'proposal', 'entra_connection', 'share_link', 'azure_connection')"
+          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over', 'workspace', 'workspace_invitation', 'source_credential', 'proposal', 'entra_connection', 'share_link', 'azure_connection', 'discovery_add')"
         },
         "idempotency_keys_resource_kind_with_id": {
           "name": "idempotency_keys_resource_kind_with_id",
@@ -4817,7 +4817,7 @@
         },
         "idempotency_keys_counts_only_for_import": {
           "name": "idempotency_keys_counts_only_for_import",
-          "value": "num_nonnulls(\"idempotency_keys\".\"count_added\", \"idempotency_keys\".\"count_updated\", \"idempotency_keys\".\"count_unchanged\", \"idempotency_keys\".\"count_removed\") = case when \"idempotency_keys\".\"resource_kind\" in ('dependency_import', 'app_import', 'access_import') then 4 else 0 end"
+          "value": "num_nonnulls(\"idempotency_keys\".\"count_added\", \"idempotency_keys\".\"count_updated\", \"idempotency_keys\".\"count_unchanged\", \"idempotency_keys\".\"count_removed\") = case when \"idempotency_keys\".\"resource_kind\" in ('dependency_import', 'app_import', 'access_import', 'discovery_add') then 4 else 0 end"
         }
       },
       "isRLSEnabled": false
@@ -6643,6 +6643,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "discovery_total_count": {
+          "name": "discovery_total_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

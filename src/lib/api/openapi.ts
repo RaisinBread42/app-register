@@ -879,11 +879,17 @@ const schemas = {
     found: {type: 'integer', minimum: 0},
     proposed: {type: 'integer', minimum: 0, description: 'New candidates; one already proposed (or ignored) is not proposed again'},
     isCapped: {type: 'boolean', description: 'The read stopped at the most repositories one organisation or project is read for, with more left unread'},
+    total: {...nullable('integer'), description: 'How many repositories the organisation or project has in all, when the code host says; null: not known (GitHub says only that more follow)'},
     error: {...nullable('string'), description: 'Why it could not be read: never read as "nothing found"'},
   }),
   DiscoverySource: strict({
     source: {type: 'string', enum: [...DISCOVERY_SOURCES]},
-    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories listed by the last read, or the SaaS apps or Azure resources found; null before the first read'}, isCapped: {type: 'boolean', description: 'The last read stopped at the cap with more left unread'}})},
+    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories listed by the last read, or the SaaS apps or Azure resources found; null before the first read'}, isCapped: {type: 'boolean', description: 'The last read stopped at the cap with more left unread'}, total: {...nullable('integer'), description: 'How many repositories in all, when the code host says'}})},
+  }),
+  AddedWithoutRepository: strict({
+    appId: {type: 'string', format: 'uuid'},
+    app: {type: 'string'},
+    repository: {type: 'string', description: 'organisation[/project]/name: link it from the app'},
   }),
   Candidate: strict({
     id: {...id, description: 'The proposal id'},
@@ -2048,7 +2054,11 @@ export const openApiSpec = {
     '/api/discovery': {
       get: {
         summary: '[84] Where are your apps: the sources offered and what each has connected, and the applications they found that wait to be added',
-        responses: {200: json(strict({sources: {type: 'array', items: ref('DiscoverySource')}, candidates: {type: 'array', items: ref('Candidate')}}), 'Sources and candidates'), 401: errors[401], 403: errors[403], 500: errors[500]},
+        responses: {
+          200: json(
+            strict({sources: {type: 'array', items: ref('DiscoverySource')}, candidates: {type: 'array', items: ref('Candidate')}, addedWithoutRepository: {type: 'array', items: ref('AddedWithoutRepository')}}),
+            'Sources, candidates, and the apps added from a found repository that are not linked to it',
+          ), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/discovery/find': {
@@ -2068,7 +2078,7 @@ export const openApiSpec = {
           required: true,
           content: {'application/json': {schema: input({items: {type: 'array', minItems: 1, maxItems: DISCOVERY_MAX_ADD, items: input({id, ownerId: {...nullable('string'), description: 'Who owns it; defaults to the guessed owner'}}, ['id'])}}, ['items'])}},
         },
-        responses: {200: json(strict({import: ref('DependencyImport')}), 'Added'), ...errorsAtPlanLimit},
+        responses: {200: json(strict({import: ref('DependencyImport'), withoutRepository: {type: 'array', items: ref('AddedWithoutRepository')}}), 'Added'), ...errorsAtPlanLimit},
       },
     },
     '/api/proposals/{id}/decision': {
