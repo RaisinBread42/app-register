@@ -61,6 +61,7 @@ import {
   type MemberRole,
   type AgentDecision,
   type AgentPickupStatus,
+  type StackCheckFinding,
 } from '@/lib/constants';
 
 /**
@@ -528,6 +529,28 @@ export type ApiClientConfig = {
 /** [37] Who is signed in, and a fresh sign-in's token (kept in an httpOnly cookie by the UI). */
 export type SignedInUser = {id: string; name: string; email: string; role: MemberRole};
 export type CurrentSession = {user: SignedInUser | null; workspace: {id: string; name: string}};
+/** [91] One finding of the free stack check, and a result as the API answers it. */
+export type StackFinding = {
+  kind: StackCheckFinding;
+  subject: string;
+  version: string;
+  label: string | null;
+  severity: AdvisorySeverity | null;
+  advisoryId: string | null;
+  summary: string | null;
+  endOfSupportOn: string | null;
+  latestVersion: string | null;
+  sourceUrl: string;
+};
+export type StackCheck = {
+  projectName: string | null;
+  nodeVersion: string | null;
+  checkedAt: string;
+  expiresAt: string;
+  packages: {name: string; version: string; isDev: boolean; isOnNpm: boolean}[];
+  findings: StackFinding[];
+};
+
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
 /** [82] After a Cognito sign-in: the session, in the person's starting workspace. */
 export type CognitoSessionStart = {token: string; expiresAt: string; workspace: {id: string; name: string}};
@@ -549,17 +572,25 @@ function segment(id: string): string {
   return id;
 }
 const appPath = (id: string) => `${API_ROUTES.apps}/${segment(id)}`;
+/** [91] A share token is base64url: letters, digits, `-` and `_`, and nothing that could step into another path. */
+const TOKEN_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const stackCheckPath = (token: string) => {
+  if (!TOKEN_SEGMENT.test(token)) {
+    throw new ApiError(HTTP_STATUS.notFound, 'Not found');
+  }
+  return `${API_ROUTES.stackChecks}/${token}`;
+};
 
 export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnauthorized}: ApiClientConfig) {
   /** `body` is sent as JSON; `text` is sent as it is (a file that already is JSON). */
   async function request<T>(
     method: string,
     path: string,
-    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean; isRawAnswer?: boolean} = {},
+    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean; isRawAnswer?: boolean; headers?: Record<string, string>} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     const token = typeof apiKey === 'string' ? apiKey : await apiKey();
-    const headers: Record<string, string> = token ? {[API_HEADER.authorization]: BEARER_PREFIX + token} : {};
+    const headers: Record<string, string> = {...options.headers, ...(token ? {[API_HEADER.authorization]: BEARER_PREFIX + token} : {})};
     if (options.idempotencyKey !== undefined) {
       headers[API_HEADER.idempotencyKey] = options.idempotencyKey;
     }
@@ -614,6 +645,17 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. */
     async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string}): Promise<CognitoSessionStart> {
       return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input});
+    },
+    /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
+    async runStackCheck(input: string, visitorAddress: string): Promise<{token: string; check: StackCheck}> {
+      return request(HTTP_METHOD.post, API_ROUTES.stackChecks, {text: input, headers: {[API_HEADER.forwardedFor]: visitorAddress}});
+    },
+    async getStackCheck(token: string): Promise<StackCheck> {
+      return (await get<{check: StackCheck}>(stackCheckPath(token))).check;
+    },
+    /** [91] Keep watching a checked stack: it becomes an application of the signed-in person's workspace. */
+    async keepStackCheck(idempotencyKey: string, token: string): Promise<AppDetail> {
+      return (await post<{app: AppDetail}>(`${stackCheckPath(token)}/${API_SUB_ROUTE.application}`, idempotencyKey)).app;
     },
     async isSetupNeeded(): Promise<boolean> {
       return (await get<{isNeeded: boolean}>(API_ROUTES.setup)).isNeeded;

@@ -45,6 +45,9 @@ import * as currentSession from '@/app/api/sessions/current/route';
 import * as currentPassword from '@/app/api/sessions/current/password/route';
 import * as cognitoSessions from '@/app/api/sessions/cognito/route';
 import * as setupRoute from '@/app/api/setup/route';
+import * as stackChecksRoute from '@/app/api/stack-checks/route';
+import * as stackCheckRoute from '@/app/api/stack-checks/[token]/route';
+import * as stackCheckApplicationRoute from '@/app/api/stack-checks/[token]/application/route';
 import * as usersRoute from '@/app/api/users/route';
 import * as userById from '@/app/api/users/[id]/route';
 import * as matchStatus from '@/app/api/notice-matches/[id]/status/route';
@@ -184,6 +187,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sessions/current/password': currentPassword,
   '/api/sessions/cognito': cognitoSessions,
   '/api/setup': setupRoute,
+  '/api/stack-checks': stackChecksRoute,
+  '/api/stack-checks/{token}': stackCheckRoute,
+  '/api/stack-checks/{token}/application': stackCheckApplicationRoute,
   '/api/users': usersRoute,
   '/api/users/{id}': userById,
   '/api/openapi.json': openapi,

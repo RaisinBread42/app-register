@@ -40,6 +40,22 @@ export class ForbiddenError extends Error {
   }
 }
 
+/** [91] Too many requests from one caller (or from everyone) today: the API answers 429 with the message. */
+export class TooManyRequestsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TooManyRequestsError';
+  }
+}
+
+/** [91] An outside source gave no usable answer in time: the API answers 503 with the message. */
+export class SourceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SourceUnavailableError';
+  }
+}
+
 /**
  * [82] A Cognito sign-in refused for a reason the person can act on: the API answers 403 with the message, a `code`
  * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own).

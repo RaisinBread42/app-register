@@ -301,6 +301,16 @@ Two free sources, no account or key:
 - Only package names and versions are sent, with `User-Agent: app-register`, at most 6 requests at a time with an 8 second timeout that covers the whole answer, body included. A name that is not a valid npm package name is never sent. Names of private packages do reach the npm registry (as they would from `npm install`).
 - Every dependency is treated as an npm package. A hand-added name that happens to match an unrelated public package would show that package's versions and advisories.
 
+## Free public stack check ([91])
+
+`POST /api/stack-checks` needs no token. The body is a package.json as it is on disk, or `https://github.com/<owner>/<repository>`, at most 256 KB and 300 packages (`400` with words otherwise).
+
+- A repository is read only through the GitHub API: `GET https://api.github.com/repos/<owner>/<repository>/contents/package.json`, without a token, so only a public repository answers. The address typed is never fetched: anything other than `https://github.com/<owner>/<repository>` (another host, `http:`, a port, a user name, a deeper path) is a `400` before any call. Redirects are not followed; the call and its body have a time limit and the same 256 KB cap.
+- The packages are checked with the same code as dependency monitoring (npm latest, OSV.dev advisories) and endoflife.date (Node.js from `engines.node`, and Angular, React, Vue, Next.js, Nuxt, Electron, jQuery, NestJS and Ember). Findings: every advisory but a low one, each release past end of support, and each runtime package a major version behind. The whole check takes at most 20 seconds; past that, or when OSV.dev or endoflife.date does not answer, it is a `503` and nothing is stored.
+- The answer is `{token, check}`. The result is stored under the token's SHA-256 hash only and deleted 30 days after the check; `GET /api/stack-checks/<token>` reads it (`404` once gone). It holds the project name, the packages and the findings, never who asked.
+- Rate limit: 20 checks per visitor per UTC day, 2000 in all (`429`). The visitor is the last `X-Forwarded-For` entry (the one the platform's proxy adds), stored only as an HMAC-SHA-256 with a random salt made for that day. The first check of a day deletes the earlier days' counts and salts, and expired results.
+- `POST /api/stack-checks/<token>/application` (a person signed in themselves, with an `Idempotency-Key`) makes the checked packages an in-house application of their workspace, owned by their entry in People (added when missing), then checks its dependencies.
+
 ## Hosting check
 
 Hosting rows are still `provider` and `service` text, so anything can be recorded. A row is **monitored** when those match the catalog in `src/lib/hosting-catalog.ts` (case, spaces and an "Azure " prefix do not matter); `GET /api/hosting/catalog` lists it. Optional `runtime` + `runtimeVersion` (e.g. `Node.js` `22`) say what an app service runs. `provider`, `service`, `region` and `runtime` are at most 100 characters, `version` and `runtimeVersion` at most 50; longer answers `400`.

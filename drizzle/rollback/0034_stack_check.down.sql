@@ -1,0 +1,18 @@
+-- Hand-written inverse of drizzle/0034_stack_check.sql. Run by hand (psql -f), never in UAT without a backup.
+-- Roll back newest first: run this before 0033's rollback.
+-- Drops only the free stack check's own tables ([91]): shared results (kept 30 days at most) and the day's rate-limit
+-- counts and salt. No workspace data lives in them; an application someone kept from a result stays.
+BEGIN;
+
+DROP TABLE IF EXISTS "stack_check_findings";
+DROP TABLE IF EXISTS "stack_check_packages";
+DROP TABLE IF EXISTS "stack_checks";
+DROP TABLE IF EXISTS "stack_check_rate_limits";
+DROP TABLE IF EXISTS "stack_check_salts";
+
+-- Forget the migration (hash = sha256 of 0034_stack_check.sql)
+-- so `npm run db:migrate` can apply it again.
+DELETE FROM "drizzle"."__drizzle_migrations"
+WHERE "hash" = '41f7841105fd97e7922b412bd6daed43d7ccda599d6214fc485b67f0da657e00';
+
+COMMIT;

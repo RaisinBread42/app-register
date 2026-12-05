@@ -38,6 +38,10 @@ export const ROUTES = {
   authCallback: '/auth/callback',
   /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
+  /** [91] The free public stack check (no sign-in), a stored result (`/check/r/:token`), and keeping one (`?result=`, signed in). */
+  check: '/check',
+  checkResult: '/check/r',
+  checkKeep: '/check/keep',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -97,6 +101,8 @@ export const UI_QUERY = {
   code: 'code',
   /** Search text the topbar hands to the applications list. */
   search: 'q',
+  /** [91] The stack check result to keep watching (its token). */
+  result: 'result',
   /** `?add=1` opens the add-application dialog on the applications list. */
   add: 'add',
   /** Applications list filters and sort, kept in the URL so Back and shared links restore them. */
@@ -296,6 +302,8 @@ export const API_ROUTES = {
   sessions: `${API_PATH_PREFIX}/sessions`,
   /** [37] `GET` says whether the first Admin still has to be created; `POST` creates it. */
   setup: `${API_PATH_PREFIX}/setup`,
+  /** [91] `POST` (no token) runs the free stack check; `GET /:token` reads a result; `POST /:token/application` keeps watching it. */
+  stackChecks: `${API_PATH_PREFIX}/stack-checks`,
   /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
   cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
   /** [37] The workspace's users and their roles (Admin only). */
@@ -400,6 +408,8 @@ export const API_SUB_ROUTE = {
   acknowledge: 'acknowledge',
   /** `POST /api/apps/:id/dependencies/import` */
   import: 'import',
+  /** [91] `POST /api/stack-checks/:token/application` */
+  application: 'application',
   /** `POST /api/apps/:id/contract` and `POST /api/apps/:id/contract/decision` ([34]) */
   contract: 'contract',
   decision: 'decision',
@@ -1119,6 +1129,10 @@ export const API_HEADER = {
   /** [59] Where a request really came in, behind the platform's proxy: for links handed to people. */
   forwardedHost: 'x-forwarded-host',
   forwardedProto: 'x-forwarded-proto',
+  /** [91] The host a page request was sent to, for a share link when APP_PUBLIC_URL is not set. */
+  host: 'host',
+  /** [91] The visitor's address, as the platform's proxy appends it: only for the stack check's rate limit. */
+  forwardedFor: 'x-forwarded-for',
   /** [80] Served with every stored icon; and where a redirect points. */
   contentTypeOptions: 'x-content-type-options',
   contentSecurityPolicy: 'content-security-policy',
@@ -1153,6 +1167,7 @@ export const HTTP_STATUS = {
   forbidden: 403,
   notFound: 404,
   unprocessable: 422,
+  tooManyRequests: 429,
   serverError: 500,
   serviceUnavailable: 503,
 } as const;
@@ -1339,7 +1354,8 @@ export const DEPENDENCY_SOURCE = {
 export const DEPENDENCY_SOURCES = Object.values(DEPENDENCY_SOURCE);
 export type DependencySource = (typeof DEPENDENCY_SOURCES)[number];
 
-export const BYTES_PER_MB = 1024 * 1024;
+export const BYTES_PER_KB = 1024;
+export const BYTES_PER_MB = 1024 * BYTES_PER_KB;
 
 /** Largest package.json / package-lock.json the import accepts (5 MB of text). */
 export const DEPENDENCY_IMPORT_MAX_BYTES = 5 * BYTES_PER_MB;
@@ -1571,3 +1587,46 @@ export const PACKAGE_STATE = {
   upToDate: 'up_to_date',
 } as const;
 export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
+
+// [91] The free public stack check
+/** Largest pasted package.json, or one read from a public GitHub repository. */
+export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;
+/** Most packages one check looks up: a bigger file is refused with words. */
+export const STACK_CHECK_MAX_PACKAGES = 300;
+/** Longest one check may take, outside calls included; past it the check answers "took too long". */
+export const STACK_CHECK_BUDGET_MS = 20_000;
+/** How long a result (and its share link) is kept. */
+export const STACK_CHECK_RESULT_DAYS = 30;
+/** Checks one visitor's address may run per day (UTC), and checks everyone together may run per day. */
+export const STACK_CHECK_DAILY_LIMIT_PER_ADDRESS = 20;
+export const STACK_CHECK_DAILY_LIMIT_TOTAL = 2000;
+/** The rate-limit row that counts every visitor's checks of the day; a visitor's row holds a 64-character hash. */
+export const STACK_CHECK_ALL_VISITORS = 'all';
+/** What a request's address is counted as when it cannot be read. */
+export const STACK_CHECK_UNKNOWN_ADDRESS = 'unknown';
+/** Longest project name kept from a package.json. */
+export const STACK_CHECK_PROJECT_NAME_MAX_LENGTH = 100;
+/** What one finding of the check is about. */
+export const STACK_CHECK_FINDING = {advisory: 'advisory', endOfSupport: 'end_of_support', outdated: 'outdated'} as const;
+export const STACK_CHECK_FINDINGS = Object.values(STACK_CHECK_FINDING);
+export type StackCheckFinding = (typeof STACK_CHECK_FINDINGS)[number];
+/** Where a runtime's version is read from in a package.json; shown as the finding's place. */
+export const STACK_CHECK_NODE_ENGINE = 'engines.node';
+/** endoflife.date's product for Node.js, and the npm packages whose releases endoflife.date tracks, with the name people know them by. */
+export const STACK_CHECK_NODE_PRODUCT = {product: 'nodejs', label: 'Node.js'} as const;
+export const STACK_CHECK_EOL_PACKAGES: Readonly<Record<string, {product: string; label: string}>> = {
+  '@angular/core': {product: 'angular', label: 'Angular'},
+  react: {product: 'react', label: 'React'},
+  vue: {product: 'vue', label: 'Vue'},
+  next: {product: 'nextjs', label: 'Next.js'},
+  nuxt: {product: 'nuxt', label: 'Nuxt'},
+  electron: {product: 'electron', label: 'Electron'},
+  jquery: {product: 'jquery', label: 'jQuery'},
+  '@nestjs/core': {product: 'nestjs', label: 'NestJS'},
+  'ember-source': {product: 'emberjs', label: 'Ember'},
+};
+/** Public pages a finding links to as its source. */
+export const END_OF_LIFE_PAGE_URL = 'https://endoflife.date';
+export const NPM_PACKAGE_PAGE_URL = 'https://www.npmjs.com/package';
+/** The only web hosts a repository URL may name; it is never fetched, only read for its owner and name. */
+export const GITHUB_WEB_HOSTS: readonly string[] = ['github.com', 'www.github.com'];
