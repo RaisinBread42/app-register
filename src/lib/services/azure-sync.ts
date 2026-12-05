@@ -3,6 +3,7 @@ import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
   AZURE_LINK,
+  AZURE_RESOURCE_KIND,
   AZURE_RESOURCE_KIND_LABEL,
   AZURE_UNLINKED_SHOWN,
   CHANGE_KIND,
@@ -13,13 +14,14 @@ import {
 } from '@/lib/constants';
 import {isAzureGuid, nameKey, readAzure, resourceNameKey, type AzureRead, type AzureResourceRead} from '@/lib/azure';
 import type {AppDatabase} from '@/lib/db/client';
-import {newId} from '@/lib/db/ids';
-import {appEnvironments, appRepositories, apps, auditEvents, azureConnections, azureResources} from '@/lib/db/schema';
+import {isUuid, newId} from '@/lib/db/ids';
+import {appEnvironments, appRepositories, apps, auditEvents, azureConnections, azureResources, proposals, workspaces} from '@/lib/db/schema';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {SourceReadError} from '@/lib/source-read';
-import {actorColumns, type Actor} from './actor';
+import {actorColumns, SYSTEM_ACTOR, type Actor} from './actor';
+import {closeOpenProposals} from './azure-resources';
 import {propose, recordFacts, type FactInput} from './change-log';
-import {errorCode, NotFoundError, ValidationError} from './errors';
+import {ConflictError, errorCode, NotFoundError, ValidationError} from './errors';
 import {assertRoomForSource} from './plans';
 
 /**
@@ -27,8 +29,9 @@ import {assertRoomForSource} from './plans';
  * Admin connects a service principal (tenant id, client id, client secret; the secret stored only encrypted and shown
  * by its last four characters). Every night, and on demand, Resource Graph lists the App Services, Function Apps,
  * Container Apps and databases of every subscription it can see (`src/lib/azure.ts`, the only module that calls Azure).
- * Each resource is matched to an app: its `app-register` tag links it at once; otherwise a repository or name that points
- * at one app becomes a proposal ("link it" or "add it as an environment") through the sync engine ([85]). A linked
+ * Each resource is matched to an app: its `app-register` tag links it at once, and so can an Admin (Link to…); otherwise
+ * a repository or name that points at one app becomes a proposal ("link it" or "add it as an environment") through the
+ * sync engine ([85]). One proposal per resource: none while one is open, and never again once one is ignored. A linked
  * resource's runtime change is a fact in the change log. A failed read keeps what was read before, says why and how to
  * fix it, and is never "nothing found".
  */
@@ -44,10 +47,12 @@ export type AzureConnectionView = {
   /** Why the last read failed, and how to fix it; null when it answered (or has not run yet). */
   lastError: string | null;
   subscriptionCount: number | null;
+  /** Rows the last good read skipped because their values were not ones Azure could have. */
+  skippedCount: number | null;
   resourceCount: number;
   linkedCount: number;
-  /** Resources no app is linked to yet, by name (at most AZURE_UNLINKED_SHOWN). */
-  unlinked: {name: string; kind: AzureResourceKind; subscriptionName: string | null}[];
+  /** Resources no app is linked to yet, by name (at most AZURE_UNLINKED_SHOWN), with where each is: its resource group, and a database's server. */
+  unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
 };
 
 export type AzureSyncResult = {isOk: boolean; error: string | null; resources: number; linked: number; proposed: number; facts: number; skipped: number};
@@ -56,7 +61,9 @@ const HINT_LENGTH = 4;
 const SECRET_MIN_LENGTH = 8;
 const SECRET_MAX_LENGTH = 400;
 const CONNECTION_CHANGED = 'The Azure connection changed while it was being read: nothing was written';
-const CHANGE = {connected: 'connected', replaced: 'secret replaced', disconnected: 'disconnected'} as const;
+const CHANGE = {connected: 'connected', replaced: 'secret replaced', disconnected: 'disconnected', linked: 'linked'} as const;
+/** A database's server, from its resource id (`…/servers/{server}/databases/{name}`), so two databases of one name can be told apart. */
+const DATABASE_SERVER = /\/servers\/([^/]+)\/databases\//;
 
 function validGuid(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -75,7 +82,7 @@ function validSecret(value: unknown): string {
   return secret;
 }
 
-async function recordChange(db: AppDatabase, workspaceId: string, change: string, actor: Actor): Promise<void> {
+async function recordChange(db: AppDatabase, workspaceId: string, change: string, actor: Actor, note = 'Azure'): Promise<void> {
   await db.insert(auditEvents).values({
     id: newId(),
     workspaceId,
@@ -85,8 +92,13 @@ async function recordChange(db: AppDatabase, workspaceId: string, change: string
     subjectKind: AUDIT_SUBJECT.workspace,
     subjectId: workspaceId,
     toValue: change,
-    note: 'Azure',
+    note,
   });
+}
+
+function placeOf(row: {kind: AzureResourceKind; resourceId: string; resourceGroup: string}): string {
+  const server = row.kind === AZURE_RESOURCE_KIND.database ? DATABASE_SERVER.exec(row.resourceId)?.[1] : undefined;
+  return server ? `${row.resourceGroup} › ${server}` : row.resourceGroup;
 }
 
 /** The workspace's Azure connection and what its reads found, or null when Azure is not connected. Never the secret. */
@@ -101,7 +113,7 @@ export async function getAzureConnection(db: AppDatabase, workspaceId: string): 
     .from(azureResources)
     .where(and(eq(azureResources.workspaceId, workspaceId), isNotNull(azureResources.appId)));
   const unlinked = await db
-    .select({name: azureResources.name, kind: azureResources.kind, subscriptionName: azureResources.subscriptionName})
+    .select({id: azureResources.id, name: azureResources.name, kind: azureResources.kind, resourceId: azureResources.resourceId, resourceGroup: azureResources.resourceGroup, subscriptionName: azureResources.subscriptionName})
     .from(azureResources)
     .where(and(eq(azureResources.workspaceId, workspaceId), isNull(azureResources.appId)))
     .orderBy(asc(azureResources.name))
@@ -116,9 +128,10 @@ export async function getAzureConnection(db: AppDatabase, workspaceId: string): 
     lastSuccessAt: row.lastSuccessAt,
     lastError: row.lastError,
     subscriptionCount: row.subscriptionCount,
+    skippedCount: row.skippedCount,
     resourceCount,
     linkedCount,
-    unlinked,
+    unlinked: unlinked.map((resource) => ({id: resource.id, name: resource.name, kind: resource.kind, place: placeOf(resource), subscriptionName: resource.subscriptionName})),
   };
 }
 
@@ -138,6 +151,8 @@ export async function connectAzure(db: AppDatabase, workspaceId: string, input: 
   }
   const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastAttemptAt: null, lastError: null};
   await db.transaction(async (tx) => {
+    // The workspace row first, so two first connects at once take turns: the second finds the first, and replaces it.
+    await tx.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.id, workspaceId)).for('no key update');
     const [existing] = await tx.select({id: azureConnections.id}).from(azureConnections).where(eq(azureConnections.workspaceId, workspaceId)).for('no key update');
     // [83] A new connection is a connected source; replacing the secret of this one adds nothing.
     if (!existing) {
@@ -161,6 +176,39 @@ export async function disconnectAzure(db: AppDatabase, workspaceId: string, acto
       throw new NotFoundError('Azure is not connected');
     }
     await recordChange(tx, workspaceId, CHANGE.disconnected, actor);
+  });
+}
+
+/**
+ * An Admin links a resource no app is linked to yet to an active app (Link to… on the Azure card), with an audit event;
+ * its open proposals are closed. Linking it to the app it is linked to already changes nothing; one linked to another
+ * app meanwhile is a 409.
+ */
+export async function linkAzureResource(db: AppDatabase, workspaceId: string, resourceId: string, input: {appId?: unknown}, actor: Actor): Promise<void> {
+  const appId = typeof input.appId === 'string' ? input.appId : '';
+  if (!isUuid(appId)) {
+    throw new ValidationError('appId: the id of an active application');
+  }
+  await db.transaction(async (tx) => {
+    const [resource] = isUuid(resourceId)
+      ? await tx.select().from(azureResources).where(and(eq(azureResources.workspaceId, workspaceId), eq(azureResources.id, resourceId))).for('no key update')
+      : [];
+    if (!resource) {
+      throw new NotFoundError('Azure resource not found');
+    }
+    const [app] = await tx.select({id: apps.id, name: apps.name}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId), isNull(apps.archivedAt)));
+    if (!app) {
+      throw new ValidationError('appId: the id of an active application');
+    }
+    if (resource.appId === app.id) {
+      return;
+    }
+    if (resource.appId !== null) {
+      throw new ConflictError(`${resource.name} is linked to another application now`);
+    }
+    await tx.update(azureResources).set({appId: app.id, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
+    await closeOpenProposals(tx, workspaceId, resource.resourceId, actor, new Date());
+    await recordChange(tx, workspaceId, CHANGE.linked, actor, `Azure ${resource.name} → ${app.name}`);
   });
 }
 
@@ -216,16 +264,25 @@ function proposalFor(resource: AzureResourceRead, subscriptionName: string | nul
   };
 }
 
-/** Stores one read: resources upserted, tags linked, runtime changes recorded as facts, proposals made. */
+/**
+ * Stores one read that started at `now`: resources upserted, tags linked, runtime changes recorded as facts, proposals
+ * made. A resource a later read has stored already is left as that read wrote it: an older answer neither rolls its
+ * runtime back nor records a change.
+ */
 async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, now: Date): Promise<Omit<AzureSyncResult, 'isOk' | 'error'>> {
   const targets = await matchTargets(tx, workspaceId);
   const subscriptionName = new Map(read.subscriptions.map((subscription) => [subscription.id, subscription.name]));
   const known = new Map((await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId))).map((row) => [row.resourceId, row]));
+  const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
+  const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
   const facts: FactInput[] = [];
   let proposed = 0;
   let linked = 0;
   for (const resource of read.resources) {
     const row = known.get(resource.resourceId);
+    if (row && row.lastSeenAt > now) {
+      continue;
+    }
     const tagged = resource.appTag ? targets.byTag(resource.appTag) : null;
     // The tag comes first: it links the resource, or moves a link a person or an earlier tag made.
     const link = tagged ? {appId: tagged.id, linkedBy: AZURE_LINK.tag} : row?.appId ? {appId: row.appId, linkedBy: row.linkedBy} : {appId: null, linkedBy: null};
@@ -248,11 +305,15 @@ async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, 
       await tx.insert(azureResources).values({id: newId(), workspaceId, resourceId: resource.resourceId, firstSeenAt: now, ...values});
     }
     linked += link.appId ? 1 : 0;
+    if (tagged && askedAbout.has(resource.resourceId)) {
+      await closeOpenProposals(tx, workspaceId, resource.resourceId, SYSTEM_ACTOR, now);
+    }
     const isSameApp = row?.appId !== null && row?.appId === link.appId && targets.byId.has(link.appId);
     if (isSameApp && row.runtime && resource.runtime && row.runtime !== resource.runtime) {
       facts.push({appId: link.appId!, source: SYNC_SOURCE.azure, kind: CHANGE_KIND.runtimeChanged, subject: resource.name, fromValue: row.runtime, toValue: resource.runtime, occurredAt: now});
     }
-    const proposal = link.appId === null ? proposalFor(resource, values.subscriptionName, targets, now) : null;
+    // One proposal per resource: none while one is open, and never again once one was ignored (or accepted).
+    const proposal = link.appId === null && !askedAbout.has(resource.resourceId) ? proposalFor(resource, values.subscriptionName, targets, now) : null;
     if (proposal && (await propose(tx, workspaceId, proposal))) {
       proposed += 1;
     }
@@ -267,22 +328,31 @@ export async function syncAzure(db: AppDatabase, workspaceId: string, send: type
   if (!connection) {
     return null;
   }
+  // The connection may have been replaced or removed while Azure was being read: then this read belongs to nothing.
+  const isSameConnection = and(
+    eq(azureConnections.id, connection.id),
+    eq(azureConnections.tenantId, connection.tenantId),
+    eq(azureConnections.clientId, connection.clientId),
+    eq(azureConnections.secretCiphertext, connection.secretCiphertext),
+  );
   const fail = async (message: string): Promise<AzureSyncResult> => {
     const lastError = message.slice(0, DELIVERY_ERROR_MAX_LENGTH);
-    await db.update(azureConnections).set({lastAttemptAt: now, lastError}).where(eq(azureConnections.id, connection.id));
+    await db.update(azureConnections).set({lastAttemptAt: now, lastError}).where(isSameConnection);
     return {isOk: false, error: lastError, resources: 0, linked: 0, proposed: 0, facts: 0, skipped: 0};
   };
   try {
     const clientSecret = open({ciphertext: connection.secretCiphertext, iv: connection.secretIv, tag: connection.secretTag});
     const read = await readAzure({tenantId: connection.tenantId, clientId: connection.clientId, clientSecret}, send);
-    // The connection may have been replaced or removed while Azure was being read: then this read belongs to nothing.
     const counts = await db.transaction(async (tx) => {
-      const [current] = await tx.select().from(azureConnections).where(eq(azureConnections.id, connection.id)).for('no key update');
-      if (!current || current.secretCiphertext !== connection.secretCiphertext || current.tenantId !== connection.tenantId || current.clientId !== connection.clientId) {
+      const [current] = await tx.select().from(azureConnections).where(isSameConnection).for('no key update');
+      if (!current) {
         return null;
       }
       const applied = await applyRead(tx, workspaceId, read, now);
-      await tx.update(azureConnections).set({lastAttemptAt: now, lastSuccessAt: now, lastError: null, subscriptionCount: read.subscriptions.length}).where(eq(azureConnections.id, connection.id));
+      // A later read that has written already keeps its status.
+      if (!current.lastSuccessAt || current.lastSuccessAt <= now) {
+        await tx.update(azureConnections).set({lastAttemptAt: now, lastSuccessAt: now, lastError: null, subscriptionCount: read.subscriptions.length, skippedCount: read.skipped}).where(eq(azureConnections.id, current.id));
+      }
       return applied;
     });
     return counts ? {isOk: true, error: null, ...counts} : {isOk: false, error: CONNECTION_CHANGED, resources: 0, linked: 0, proposed: 0, facts: 0, skipped: 0};

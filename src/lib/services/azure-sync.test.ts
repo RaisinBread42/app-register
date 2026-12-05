@@ -1,12 +1,12 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_ENVIRONMENT, APP_KIND, AZURE_LOGIN_URL, AZURE_MANAGEMENT_URL, CHANGE_KIND, PROPOSAL_DECISION, PROPOSAL_KIND, SOURCE_PROVIDER, SYNC_SOURCE} from '@/lib/constants';
+import {APP_ENVIRONMENT, APP_KIND, AZURE_LOGIN_URL, AZURE_MANAGEMENT_URL, AZURE_READ_DEADLINE_MS, CHANGE_KIND, PROPOSAL_DECISION, PROPOSAL_KIND, PROPOSAL_STATUS, SOURCE_PROVIDER, SYNC_SOURCE} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {appEnvironments, auditEvents, azureConnections, azureResources, changeLogEntries, proposals, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApp} from './apps';
-import {connectAzure, disconnectAzure, getAzureConnection, syncAzure} from './azure-sync';
+import {connectAzure, disconnectAzure, getAzureConnection, linkAzureResource, syncAzure} from './azure-sync';
 import {decideProposal, listChanges} from './change-log';
 import {createPerson} from './people';
 import {addCredential, linkRepository} from './source-sync';
@@ -22,7 +22,8 @@ const quayTracker = (runtime: string) => siteRow('quay-tracker-prod', {kind: 'fu
 const ESTATE = [
   quayTracker('NODE|18-lts'),
   siteRow('harbour-bookings-staging', {kind: 'app,linux,container', linuxFxVersion: 'DOCKER|ghcr.io/contoso/harbour-bookings:412'}),
-  siteRow('app-crew-rota-prod', {linuxFxVersion: 'PYTHON|3.12'}),
+  // Resource Graph often leaves `siteConfig` empty and keeps the stack in the site properties list.
+  siteRow('app-crew-rota-prod', {linuxFxVersion: 'PYTHON|3.12', isInSiteProperties: true}),
   {
     id: `/subscriptions/${FAKE_SUBSCRIPTION}/resourceGroups/rg-fleet/providers/Microsoft.App/containerApps/fleet-telemetry`,
     name: 'fleet-telemetry',
@@ -75,12 +76,13 @@ describe('[86] Azure connector', () => {
     await connectAzure(t.db, t.workspaceId, CONNECTION, ACTOR);
     const result = await syncAzure(t.db, t.workspaceId, fakeAzure({resources: ESTATE}).send);
     expect(result).toMatchObject({isOk: true, resources: 6, skipped: 1});
+    expect((await getAzureConnection(t.db, t.workspaceId))!.skippedCount).toBe(1);
     const rows = await t.db.select({name: azureResources.name, kind: azureResources.kind, runtime: azureResources.runtime, environment: azureResources.environment, subscription: azureResources.subscriptionName}).from(azureResources).orderBy(azureResources.name);
     expect(rows).toEqual([
       {name: 'app-crew-rota-prod', kind: 'app_service', runtime: 'Python 3.12', environment: 'production', subscription: 'Harbour Production'},
       {name: 'bookings', kind: 'database', runtime: 'Azure SQL Database', environment: null, subscription: 'Harbour Production'},
-      {name: 'fleet-telemetry', kind: 'container_app', runtime: 'contoso.azurecr.io/fleet-telemetry:1.4.2', environment: null, subscription: 'Harbour Production'},
-      {name: 'harbour-bookings-staging', kind: 'app_service', runtime: 'ghcr.io/contoso/harbour-bookings:412', environment: 'staging', subscription: 'Harbour Production'},
+      {name: 'fleet-telemetry', kind: 'container_app', runtime: 'contoso.azurecr.io/fleet-telemetry', environment: null, subscription: 'Harbour Production'},
+      {name: 'harbour-bookings-staging', kind: 'app_service', runtime: 'ghcr.io/contoso/harbour-bookings', environment: 'staging', subscription: 'Harbour Production'},
       {name: 'psql-harbour', kind: 'database', runtime: 'PostgreSQL 16', environment: null, subscription: 'Harbour Production'},
       {name: 'quay-tracker-prod', kind: 'function_app', runtime: 'Node.js 18', environment: 'production', subscription: 'Harbour Production'},
     ]);
@@ -161,6 +163,49 @@ describe('[86] Azure connector', () => {
     const silent = ESTATE.map((row) => (row.name === 'quay-tracker-prod' ? quayTracker('') : row));
     expect(await syncAzure(t.db, t.workspaceId, fakeAzure({resources: silent}).send)).toMatchObject({isOk: true, facts: 0});
     expect((await t.db.select().from(azureResources).where(eqName('quay-tracker-prod')))[0].runtime).toBe('Node.js 18');
+  });
+
+  it('edge: tag names match in any case, and a new container image tag is a deploy, not a runtime change', async () => {
+    await connectAzure(t.db, t.workspaceId, CONNECTION, ACTOR);
+    const image = (tag: string) => siteRow('boxed-ledger', {kind: 'app,linux,container', linuxFxVersion: `DOCKER|ghcr.io/contoso/ledger:${tag}`, tags: {'App-Register': 'Crew Rota', ENV: 'staging'}});
+    await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [image('411')]}).send, new Date(Date.now() - DAY));
+    expect(await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [image('412')]}).send)).toMatchObject({isOk: true, linked: 1, facts: 0});
+    const [row] = await t.db.select().from(azureResources).where(eqName('boxed-ledger'));
+    expect({app: row.appId, environment: row.environment, runtime: row.runtime}).toEqual({app: app.crew, environment: 'staging', runtime: 'ghcr.io/contoso/ledger'});
+  });
+
+  it('edge: a read past its deadline fails as too long, writes nothing and keeps the last good read', async () => {
+    await connectAzure(t.db, t.workspaceId, CONNECTION, ACTOR);
+    await syncAzure(t.db, t.workspaceId, fakeAzure({resources: ESTATE}).send, new Date(Date.now() - DAY));
+    const azure = fakeAzure({resources: [...ESTATE, siteRow('late-arrival')]});
+    // Azure answers the subscriptions only once the read's time is up.
+    const slow: typeof fetch = async (input, init) => {
+      const answer = await azure.send(input, init);
+      if (String(init?.body).includes('resourcecontainers')) {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AZURE_READ_DEADLINE_MS);
+      }
+      return answer;
+    };
+    const result = await syncAzure(t.db, t.workspaceId, slow);
+    vi.restoreAllMocks();
+    expect(result).toMatchObject({isOk: false, error: expect.stringMatching(/took too long.*Read now/)});
+    expect(await t.db.select().from(azureResources).where(eqName('late-arrival'))).toEqual([]);
+    expect((await getAzureConnection(t.db, t.workspaceId))!).toMatchObject({resourceCount: 6, lastError: expect.stringMatching(/took too long/)});
+  });
+
+  it('edge: an Admin links a resource by hand and its open proposal closes; a proposal for a resource another app holds is refused', async () => {
+    await connectAzure(t.db, t.workspaceId, CONNECTION, ACTOR);
+    await syncAzure(t.db, t.workspaceId, fakeAzure({resources: ESTATE}).send);
+    const resource = async (name: string) => (await t.db.select().from(azureResources).where(eqName(name)))[0];
+    const proposal = async (name: string) => (await t.db.select().from(proposals).where(eq(proposals.subjectName, name)))[0];
+    await linkAzureResource(t.db, t.workspaceId, (await resource('app-crew-rota-prod')).id, {appId: app.crew}, ACTOR);
+    expect([(await resource('app-crew-rota-prod')).appId, (await proposal('app-crew-rota-prod')).status]).toEqual([app.crew, PROPOSAL_STATUS.ignored]);
+    expect((await t.db.select().from(auditEvents)).map((row) => row.toValue)).toContain('linked');
+    await expect(linkAzureResource(t.db, t.workspaceId, (await resource('app-crew-rota-prod')).id, {appId: app.quay}, ACTOR)).rejects.toThrow(/linked to another application/);
+    // Something linked it elsewhere while its proposal stayed open: accepting adds nothing to the app that lost it.
+    await t.db.update(azureResources).set({appId: app.crew, linkedBy: 'tag'}).where(eqName('harbour-bookings-staging'));
+    await expect(decideProposal(t.db, t.workspaceId, (await proposal('harbour-bookings-staging')).id, PROPOSAL_DECISION.accept, ACTOR)).rejects.toThrow(/no longer applies/);
+    expect((await t.db.select().from(appEnvironments).where(eq(appEnvironments.appId, app.bookings))).map((row) => row.environment)).toEqual(['production']);
   });
 
   it('edge: a name two apps share proposes nothing, and a connection replaced during a read keeps the read from being written', async () => {

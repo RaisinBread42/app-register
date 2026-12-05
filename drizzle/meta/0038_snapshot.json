@@ -1,5 +1,5 @@
 {
-  "id": "9287970d-ff8f-4e6c-8c66-ac5313b4c10d",
+  "id": "73371d36-e1d6-4715-b722-8c08fcedcef5",
   "prevId": "b06b7fcd-1056-41de-bd6b-1d57ac20a67f",
   "version": "7",
   "dialect": "postgresql",
@@ -2939,6 +2939,12 @@
         },
         "subscription_count": {
           "name": "subscription_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skipped_count": {
+          "name": "skipped_count",
           "type": "integer",
           "primaryKey": false,
           "notNull": false

@@ -8,10 +8,13 @@ import {
   AZURE_MAX_PAGES,
   AZURE_NAME_MAX_LENGTH,
   AZURE_PAGE_SIZE,
+  AZURE_READ_DEADLINE_MS,
   AZURE_RESOURCE_GRAPH_API_VERSION,
   AZURE_RESOURCE_KIND,
+  AZURE_TAGS_MAX,
   HTTP_METHOD,
   HTTP_STATUS,
+  SOURCE_TIMEOUT_MS,
   type AppEnvironment,
   type AzureResourceKind,
 } from '@/lib/constants';
@@ -23,10 +26,11 @@ import {parseJson, SourceReadError, timedRequest} from '@/lib/source-read';
  * 1. POST login.microsoftonline.com/{tenant}/oauth2/v2.0/token: a token for Azure Resource Manager (client credentials).
  * 2. POST management.azure.com/providers/Microsoft.ResourceGraph/resources: two Resource Graph queries, across every
  *    subscription the service principal can see: the subscriptions (id and name), then the App Services, Function
- *    Apps, Container Apps and databases with their runtimes and two tags (`app-register` and the environment), and
- *    nothing else. Pages are followed up to AZURE_MAX_PAGES; a larger estate is a failure, never a cut list.
- * Redirects are not followed, every call and its body have a time limit, the secret never appears in an error, and
- * every value that comes back is checked against its format before it is used: a row that fails is skipped and counted.
+ *    Apps, Container Apps and databases with their runtimes and tags, and nothing else. Of the tags, only `app-register`
+ *    and the environment are used. Pages are followed up to AZURE_MAX_PAGES; a larger estate is a failure, never a cut list.
+ * Redirects are not followed, every call and its body have a time limit and the whole read has AZURE_READ_DEADLINE_MS,
+ * the secret never appears in an error, and every value that comes back is checked against its format before it is
+ * used: a row that fails is skipped and counted. Text from Azure is only ever looked up in a Map, never as an object key.
  */
 
 export type AzureCredentials = {tenantId: string; clientId: string; clientSecret: string};
@@ -39,7 +43,7 @@ export type AzureResourceRead = {
   resourceGroup: string;
   subscriptionId: string;
   location: string | null;
-  /** What it runs, in words ("Node.js 20", "PostgreSQL 16", a container image), or null when Azure does not say. */
+  /** What it runs, in words ("Node.js 20", "PostgreSQL 16", a container image without its tag), or null when Azure does not say. */
   runtime: string | null;
   environment: AppEnvironment | null;
   /** The `app-register` tag's value: an app's id or exact name. */
@@ -55,7 +59,9 @@ const SCOPE = `${AZURE_MANAGEMENT_URL}/.default`;
 const GRAPH_URL = `${AZURE_MANAGEMENT_URL}/providers/Microsoft.ResourceGraph/resources?api-version=${AZURE_RESOURCE_GRAPH_API_VERSION}`;
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
-const RESOURCE_NAME = /^[\p{L}\p{N}._()-][\p{L}\p{N} ._()-]*$/u;
+/** Azure's widest naming rule (Azure SQL databases): any character but < > * % & : \ / ? and control characters, which `text` refuses. */
+const RESOURCE_NAME = /^[^<>*%&:\\/?]+$/;
+const TOO_LONG = 'Azure took too long to answer: Read now to try again';
 const LOCATION = /^[a-z0-9]{1,40}$/;
 
 const TYPE = {
@@ -66,38 +72,56 @@ const TYPE = {
   mysql: 'microsoft.dbformysql/flexibleservers',
   cosmos: 'microsoft.documentdb/databaseaccounts',
 } as const;
-const DATABASE_LABEL: Record<string, string> = {[TYPE.sqlDatabase]: 'Azure SQL Database', [TYPE.postgres]: 'PostgreSQL', [TYPE.mysql]: 'MySQL', [TYPE.cosmos]: 'Cosmos DB'};
+const DATABASE_LABEL = new Map<string, string>([
+  [TYPE.sqlDatabase, 'Azure SQL Database'],
+  [TYPE.postgres, 'PostgreSQL'],
+  [TYPE.mysql, 'MySQL'],
+  [TYPE.cosmos, 'Cosmos DB'],
+]);
 /** The stacks an App Service or Function App names in `linuxFxVersion`, in words. */
-const STACK_LABEL: Record<string, string> = {NODE: 'Node.js', PYTHON: 'Python', DOTNETCORE: '.NET', DOTNET: '.NET', 'DOTNET-ISOLATED': '.NET isolated', JAVA: 'Java', PHP: 'PHP', RUBY: 'Ruby', POWERSHELL: 'PowerShell', TOMCAT: 'Tomcat', JBOSSEAP: 'JBoss EAP'};
+const STACK_LABEL = new Map<string, string>([
+  ['NODE', 'Node.js'],
+  ['PYTHON', 'Python'],
+  ['DOTNETCORE', '.NET'],
+  ['DOTNET', '.NET'],
+  ['DOTNET-ISOLATED', '.NET isolated'],
+  ['JAVA', 'Java'],
+  ['PHP', 'PHP'],
+  ['RUBY', 'Ruby'],
+  ['POWERSHELL', 'PowerShell'],
+  ['TOMCAT', 'Tomcat'],
+  ['JBOSSEAP', 'JBoss EAP'],
+]);
 const CONTAINER_STACKS = ['DOCKER', 'COMPOSE'];
 /** The words people use for each environment, in a tag or at the end of a resource's name. */
-const ENVIRONMENT_WORDS: Record<string, AppEnvironment> = {
-  production: APP_ENVIRONMENT.production,
-  prod: APP_ENVIRONMENT.production,
-  prd: APP_ENVIRONMENT.production,
-  live: APP_ENVIRONMENT.production,
-  staging: APP_ENVIRONMENT.staging,
-  stage: APP_ENVIRONMENT.staging,
-  stg: APP_ENVIRONMENT.staging,
-  uat: APP_ENVIRONMENT.staging,
-  preprod: APP_ENVIRONMENT.staging,
-  development: APP_ENVIRONMENT.development,
-  dev: APP_ENVIRONMENT.development,
-  test: APP_ENVIRONMENT.other,
-  qa: APP_ENVIRONMENT.other,
-  sandbox: APP_ENVIRONMENT.other,
-};
+const ENVIRONMENT_WORDS = new Map<string, AppEnvironment>([
+  ['production', APP_ENVIRONMENT.production],
+  ['prod', APP_ENVIRONMENT.production],
+  ['prd', APP_ENVIRONMENT.production],
+  ['live', APP_ENVIRONMENT.production],
+  ['staging', APP_ENVIRONMENT.staging],
+  ['stage', APP_ENVIRONMENT.staging],
+  ['stg', APP_ENVIRONMENT.staging],
+  ['uat', APP_ENVIRONMENT.staging],
+  ['preprod', APP_ENVIRONMENT.staging],
+  ['development', APP_ENVIRONMENT.development],
+  ['dev', APP_ENVIRONMENT.development],
+  ['test', APP_ENVIRONMENT.other],
+  ['qa', APP_ENVIRONMENT.other],
+  ['sandbox', APP_ENVIRONMENT.other],
+]);
+/** App Service's name/value list of site properties, where Resource Graph often keeps the stack when `siteConfig` is empty. */
+const SITE_PROPERTY = {linuxFx: 'linuxfxversion', windowsFx: 'windowsfxversion'} as const;
 
 const SUBSCRIPTIONS_QUERY = "resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project subscriptionId, name | order by subscriptionId asc";
-const tag = (name: string) => `tostring(tags['${name}'])`;
 const RESOURCES_QUERY = [
   'resources',
   `| where type in~ (${Object.values(TYPE).map((type) => `'${type}'`).join(', ')})`,
   `| where not(type =~ '${TYPE.sqlDatabase}' and name =~ 'master')`,
   '| project id, name, type, kind, location, resourceGroup, subscriptionId,',
   '  linuxFxVersion = tostring(properties.siteConfig.linuxFxVersion), windowsFxVersion = tostring(properties.siteConfig.windowsFxVersion),',
-  '  netFrameworkVersion = tostring(properties.siteConfig.netFrameworkVersion), image = tostring(properties.template.containers[0].image),',
-  `  version = tostring(properties.version), appTag = ${tag(AZURE_APP_TAG)}, environmentTag = coalesce(${AZURE_ENVIRONMENT_TAGS.map(tag).join(', ')})`,
+  '  siteProperties = properties.siteProperties.properties, netFrameworkVersion = tostring(properties.siteConfig.netFrameworkVersion),',
+  '  image = tostring(properties.template.containers[0].image), version = tostring(properties.version), tags',
   '| order by id asc',
 ].join('\n');
 
@@ -115,19 +139,36 @@ const SIGN_IN_FIXES: Record<number, string> = {
   7000112: 'The app registration is disabled in the tenant: enable it, or connect another one',
 };
 
-async function signIn(credentials: AzureCredentials, send: typeof fetch): Promise<string> {
+type Call = (url: string, request: {headers: Record<string, string>; body: string}, hostName: string) => Promise<{status: number; text: string | null}>;
+
+/** One POST and its body, inside what is left of the read's deadline: past it, the read fails as too long. */
+function callWithin(deadline: number, send: typeof fetch): Call {
+  return async (url, request, hostName) => {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      throw new SourceReadError(TOO_LONG);
+    }
+    try {
+      const answer = await timedRequest(url, {method: HTTP_METHOD.post, ...request}, send, hostName, undefined, Math.min(SOURCE_TIMEOUT_MS, left));
+      return {status: answer.response.status, text: await answer.body()};
+    } catch (error: unknown) {
+      throw Date.now() >= deadline ? new SourceReadError(TOO_LONG) : error;
+    }
+  };
+}
+
+async function signIn(credentials: AzureCredentials, call: Call): Promise<string> {
   if (!isAzureGuid(credentials.tenantId) || !isAzureGuid(credentials.clientId)) {
     throw new SourceReadError('The tenant id and client id must be GUIDs');
   }
   const body = new URLSearchParams({grant_type: 'client_credentials', client_id: credentials.clientId, client_secret: credentials.clientSecret, scope: SCOPE});
-  const answer = await timedRequest(
+  const answer = await call(
     `${AZURE_LOGIN_URL}/${credentials.tenantId}/oauth2/v2.0/token`,
-    {method: HTTP_METHOD.post, headers: {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'}, body: body.toString()},
-    send,
+    {headers: {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'}, body: body.toString()},
     LOGIN_HOST,
   );
-  const json = parseJson(await answer.body()) as {access_token?: unknown; error_codes?: unknown} | null;
-  if (answer.response.status === HTTP_STATUS.ok && typeof json?.access_token === 'string' && json.access_token !== '') {
+  const json = parseJson(answer.text) as {access_token?: unknown; error_codes?: unknown} | null;
+  if (answer.status === HTTP_STATUS.ok && typeof json?.access_token === 'string' && json.access_token !== '') {
     return json.access_token;
   }
   const codes = Array.isArray(json?.error_codes) ? json.error_codes.filter((code): code is number => Number.isInteger(code)) : [];
@@ -135,7 +176,7 @@ async function signIn(credentials: AzureCredentials, send: typeof fetch): Promis
   if (fix) {
     throw new SourceReadError(fix);
   }
-  const code = codes.length ? ` (AADSTS${codes[0]})` : ` (${answer.response.status})`;
+  const code = codes.length ? ` (AADSTS${codes[0]})` : ` (${answer.status})`;
   throw new SourceReadError(`Microsoft sign-in refused the service principal${code}: check the tenant id, client id and secret`);
 }
 
@@ -153,21 +194,20 @@ function graphFailure(status: number): SourceReadError {
 }
 
 /** Every row of one Resource Graph query, page after page. */
-async function query(accessToken: string, text: string, send: typeof fetch): Promise<unknown[]> {
+async function query(accessToken: string, text: string, call: Call): Promise<unknown[]> {
   const rows: unknown[] = [];
   let skipToken: string | undefined;
   for (let page = 0; page < AZURE_MAX_PAGES; page += 1) {
     const options = {$top: AZURE_PAGE_SIZE, resultFormat: 'objectArray', ...(skipToken ? {$skipToken: skipToken} : {})};
-    const answer = await timedRequest(
+    const answer = await call(
       GRAPH_URL,
-      {method: HTTP_METHOD.post, headers: {authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', accept: 'application/json'}, body: JSON.stringify({query: text, options})},
-      send,
+      {headers: {authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', accept: 'application/json'}, body: JSON.stringify({query: text, options})},
       GRAPH_HOST,
     );
-    if (answer.response.status !== HTTP_STATUS.ok) {
-      throw graphFailure(answer.response.status);
+    if (answer.status !== HTTP_STATUS.ok) {
+      throw graphFailure(answer.status);
     }
-    const json = parseJson(await answer.body()) as {data?: unknown; $skipToken?: unknown} | null;
+    const json = parseJson(answer.text) as {data?: unknown; $skipToken?: unknown} | null;
     if (!json || !Array.isArray(json.data)) {
       throw new SourceReadError('Azure Resource Graph answered in an unexpected shape');
     }
@@ -189,14 +229,44 @@ function text(value: unknown, max = AZURE_NAME_MAX_LENGTH): string | null {
   return trimmed !== '' && trimmed.length <= max && !CONTROL_CHARACTERS.test(trimmed) ? trimmed : null;
 }
 
-/** "NODE|20-lts" reads "Node.js 20"; "DOCKER|ghcr.io/contoso/bookings:412" reads as its image. */
+/** A container image without its tag or digest: a new tag is a deploy, not a runtime change. */
+function imageName(image: string): string | null {
+  const withoutDigest = image.split('@')[0];
+  const lastSlash = withoutDigest.lastIndexOf('/');
+  const colon = withoutDigest.indexOf(':', lastSlash + 1);
+  return text(colon === -1 ? withoutDigest : withoutDigest.slice(0, colon));
+}
+
+/** "NODE|20-lts" reads "Node.js 20"; "DOCKER|ghcr.io/contoso/bookings:412" reads as its image, without the tag. */
 function stackRuntime(fx: string): string | null {
   const [stack, version = ''] = fx.split('|');
   if (CONTAINER_STACKS.includes(stack.toUpperCase())) {
-    return text(version);
+    return imageName(version);
   }
-  const label = STACK_LABEL[stack.toUpperCase()] ?? stack;
+  const label = STACK_LABEL.get(stack.toUpperCase()) ?? stack;
   return text(`${label} ${version.split('-')[0]}`.trim());
+}
+
+/** A resource's tags by lower-case name (Azure's tag names are not case-sensitive); none when the bag is not one Azure could answer. */
+function tagsOf(value: unknown): Map<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length > AZURE_TAGS_MAX) {
+    return new Map();
+  }
+  return new Map(
+    Object.entries(value).flatMap(([name, tagValue]) => {
+      const checked = text(tagValue);
+      return checked ? [[name.toLowerCase(), checked] as const] : [];
+    }),
+  );
+}
+
+/** One entry of App Service's site properties list (`[{name, value}]`), by its name in lower case. */
+function siteProperty(list: unknown, name: string): string | null {
+  if (!Array.isArray(list)) {
+    return null;
+  }
+  const entry = list.slice(0, AZURE_TAGS_MAX).find((item) => typeof item?.name === 'string' && item.name.toLowerCase() === name);
+  return text(entry?.value);
 }
 
 /** The repository a container image names: its path without the registry and the tag. */
@@ -220,7 +290,7 @@ export function nameKey(name: string): string {
 /** A resource's name without a naming-convention prefix or an environment suffix ("func-quay-tracker-prod" → "quaytracker"). */
 export function resourceNameKey(name: string): string {
   const parts = name.toLowerCase().split(/[-_.]/).filter(Boolean);
-  if (parts.length > 1 && ENVIRONMENT_WORDS[parts[parts.length - 1]]) {
+  if (parts.length > 1 && ENVIRONMENT_WORDS.has(parts[parts.length - 1])) {
     parts.pop();
   }
   if (parts.length > 1 && NAME_PREFIXES.includes(parts[0])) {
@@ -230,8 +300,8 @@ export function resourceNameKey(name: string): string {
 }
 
 function environmentOf(environmentTag: string | null, name: string): AppEnvironment | null {
-  const fromTag = environmentTag ? ENVIRONMENT_WORDS[environmentTag.toLowerCase()] : undefined;
-  return fromTag ?? ENVIRONMENT_WORDS[name.toLowerCase().split(/[-_]/).pop() ?? ''] ?? null;
+  const fromTag = environmentTag ? ENVIRONMENT_WORDS.get(environmentTag.toLowerCase()) : undefined;
+  return fromTag ?? ENVIRONMENT_WORDS.get(name.toLowerCase().split(/[-_]/).pop() ?? '') ?? null;
 }
 
 /** One Resource Graph row, checked value by value; null when it is not one App Register can use. */
@@ -246,7 +316,11 @@ export function resourceOf(row: unknown): AzureResourceRead | null {
     return null;
   }
   const kindText = text(value.kind)?.toLowerCase() ?? '';
-  const fx = text(value.linuxFxVersion) ?? text(value.windowsFxVersion);
+  const fx =
+    text(value.linuxFxVersion) ??
+    text(value.windowsFxVersion) ??
+    siteProperty(value.siteProperties, SITE_PROPERTY.linuxFx) ??
+    siteProperty(value.siteProperties, SITE_PROPERTY.windowsFx);
   const image = type === TYPE.containerApp ? text(value.image) : fx && CONTAINER_STACKS.includes(fx.split('|')[0].toUpperCase()) ? text(fx.split('|')[1]) : null;
   const dotnet = text(value.netFrameworkVersion);
   const version = text(value.version);
@@ -258,14 +332,16 @@ export function resourceOf(row: unknown): AzureResourceRead | null {
     runtime = fx ? stackRuntime(fx) : dotnet && /^v([5-9]|\d{2,})\./.test(dotnet) ? `.NET ${dotnet.slice(1)}` : null;
   } else if (type === TYPE.containerApp) {
     kind = AZURE_RESOURCE_KIND.containerApp;
-    runtime = image;
-  } else if (DATABASE_LABEL[type]) {
+    runtime = image ? imageName(image) : null;
+  } else if (DATABASE_LABEL.has(type)) {
+    const label = DATABASE_LABEL.get(type)!;
     kind = AZURE_RESOURCE_KIND.database;
-    runtime = text(version ? `${DATABASE_LABEL[type]} ${version}` : DATABASE_LABEL[type]);
+    runtime = text(version ? `${label} ${version}` : label);
   } else {
     return null;
   }
   const location = text(value.location)?.toLowerCase() ?? null;
+  const tags = tagsOf(value.tags);
   return {
     resourceId: id,
     kind,
@@ -274,16 +350,17 @@ export function resourceOf(row: unknown): AzureResourceRead | null {
     subscriptionId: subscriptionId.toLowerCase(),
     location: location && LOCATION.test(location) ? location : null,
     runtime,
-    environment: environmentOf(text(value.environmentTag), name),
-    appTag: text(value.appTag),
+    environment: environmentOf(AZURE_ENVIRONMENT_TAGS.map((tagName) => tags.get(tagName)).find(Boolean) ?? null, name),
+    appTag: tags.get(AZURE_APP_TAG) ?? null,
     repository: imageRepository(image),
   };
 }
 
-/** Signs in as the service principal and reads the subscriptions it can see, then their resources. */
-export async function readAzure(credentials: AzureCredentials, send: typeof fetch = fetch): Promise<AzureRead> {
-  const accessToken = await signIn(credentials, send);
-  const subscriptions = (await query(accessToken, SUBSCRIPTIONS_QUERY, send)).flatMap((row) => {
+/** Signs in as the service principal and reads the subscriptions it can see, then their resources, all before the deadline. */
+export async function readAzure(credentials: AzureCredentials, send: typeof fetch = fetch, deadline = Date.now() + AZURE_READ_DEADLINE_MS): Promise<AzureRead> {
+  const call = callWithin(deadline, send);
+  const accessToken = await signIn(credentials, call);
+  const subscriptions = (await query(accessToken, SUBSCRIPTIONS_QUERY, call)).flatMap((row) => {
     const value = (row ?? {}) as Record<string, unknown>;
     const id = text(value.subscriptionId);
     const name = text(value.name);
@@ -293,7 +370,7 @@ export async function readAzure(credentials: AzureCredentials, send: typeof fetc
   if (subscriptions.length === 0) {
     throw new SourceReadError('The service principal can see no subscription: give it the Reader role on each subscription to read');
   }
-  const rows = await query(accessToken, RESOURCES_QUERY, send);
+  const rows = await query(accessToken, RESOURCES_QUERY, call);
   // One row per resource, even if an answer lists one twice.
   const byId = new Map(rows.map(resourceOf).flatMap((resource) => (resource ? [[resource.resourceId, resource] as const] : [])));
   const resources = [...byId.values()];

@@ -104,7 +104,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
   }
   // [42] Tokens are an Admin's to manage.
   // [83] The plan only decides whether the upgrade card shows: if it cannot be read, the tokens show without it.
-  const [{credentials, isKeySet}, {azure}, plan] = await Promise.all([client.listSourceCredentials(), client.getAzure(), client.getPlan().catch(() => null)]);
+  const [{credentials, isKeySet}, {azure}, plan, apps] = await Promise.all([client.listSourceCredentials(), client.getAzure(), client.getPlan().catch(() => null), client.listApps()]);
   const fullSources = fullAllowance(plan, PLAN_ALLOWANCE.sources);
   return (
     <VStack gap={6}>
@@ -122,7 +122,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
           revokeKeys={keysFor(credentials)}
         />
       ))}
-      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={crypto.randomUUID()} />
+      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={crypto.randomUUID()} apps={apps.map(({id, name}) => ({id, name}))} />
     </VStack>
   );
 }

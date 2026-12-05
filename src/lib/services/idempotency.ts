@@ -167,7 +167,7 @@ function hashRequest(request: {method: string; path: string; body: string}): str
  * kept for a day, so a secret in it could be guessed offline at SHA-256 speed: it is left out. A repeat that
  * differs only in that secret is then the same request, and answers what the first one did.
  */
-const SECRET_FIELDS = ['password', 'currentPassword', 'newPassword', 'setupPassword', 'token'];
+const SECRET_FIELDS = ['password', 'currentPassword', 'newPassword', 'setupPassword', 'token', 'clientSecret'];
 const SECRET_LEFT_OUT = '';
 
 function withoutSecrets(body: string): string {

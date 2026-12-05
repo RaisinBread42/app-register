@@ -367,6 +367,8 @@ export const API_ROUTES = {
   azureSettings: `${API_PATH_PREFIX}/settings/azure`,
   /** [86] Reads Azure now (Admin only). */
   azureSync: `${API_PATH_PREFIX}/sources/azure/sync`,
+  /** [86] An Azure resource: `/:id/link` links it to an app (Admin only). */
+  azureResources: `${API_PATH_PREFIX}/settings/azure/resources`,
   /** [79] CSV import of who has access to which application (a dry run, then the commit). */
   accessImportDryRun: `${API_PATH_PREFIX}/access/import/dry-run`,
   accessImport: `${API_PATH_PREFIX}/access/import`,
@@ -1219,6 +1221,7 @@ export const HTTP_STATUS = {
   unauthorized: 401,
   forbidden: 403,
   notFound: 404,
+  conflict: 409,
   unprocessable: 422,
   tooManyRequests: 429,
   serverError: 500,
@@ -1813,10 +1816,14 @@ export const AZURE_RESOURCE_GRAPH_API_VERSION = '2022-10-01';
 /** Rows per Resource Graph page (its maximum), and most pages read; a larger estate is a failure, not a cut list. */
 export const AZURE_PAGE_SIZE = 1000;
 export const AZURE_MAX_PAGES = 10;
-/** The tag that links a resource to an app by the app's id or exact name (tag names are matched in lower case). */
+/** The tag that links a resource to an app by the app's id or exact name. Tag names are compared in lower case (Azure's are not case-sensitive). */
 export const AZURE_APP_TAG = 'app-register';
-/** Tags read for a resource's environment, in this order. No other tag is read. */
-export const AZURE_ENVIRONMENT_TAGS = ['environment', 'Environment', 'env'] as const;
+/** Tags read for a resource's environment, in this order, compared in lower case. No other tag is used. */
+export const AZURE_ENVIRONMENT_TAGS = ['environment', 'env'] as const;
+/** Most tags a resource can have in Azure; a bag with more is not one Azure could answer, and none of it is used. */
+export const AZURE_TAGS_MAX = 50;
+/** The whole read, every call included, fits well inside the daily job's time per call; past it, nothing is written. */
+export const AZURE_READ_DEADLINE_MS = 120_000;
 /** What App Register reads from Azure. */
 export const AZURE_RESOURCE_KIND = {appService: 'app_service', functionApp: 'function_app', containerApp: 'container_app', database: 'database'} as const;
 export const AZURE_RESOURCE_KINDS = Object.values(AZURE_RESOURCE_KIND);

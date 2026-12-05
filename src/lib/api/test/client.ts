@@ -72,6 +72,7 @@ import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/rou
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import * as azureSettingsRoute from '@/app/api/settings/azure/route';
 import * as azureSyncRoute from '@/app/api/sources/azure/sync/route';
+import * as azureResourceLinkRoute from '@/app/api/settings/azure/resources/[id]/link/route';
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
@@ -181,6 +182,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sources/sync': sourcesSyncRoute,
   '/api/settings/azure': azureSettingsRoute,
   '/api/sources/azure/sync': azureSyncRoute,
+  '/api/settings/azure/resources/{id}/link': azureResourceLinkRoute,
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,

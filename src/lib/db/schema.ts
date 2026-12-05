@@ -1659,6 +1659,8 @@ export const azureConnections = pgTable(
     lastError: text('last_error'),
     /** How many subscriptions the last good read could see. */
     subscriptionCount: integer('subscription_count'),
+    /** How many rows the last good read skipped because their values were not ones Azure could have. */
+    skippedCount: integer('skipped_count'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -533,6 +533,14 @@ export async function disconnectAzureAction(): Promise<ActionResult> {
   return result;
 }
 
+/** [86] Link an Azure resource no app is linked to yet to an application (Admin only). */
+export async function linkAzureResourceAction(resourceId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkAzureResource(resourceId, appId));
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
 /** [86] Read Azure now; a failure shows on the Azure card, not as an error. */
 export async function syncAzureAction(): Promise<ActionResult> {
   const result = await runAction(() => apiClient().syncAzure());

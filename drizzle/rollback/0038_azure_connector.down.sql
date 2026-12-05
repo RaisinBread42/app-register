@@ -24,6 +24,6 @@ ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("
 -- Forget the migration (hash = sha256 of 0038_azure_connector.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'd8dc8d5221c7d87b842acade932450f6891a61f99afa3064aa871ecd5558aef8';
+WHERE "hash" = 'ac729aca964c660d1052fa8c05cb60c4b05e0524ba16ba09a2e55d56453baada';
 
 COMMIT;

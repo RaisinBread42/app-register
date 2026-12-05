@@ -1,12 +1,14 @@
 import {randomBytes} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {PLAN, PLAN_LIMIT_ERROR} from '@/lib/constants';
+import {APP_KIND, PLAN, PLAN_LIMIT_ERROR} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {OPERATOR_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
+import {createApp} from '@/lib/services/apps';
+import {createPerson} from '@/lib/services/people';
 import {setWorkspacePlan} from '@/lib/services/plans';
 import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_TENANT, siteRow} from '@/lib/services/test/fake-azure';
 
@@ -64,6 +66,23 @@ describe('[86] Azure connection API', () => {
     const refused = await api('POST', '/api/settings/azure', {...CONNECTION, tenantId: 'contoso.onmicrosoft.com/../x'});
     expect(refused.status).toBe(400);
     expect((await api('GET', '/api/settings/azure')).body.azure).toBeNull();
+  }, 60_000);
+
+  it('AC3: Link to… links an unlinked resource to an active app; one another app holds is a 409, and another workspace cannot link it', async () => {
+    const owner = await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
+    const make = async (name: string) => (await createApp(t.db, t.workspaceId, {name, kind: APP_KIND.inHouse, ownerId: owner.id})).id;
+    const quay = await make('Quay Tracker');
+    const crew = await make('Crew Rota');
+    expect((await api('POST', '/api/settings/azure', CONNECTION)).status).toBe(200);
+    const [resource] = (await api('GET', '/api/settings/azure')).body.azure.unlinked;
+    const path = `/api/settings/azure/resources/${resource.id}/link`;
+    const other = newId();
+    await t.db.insert(workspaces).values({id: other, name: 'Fabrikam', slug: 'fabrikam'});
+    expect((await callApi((await createApiKey(t.db, other, 'Fabrikam script')).key, 'POST', path, {body: {appId: quay}})).status).toBe(404);
+    const linked = await api('POST', path, {appId: quay});
+    expect([linked.status, linked.body.azure.linkedCount, linked.body.azure.unlinked]).toEqual([200, 1, []]);
+    expect((await api('POST', path, {appId: quay})).status).toBe(200);
+    expect((await api('POST', path, {appId: crew})).status).toBe(409);
   }, 60_000);
 
   it('[83] AC2: on the free plan a GitHub token is the one connected source, so Azure is refused with plan-limit-sources', async () => {

@@ -454,9 +454,10 @@ export type AzureConnection = {
   lastSuccessAt: string | null;
   lastError: string | null;
   subscriptionCount: number | null;
+  skippedCount: number | null;
   resourceCount: number;
   linkedCount: number;
-  unlinked: {name: string; kind: AzureResourceKind; subscriptionName: string | null}[];
+  unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
 };
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
@@ -944,6 +945,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async disconnectAzure(): Promise<void> {
       await remove(API_ROUTES.azureSettings);
+    },
+    async linkAzureResource(resourceId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.azureResources}/${encodeURIComponent(resourceId)}/link`, {body: {appId}});
     },
     async syncAzure(): Promise<{isOk: boolean; error: string | null}> {
       return (await request<{azure: {isOk: boolean; error: string | null}}>(HTTP_METHOD.post, API_ROUTES.azureSync)).azure;

@@ -26,9 +26,17 @@ export type FakeAzure = {
 
 export type AzureCall = {url: string; method: string; headers: Record<string, string>; body: string};
 
-/** One App Service row as Resource Graph projects it. */
-export function siteRow(name: string, options: {kind?: string; linuxFxVersion?: string; appTag?: string; environmentTag?: string; group?: string} = {}): Record<string, unknown> {
+/**
+ * One App Service row as Resource Graph projects it. The stack is in `siteConfig` by default; with `isInSiteProperties`
+ * it is only in the site properties list, as Resource Graph often answers. Tags come as Azure's whole bag.
+ */
+export function siteRow(
+  name: string,
+  options: {kind?: string; linuxFxVersion?: string; isInSiteProperties?: boolean; appTag?: string; environmentTag?: string; tags?: Record<string, string>; group?: string} = {},
+): Record<string, unknown> {
   const group = options.group ?? 'rg-harbour';
+  const fx = options.linuxFxVersion ?? 'NODE|20-lts';
+  const tags = {...(options.appTag ? {'app-register': options.appTag} : {}), ...(options.environmentTag ? {environment: options.environmentTag} : {}), ...options.tags};
   return {
     id: `/subscriptions/${FAKE_SUBSCRIPTION}/resourceGroups/${group}/providers/Microsoft.Web/sites/${name}`,
     name,
@@ -37,13 +45,18 @@ export function siteRow(name: string, options: {kind?: string; linuxFxVersion?: 
     location: 'uksouth',
     resourceGroup: group,
     subscriptionId: FAKE_SUBSCRIPTION,
-    linuxFxVersion: options.linuxFxVersion ?? 'NODE|20-lts',
+    linuxFxVersion: options.isInSiteProperties ? '' : fx,
     windowsFxVersion: '',
+    siteProperties: options.isInSiteProperties
+      ? [
+          {name: 'LinuxFxVersion', value: fx},
+          {name: 'WindowsFxVersion', value: null},
+        ]
+      : null,
     netFrameworkVersion: 'v4.0',
     image: '',
     version: '',
-    appTag: options.appTag ?? '',
-    environmentTag: options.environmentTag ?? '',
+    tags,
   };
 }
 

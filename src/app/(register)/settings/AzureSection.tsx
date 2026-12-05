@@ -7,6 +7,7 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Code} from '@astryxdesign/core/Code';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Selector} from '@astryxdesign/core/Selector';
 import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
@@ -14,7 +15,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {AZURE_APP_TAG, AZURE_RESOURCE_KIND_LABEL, FREE_PLAN_LIMIT} from '@/lib/constants';
 import type {AzureConnection} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
-import {connectAzureAction, disconnectAzureAction, syncAzureAction} from '../actions';
+import {connectAzureAction, disconnectAzureAction, linkAzureResourceAction, syncAzureAction} from '../actions';
 import {FootNote, PanelCard} from '../_components/Cards';
 import {EditDialog} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
@@ -27,16 +28,19 @@ type Props = {
   /** [83] The free plan's connected sources are all used: Connect waits for the paid plan (the upgrade card says so). Replacing the secret still works. */
   isFull?: boolean;
   connectKey: string;
+  /** The active applications a resource can be linked to. */
+  apps: {id: string; name: string}[];
 };
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
-/** "Last read 5 Dec, 02:14 · 2 subscriptions · 14 resources · 9 linked to an app", or why there is nothing to say yet. */
+/** "Last read 5 Dec, 02:14 · 2 subscriptions · 14 resources · 9 linked to an app · 1 row skipped", or why there is nothing to say yet. */
 function readLine(azure: AzureConnection): string {
   if (!azure.lastSuccessAt) {
     return azure.lastAttemptAt ? 'No read has worked yet.' : 'Not read yet. Azure is read every night, and when you choose Read now.';
   }
-  return [`Last read ${formatDateTime(azure.lastSuccessAt)}`, plural(azure.subscriptionCount ?? 0, 'subscription'), plural(azure.resourceCount, 'resource'), `${azure.linkedCount} linked to an app`].join(' · ');
+  const skipped = azure.skippedCount ? [`${plural(azure.skippedCount, 'row')} skipped: values Azure could not have`] : [];
+  return [`Last read ${formatDateTime(azure.lastSuccessAt)}`, plural(azure.subscriptionCount ?? 0, 'subscription'), plural(azure.resourceCount, 'resource'), `${azure.linkedCount} linked to an app`, ...skipped].join(' · ');
 }
 
 /**
@@ -44,8 +48,10 @@ function readLine(azure: AzureConnection): string {
  * service principal by its ids and the last four characters of its secret, the last read, and the resources no app is
  * linked to yet. A failed read is a red banner with how to fix it, never an empty list.
  */
-export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Props) {
+export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}: Props) {
   const [isEditing, setIsEditing] = useState(false);
+  const [linking, setLinking] = useState<Unlinked | null>(null);
+  const [linkAppId, setLinkAppId] = useState('');
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [tenantId, setTenantId] = useState(azure?.tenantId ?? '');
   const [clientId, setClientId] = useState(azure?.clientId ?? '');
@@ -53,6 +59,12 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Prop
   const save = useAction();
   const read = useAction();
   const disconnect = useAction();
+  const link = useAction();
+  const closeLink = () => {
+    setLinking(null);
+    setLinkAppId('');
+    link.clearError();
+  };
   const close = () => {
     setIsEditing(false);
     setClientSecret('');
@@ -93,7 +105,7 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Prop
         )}
         <Text weight="bold" size="sm">What App Register reads, and nothing else</Text>
         <Text size="sm">
-          Through Azure Resource Graph, in every subscription the service principal can see: the App Services, Function Apps, Container Apps and databases, with their runtime, resource group and region, and two tags: {AZURE_APP_TAG} and environment. No settings, secrets, data or other tags are read, and nothing in Azure is changed.
+          Through Azure Resource Graph, in every subscription the service principal can see: the App Services, Function Apps, Container Apps and databases, with their runtime, resource group, region and tags. Of the tags, only {AZURE_APP_TAG} and environment are used. No settings, secrets or data are read, and nothing in Azure is changed.
         </Text>
         <Text size="sm">
           Use an app registration with a client secret, and give it the Reader role only, on each subscription to read. A resource tagged <Code>{`${AZURE_APP_TAG}: <application name>`}</Code> is linked to that application at once; others whose repository or name points at one become a proposal.
@@ -134,16 +146,26 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Prop
           </VStack>
           <Table
             aria-label="Azure resources not linked to any application"
-            data={azure.unlinked.map((row) => ({...row, id: `${row.kind}:${row.name}:${row.subscriptionName ?? ''}`}))}
+            data={azure.unlinked}
             idKey="id"
             columns={[
               {key: 'name', header: 'Resource'},
               {key: 'kind', header: 'Kind', renderCell: (row: Unlinked) => AZURE_RESOURCE_KIND_LABEL[row.kind]},
+              {key: 'place', header: 'Resource group'},
               {key: 'subscriptionName', header: 'Subscription', renderCell: (row: Unlinked) => row.subscriptionName ?? '—'},
+              {
+                key: 'actions',
+                header: '',
+                renderCell: (row: Unlinked) => (
+                  <HStack justify="end">
+                    <Button label="Link to…" variant="ghost" size="sm" isDisabled={apps.length === 0} onClick={() => setLinking(row)} />
+                  </HStack>
+                ),
+              },
             ]}
           />
           <VStack paddingInline={5} paddingBlock={4}>
-            <FootNote>{`Tag a resource ${AZURE_APP_TAG} with the application's name in Azure to link it at the next read.`}</FootNote>
+            <FootNote>{`Link a resource here, or tag it ${AZURE_APP_TAG} with the application's name in Azure to link it at the next read.`}</FootNote>
           </VStack>
         </VStack>
       )}
@@ -160,6 +182,18 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey}: Prop
         <TextInput label="Application (client) ID" value={clientId} onChange={(value) => setClientId(value ?? '')} isRequired />
         <TextInput label="Client secret value" type="password" value={clientSecret} onChange={(value) => setClientSecret(value ?? '')} isRequired />
         <FootNote>The secret is encrypted before it is stored and never shown again; only its last four characters are. Azure is read as soon as it is saved.</FootNote>
+      </EditDialog>
+      <EditDialog
+        title={linking ? `Link ${linking.name} to an application` : 'Link to an application'}
+        isOpen={linking !== null}
+        onClose={closeLink}
+        onSave={() => linking && link.run(() => linkAzureResourceAction(linking.id, linkAppId), closeLink)}
+        isSaving={link.isPending}
+        error={link.error}
+        isSaveDisabled={!linkAppId}
+        saveLabel="Link">
+        <Selector label="Application" options={apps.map((app) => ({value: app.id, label: app.name}))} value={linkAppId} onChange={(value) => setLinkAppId(value ?? '')} hasSearch isRequired />
+        <FootNote>Its runtime changes are recorded for that application from the next read. A tag in Azure that names another application wins.</FootNote>
       </EditDialog>
       <AlertDialog
         isOpen={isDisconnecting}

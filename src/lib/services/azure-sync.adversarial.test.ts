@@ -71,9 +71,10 @@ describe('[86] adversarial: Azure connector', () => {
   it('ADV86-03 accepting a stale "add as an environment" proposal for a resource its tag linked to another app adds nothing to the losing app', async () => {
     await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [siteRow('harbour-bookings-staging')]}).send);
     await syncAzure(t.db, t.workspaceId, fakeAzure({resources: [siteRow('harbour-bookings-staging', {appTag: 'Crew Rota'})]}).send);
-    const [open] = await t.db.select().from(proposals).where(eq(proposals.status, PROPOSAL_STATUS.open));
-    const decided = await decideProposal(t.db, t.workspaceId, open.id, PROPOSAL_DECISION.accept, ACTOR);
-    expect(decided.status).toBe(PROPOSAL_STATUS.accepted);
+    // Lead decision 3: the tag closed the proposal (ignored by the system), so accepting it now is refused.
+    const [stale] = await t.db.select().from(proposals).where(eq(proposals.subjectName, 'harbour-bookings-staging'));
+    expect(stale.status).toBe(PROPOSAL_STATUS.ignored);
+    await expect(decideProposal(t.db, t.workspaceId, stale.id, PROPOSAL_DECISION.accept, ACTOR)).rejects.toThrow();
     // azure-resources.ts: "unless something linked it meanwhile (its tag wins)". The resource is Crew Rota's; Harbour Bookings must not gain its environment.
     const bookingsEnvironments = (await t.db.select().from(appEnvironments).where(eq(appEnvironments.appId, app.bookings))).map((row) => row.environment);
     expect(bookingsEnvironments).toEqual([APP_ENVIRONMENT.production]);

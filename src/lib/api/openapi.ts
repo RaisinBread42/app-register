@@ -178,6 +178,8 @@ const errors = {
   422: json(ref('Error'), 'Idempotency-Key already used for a different request'),
   500: json(ref('Error'), 'Unexpected error (details are logged by error code only)'),
 };
+/** [86] Something changed what the request was about meanwhile (a resource linked to another app): nothing was written. */
+const conflict = json(ref('Error'), 'What the request was about changed meanwhile; nothing was written');
 
 /** [83] A 403 that is either a scope refusal (no code) or a free workspace at its limit (`code`: which limit). */
 const planLimited = json(
@@ -848,12 +850,19 @@ const schemas = {
     lastSuccessAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that worked'},
     lastError: {...nullable('string'), description: 'Why the last read failed, and how to fix it'},
     subscriptionCount: {...nullable('integer'), description: 'Subscriptions the last good read could see'},
+    skippedCount: {...nullable('integer'), description: 'Rows the last good read skipped: their values were not ones Azure could have'},
     resourceCount: {type: 'integer'},
     linkedCount: {type: 'integer', description: 'Resources linked to an app, by its tag or by a person'},
     unlinked: {
       type: 'array',
       maxItems: AZURE_UNLINKED_SHOWN,
-      items: strict({name: text, kind: {type: 'string', enum: [...AZURE_RESOURCE_KINDS]}, subscriptionName: nullable('string')}),
+      items: strict({
+        id,
+        name: text,
+        kind: {type: 'string', enum: [...AZURE_RESOURCE_KINDS]},
+        place: {...text, description: "Its resource group, and a database's server"},
+        subscriptionName: nullable('string'),
+      }),
     },
   }),
   AzureSync: strict({
@@ -1961,7 +1970,7 @@ export const openApiSpec = {
         description: 'Answering the same again changes nothing; the other answer to a decided proposal is a 400.',
         parameters: [pathId('id', 'Proposal id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({decision: {type: 'string', enum: [...PROPOSAL_DECISIONS]}}, ['decision'])}}},
-        responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors},
+        responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors, 409: conflict},
       },
     },
     '/api/apps/{id}/access': {
@@ -2077,6 +2086,22 @@ export const openApiSpec = {
       delete: {
         summary: '[86] Disconnect Azure (Admin only): the connection and its secret are deleted; the resources read, their links and the facts recorded stay',
         responses: {204: {description: 'Disconnected'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/settings/azure/resources/{id}/link': {
+      post: {
+        summary: '[86] Link an Azure resource no app is linked to yet to an active app (Admin only), with an audit event; its open proposals are closed. Safe to repeat',
+        parameters: [pathId('id', 'Azure resource id (as `unlinked` lists it)')],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: id}, ['appId'])}}},
+        responses: {
+          200: json(strict({azure: {oneOf: [ref('AzureConnection'), {type: 'null'}]}}), 'Linked'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          409: conflict,
+          500: errors[500],
+        },
       },
     },
     '/api/workspace': {

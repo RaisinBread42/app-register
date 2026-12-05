@@ -34,8 +34,9 @@ export async function timedRequest(
   send: Fetch,
   hostName: string,
   maxBytes = DEPENDENCY_IMPORT_MAX_BYTES,
+  timeoutMs = SOURCE_TIMEOUT_MS,
 ): Promise<TimedAnswer> {
-  const signal = AbortSignal.timeout(SOURCE_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeoutMs);
   const timedOut = new SourceReadError(`${hostName} did not answer in time`);
   try {
     const response = await send(url, {...request, redirect: 'manual', signal});

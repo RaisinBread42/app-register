@@ -11,6 +11,7 @@ CREATE TABLE "azure_connections" (
 	"last_success_at" timestamp with time zone,
 	"last_error" text,
 	"subscription_count" integer,
+	"skipped_count" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "azure_connections_workspace_unique" UNIQUE("workspace_id"),
