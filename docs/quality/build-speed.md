@@ -8,7 +8,7 @@ was measured, what was changed, and what is still over budget.
 | Step | Budget | Measured 30 Nov 2026 | Status |
 | --- | --- | --- | --- |
 | Local gate (`bash scripts/gate.sh`) | 3 min | 5.8 min (peak memory 4.2 GB of 16) | Over |
-| CI on a PR, wall clock | 4 min | 4.0 min | At the limit |
+| CI on a PR, wall clock | 4 min | 4.0 min (5–6 min by 5 Dec; 3.7 min after [108]) | Within |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
 
@@ -31,6 +31,20 @@ the next feature.
   the full e2e suite runs in CI only; screenshot baselines come from CI's own render in the same push as the fixes;
   one PR per screen or feature; building agents at medium effort.
 
+## What was changed (5 Dec 2026, [108], PR #193)
+
+- **Why:** by 5 Dec CI took 5–6 min. On run 47531747354, e2e shard 1 ran 94 tests in 4.4 min (6.0 min for the whole
+  job), and the unit shards took up to 4.2 min. Each e2e shard spends about 1.5 min on setup (npm ci, browser, migrate,
+  seed, build), so more shards pay only while the tests outweigh that setup.
+- **More shards:** unit tests 3 → 4, e2e 3 → 6, each e2e shard still with its own database and seed. Every test runs
+  once: the PR's run counted the same 1,355 unit tests (1,327 passed, 28 skipped without their Postgres variable) and
+  281 e2e tests as main.
+- **Browser cache:** `~/.cache/ms-playwright`, keyed on the exact `@playwright/test` version in package-lock.json;
+  with a hit, only the system packages are installed.
+- **Retried install:** the browser install is tried up to 3 times, 15 s apart, when Ubuntu's package server fails.
+- **Result:** CI 3.7 min (slowest jobs: e2e 3.6 min, unit 3.3 min). The cost is runner minutes: about 6 more per run,
+  because each extra shard repeats the setup.
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry
@@ -39,7 +53,7 @@ the next feature.
 2. **Local gate (5.8 min, budget 3):** the gate runs every unit test on a 4-CPU machine. Options for the product
    owner to choose:
    - Locally, run lint, type check and only the tests related to the changed files (`vitest related`), and leave the
-     full suite to CI's three shards.
+     full suite to CI's four unit shards.
    - Keep the full suite locally and make the slowest files faster. The PDF and governance suites take the longest.
-3. **CI (4.0 min, at budget):** the e2e shards take the longest. A fourth shard, or caching the Playwright browser
-   install, buys about 30–60 s.
+3. **CI (3.7 min, within budget since [108]):** when it creeps back, look first at the slowest e2e shard: a shard
+   whose tests outweigh its 1.5 min of setup is worth splitting; one that does not is not.
