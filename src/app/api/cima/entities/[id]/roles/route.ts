@@ -1,5 +1,5 @@
 import {ENTITY_ACTION, RESOURCE_KIND} from '@/lib/constants';
-import {created, handle, jsonObject, ok} from '@/lib/api/http';
+import {created, entityCaller, handle, jsonObject, ok} from '@/lib/api/http';
 import {grantEntityRole, listEntityRoles} from '@/lib/services/legal-entities';
 
 type Context = {params: Promise<{id: string}>};
@@ -15,8 +15,8 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body, actor}) => {
-      const role = await grantEntityRole(db, workspaceId, id, jsonObject(body), actor);
+    async ({db, workspaceId, body, actor, session, scopes}) => {
+      const role = await grantEntityRole(db, workspaceId, id, jsonObject(body), actor, entityCaller({session, scopes}));
       return created({role}, {kind: RESOURCE_KIND.entityRole, id: role.id});
     },
     {isAdminOnly: true, entity: {id, action: ENTITY_ACTION.manage}},

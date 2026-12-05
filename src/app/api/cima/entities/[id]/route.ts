@@ -1,5 +1,5 @@
 import {ENTITY_ACTION, RESOURCE_KIND} from '@/lib/constants';
-import {handle, jsonObject, ok} from '@/lib/api/http';
+import {entityCaller, handle, jsonObject, ok} from '@/lib/api/http';
 import {getLegalEntity, updateLegalEntity} from '@/lib/services/legal-entities';
 
 type Context = {params: Promise<{id: string}>};
@@ -20,8 +20,8 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body, actor, session}) =>
-      ok({entity: await updateLegalEntity(db, workspaceId, id, jsonObject(body), actor, session?.userId ?? null)}, {kind: RESOURCE_KIND.legalEntity, id}),
+    async ({db, workspaceId, body, actor, session, scopes}) =>
+      ok({entity: await updateLegalEntity(db, workspaceId, id, jsonObject(body), actor, entityCaller({session, scopes}))}, {kind: RESOURCE_KIND.legalEntity, id}),
     {entity: {id, action: ENTITY_ACTION.manage}},
   );
 }

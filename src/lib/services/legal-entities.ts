@@ -3,6 +3,7 @@ import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
   DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_ACTION,
   ENTITY_CONTACTS_MAX,
   ENTITY_RISK_PROFILES,
   ENTITY_ROLE,
@@ -75,6 +76,8 @@ type EntityInput = {
 /** Someone with no role on an entity gets exactly what an unknown id gets. */
 const ENTITY_NOT_FOUND = 'Legal entity not found';
 const ROLE_NOT_FOUND = 'Role not found';
+/** The entity access check as a write makes it, inside its own transaction. */
+const IN_WRITE = {isLocked: true};
 /** The profile fields a change can touch, by their API names, in the order the audit note lists them. */
 const PROFILE_FIELDS = ['legalName', 'licenceType', 'regulatedStatus', 'timeZone', 'riskProfile', 'governingBody', 'reportingContactIds'] as const;
 type ProfileField = (typeof PROFILE_FIELDS)[number];
@@ -129,7 +132,8 @@ function contactIds(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((id) => typeof id !== 'string' || !isUuid(id))) {
     throw new ValidationError('Reporting contacts must be a list of people ids');
   }
-  const ids = [...new Set(value as string[])];
+  // An id in upper case is the same person: compared and stored in lower case, and named twice it counts once.
+  const ids = [...new Set((value as string[]).map((id) => id.toLowerCase()))];
   if (ids.length > ENTITY_CONTACTS_MAX) {
     throw new ValidationError(`An entity names at most ${ENTITY_CONTACTS_MAX} reporting contacts`);
   }
@@ -150,7 +154,10 @@ function newProfile(input: EntityInput): Profile {
 }
 
 
-/** Reporting contacts are active people of this workspace (locked until the write commits, as app owners are). */
+/**
+ * A reporting contact being added is an active person of this workspace (locked until the write commits, as app owners
+ * are). One already on the entity who has since left is not checked again: they stay until someone removes them.
+ */
 async function assertContacts(tx: AppDatabase, workspaceId: string, personIds: string[]): Promise<void> {
   if (personIds.length === 0) {
     return;
@@ -165,7 +172,10 @@ async function assertContacts(tx: AppDatabase, workspaceId: string, personIds: s
   }
 }
 
-/** A user who is a member of this workspace: only they can hold a role on its entities. */
+/**
+ * A user who is a member of this workspace: only they can hold a role on its entities. Their membership row stays locked
+ * (FOR SHARE) until the write commits, so removing them from the workspace waits for the role, then ends it (S02).
+ */
 async function assertMember(tx: AppDatabase, workspaceId: string, userId: unknown): Promise<string> {
   const [member] =
     typeof userId === 'string' && isUuid(userId)
@@ -173,6 +183,7 @@ async function assertMember(tx: AppDatabase, workspaceId: string, userId: unknow
           .select({userId: memberships.userId})
           .from(memberships)
           .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, userId)))
+          .for('share')
       : [];
   if (!member) {
     throw new ValidationError('userId must be a member of this workspace');
@@ -205,12 +216,14 @@ async function recordEvent(
 const activeRole = () =>
   and(isNull(legalEntityRoles.removedAt), eq(memberships.workspaceId, legalEntityRoles.workspaceId), eq(memberships.userId, legalEntityRoles.userId));
 
-async function roleOf(db: AppDatabase, workspaceId: string, entityId: string, userId: string): Promise<EntityRole | null> {
-  const [row] = await db
+/** Locked, the holder's role row and membership row stay as read (FOR SHARE) until the transaction ends. */
+async function roleOf(db: AppDatabase, workspaceId: string, entityId: string, userId: string, isLocked: boolean): Promise<EntityRole | null> {
+  const query = db
     .select({role: legalEntityRoles.role})
     .from(legalEntityRoles)
     .innerJoin(memberships, activeRole())
     .where(and(eq(legalEntityRoles.workspaceId, workspaceId), eq(legalEntityRoles.entityId, entityId), eq(legalEntityRoles.userId, userId)));
+  const [row] = isLocked ? await query.for('share') : await query;
   return row?.role ?? null;
 }
 
@@ -218,8 +231,17 @@ async function roleOf(db: AppDatabase, workspaceId: string, entityId: string, us
  * [93] S01, S02: the check every CIMA route makes on the server, through `handle()`'s `entity` option. The entity must be
  * in this workspace; a tenant admin may then do anything, anyone else needs a role on it that allows `action`. No role at
  * all reads exactly like an unknown id (404), so a guessed id tells nothing; a role that does not allow it is a 403.
+ * Every write makes it again inside its own transaction, `isLocked`: a role removed while the request was in flight
+ * either waits for the write to commit or refuses it, with the same 404.
  */
-export async function assertEntityAccess(db: AppDatabase, workspaceId: string, entityId: string, caller: EntityCaller, action: EntityAction): Promise<void> {
+export async function assertEntityAccess(
+  db: AppDatabase,
+  workspaceId: string,
+  entityId: string,
+  caller: EntityCaller,
+  action: EntityAction,
+  {isLocked = false}: {isLocked?: boolean} = {},
+): Promise<void> {
   const [entity] = isUuid(entityId)
     ? await db.select({id: legalEntities.id}).from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId)))
     : [];
@@ -229,7 +251,7 @@ export async function assertEntityAccess(db: AppDatabase, workspaceId: string, e
   if (caller.isTenantAdmin) {
     return;
   }
-  const role = caller.userId ? await roleOf(db, workspaceId, entityId, caller.userId) : null;
+  const role = caller.userId ? await roleOf(db, workspaceId, entityId, caller.userId, isLocked) : null;
   if (!role) {
     throw new NotFoundError(ENTITY_NOT_FOUND);
   }
@@ -350,8 +372,9 @@ function changedFields(before: Profile, after: Profile): ProfileField[] {
  * The compliance owner or a tenant admin changes the profile (AC1): only the fields sent change, and the audit note
  * names the fields, never their values. An archived entity cannot be changed. Sending what is already there records nothing.
  */
-export async function updateLegalEntity(db: AppDatabase, workspaceId: string, id: string, input: EntityInput, actor: Actor, callerUserId: string | null, now = new Date()): Promise<LegalEntityView> {
+export async function updateLegalEntity(db: AppDatabase, workspaceId: string, id: string, input: EntityInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<LegalEntityView> {
   await db.transaction(async (tx) => {
+    await assertEntityAccess(tx, workspaceId, id, caller, ENTITY_ACTION.manage, IN_WRITE);
     const [row] = await tx
       .select()
       .from(legalEntities)
@@ -372,19 +395,20 @@ export async function updateLegalEntity(db: AppDatabase, workspaceId: string, id
       return;
     }
     if (changed.includes('reportingContactIds')) {
-      await assertContacts(tx, workspaceId, after.reportingContactIds);
+      await assertContacts(tx, workspaceId, after.reportingContactIds.filter((personId) => !before.reportingContactIds.includes(personId)));
       await tx.delete(legalEntityContacts).where(eq(legalEntityContacts.entityId, id));
       await insertContacts(tx, workspaceId, id, after.reportingContactIds);
     }
     await tx.update(legalEntities).set({...entityColumns(after), updatedAt: now}).where(eq(legalEntities.id, id));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.entityChanged, subjectKind: AUDIT_SUBJECT.legalEntity, subjectId: id, note: changed.join(', ')}, actor, now);
   });
-  return getLegalEntity(db, workspaceId, id, callerUserId);
+  return getLegalEntity(db, workspaceId, id, caller.userId);
 }
 
 /** A tenant admin archives an entity (AC1): it stays, read-only, with its history. Archiving it again records nothing. */
-export async function archiveLegalEntity(db: AppDatabase, workspaceId: string, id: string, actor: Actor, callerUserId: string | null, now = new Date()): Promise<LegalEntityView> {
+export async function archiveLegalEntity(db: AppDatabase, workspaceId: string, id: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<LegalEntityView> {
   await db.transaction(async (tx) => {
+    await assertEntityAccess(tx, workspaceId, id, caller, ENTITY_ACTION.manage, IN_WRITE);
     const [archived] = await tx
       .update(legalEntities)
       .set({archivedAt: now, updatedAt: now})
@@ -394,7 +418,7 @@ export async function archiveLegalEntity(db: AppDatabase, workspaceId: string, i
       await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.entityArchived, subjectKind: AUDIT_SUBJECT.legalEntity, subjectId: id}, actor, now);
     }
   });
-  return getLegalEntity(db, workspaceId, id, callerUserId);
+  return getLegalEntity(db, workspaceId, id, caller.userId);
 }
 
 const roleColumns = {
@@ -443,16 +467,28 @@ async function insertRole(tx: AppDatabase, workspaceId: string, entityId: string
 }
 
 /** A tenant admin gives a member of the workspace a role on the entity (AC2); one active role per person and entity. */
-export async function grantEntityRole(db: AppDatabase, workspaceId: string, entityId: string, input: {userId?: unknown; role?: unknown}, actor: Actor, now = new Date()): Promise<EntityRoleView> {
+export async function grantEntityRole(
+  db: AppDatabase,
+  workspaceId: string,
+  entityId: string,
+  input: {userId?: unknown; role?: unknown},
+  actor: Actor,
+  caller: EntityCaller,
+  now = new Date(),
+): Promise<EntityRoleView> {
   const role = oneOf(input.role, ENTITY_ROLES, 'role');
-  const id = await db.transaction(async (tx) => insertRole(tx, workspaceId, entityId, await assertMember(tx, workspaceId, input.userId), role, actor, now));
+  const id = await db.transaction(async (tx) => {
+    await assertEntityAccess(tx, workspaceId, entityId, caller, ENTITY_ACTION.manage, IN_WRITE);
+    return insertRole(tx, workspaceId, entityId, await assertMember(tx, workspaceId, input.userId), role, actor, now);
+  });
   return getEntityRole(db, workspaceId, id);
 }
 
 /** A tenant admin removes a role: it stops granting anything at once and stays as history. Removing it again records nothing. */
-export async function removeEntityRole(db: AppDatabase, workspaceId: string, entityId: string, roleId: string, actor: Actor, now = new Date()): Promise<EntityRoleView> {
+export async function removeEntityRole(db: AppDatabase, workspaceId: string, entityId: string, roleId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EntityRoleView> {
   await getEntityRole(db, workspaceId, roleId, entityId);
   await db.transaction(async (tx) => {
+    await assertEntityAccess(tx, workspaceId, entityId, caller, ENTITY_ACTION.manage, IN_WRITE);
     const [removed] = await tx
       .update(legalEntityRoles)
       .set({removedAt: now})

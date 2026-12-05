@@ -56,6 +56,9 @@ export const ENTITY_ROLE_DESCRIPTION: Record<EntityRole, string> = {
   [ENTITY_ROLE.readOnlyAuditor]: 'Reads everything. Cannot change or approve anything.',
 };
 
+/** A reporting contact who has since left People: still listed in the contacts field, so they can be removed. */
+export const leftContactLabel = (name: string) => `${name} (left)`;
+
 /** A workspace Admin holds every entity as its tenant admin, with or without a role on it. */
 export const TENANT_ADMIN_LABEL = 'Tenant admin';
 

@@ -26,6 +26,7 @@ import {
   listLegalEntities,
   removeEntityRole,
   updateLegalEntity,
+  type EntityCaller,
 } from './legal-entities';
 import {createPerson, updatePerson} from './people';
 import {addUser, removeUser} from './users';
@@ -37,14 +38,14 @@ const PASSWORD = 'a long enough password';
 
 describe('[93] CIMA legal entities', () => {
   let t: TestDb;
-  let morgan: {id: string; actor: ReturnType<typeof userActor>};
+  let morgan: {id: string; actor: ReturnType<typeof userActor>; caller: EntityCaller};
   let rileyId: string;
   let priyaId: string;
 
   beforeEach(async () => {
     t = await createTestDb();
     const morganId = await addUser(t.db, t.workspaceId, {name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
-    morgan = {id: morganId, actor: userActor('Morgan Admin', morganId)};
+    morgan = {id: morganId, actor: userActor('Morgan Admin', morganId), caller: {userId: morganId, isTenantAdmin: true}};
     rileyId = await addUser(t.db, t.workspaceId, {name: 'Riley Member', email: 'riley@example.test', password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
     priyaId = (await createPerson(t.db, t.workspaceId, {name: 'Priya Natarajan', email: 'priya@example.test'})).id;
   });
@@ -74,9 +75,9 @@ describe('[93] CIMA legal entities', () => {
       myRole: null,
       archivedAt: null,
     });
-    const changed = await updateLegalEntity(t.db, t.workspaceId, entity.id, {riskProfile: ENTITY_RISK_PROFILE.high, timeZone: 'America/New_York'}, morgan.actor, morgan.id, NOW);
+    const changed = await updateLegalEntity(t.db, t.workspaceId, entity.id, {riskProfile: ENTITY_RISK_PROFILE.high, timeZone: 'America/New_York'}, morgan.actor, morgan.caller, NOW);
     expect(changed).toMatchObject({riskProfile: ENTITY_RISK_PROFILE.high, timeZone: 'America/New_York', governingBody: 'Board of directors', reportingContacts: [{id: priyaId}]});
-    const archived = await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.id, NOW);
+    const archived = await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.caller, NOW);
     expect(archived.archivedAt).toEqual(NOW);
     expect(await eventsAbout(entity.id)).toEqual([
       [AUDIT_ACTION.entityCreated, 'Morgan Admin', null, LICENCE_TYPE.corporateServices, null],
@@ -125,19 +126,19 @@ describe('[93] CIMA legal entities', () => {
 
   it('an archived entity can still be read, with its history, but no longer changed', async () => {
     const entity = await harbourTrust();
-    await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.id, NOW);
-    await expect(updateLegalEntity(t.db, t.workspaceId, entity.id, {governingBody: 'Board'}, morgan.actor, morgan.id, NOW)).rejects.toThrow(/archived/);
+    await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.caller, NOW);
+    await expect(updateLegalEntity(t.db, t.workspaceId, entity.id, {governingBody: 'Board'}, morgan.actor, morgan.caller, NOW)).rejects.toThrow(/archived/);
     expect((await getLegalEntity(t.db, t.workspaceId, entity.id, null)).governingBody).toBeNull();
     // Archiving again records nothing more.
-    await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.id, NOW);
+    await archiveLegalEntity(t.db, t.workspaceId, entity.id, morgan.actor, morgan.caller, NOW);
     expect((await eventsAbout(entity.id)).filter(([action]) => action === AUDIT_ACTION.entityArchived)).toHaveLength(1);
   });
 
   it('S02: someone removed from the workspace loses their entity roles at once, and rejoining does not bring them back', async () => {
     const entity = await harbourTrust();
-    const role = await grantEntityRole(t.db, t.workspaceId, entity.id, {userId: rileyId, role: ENTITY_ROLE.contributor}, morgan.actor, NOW);
+    const role = await grantEntityRole(t.db, t.workspaceId, entity.id, {userId: rileyId, role: ENTITY_ROLE.contributor}, morgan.actor, morgan.caller, NOW);
     // One active role per person and entity: a second is refused until the first is removed.
-    await expect(grantEntityRole(t.db, t.workspaceId, entity.id, {userId: rileyId, role: ENTITY_ROLE.readOnlyAuditor}, morgan.actor, NOW)).rejects.toThrow(/already has a role/);
+    await expect(grantEntityRole(t.db, t.workspaceId, entity.id, {userId: rileyId, role: ENTITY_ROLE.readOnlyAuditor}, morgan.actor, morgan.caller, NOW)).rejects.toThrow(/already has a role/);
     const riley = {userId: rileyId, isTenantAdmin: false};
     expect((await listLegalEntities(t.db, t.workspaceId, riley)).map((row) => row.myRole)).toEqual([ENTITY_ROLE.contributor]);
     await removeUser(t.db, t.workspaceId, rileyId, morgan.actor, NOW);
@@ -150,7 +151,7 @@ describe('[93] CIMA legal entities', () => {
       [AUDIT_ACTION.entityRoleRemoved, 'Morgan Admin', ENTITY_ROLE.contributor, null, null],
     ]);
     // Removing it again changes nothing.
-    expect((await removeEntityRole(t.db, t.workspaceId, entity.id, role.id, morgan.actor, NOW)).removedAt).not.toBeNull();
+    expect((await removeEntityRole(t.db, t.workspaceId, entity.id, role.id, morgan.actor, morgan.caller, NOW)).removedAt).not.toBeNull();
     expect(await eventsAbout(role.id)).toHaveLength(2);
   });
 });

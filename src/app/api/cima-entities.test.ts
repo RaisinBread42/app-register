@@ -1,30 +1,36 @@
 import {readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
-import {eq} from 'drizzle-orm';
+import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import CimaPage from '@/app/(register)/governance/cima/page';
 import CimaEntityLayout from '@/app/(register)/governance/cima/[entityId]/layout';
 import CimaEntitySettingsPage from '@/app/(register)/governance/cima/[entityId]/settings/page';
+import * as entityRoute from '@/app/api/cima/entities/[id]/route';
 import {
+  API_HEADER,
   APPLICATIONS_REGISTER_SCOPES,
+  AUDIT_ACTION,
+  BEARER_PREFIX,
   ENTITY_ACTION,
   ENV,
   ENTITY_ROLE,
   ENTITY_ROLES,
+  JSON_CONTENT_TYPE,
   LICENCE_TYPE,
   MEMBER_ROLE,
+  PERSON_STATUS,
   SESSION_TOKEN_PREFIX,
   mayOnEntity,
   type EntityRole,
 } from '@/lib/constants';
-import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
+import {callApi, fetchFromRoutes, ROUTES, type ApiCall} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, legalEntities, legalEntityRoles, userSessions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {sha256Hex} from '@/lib/hash';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
-import {createPerson} from '@/lib/services/people';
+import {createPerson, updatePerson} from '@/lib/services/people';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 import {exportWorkspace} from '@/lib/services/workspace-export';
@@ -130,6 +136,9 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     roles: await t.db.select().from(legalEntityRoles).orderBy(legalEntityRoles.id),
     events: (await t.db.select().from(auditEvents)).length,
   });
+  /** How many times Harbour Trust's profile has been changed, by its audit events. */
+  const profileChanges = async () =>
+    (await t.db.select().from(auditEvents).where(and(eq(auditEvents.subjectId, harbour.id), eq(auditEvents.action, AUDIT_ACTION.entityChanged)))).length;
 
   it('AC2: each of the four entity roles reads the entity and sees its own role, a workspace Admin is tenant admin of every entity without a role, and a member without a role sees none', async () => {
     for (const [holder, role, name] of HOLDERS) {
@@ -235,6 +244,29 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     expect(missing).toEqual([]);
   });
 
+  it('S02: a role removed while the request is still sending its body grants nothing: the change is refused with the same 404', async () => {
+    // The compliance owner sends the headers, then holds the body back; the tenant admin removes their role meanwhile.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await callApi(tokens.admin, 'POST', `/api/cima/entities/${harbour.id}/roles/${harbour.roleIds.owner}/remove`);
+          controller.enqueue(new TextEncoder().encode(JSON.stringify({governingBody: 'Changed after the role was removed'})));
+          controller.close();
+        },
+      },
+      {highWaterMark: 0},
+    );
+    const request = new Request(`http://localhost/api/cima/entities/${harbour.id}`, {
+      method: 'PATCH',
+      headers: {[API_HEADER.authorization]: BEARER_PREFIX + tokens.owner, [API_HEADER.idempotencyKey]: crypto.randomUUID(), [API_HEADER.contentType]: JSON_CONTENT_TYPE},
+      body,
+      duplex: 'half',
+    } as RequestInit & {duplex: 'half'});
+    const response = await entityRoute.PATCH(request, {params: Promise.resolve({id: harbour.id})});
+    const [row] = await t.db.select().from(legalEntities).where(eq(legalEntities.id, harbour.id));
+    expect({status: response.status, governingBody: row.governingBody, changes: await profileChanges()}).toEqual({status: 404, governingBody: null, changes: 0});
+  });
+
   it('an AI agent signed in for an Admin, or an API key restricted to the register, is refused on every CIMA route', async () => {
     const agentToken = `${SESSION_TOKEN_PREFIX}agent-for-cima-test`;
     await t.db.insert(userSessions).values({id: newId(), workspaceId: workspaceA, userId: adminId, tokenHash: sha256Hex(agentToken), expiresAt: new Date(Date.now() + 3_600_000), agentName: 'Claude'});
@@ -261,5 +293,28 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     // Harbour's role, removed through Cedar's path, is not found and stays.
     expect((await callApi(tokens.admin, 'POST', `/api/cima/entities/${cedar}/roles/${harbour.roleIds.auditor}/remove`)).status).toBe(404);
     expect((await callApi(tokens.auditor, 'GET', `/api/cima/entities/${harbour.id}`)).status).toBe(200);
+  });
+
+  it('a reporting contact is one person however their id is written, and one who has since left stays until removed: sent back it is kept, added anew it is refused', async () => {
+    const patchContacts = (reportingContactIds: string[]) => callApi(tokens.owner, 'PATCH', `/api/cima/entities/${harbour.id}`, {body: {reportingContactIds}});
+    const contactsOf = (call: ApiCall) => [call.status, call.body.entity.reportingContacts.map((contact: {id: string}) => contact.id).sort()];
+    // The same person, in upper case and named twice, is no change at all.
+    expect(contactsOf(await patchContacts([contactId.toUpperCase(), contactId]))).toEqual([200, [contactId]]);
+    expect(await profileChanges()).toBe(0);
+
+    await updatePerson(t.db, workspaceA, contactId, {status: PERSON_STATUS.left, leftOn: '2026-11-30'});
+    const samId = (await createPerson(t.db, workspaceA, {name: 'Sam Okafor', email: 'sam@example.test'})).id;
+    // Settings offers the contact who left, marked so, beside everyone active, so they can be kept or removed.
+    vi.stubEnv(ENV.appUrl, 'http://register.test');
+    vi.stubGlobal('fetch', fetchFromRoutes);
+    cookieToken = tokens.owner;
+    expect((await CimaEntitySettingsPage({params: Promise.resolve({entityId: harbour.id})})).props.people).toEqual([
+      {id: samId, name: 'Sam Okafor'},
+      {id: contactId, name: 'Priya Natarajan (left)'},
+    ]);
+    expect(contactsOf(await patchContacts([contactId, samId]))).toEqual([200, [contactId, samId].sort()]);
+    expect(contactsOf(await patchContacts([samId]))).toEqual([200, [samId]]);
+    expect((await patchContacts([samId, contactId])).status).toBe(400);
+    expect(await profileChanges()).toBe(2);
   });
 });
