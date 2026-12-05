@@ -93,6 +93,8 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.invitationCreated]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.invitationRevoked]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.invitationAccepted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.shareLinkCreated]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.shareLinkRevoked]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.relationshipAdded]: HISTORY_CHANGE.relationship,
   [AUDIT_ACTION.relationshipRemoved]: HISTORY_CHANGE.relationship,
   [AUDIT_ACTION.accessAdded]: HISTORY_CHANGE.access,

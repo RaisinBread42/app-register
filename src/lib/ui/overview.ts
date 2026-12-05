@@ -139,6 +139,11 @@ export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.appName.localeCompare(b.appName) || a.kind.localeCompare(b.kind));
 }
 
+/** What a coming date is, in words: "notice deadline", "renewal, auto-renews" or "renewal". */
+export function dateKindWords(row: DateRowData): string {
+  return row.kind === DATE_KIND.notice ? 'notice deadline' : row.isAutoRenew ? 'renewal, auto-renews' : 'renewal';
+}
+
 const SHORT_DATE = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'});
 
 /** [77] "14 Dec", as Coming up shows a date; a passed date from another year keeps its year. */

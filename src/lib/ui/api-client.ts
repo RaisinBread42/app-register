@@ -1,5 +1,6 @@
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
+import type {SharedSummary} from '@/lib/services/share-links';
 import {
   API_HEADER,
   API_HOSTING_CATALOG,
@@ -577,6 +578,9 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
+/** [90] A read-only share link; `token` and `url` only in the answer that made it. */
+export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
+export type {SharedSummary};
 export type FirstAdminInput = {setupPassword: string; name: string; email: string; password: string};
 
 /** Ids are UUIDs. Anything else (a slash, `..`) could step into another API path, so it is a 404 here. */
@@ -594,11 +598,11 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
   async function request<T>(
     method: string,
     path: string,
-    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean; isRawAnswer?: boolean} = {},
+    options: {body?: unknown; text?: string; idempotencyKey?: string; isTextAnswer?: boolean; isFileAnswer?: boolean; isRawAnswer?: boolean; headers?: Record<string, string>} = {},
   ): Promise<T> {
     const content = options.text ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
     const token = typeof apiKey === 'string' ? apiKey : await apiKey();
-    const headers: Record<string, string> = token ? {[API_HEADER.authorization]: BEARER_PREFIX + token} : {};
+    const headers: Record<string, string> = {...options.headers, ...(token ? {[API_HEADER.authorization]: BEARER_PREFIX + token} : {})};
     if (options.idempotencyKey !== undefined) {
       headers[API_HEADER.idempotencyKey] = options.idempotencyKey;
     }
@@ -811,6 +815,21 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async renameWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
       return (await patch<{workspace: Workspace}>(API_ROUTES.workspace, idempotencyKey, {name})).workspace;
+    },
+    /** [90] The read-only share links that still work (Admin only). */
+    async listShareLinks(): Promise<ShareLink[]> {
+      return (await get<{shareLinks: ShareLink[]}>(API_ROUTES.shareLinks)).shareLinks;
+    },
+    async createShareLink(idempotencyKey: string, expiresInDays: number): Promise<ShareLink> {
+      return (await post<{shareLink: ShareLink}>(API_ROUTES.shareLinks, idempotencyKey, {expiresInDays})).shareLink;
+    },
+    async revokeShareLink(idempotencyKey: string, id: string): Promise<ShareLink> {
+      return (await post<{shareLink: ShareLink}>(`${API_ROUTES.shareLinks}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).shareLink;
+    },
+    /** [90] The summary a share link opens, with no token; the visitor's address is passed on for the rate limit. */
+    async sharedSummary(token: string, visitor: string | null): Promise<SharedSummary> {
+      const headers: Record<string, string> = visitor ? {[API_HEADER.forwardedFor]: visitor} : {};
+      return (await request<{summary: SharedSummary}>(HTTP_METHOD.get, `${API_ROUTES.shared}/${encodeURIComponent(token)}`, {headers})).summary;
     },
     async listInvitations(): Promise<Invitation[]> {
       return (await get<{invitations: Invitation[]}>(API_ROUTES.workspaceInvitations)).invitations;

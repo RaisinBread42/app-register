@@ -14,6 +14,7 @@ import {
   type AppImportCounts,
   type ImportPlan,
   type ApiKeyInput,
+  type ShareLink,
   type ContractInput,
   type EnteredNoticeInput,
   type NewUserInput,
@@ -316,6 +317,25 @@ export async function inviteMemberAction(idempotencyKey: string, input: InviteIn
 /** [81] Admin: revokes an open invitation. */
 export async function revokeInvitationAction(idempotencyKey: string, id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().revokeInvitation(idempotencyKey, id));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export type CreateShareLinkResult = ActionResult & {shareLink?: ShareLink};
+
+/** [90] Admin: makes a read-only share link; its address is only in this answer. */
+export async function createShareLinkAction(idempotencyKey: string, expiresInDays: number): Promise<CreateShareLinkResult> {
+  let shareLink: ShareLink | undefined;
+  const result = await runAction(async () => {
+    shareLink = await apiClient().createShareLink(idempotencyKey, expiresInDays);
+  });
+  revalidatePath(ROUTES.settings);
+  return {...result, shareLink};
+}
+
+/** [90] Admin: revokes a share link; it stops working at once. */
+export async function revokeShareLinkAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeShareLink(idempotencyKey, id));
   revalidatePath(ROUTES.settings);
   return result;
 }
