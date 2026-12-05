@@ -97,6 +97,8 @@ import * as agentRequest from '@/app/api/agent-connections/requests/[code]/route
 import * as agentRequestDecision from '@/app/api/agent-connections/requests/[code]/decision/route';
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
+import * as invitationsRoute from '@/app/api/invitations/route';
+import * as invitationAcceptRoute from '@/app/api/invitations/[id]/accept/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
 import * as mcpRoute from '@/app/api/mcp/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
@@ -177,6 +179,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/shared/{token}': sharedRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
+  '/api/invitations': invitationsRoute,
+  '/api/invitations/{id}/accept': invitationAcceptRoute,
   '/api/retention/apply': retentionRoute,
   '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
   '/api/settings/source-credentials': sourceCredentialsRoute,

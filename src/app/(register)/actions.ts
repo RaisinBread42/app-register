@@ -1,10 +1,11 @@
 'use server';
 
 import {revalidatePath} from 'next/cache';
-import {cookies} from 'next/headers';
+import {cookies, headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
+import {visitorAddress} from '@/lib/rate-limit';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
 import {
@@ -277,10 +278,27 @@ export async function signOutAction(): Promise<void> {
   redirect(destination);
 }
 
-/** [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). */
+/**
+ * [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). [111] The
+ * visitor's address goes along for the rate limit.
+ */
 export async function createWorkspaceAction(idempotencyKey: string, name: string): Promise<ActionResult> {
+  const visitor = visitorAddress((await headers()).get(API_HEADER.forwardedFor));
   const result = await runAction(async () => {
-    const workspace = await apiClient().createWorkspace(idempotencyKey, name);
+    const workspace = await apiClient().createWorkspace(idempotencyKey, name, visitor);
+    await apiClient().switchWorkspace(workspace.id);
+  });
+  if (!result.ok) {
+    return result;
+  }
+  revalidatePath(ROUTES.home, 'layout');
+  redirect(ROUTES.home);
+}
+
+/** [111] Joins the workspace of one of the person's open invitations, moves this session there and opens its Overview. */
+export async function joinInvitationAction(invitationId: string): Promise<ActionResult> {
+  const result = await runAction(async () => {
+    const workspace = await apiClient().acceptInvitation(invitationId);
     await apiClient().switchWorkspace(workspace.id);
   });
   if (!result.ok) {

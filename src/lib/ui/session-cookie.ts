@@ -1,5 +1,14 @@
 import {cookies} from 'next/headers';
-import {COGNITO_FLOW_COOKIE, COGNITO_SIGNED_IN_AS_COOKIE, COGNITO_SIGNED_IN_AS_MINUTES, ROUTES, SESSION_COOKIE} from '@/lib/constants';
+import {
+  COGNITO_FLOW_COOKIE,
+  COGNITO_INVITATIONS_COOKIE,
+  COGNITO_SIGNED_IN_AS_COOKIE,
+  COGNITO_SIGNED_IN_AS_MINUTES,
+  MEMBER_ROLES,
+  ROUTES,
+  SESSION_COOKIE,
+} from '@/lib/constants';
+import type {MyInvitation} from './api-client';
 import {COGNITO_FLOW_SECONDS, flowCookieValue, readFlowCookie, type CognitoFlow} from './cognito-flow';
 
 /**
@@ -37,17 +46,33 @@ export async function takeCognitoFlow(): Promise<CognitoFlow | null> {
   return flow;
 }
 
-/** [82] The email of someone Cognito signed in who is in no workspace yet: only the sign-in page reads it, for a few minutes. */
-export async function keepSignedInAs(email: string): Promise<void> {
-  (await cookies()).set(COGNITO_SIGNED_IN_AS_COOKIE, email, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isSecure(),
-    path: ROUTES.signIn,
-    maxAge: COGNITO_SIGNED_IN_AS_MINUTES * 60,
-  });
+/**
+ * [82] The email of someone Cognito signed in who is in no workspace yet, and [111] their open invitations: only the
+ * sign-in page reads them, for a few minutes, to name the email and offer Join for each invitation.
+ */
+export async function keepSignedInAs(email: string, invitations: MyInvitation[] = []): Promise<void> {
+  const jar = await cookies();
+  const options = {httpOnly: true, sameSite: 'lax', secure: isSecure(), path: ROUTES.signIn, maxAge: COGNITO_SIGNED_IN_AS_MINUTES * 60} as const;
+  jar.set(COGNITO_SIGNED_IN_AS_COOKIE, email, options);
+  jar.set(COGNITO_INVITATIONS_COOKIE, Buffer.from(JSON.stringify(invitations)).toString('base64url'), options);
 }
 
 export async function signedInAs(): Promise<string | null> {
   return (await cookies()).get(COGNITO_SIGNED_IN_AS_COOKIE)?.value ?? null;
+}
+
+/** [111] The open invitations kept with `keepSignedInAs`; none when the cookie is missing or not one this server wrote. */
+export async function invitationsWaiting(): Promise<MyInvitation[]> {
+  const value = (await cookies()).get(COGNITO_INVITATIONS_COOKIE)?.value;
+  try {
+    const invitations: unknown = JSON.parse(Buffer.from(value ?? '', 'base64url').toString());
+    return Array.isArray(invitations) ? invitations.filter(isInvitation) : [];
+  } catch {
+    return [];
+  }
+}
+
+function isInvitation(value: unknown): value is MyInvitation {
+  const invitation = value as Partial<MyInvitation> | null;
+  return typeof invitation?.id === 'string' && typeof invitation.workspaceName === 'string' && MEMBER_ROLES.includes(invitation.role as MyInvitation['role']);
 }

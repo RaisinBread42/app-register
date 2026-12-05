@@ -1,20 +1,24 @@
 import {HTTP_STATUS, OAUTH_PARAM, ROUTES, SIGN_IN_ERROR, SIGN_IN_ERRORS, UI_QUERY, type SignInError} from '@/lib/constants';
-import {ApiError, type CognitoSessionStart} from './api-client';
+import {ApiError, type CognitoSessionStart, type CognitoSignInRequest, type MyInvitation} from './api-client';
 import {isSameState, type CognitoFlow} from './cognito-flow';
 import {safeNextPath} from './ui-access';
 
 /**
  * [82] What `/auth/callback` does when Cognito sends the browser back: the flow this browser started must still be
  * there (it is read once) and its state must match; then the API exchanges the code and verifies the ID token, and the
- * person goes to the page they asked for, in their starting workspace (a new person's own, if they had none). Anything
- * else goes back to sign-in with a reason in words, never the token or what Cognito said. Someone in no workspace yet
- * gets no session: the sign-in page names the email they signed in with and asks them to get an invitation.
+ * person goes to the page they asked for, in their starting workspace. Anything else goes back to sign-in with a reason
+ * in words, never the token or what Cognito said. Someone in no workspace yet gets no session: the sign-in page names
+ * the email they signed in with, offers Join for each of their open invitations and to start their own workspace
+ * ([111]). What they choose rides in the next flow, and the API does it as they come back.
  */
 
-/** `signedInAs`: the email of someone Cognito signed in who is in no workspace yet, for the sign-in page to name. */
-export type CallbackOutcome = {session: CognitoSessionStart | null; destination: string; signedInAs?: string};
+/**
+ * `signedInAs`: the email of someone Cognito signed in who is in no workspace yet, for the sign-in page to name, with
+ * `invitations`, their open invitations to join.
+ */
+export type CallbackOutcome = {session: CognitoSessionStart | null; destination: string; signedInAs?: string; invitations?: MyInvitation[]};
 
-type SignInWithCognito = (input: {code: string; codeVerifier: string; nonce: string}) => Promise<CognitoSessionStart>;
+type SignInWithCognito = (input: CognitoSignInRequest) => Promise<CognitoSessionStart>;
 
 export async function finishCognitoSignIn(flow: CognitoFlow | null, params: URLSearchParams, signIn: SignInWithCognito): Promise<CallbackOutcome> {
   if (!flow) {
@@ -31,12 +35,21 @@ export async function finishCognitoSignIn(flow: CognitoFlow | null, params: URLS
     return refused(SIGN_IN_ERROR.failed);
   }
   try {
-    const session = await signIn({code, codeVerifier: flow.verifier, nonce: flow.nonce});
+    const session = await signIn({
+      code,
+      codeVerifier: flow.verifier,
+      nonce: flow.nonce,
+      ...(flow.invitationId ? {invitationId: flow.invitationId} : {}),
+      ...(flow.workspaceName ? {workspaceName: flow.workspaceName} : {}),
+    });
     return {session, destination: safeNextPath(flow.next, ROUTES.home)};
   } catch (error) {
+    if (error instanceof ApiError && error.status === HTTP_STATUS.tooManyRequests) {
+      return refused(SIGN_IN_ERROR.tooManyWorkspaces);
+    }
     if (error instanceof ApiError && error.status === HTTP_STATUS.forbidden && SIGN_IN_ERRORS.includes(error.code as SignInError)) {
       const refusal = refused(error.code as SignInError);
-      return error.code === SIGN_IN_ERROR.noWorkspace && error.email ? {...refusal, signedInAs: error.email} : refusal;
+      return error.code === SIGN_IN_ERROR.noWorkspace && error.email ? {...refusal, signedInAs: error.email, invitations: error.invitations} : refusal;
     }
     if (error instanceof ApiError && error.status === HTTP_STATUS.notFound) {
       return refused(SIGN_IN_ERROR.notConfigured);
