@@ -15,8 +15,8 @@ import {useAction} from './_components/use-action';
 const STEP_COPY: Record<OnboardingStep, {label: string; description: string; href: string}> = {
   [ONBOARDING_STEP.addApps]: {
     label: 'Add your applications',
-    description: 'One at a time, or many at once from a CSV file.',
-    href: ROUTES.applications,
+    description: 'Find them where you already keep them (GitHub, Azure DevOps, Entra ID or a CSV file), or add one at a time.',
+    href: ROUTES.getStarted,
   },
   [ONBOARDING_STEP.connectSources]: {
     label: 'Connect sources',

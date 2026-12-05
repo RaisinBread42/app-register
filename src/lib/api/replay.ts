@@ -14,8 +14,10 @@ import {getRelationship} from '@/lib/services/relationships';
 import {getProposal} from '@/lib/services/change-log';
 import {getEntraConnection} from '@/lib/services/entra-sync';
 import {getAzureConnection} from '@/lib/services/azure-sync';
+import {addedWithoutRepository} from '@/lib/services/discovery';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
+import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
 import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
@@ -25,8 +27,9 @@ import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
  * answered about, read again as it is now, in the shape that route answers
  * with. A resource that has since been deleted is a 404, like any read.
  * An API key replay never includes the secret (it was shown only on first create).
+ * `userId`: [93] the signed-in caller, whose own role a legal entity answers with (null for an API key).
  */
-export async function replayBody(db: AppDatabase, workspaceId: string, resource: WrittenResource): Promise<unknown> {
+export async function replayBody(db: AppDatabase, workspaceId: string, resource: WrittenResource, userId: string | null = null): Promise<unknown> {
   switch (resource.kind) {
     case RESOURCE_KIND.app:
       return {app: await getApp(db, workspaceId, resource.id)};
@@ -63,12 +66,18 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       }
       return {azure};
     }
+    case RESOURCE_KIND.legalEntity:
+      return {entity: await getLegalEntity(db, workspaceId, resource.id, userId)};
+    case RESOURCE_KIND.entityRole:
+      return {role: await getEntityRole(db, workspaceId, resource.id)};
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
     case RESOURCE_KIND.accessImport:
       return {import: resource.counts};
+    case RESOURCE_KIND.discoveryAdd:
+      return {import: resource.counts, withoutRepository: await addedWithoutRepository(db, workspaceId)};
     case RESOURCE_KIND.apiKey: {
       const apiKey = (await listApiKeys(db, workspaceId)).find((row) => row.id === resource.id);
       if (!apiKey) {

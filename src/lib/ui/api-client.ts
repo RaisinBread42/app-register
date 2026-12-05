@@ -40,6 +40,8 @@ import {
   type OnboardingStep,
   type SourceProvider,
   type AzureResourceKind,
+  type DiscoverySource,
+  type CandidateLeftOutReason,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -71,6 +73,10 @@ import {
   type ProposalStatus,
   type SyncSource,
   type StackCheckFinding,
+  type EntityRiskProfile,
+  type EntityRole,
+  type LicenceType,
+  type RegulatedStatus,
 } from '@/lib/constants';
 
 /**
@@ -480,7 +486,43 @@ export type AzureConnection = {
   linkedCount: number;
   unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
 };
-export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
+export type SourceCredential = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  /** [84] Where "Find my applications" looks; null: a token for linking only. */
+  organization: string | null;
+  project: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean; total: number | null}[]};
+/** [84] An app an add created from a found repository that is not linked to it. */
+export type AddedWithoutRepository = {appId: string; app: string; repository: string};
+export type Candidate = {
+  id: string;
+  name: string;
+  kind: AppKind;
+  source: SyncSource;
+  sourceLabel: string;
+  location: string | null;
+  description: string | null;
+  leftOutReason: CandidateLeftOutReason | null;
+  guessedOwner: {id: string; name: string} | null;
+  packageCount: number | null;
+  detail: string | null;
+  readError: string | null;
+  resources: {name: string; kind: string; environment: string | null}[];
+  /** [84] The application of its name already in the register: "Link to ‹App›" (unless it holds another repository). */
+  registerApp: {id: string; name: string} | null;
+  foundAt: string;
+};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -653,6 +695,34 @@ export type Invitation = {id: string; email: string; role: MemberRole; invitedBy
 export type InviteInput = {email: string; role: MemberRole};
 /** [111] One of the signed-in person's own open invitations: which workspace, as what, and who invited them (a name). */
 export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null};
+/** [93] A CIMA legal entity, as `LegalEntity` in the OpenAPI spec. A null value is a gap nobody has recorded yet. */
+export type LegalEntity = {
+  id: string;
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContacts: PersonRef[];
+  complianceOwners: PersonRef[];
+  myRole: EntityRole | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [93] What a form sends for a legal entity's profile; a new one may also name its compliance owner. */
+export type LegalEntityInput = {
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContactIds: string[];
+  complianceOwnerUserId?: string | null;
+};
+export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -933,6 +1003,31 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async getPlan(): Promise<PlanUsage> {
       return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
     },
+    /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
+    async listLegalEntities(): Promise<LegalEntity[]> {
+      return (await get<{entities: LegalEntity[]}>(API_ROUTES.cimaEntities)).entities;
+    },
+    async getLegalEntity(id: string): Promise<LegalEntity> {
+      return (await get<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`)).entity;
+    },
+    async createLegalEntity(idempotencyKey: string, input: LegalEntityInput): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(API_ROUTES.cimaEntities, idempotencyKey, input)).entity;
+    },
+    async updateLegalEntity(idempotencyKey: string, id: string, input: Omit<LegalEntityInput, 'complianceOwnerUserId'>): Promise<LegalEntity> {
+      return (await patch<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`, idempotencyKey, input)).entity;
+    },
+    async archiveLegalEntity(idempotencyKey: string, id: string): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.archive}`, idempotencyKey)).entity;
+    },
+    async listEntityRoles(id: string): Promise<EntityRoleGrant[]> {
+      return (await get<{roles: EntityRoleGrant[]}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`)).roles;
+    },
+    async grantEntityRole(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`, idempotencyKey, input)).role;
+    },
+    async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {
       return (await get<{shareLinks: ShareLink[]}>(API_ROUTES.shareLinks)).shareLinks;
@@ -999,7 +1094,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return get(API_ROUTES.sourceCredentials);
     },
     /** [42][53] Needs an Idempotency-Key: a repeat answers with the first credential (never the secret). */
-    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
+    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string}): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(API_ROUTES.sourceCredentials, idempotencyKey, input)).credential;
     },
     async rotateSourceCredential(idempotencyKey: string, id: string, token: string): Promise<SourceCredential> {
@@ -1017,6 +1112,22 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
       return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [84] The sources "Where are your apps?" offers, and the applications they found that wait to be added. */
+    async getDiscovery(): Promise<Discovery> {
+      return get<Discovery>(API_ROUTES.discovery);
+    },
+    /** [84] Reads every connected source; safe to repeat, so no Idempotency-Key. */
+    async findApplications(): Promise<DiscoveryOutcome[]> {
+      return (await request<{outcomes: DiscoveryOutcome[]}>(HTTP_METHOD.post, API_ROUTES.discoveryFind)).outcomes;
+    },
+    /** [84] Adds the ticked candidates in one go: all or nothing. */
+    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}> {
+      return post<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}>(API_ROUTES.discoveryAdd, idempotencyKey, {items});
+    },
+    /** [84] Safe to repeat, so no Idempotency-Key. */
+    async linkCandidate(candidateId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.discoveryCandidates}/${encodeURIComponent(candidateId)}/link`, {body: {appId}});
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

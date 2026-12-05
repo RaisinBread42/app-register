@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies, headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {visitorAddress} from '@/lib/rate-limit';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
@@ -12,7 +12,9 @@ import {
   apiClient,
   signOutApiClient,
   type ApiKey,
+  type AddedWithoutRepository,
   type AppImportCounts,
+  type DiscoveryOutcome,
   type ImportPlan,
   type ApiKeyInput,
   type ShareLink,
@@ -29,6 +31,7 @@ import {
   type PlannedEmail,
   type DependencyImport,
   type PersonInput,
+  type LegalEntityInput,
   type StatusChangeInput,
   type UndoTarget,
 } from '@/lib/ui/api-client';
@@ -519,10 +522,42 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
 /** [42][53] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
 export async function addSourceCredentialAction(
   idempotencyKey: string,
-  input: {provider: SourceProvider; label: string; token: string},
+  input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string},
 ): Promise<ActionResult> {
   const result = await runAction(() => apiClient().addSourceCredential(idempotencyKey, input));
   revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.getStarted);
+  return result;
+}
+
+/** [84] "Find my applications": reads every connected source, then the review shows what they found. */
+export async function findApplicationsAction(): Promise<ActionResult & {outcomes?: DiscoveryOutcome[]}> {
+  let outcomes: DiscoveryOutcome[] | undefined;
+  const result = await runAction(async () => {
+    outcomes = await apiClient().findApplications();
+  });
+  revalidatePath(ROUTES.getStarted);
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, outcomes};
+}
+
+/** [84] "Add N applications": the ticked candidates in one go, each with the owner picked or guessed. */
+/** [84] "Add N applications": the counts, and the apps added without their repository (never silent: the review lists them). */
+export async function addCandidatesAction(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportResult & {withoutRepository?: AddedWithoutRepository[]}> {
+  let answer: {import: AppImportCounts; withoutRepository: AddedWithoutRepository[]} | undefined;
+  const result = await runAction(async () => {
+    answer = await apiClient().addCandidates(idempotencyKey, items);
+  });
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, counts: answer?.import, withoutRepository: answer?.withoutRepository};
+}
+
+/** [84] "Link to ‹App›": a found repository or Azure group joins the application of its name already in the register. */
+export async function linkCandidateAction(candidateId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkCandidate(candidateId, appId));
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
   return result;
 }
 
@@ -652,5 +687,45 @@ export async function markAccessRemovedAction(idempotencyKey: string, appId: str
 export async function handOverAction(idempotencyKey: string, personId: string, input: HandOverInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().handOver(idempotencyKey, personId, input));
   refreshApps();
+  return result;
+}
+
+/** [93] Every Governance › CIMA page shows the entity and its roles. */
+function refreshCima() {
+  revalidatePath(ROUTES.governanceCima, 'layout');
+}
+
+/** [93] Admin: adds a CIMA legal entity, with its compliance owner when one is named. */
+export async function createLegalEntityAction(idempotencyKey: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createLegalEntity(idempotencyKey, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] The compliance owner or an Admin changes a legal entity's profile. */
+export async function updateLegalEntityAction(idempotencyKey: string, id: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateLegalEntity(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: archives a legal entity; its records stay readable. */
+export async function archiveLegalEntityAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().archiveLegalEntity(idempotencyKey, id));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: gives a member of the workspace a role on a legal entity. */
+export async function grantEntityRoleAction(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().grantEntityRole(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: removes someone's role on a legal entity; it stops granting anything at once. */
+export async function removeEntityRoleAction(idempotencyKey: string, id: string, roleId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeEntityRole(idempotencyKey, id, roleId));
+  refreshCima();
   return result;
 }

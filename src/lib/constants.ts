@@ -48,6 +48,11 @@ export const ROUTES = {
   pricing: '/pricing',
   /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
   share: '/share',
+  /** [84] "Where are your apps?": connect the sources, then review what they found and add it in one go. */
+  getStarted: '/get-started',
+  getStartedReview: '/get-started/review',
+  /** [93] Governance › CIMA: the legal entities the person can see; each entity's tabs are under `/governance/cima/:id`. */
+  governanceCima: '/governance/cima',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -405,6 +410,17 @@ export const API_ROUTES = {
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
   shareLinks: `${API_PATH_PREFIX}/share-links`,
   shared: `${API_PATH_PREFIX}/shared`,
+  /** [84] `GET` the sources and the applications they found; `POST …/find` reads the sources; `POST …/add` adds the ticked ones. */
+  discovery: `${API_PATH_PREFIX}/discovery`,
+  discoveryFind: `${API_PATH_PREFIX}/discovery/find`,
+  discoveryAdd: `${API_PATH_PREFIX}/discovery/add`,
+  /** [84] `POST …/candidates/:id/link`: links a candidate to the application of its name already in the register. */
+  discoveryCandidates: `${API_PATH_PREFIX}/discovery/candidates`,
+  /**
+   * [93] CIMA legal entities: `GET` those the caller can see, `POST` adds one (Admin only). Everything about one entity
+   * is under `/:id` (`/archive`, `/roles`, `/roles/:roleId/remove`), so every route can check the caller's entity role.
+   */
+  cimaEntities: `${API_PATH_PREFIX}/cima/entities`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -479,6 +495,8 @@ export const API_SUB_ROUTE = {
   /** [80] `GET /api/apps/:id/icon` serves the stored icon; `POST .../icon/refresh` fetches it again; `POST .../icon/initials` clears it. */
   icon: 'icon',
   initials: 'initials',
+  /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
+  roles: 'roles',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -793,6 +811,15 @@ export const AUDIT_ACTION = {
   /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
   shareLinkCreated: 'share_link.created',
   shareLinkRevoked: 'share_link.revoked',
+  /** [84] An application was added from what a source found (to: the source; the note names what it found there). */
+  appAddedFromSource: 'app.added_from_source',
+  /** [93] A CIMA legal entity was added (to: its licence type), its profile changed (the note names the fields), or it was archived. */
+  entityCreated: 'cima.entity_created',
+  entityChanged: 'cima.entity_changed',
+  entityArchived: 'cima.entity_archived',
+  /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
+  entityRoleGranted: 'cima.role_granted',
+  entityRoleRemoved: 'cima.role_removed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -808,6 +835,9 @@ export const AUDIT_SUBJECT = {
   invitation: 'workspace_invitation',
   /** [90] A read-only share link to the workspace summary. */
   shareLink: 'share_link',
+  /** [93] A CIMA legal entity, and someone's role on one. */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1459,11 +1489,16 @@ export const RESOURCE_KIND = {
   shareLink: 'share_link',
   /** [86] The workspace's Azure connection (connected or its secret replaced); a replay never shows the secret. */
   azureConnection: 'azure_connection',
+  /** [84] "Add N applications": replayed from its counts, with the apps still added without their repository. */
+  discoveryAdd: 'discovery_add',
+  /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 /** Resource kinds whose replay is the counts stored with the key, not a row read again. */
-export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport] as const;
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport, RESOURCE_KIND.discoveryAdd] as const;
 export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
 export function isCounted(kind: string): kind is CountedResourceKind {
   return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);
@@ -1791,6 +1826,10 @@ export const PROPOSAL_KIND = {
   azureLink: 'azure_link',
   /** [86] The same, in an environment the app does not list yet: add it as that environment of the app? */
   azureEnvironment: 'azure_environment',
+  /** [84] A repository of a connected GitHub organisation or Azure DevOps project: accepting adds an in-house app linked to it. */
+  repositoryApp: 'repository_app',
+  /** [84] An Azure resource no tag links that matches no app: accepting adds an in-house app linked to it. */
+  azureApp: 'azure_resource_app',
 } as const;
 export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
@@ -1821,6 +1860,40 @@ export const DEPLOYS_ARE_TRUTH_DAYS = 30;
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */
 export const CHANGES_WINDOW_DAYS = 7;
+// [84] Connect sources and bulk review
+/** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
+export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/**
+ * [84] Candidates whose accepting links a source to the new app (a repository, an Azure resource): only an Admin with
+ * full rights decides them (D18), and they wait in the bulk review instead of New this week (a source can find hundreds).
+ */
+export const LINKING_CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/**
+ * Most repositories one organisation or project is read for (one page of the code host's list): each costs 3 to 4 calls
+ * inside the find request. Past it the find and the review say "Read the first 100 of N repositories".
+ */
+export const DISCOVERY_MAX_REPOSITORIES = 100;
+/** Longest repository description kept; a longer one is cut. */
+export const REPOSITORY_DESCRIPTION_MAX_LENGTH = 200;
+/** Most candidates one "Add N applications" adds. */
+export const DISCOVERY_MAX_ADD = DISCOVERY_MAX_REPOSITORIES + 200;
+/** Why a candidate starts unticked: it does not look like an application. */
+export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'} as const;
+export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
+export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+/**
+ * [84] Why a candidate starts unticked in the review: a repository's stored reason, an Azure group of databases only, an
+ * active application of its name already in the register (`inRegister`: Link to it instead), or that application already
+ * holding another repository (`appHasRepository`). None of these but the stored reason is kept in the database.
+ */
+export const CANDIDATE_LEFT_OUT_REASON = {...LEFT_OUT_REASON, onlyDatabases: 'only_databases', inRegister: 'in_register', appHasRepository: 'app_has_repository'} as const;
+export type CandidateLeftOutReason = (typeof CANDIDATE_LEFT_OUT_REASON)[keyof typeof CANDIDATE_LEFT_OUT_REASON];
+/** A repository name that reads as tests or a sandbox: one of these words between separators. */
+export const TEST_REPOSITORY_PATTERN = /(^|[-_. ])(test|tests|testing|sandbox)([-_. ]|$)/i;
+/** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */
+export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
+export const DISCOVERY_SOURCES = Object.values(DISCOVERY_SOURCE);
+export type DiscoverySource = (typeof DISCOVERY_SOURCES)[number];
 // [91] The free public stack check
 /** Largest pasted package.json, or one read from a public GitHub repository. */
 export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;
@@ -1932,3 +2005,89 @@ export const AZURE_NAME_MAX_LENGTH = 260;
 export const AZURE_ID_MAX_LENGTH = 1000;
 /** Most unlinked resources the Azure card lists by name; the rest are counted. */
 export const AZURE_UNLINKED_SHOWN = 20;
+
+// [93] CIMA readiness: legal entities and entity roles (spec F01, §4 and §5; decisions C1, C2 and C9)
+/** The licence a legal entity holds. An investment fund is a mutual fund or a private fund: R1 3.1 footnote 1 treats them apart. */
+export const LICENCE_TYPE = {
+  corporateServices: 'corporate_services',
+  banking: 'banking',
+  mutualFund: 'mutual_fund',
+  privateFund: 'private_fund',
+  insurance: 'insurance',
+  vasp: 'vasp',
+  other: 'other',
+} as const;
+export const LICENCE_TYPES = Object.values(LICENCE_TYPE);
+export type LicenceType = (typeof LICENCE_TYPES)[number];
+/** Whether CIMA regulates the entity. Null until someone records it, and then it shows as a gap. */
+export const REGULATED_STATUS = {regulated: 'regulated', applying: 'applying', notRegulated: 'not_regulated'} as const;
+export const REGULATED_STATUSES = Object.values(REGULATED_STATUS);
+export type RegulatedStatus = (typeof REGULATED_STATUSES)[number];
+/** The entity's own risk profile. Null until someone records it, and then it shows as a gap. */
+export const ENTITY_RISK_PROFILE = {low: 'low', medium: 'medium', high: 'high'} as const;
+export const ENTITY_RISK_PROFILES = Object.values(ENTITY_RISK_PROFILE);
+export type EntityRiskProfile = (typeof ENTITY_RISK_PROFILES)[number];
+/** C9: a new legal entity's time zone. */
+export const DEFAULT_ENTITY_TIME_ZONE = 'America/Cayman';
+export const LEGAL_NAME_MAX_LENGTH = 200;
+export const GOVERNING_BODY_MAX_LENGTH = 200;
+/** Most reporting contacts one entity names. */
+export const ENTITY_CONTACTS_MAX = 20;
+
+/** C2: the roles a signed-in person can have on one legal entity. A workspace Admin is the tenant admin of every entity (C1). */
+export const ENTITY_ROLE = {
+  complianceOwner: 'compliance_owner',
+  contributor: 'contributor',
+  independentReviewer: 'independent_reviewer',
+  readOnlyAuditor: 'read_only_auditor',
+} as const;
+export const ENTITY_ROLES = Object.values(ENTITY_ROLE);
+export type EntityRole = (typeof ENTITY_ROLES)[number];
+
+/**
+ * [93] S02: what a CIMA route does to a legal entity's records. Every CIMA route names one in `handle()` (`entity`), and
+ * the server checks the caller's role against ENTITY_ACTION_ROLES. `manage` is the compliance owner's alone: changing the
+ * entity's profile and settings, and publishing control packs. What only a tenant admin may do (add or archive an entity,
+ * give or remove roles) is `isAdminOnly` as well.
+ */
+export const ENTITY_ACTION = {read: 'read', record: 'record', approve: 'approve', manage: 'manage'} as const;
+export const ENTITY_ACTIONS = Object.values(ENTITY_ACTION);
+export type EntityAction = (typeof ENTITY_ACTIONS)[number];
+/** Which entity roles may do each action. A read-only auditor only reads; a contributor records but never approves or publishes. */
+export const ENTITY_ACTION_ROLES: Record<EntityAction, readonly EntityRole[]> = {
+  [ENTITY_ACTION.read]: ENTITY_ROLES,
+  [ENTITY_ACTION.record]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.contributor],
+  [ENTITY_ACTION.approve]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.independentReviewer],
+  [ENTITY_ACTION.manage]: [ENTITY_ROLE.complianceOwner],
+};
+/** Whether a tenant admin, or someone with `role` on the entity (null: none), may do `action`. The server and the pages share it. */
+export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTenantAdmin: boolean): boolean {
+  return isTenantAdmin || (role !== null && ENTITY_ACTION_ROLES[action].includes(role));
+}
+/**
+ * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
+ * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
+ */
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+
+/** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
+export const CIMA_TAB = {
+  overview: 'overview',
+  controls: 'controls',
+  assets: 'assets',
+  providers: 'providers',
+  contracts: 'contracts',
+  risks: 'risks',
+  calendar: 'calendar',
+  incidents: 'incidents',
+  evidence: 'evidence',
+  reports: 'reports',
+  settings: 'settings',
+} as const;
+export const CIMA_TABS = Object.values(CIMA_TAB);
+export type CimaTab = (typeof CIMA_TABS)[number];
+/** `/governance/cima/:id` (Overview) or `/governance/cima/:id/:tab`; the id is encoded so it can never leave its path segment. */
+export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): string {
+  const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
+  return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
+}

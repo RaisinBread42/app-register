@@ -27,6 +27,9 @@ import {
   SVG_ICON_CSP,
   WEBSITE_URL_MAX_LENGTH,
   SOURCE_PROVIDERS,
+  DISCOVERY_MAX_ADD,
+  DISCOVERY_SOURCES,
+  CANDIDATE_LEFT_OUT_REASON,
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
@@ -143,6 +146,14 @@ import {
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_VIEW_RATE_LIMIT,
+  DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_CONTACTS_MAX,
+  ENTITY_RISK_PROFILES,
+  ENTITY_ROLES,
+  GOVERNING_BODY_MAX_LENGTH,
+  LEGAL_NAME_MAX_LENGTH,
+  LICENCE_TYPES,
+  REGULATED_STATUSES,
 } from '@/lib/constants';
 
 /**
@@ -260,6 +271,23 @@ const changeFactProperties: Record<string, Schema> = {
 const environments: Schema = {type: 'array', items: {type: 'string', enum: [...APP_ENVIRONMENTS]}, uniqueItems: true};
 
 const personRef = strict({id, name: text});
+
+/** [93] A legal entity's profile fields, as a request sends them. */
+const entityProfileInput = {
+  legalName: {type: 'string', minLength: 1, maxLength: LEGAL_NAME_MAX_LENGTH},
+  licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+  regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null (or left out) until known: shown as a gap'},
+  timeZone: {...text, description: `An IANA time zone; ${DEFAULT_ENTITY_TIME_ZONE} when left out`},
+  riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null (or left out) until known: shown as a gap'},
+  governingBody: {...nullable('string', {maxLength: GOVERNING_BODY_MAX_LENGTH}), description: 'One line, such as "Board of directors"'},
+  reportingContactIds: {type: 'array', items: id, maxItems: ENTITY_CONTACTS_MAX, description: 'Active people from People'},
+};
+/** [93] A route about one legal entity: anyone with a role that allows it, or a tenant admin; no role reads as an unknown id. */
+const entityErrors = {
+  ...errors,
+  403: json(ref('Error'), 'Your role on this legal entity does not allow that, an Admin-only change by a Member, an AI agent, or a restricted API key'),
+  404: json(ref('Error'), 'Unknown id, an id from another workspace, or a legal entity you hold no role on'),
+};
 
 const appProperties = {
   id,
@@ -601,6 +629,28 @@ const schemas = {
     token: {...nullable('string'), description: 'Only in the answer that made the link; stored only as its SHA-256 hash, so it can never be shown again'},
     url: {...nullable('string'), description: 'The public page the link opens; only in the answer that made it'},
   }, ['token', 'url']),
+  LegalEntity: strict({
+    id,
+    legalName: text,
+    licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+    regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null until recorded: a gap'},
+    timeZone: {...text, description: `IANA time zone, ${DEFAULT_ENTITY_TIME_ZONE} by default`},
+    riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null until recorded: a gap'},
+    governingBody: {...nullable('string'), description: 'Null until recorded: a gap'},
+    reportingContacts: {type: 'array', items: personRef, description: 'From People, by name only'},
+    complianceOwners: {type: 'array', items: personRef, description: 'The people holding the compliance owner role, by name only; none is a gap'},
+    myRole: {type: ['string', 'null'], enum: [...ENTITY_ROLES, null], description: "The caller's role on the entity; null for a tenant admin (a workspace Admin or an API key) without one"},
+    archivedAt: nullable('string', {format: 'date-time'}),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  EntityRole: strict({
+    id,
+    user: {...personRef, description: 'The member of the workspace who holds it, by name only'},
+    role: {type: 'string', enum: [...ENTITY_ROLES]},
+    createdAt: timestamp,
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped granting anything; null while active'},
+  }),
   SharedSummary: strict({
     workspaceName: text,
     sharedBy: {...text, description: 'The only person named: owners are initials, and no email is ever included'},
@@ -873,6 +923,42 @@ const schemas = {
     isCounted: {type: 'boolean', description: 'Whether sign-ins were counted this time'},
     error: {...nullable('string'), description: 'Why the read failed, or why sign-ins could not be counted'},
   }),
+  DiscoveryOutcome: strict({
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    name: {...nullable('string'), description: 'The organisation (and project) read; null for Microsoft Entra ID'},
+    isOk: {type: 'boolean'},
+    found: {type: 'integer', minimum: 0},
+    proposed: {type: 'integer', minimum: 0, description: 'New candidates; one already proposed (or ignored) is not proposed again'},
+    isCapped: {type: 'boolean', description: 'The read stopped at the most repositories one organisation or project is read for, with more left unread'},
+    total: {...nullable('integer'), description: 'How many repositories the organisation or project has in all, when the code host says; null: not known (GitHub says only that more follow)'},
+    error: {...nullable('string'), description: 'Why it could not be read: never read as "nothing found"'},
+  }),
+  DiscoverySource: strict({
+    source: {type: 'string', enum: [...DISCOVERY_SOURCES]},
+    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories listed by the last read, or the SaaS apps or Azure resources found; null before the first read'}, isCapped: {type: 'boolean', description: 'The last read stopped at the cap with more left unread'}, total: {...nullable('integer'), description: 'How many repositories in all, when the code host says'}})},
+  }),
+  AddedWithoutRepository: strict({
+    appId: {type: 'string', format: 'uuid'},
+    app: {type: 'string'},
+    repository: {type: 'string', description: 'organisation[/project]/name: link it from the app'},
+  }),
+  Candidate: strict({
+    id: {...id, description: 'The proposal id'},
+    name: text,
+    kind: {type: 'string', enum: [...APP_KINDS]},
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    sourceLabel: text,
+    location: {...nullable('string'), description: 'The organisation (and project) a repository was found in; the subscription and resource group of an Azure group'},
+    description: nullable('string'),
+    leftOutReason: {...nullable('string'), enum: [...Object.values(CANDIDATE_LEFT_OUT_REASON), null], description: 'Why it starts unticked'},
+    guessedOwner: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'The active person whose email exactly matched the latest commit or push; null: no owner yet'},
+    packageCount: {...nullable('integer'), description: 'Packages its manifest declares; null: none, or see readError'},
+    detail: {...nullable('string'), description: 'A SaaS app: how many people signed in; an Azure group: the kinds of its resources'},
+    readError: {...nullable('string'), description: 'Why its packages or owner could not be read'},
+    resources: {type: 'array', items: strict({name: text, kind: text, environment: nullable('string')}), description: 'An Azure group: its resources, added as one application; empty for any other'},
+    registerApp: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'A repository or Azure group: the active application of its name already in the register, to link it to (see leftOutReason)'},
+    foundAt: timestamp,
+  }),
   SourceCredential: strict({
     id,
     provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
@@ -880,6 +966,8 @@ const schemas = {
     hint: {...text, description: 'The last four characters of the token; the token itself is never answered'},
     isRevoked: {type: 'boolean'},
     repositories: {type: 'integer', description: 'How many linked repositories use it'},
+    organization: {...nullable('string'), description: '[84] The GitHub organisation or Azure DevOps organization whose repositories "Find my applications" reads; null: a token for linking only'},
+    project: {...nullable('string'), description: '[84] Azure DevOps: the project whose repositories are read; null for GitHub'},
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
@@ -1882,7 +1970,16 @@ export const openApiSpec = {
         summary:
           '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
         parameters: [idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
+        requestBody: {required: true, content: {'application/json': {schema: strict(
+                {
+                  provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
+                  label: text,
+                  token: text,
+                  organization: {...nullable('string'), description: '[84] Optional: the organisation whose repositories are found as applications'},
+                  project: {...nullable('string'), description: '[84] Azure DevOps, with organization: the project'},
+                },
+                ['label', 'token'],
+              )}}},
         responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
       },
     },
@@ -2014,6 +2111,54 @@ export const openApiSpec = {
           ),
           401: errors[401],
           403: errors[403],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/discovery': {
+      get: {
+        summary: '[84] Where are your apps: the sources offered and what each has connected, and the applications they found that wait to be added',
+        responses: {
+          200: json(
+            strict({sources: {type: 'array', items: ref('DiscoverySource')}, candidates: {type: 'array', items: ref('Candidate')}}),
+            'Sources and candidates',
+          ), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/find': {
+      post: {
+        summary: '[84] Find my applications: reads every connected source and adds what it finds as candidates (Admin only). Safe to repeat',
+        responses: {200: json(strict({outcomes: {type: 'array', items: ref('DiscoveryOutcome')}}), 'What each connection found, or why not'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/add': {
+      post: {
+        summary: '[84] Add the ticked candidates in one go (Admin only); all or nothing, within the free plan\'s limit',
+        description:
+          'Each item is owned by `ownerId`, else the guessed owner; a row with neither is a 400 and nothing is added. More new applications than the free plan ' +
+          'has room for is a 403 and nothing is added. `added` are the candidates accepted, `unchanged` those already added. Needs an Idempotency-Key.',
+        parameters: [idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({items: {type: 'array', minItems: 1, maxItems: DISCOVERY_MAX_ADD, items: input({id, ownerId: {...nullable('string'), description: 'Who owns it; defaults to the guessed owner'}}, ['id'])}}, ['items'])}},
+        },
+        responses: {200: json(strict({import: ref('DependencyImport'), withoutRepository: {type: 'array', items: ref('AddedWithoutRepository')}}), 'Added'), ...errorsAtPlanLimit},
+      },
+    },
+    '/api/discovery/candidates/{id}/link': {
+      post: {
+        summary: '[84] Link to ‹App›: links a found repository or Azure group to the active application of its name already in the register (Admin only), and takes it off the review. Safe to repeat',
+        description:
+          'The name is checked again under the application\'s row lock, so a rename meanwhile is a 409, never a link to an app of another name. A repository is never linked to an app that holds another one (409). An application of another workspace, or archived, is a 404. Each Azure resource linked is an audit event, as Link to… in Settings. Then the app\'s repository is read and it is scored, as a single accept does.',
+        parameters: [pathId('id', 'Candidate id (as the review lists it)')],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: {...id, description: 'The application the review names (registerApp)'}}, ['appId'])}}},
+        responses: {
+          200: json(strict({appId: id}), 'Linked'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          409: conflict,
           500: errors[500],
         },
       },
@@ -2287,6 +2432,58 @@ export const openApiSpec = {
           429: json(ref('Error'), 'Too many requests from this address: try again after Retry-After seconds'),
           500: errors[500],
         },
+      },
+    },
+    '/api/cima/entities': {
+      get: {
+        summary: '[93] The CIMA legal entities the caller can see, active first: every one for a workspace Admin (the tenant admin) or an API key, else only those the caller holds a role on. Never an AI agent or a restricted key',
+        responses: {200: json(strict({entities: {type: 'array', items: ref('LegalEntity')}}), 'Legal entities'), 401: errors[401], 403: entityErrors[403], 500: errors[500]},
+      },
+      post: {
+        summary: `[93] Add a legal entity (Admin only); an audit event. The time zone is ${DEFAULT_ENTITY_TIME_ZONE} unless given; complianceOwnerUserId, a member of the workspace, gets the compliance owner role. Nothing is switched on because the entity is in Cayman`,
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...entityProfileInput, complianceOwnerUserId: id}, ['legalName', 'licenceType'])}}},
+        responses: {201: json(strict({entity: ref('LegalEntity')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}': {
+      get: {
+        summary: '[93] One legal entity: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Legal entity'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: "[93] Change the entity's profile (its compliance owner or a tenant admin); only the fields sent change. An audit event naming the fields; an archived entity is a 400",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(entityProfileInput)}}},
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/archive': {
+      post: {
+        summary: '[93] Archive the legal entity (Admin only): it stays, read-only, with its history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Archived'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles': {
+      get: {
+        summary: '[93] Who holds which role on the legal entity, by name: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({roles: {type: 'array', items: ref('EntityRole')}}), 'Roles'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[93] Give a member of the workspace a role on the legal entity (Admin only); an audit event. One active role per person: remove it first to change it',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({userId: id, role: {type: 'string', enum: [...ENTITY_ROLES]}}, ['userId', 'role'])}}},
+        responses: {201: json(strict({role: ref('EntityRole')}), 'Given'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles/{roleId}/remove': {
+      post: {
+        summary: '[93] Remove a role (Admin only): it stops granting anything at once and stays as history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), pathId('roleId', 'Role id'), idempotencyKey],
+        responses: {200: json(strict({role: ref('EntityRole')}), 'Removed'), ...entityErrors},
       },
     },
     '/api/workspaces': {

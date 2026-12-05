@@ -81,6 +81,10 @@ import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relati
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
 import * as changesRoute from '@/app/api/changes/route';
 import * as proposalDecisionRoute from '@/app/api/proposals/[id]/decision/route';
+import * as discoveryRoute from '@/app/api/discovery/route';
+import * as discoveryFindRoute from '@/app/api/discovery/find/route';
+import * as discoveryAddRoute from '@/app/api/discovery/add/route';
+import * as discoveryCandidateLinkRoute from '@/app/api/discovery/candidates/[id]/link/route';
 import * as appAccessRoute from '@/app/api/apps/[id]/access/route';
 import * as appAccessRemoveRoute from '@/app/api/apps/[id]/access/[accessId]/remove/route';
 import * as accessImportRoute from '@/app/api/access/import/route';
@@ -107,6 +111,11 @@ import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations
 import * as shareLinksRoute from '@/app/api/share-links/route';
 import * as shareLinkRevokeRoute from '@/app/api/share-links/[id]/revoke/route';
 import * as sharedRoute from '@/app/api/shared/[token]/route';
+import * as cimaEntitiesRoute from '@/app/api/cima/entities/route';
+import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
+import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
+import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
+import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -177,6 +186,11 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/share-links': shareLinksRoute,
   '/api/share-links/{id}/revoke': shareLinkRevokeRoute,
   '/api/shared/{token}': sharedRoute,
+  '/api/cima/entities': cimaEntitiesRoute,
+  '/api/cima/entities/{id}': cimaEntityRoute,
+  '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
+  '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
+  '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,
@@ -200,6 +214,10 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,
   '/api/changes': changesRoute,
   '/api/proposals/{id}/decision': proposalDecisionRoute,
+  '/api/discovery': discoveryRoute,
+  '/api/discovery/find': discoveryFindRoute,
+  '/api/discovery/add': discoveryAddRoute,
+  '/api/discovery/candidates/{id}/link': discoveryCandidateLinkRoute,
   '/api/apps/{id}/access': appAccessRoute,
   '/api/apps/{id}/access/{accessId}/remove': appAccessRemoveRoute,
   '/api/access/import/dry-run': accessImportDryRunRoute,
