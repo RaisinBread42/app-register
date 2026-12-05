@@ -72,6 +72,7 @@ describe('[90] share links API', () => {
     const {token} = (await share()).body.shareLink;
     const opened = await visit(token);
     expect(opened.status).toBe(200);
+    expect(opened.headers.get(API_HEADER.cacheControl)).toBe('no-store');
     expect(opened.body.summary).toMatchObject({workspaceName: 'Northwind Logistics', sharedBy: 'Avery Quinn', appCount: 1});
     const text = JSON.stringify(opened.body);
     expect(text).not.toMatch(/@/);

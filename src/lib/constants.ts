@@ -512,6 +512,7 @@ export const WEB_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, HTTPS_PROTOCOL];
 
 export const MS_PER_DAY = 86_400_000;
 export const MS_PER_HOUR = 3_600_000;
+export const HOURS_PER_DAY = 24;
 /**
  * A source that last answered longer ago than this is treated as out of date, so no
  * page says "nothing needs attention" from it. The checks run daily; this leaves a

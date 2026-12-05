@@ -3,7 +3,9 @@ import {and, desc, eq, gt, isNull} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
+  MEMBER_ROLE,
   MS_PER_DAY,
+  NOTICE_ORIGIN,
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_TOKEN_BYTES,
@@ -19,6 +21,7 @@ import type {App, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {kindSummary, todayQueue, type InboxRow} from '@/lib/ui/notice-inbox';
 import {noticePill, type NoticePill} from '@/lib/ui/notice-panel';
 import {comingUpTag, dateKindWords, freshnessLine, freshSourcesNote, isHeroLoud, portfolioSummary, shortDate, upcomingDates, type PortfolioSummary} from '@/lib/ui/overview';
+import {SHARED_NOTICE_WORDS} from '@/lib/ui/copy';
 import {appInitials} from '@/lib/ui/register-view';
 import {actorColumns, type Actor} from './actor';
 import {listActiveApps} from './apps';
@@ -64,6 +67,13 @@ const DAYS_WORDS = `a whole number of days from 1 to ${SHARE_LINK_MAX_DAYS}`;
 const hashToken = (token: string) => sha256Hex(token);
 const isActive = (now: Date) => and(isNull(shareLinks.revokedAt), gt(shareLinks.expiresAt, now));
 
+/**
+ * The link's maker is still an Admin of its workspace. [90] Links stop when their maker leaves or stops being Admin:
+ * removeUser and changeRole revoke them then (revokeLinksOfMaker), and this keeps any other path from opening one.
+ */
+const makerIsAdmin = () =>
+  and(eq(memberships.workspaceId, shareLinks.workspaceId), eq(memberships.userId, shareLinks.createdByUserId), eq(memberships.role, MEMBER_ROLE.admin));
+
 const linkColumns = {
   id: shareLinks.id,
   createdBy: users.name,
@@ -107,12 +117,13 @@ export async function createShareLink(
   return {link: await getShareLink(db, workspaceId, id), token};
 }
 
-/** The links that still work (not revoked, not expired), newest first. */
+/** The links that would open now (not revoked, not expired, their maker still an Admin here), newest first. */
 export async function listShareLinks(db: AppDatabase, workspaceId: string, now = new Date()): Promise<ShareLinkView[]> {
   return db
     .select(linkColumns)
     .from(shareLinks)
     .innerJoin(users, eq(users.id, shareLinks.createdByUserId))
+    .innerJoin(memberships, makerIsAdmin())
     .where(and(eq(shareLinks.workspaceId, workspaceId), isActive(now)))
     .orderBy(desc(shareLinks.createdAt), desc(shareLinks.id));
 }
@@ -148,8 +159,23 @@ export async function revokeShareLink(db: AppDatabase, workspaceId: string, id: 
 }
 
 /**
+ * [90] Revokes every working link a person made in this workspace, each an audit event: called in the same transaction
+ * that removes them or makes them a Member, so their links never open again, even if they come back.
+ */
+export async function revokeLinksOfMaker(tx: AppDatabase, workspaceId: string, userId: string, actor: Actor, now: Date): Promise<void> {
+  const revoked = await tx
+    .update(shareLinks)
+    .set({revokedAt: now})
+    .where(and(eq(shareLinks.workspaceId, workspaceId), eq(shareLinks.createdByUserId, userId), isNull(shareLinks.revokedAt)))
+    .returning({id: shareLinks.id});
+  for (const {id} of revoked) {
+    await recordShareEvent(tx, workspaceId, AUDIT_ACTION.shareLinkRevoked, actor, id, null, now);
+  }
+}
+
+/**
  * The workspace a token opens, or null for a malformed, unknown, expired or revoked token, or one whose maker has left
- * the workspace: the caller answers all of them the same way. The stored hash is compared in constant time.
+ * the workspace or is no longer an Admin there: the caller answers all of them the same way. The stored hash is compared in constant time.
  */
 export async function findSharedWorkspace(
   db: AppDatabase,
@@ -165,7 +191,7 @@ export async function findSharedWorkspace(
     .from(shareLinks)
     .innerJoin(workspaces, eq(workspaces.id, shareLinks.workspaceId))
     .innerJoin(users, eq(users.id, shareLinks.createdByUserId))
-    .innerJoin(memberships, and(eq(memberships.workspaceId, shareLinks.workspaceId), eq(memberships.userId, shareLinks.createdByUserId)))
+    .innerJoin(memberships, makerIsAdmin())
     .where(and(eq(shareLinks.tokenHash, hash), isActive(now)));
   if (!row || !timingSafeEqual(Buffer.from(row.tokenHash), Buffer.from(hash))) {
     return null;
@@ -175,6 +201,15 @@ export async function findSharedWorkspace(
 
 /** The lists as the API answers them (dates as ISO text), so the Overview's own rules read them unchanged. */
 const asApiJson = <T>(value: unknown): T => JSON.parse(JSON.stringify(value)) as T;
+
+/**
+ * What the public page says about a notice: a source's own title (OSV, endoflife.date, a status feed), but never words a
+ * person typed (an entered notice, a hand-recorded advisory or end of support, a contract deadline), which could hold a
+ * name or an email: those read as their kind only.
+ */
+function publicWhy({notice}: InboxRow): string {
+  return notice.origin === NOTICE_ORIGIN.external ? notice.title : SHARED_NOTICE_WORDS[notice.category];
+}
 
 /** The first (most severe) row of each application in the queue. */
 function onePerApp(queue: InboxRow[]): InboxRow[] {
@@ -210,7 +245,7 @@ export async function sharedSummary(db: AppDatabase, token: string, now = new Da
       items: queue.map((row) => ({
         appId: row.match.app.id,
         appName: row.match.app.name,
-        why: row.notice.title,
+        why: publicWhy(row),
         pill: noticePill(row, today),
         ownerInitials: appInitials(ownerOf.get(row.match.app.id) ?? ''),
       })),

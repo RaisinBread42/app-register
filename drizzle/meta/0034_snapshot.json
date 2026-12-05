@@ -1,5 +1,5 @@
 {
-  "id": "4cdc0936-01af-4ef8-bf4a-dc75da89b7c1",
+  "id": "bd6fa969-3141-4285-b338-c2f758760b99",
   "prevId": "b6ab00ca-3c49-4937-be43-dc630095d2b6",
   "version": "7",
   "dialect": "postgresql",
@@ -5125,7 +5125,7 @@
         },
         "share_links_expiry_at_most_max_days": {
           "name": "share_links_expiry_at_most_max_days",
-          "value": "\"share_links\".\"expires_at\" <= \"share_links\".\"created_at\" + interval '90 days'"
+          "value": "\"share_links\".\"expires_at\" <= \"share_links\".\"created_at\" + interval '2160 hours'"
         }
       },
       "isRLSEnabled": false

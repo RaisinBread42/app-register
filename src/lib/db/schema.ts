@@ -38,6 +38,7 @@ import {
   AUDIT_ACTIONS,
   AUDIT_SUBJECTS,
   SHARE_LINK_MAX_DAYS,
+  HOURS_PER_DAY,
   MATCH_CONFIDENCES,
   MATCH_STATUS,
   MATCH_STATUSES,
@@ -264,7 +265,7 @@ export const shareLinks = pgTable(
   },
   (t) => [
     check('share_links_expiry_after_creation', sql`${t.expiresAt} > ${t.createdAt}`),
-    check('share_links_expiry_at_most_max_days', sql`${t.expiresAt} <= ${t.createdAt} + interval '${sql.raw(String(SHARE_LINK_MAX_DAYS))} days'`),
+    check('share_links_expiry_at_most_max_days', sql`${t.expiresAt} <= ${t.createdAt} + interval '${sql.raw(String(SHARE_LINK_MAX_DAYS * HOURS_PER_DAY))} hours'`),
     index('share_links_workspace_idx').on(t.workspaceId),
   ],
 );

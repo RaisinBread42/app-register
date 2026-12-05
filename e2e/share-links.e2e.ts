@@ -25,7 +25,8 @@ test('an Admin shares a read-only summary that opens signed out without personal
   // AC2: a visitor with no session opens it.
   const visitor = await browser.newContext({storageState: {cookies: [], origins: []}});
   const shared = await visitor.newPage();
-  await shared.goto(path);
+  const response = await shared.goto(path);
+  expect(response?.headers()['cache-control']).toContain('no-store');
   await expect(shared).toHaveURL(new RegExp(`${path}$`));
   await expect(shared.getByText(new RegExp(`^Shared by ${E2E.adminName} · link expires \\d{1,2} \\w{3} \\d{4}$`))).toBeVisible();
   await expect(shared.getByText('Made with App Register')).toBeVisible();

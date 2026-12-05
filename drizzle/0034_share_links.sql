@@ -8,7 +8,7 @@ CREATE TABLE "share_links" (
 	"revoked_at" timestamp with time zone,
 	CONSTRAINT "share_links_token_hash_unique" UNIQUE("token_hash"),
 	CONSTRAINT "share_links_expiry_after_creation" CHECK ("share_links"."expires_at" > "share_links"."created_at"),
-	CONSTRAINT "share_links_expiry_at_most_max_days" CHECK ("share_links"."expires_at" <= "share_links"."created_at" + interval '90 days')
+	CONSTRAINT "share_links_expiry_at_most_max_days" CHECK ("share_links"."expires_at" <= "share_links"."created_at" + interval '2160 hours')
 );
 --> statement-breakpoint
 ALTER TABLE "audit_events" DROP CONSTRAINT "audit_events_action_allowed";--> statement-breakpoint

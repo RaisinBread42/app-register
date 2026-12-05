@@ -10,6 +10,6 @@ DROP TABLE IF EXISTS "share_links";
 -- Forget the migration (hash = sha256 of 0034_share_links.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'e4085cf3781e19c64be1e96f8ad028c08f3f3415b99a8f0681bd6a17f7f41ebe';
+WHERE "hash" = 'a6474f001b315af34d4fbe25d3ee59c19a8009d10a9d9cd2cf6181915ed7e6e7';
 
 COMMIT;

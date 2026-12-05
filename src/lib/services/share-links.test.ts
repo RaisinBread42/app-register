@@ -12,7 +12,7 @@ import {replaceAdvisories} from './dependency-advisories';
 import {syncAppNotices} from './notices';
 import {createPerson} from './people';
 import {createShareLink, findSharedWorkspace, listShareLinks, revokeShareLink, sharedSummary} from './share-links';
-import {addUser} from './users';
+import {addUser, changeRole} from './users';
 
 /** [90] Read-only share links: made, listed, revoked and opened. Fictional names and example.test addresses only. */
 
@@ -109,6 +109,20 @@ describe('[90] share links', () => {
     await expect(revokeShareLink(t.db, fabrikam, link.id, SYSTEM_ACTOR, NOW)).rejects.toThrow(/not found/);
     expect(await listShareLinks(t.db, fabrikam, NOW)).toEqual([]);
     expect((await findSharedWorkspace(t.db, token, NOW))?.workspaceId).toBe(t.workspaceId);
+  });
+
+  it('decision: an Admin made a Member has their links revoked at once, audited, in the same change', async () => {
+    const other = await addUser(t.db, t.workspaceId, {name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    const {link, token} = await share();
+    await changeRole(t.db, t.workspaceId, avery.id, {role: MEMBER_ROLE.member}, userActor('Morgan Admin', other));
+    await changeRole(t.db, t.workspaceId, avery.id, {role: MEMBER_ROLE.admin}, userActor('Morgan Admin', other));
+    expect(await findSharedWorkspace(t.db, token)).toBeNull();
+    const [row] = await t.db.select().from(shareLinks).where(eq(shareLinks.id, link.id));
+    expect(row.revokedAt).not.toBeNull();
+    expect((await t.db.select().from(auditEvents).where(eq(auditEvents.subjectId, link.id))).map((event) => [event.action, event.actor])).toEqual([
+      [AUDIT_ACTION.shareLinkCreated, 'Avery Quinn'],
+      [AUDIT_ACTION.shareLinkRevoked, 'Morgan Admin'],
+    ]);
   });
 
   it('edge: revoking a link twice records one event and keeps the first revoke time', async () => {
