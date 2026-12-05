@@ -218,7 +218,7 @@ Each screen answers one question. "1st / 2nd / 3rd" is the intended order of att
 
 **The pitch:** continuous **inspection readiness**: one register, assigned responsibilities, current evidence and reports that can be reproduced when the regulator asks.
 
-**What it is not:** a certification, an independent audit, a SIEM, a guarantee of compliance, or CIMA-endorsed. The regulated entity stays accountable. The UI must **never label an entity "compliant"**.
+**What it is not:** it does not claim to be a certificate, an independent review, a SIEM, a guarantee of compliance, or CIMA-endorsed. The regulated entity stays accountable. The UI must **never label an entity "compliant"**.
 
 **Where it lives:** **Governance › CIMA**, with its own sub-navigation:
 
