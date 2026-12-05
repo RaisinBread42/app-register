@@ -1201,6 +1201,28 @@ export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
 export const MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
 export const AGENT_GUIDE_FILE_NAME = 'app-register-agent-guide.md';
 
+/** [89] The MCP server for AI assistants: where it is served, how it names itself, and its tools. */
+export const MCP_PATH = '/api/mcp';
+export const MCP_SERVER_NAME = 'app-register';
+/** Kept equal to `version` in server.json (a test checks it). */
+export const MCP_SERVER_VERSION = '1.0.0';
+/** One JSON-RPC body: room for the largest deploy report, which a tool call carries. */
+export const MCP_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
+/** What a client must accept to talk Streamable HTTP. */
+export const MCP_ACCEPT = 'application/json, text/event-stream';
+export const MCP_TOOL = {
+  currentWorkspace: 'current_workspace',
+  listApplications: 'list_applications',
+  addApplication: 'add_application',
+  recordPackages: 'record_packages',
+  recordAccess: 'record_access',
+  listNotices: 'list_notices',
+  listPeople: 'list_people',
+  addPerson: 'add_person',
+} as const;
+/** [89] JSON-RPC 2.0's code for a request the server will not take (here: a batch, which MCP 2025-06-18 dropped). */
+export const JSON_RPC_INVALID_REQUEST = -32600;
+
 /**
  * [46] Generated notice summaries (D12: extractive only, no LLM). A notice whose source text is at least this long gets
  * one: its first sentences, quoted as they are, at most this many characters.
