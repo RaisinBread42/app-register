@@ -1,5 +1,5 @@
-import {beforeEach, describe, expect, it} from 'vitest';
-import {DEPENDENCY_CHECK_ERROR, HEALTH_STATUS, MONITORING_USER_AGENT} from '@/lib/constants';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {DEPENDENCY_CHECK_ERROR, HEALTH_STATUS, MONITORING_USER_AGENT, NPM_REGISTRY_URL} from '@/lib/constants';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {archiveApp, createApp, getApp} from './apps';
 import {addDependency, listDependencies} from './dependencies';
@@ -36,6 +36,10 @@ describe('dependency monitoring', () => {
     ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Ada Owner', email: 'ada@example.test'})).id;
     backupId = (await createPerson(t.db, t.workspaceId, {name: 'Ben Backup', email: 'ben@example.test'})).id;
     appId = await newApp('Harbor Portal');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('a refresh stores each dependency’s latest version, its advisories with severity, and when it was checked; a package the registry does not know is marked not found without failing the rest', async () => {
@@ -79,6 +83,26 @@ describe('dependency monitoring', () => {
     expect(summary).toEqual({apps: 2, checked: 2, notFound: 0, unavailable: 0, advisories: 2, notRead: 0});
     expect((await byName(billing))['tally-ui'].latestVersion).toBe('2.4.9');
     expect((await byName(retired))['tally-ui'].checkedAt).toBeNull();
+  });
+
+  it('[110] the workspace refresh checks first the app checked least recently, never checked first, so a call the deadline cut short continues where it stopped', async () => {
+    vi.useFakeTimers({toFake: ['Date']});
+    const billing = await newApp('Tally Billing');
+    const kit = await newApp('Harbor Kit');
+    await add('quill-forms', '3.9.0');
+    await add('tally-ui', '2.4.1', billing);
+    await add('@harbor/ui-kit', '3.4.2', kit);
+    const sources = createPackageSources(fakeRegistry(REGISTRY).fetch);
+    vi.setSystemTime(new Date('2026-12-04T08:00:00Z'));
+    await refreshDependencyHealth(t.db, t.workspaceId, billing, {sources});
+    vi.setSystemTime(new Date('2026-12-04T09:00:00Z'));
+    await refreshDependencyHealth(t.db, t.workspaceId, appId, {sources});
+    const registry = fakeRegistry(REGISTRY);
+
+    await refreshWorkspaceDependencyHealth(t.db, t.workspaceId, createPackageSources(registry.fetch));
+
+    const asked = registry.requests.filter(({url}) => url.startsWith(NPM_REGISTRY_URL)).map(({url}) => ['ui-kit', 'tally-ui', 'quill-forms'].find((name) => url.includes(name)));
+    expect(asked).toEqual(['ui-kit', 'tally-ui', 'quill-forms']);
   });
 
   it('when a source does not answer, the dependency is marked unavailable and keeps what the last check found', async () => {

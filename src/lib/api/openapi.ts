@@ -213,7 +213,8 @@ function dailyJob(answer: Schema, description: string) {
     workspaceCount: {...count, description: 'How many workspaces it ran for'},
     workspaces: {
       type: 'array',
-      description: 'One entry per workspace, by id only, in the order the call took them: least recently read or checked first for the sources sync and the health refresh, oldest first otherwise',
+      description:
+        'One entry per workspace, by id only, in the order the call took them: for the sources sync and the health refresh, least recently read or checked first (never first, nothing to read last); oldest first otherwise',
       items: {
         oneOf: [
           strict({workspaceId: id, isOk: {const: true}, answer}),
@@ -1737,7 +1738,7 @@ export const openApiSpec = {
             strict({
               refresh: strict({
                 dependencies: ref('WorkspaceDependencyRefresh'),
-                hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check'},
+                hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check and there were hosting rows to check'},
               }),
             }),
             'Checked',

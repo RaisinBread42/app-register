@@ -77,19 +77,38 @@ export function checkHostingAfterWrite(db: AppDatabase, workspaceId: string, app
 /**
  * Checks every hosting row of every active app in the workspace (the daily job).
  * An app archived while it runs is skipped: nothing is stored on its rows and it is not counted.
+ * [110] The row checked least recently goes first (never checked first), so a check
+ * the daily job call's deadline cut short continues where it stopped.
  */
 export async function refreshWorkspaceHostingHealth(
   db: AppDatabase,
   workspaceId: string,
   options: RefreshOptions = {},
 ): Promise<RefreshSummary> {
-  const rows = await loadHosting(db, and(eq(appHosting.workspaceId, workspaceId), inArray(appHosting.appId, activeAppIds(db, workspaceId))));
+  const rows = stalestFirst(await loadHosting(db, workspaceRows(db, workspaceId)));
   const {stored, failedSources, notRead} = await checkRows(db, workspaceId, rows, options);
   const appIds = [...new Set(stored.map((row) => row.appId))];
   for (const appId of appIds) {
     await syncAppNoticesSafely(db, workspaceId, appId, causeOf(options), options.now);
   }
   return {apps: appIds.length, hosting: stored.length, failedSources, notRead};
+}
+
+/** [110] Whether the workspace has hosting rows for its daily check to cover. */
+export async function hasHostingToCheck(db: AppDatabase, workspaceId: string): Promise<boolean> {
+  const [row] = await db.select({id: appHosting.id}).from(appHosting).where(workspaceRows(db, workspaceId)).limit(1);
+  return row !== undefined;
+}
+
+/** The hosting rows of the workspace's active apps. */
+function workspaceRows(db: AppDatabase, workspaceId: string): SQL | undefined {
+  return and(eq(appHosting.workspaceId, workspaceId), inArray(appHosting.appId, activeAppIds(db, workspaceId)));
+}
+
+/** Least recently checked first, never checked first; ties go oldest row first. */
+function stalestFirst(rows: HostingRecord[]): HostingRecord[] {
+  const checkedAt = (row: HostingRecord) => row.healthCheckedAt?.getTime() ?? -Infinity;
+  return [...rows].sort((a, b) => checkedAt(a) - checkedAt(b) || a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
 }
 
 type Failure = {error: string};

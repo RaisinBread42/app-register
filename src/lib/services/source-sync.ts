@@ -323,15 +323,19 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
 }
 
 /**
+ * [110] When a repository was last read, null when never: its row is written on every read, so once it has a result (a
+ * sync time or an error) its updated_at is its last read.
+ */
+const repositoryLastRead = sql`case when ${appRepositories.syncedAt} is null and ${appRepositories.syncError} is null then null else ${appRepositories.updatedAt} end`;
+
+/**
  * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
- * repositories of active apps, the Azure connection and a connected Entra ID. A repository's row is written on every
- * read, so once it has a result (a sync time or an error) its updated_at is its last read.
+ * repositories of active apps, the Azure connection and a connected Entra ID.
  */
 export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
   return listWorkspaceIdsStalestFirst(
     db,
-    sql`select ${appRepositories.workspaceId} as workspace_id,
-          case when ${appRepositories.syncedAt} is null and ${appRepositories.syncError} is null then null else ${appRepositories.updatedAt} end as done_at
+    sql`select ${appRepositories.workspaceId} as workspace_id, ${repositoryLastRead} as done_at
         from ${appRepositories} join ${apps} on ${apps.id} = ${appRepositories.appId} and ${apps.archivedAt} is null
         union all
         select ${azureConnections.workspaceId}, ${azureConnections.lastAttemptAt} from ${azureConnections}
@@ -343,6 +347,7 @@ export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<stri
 /**
  * The daily job: syncs every linked repository of an active application, one after another. [110] With a `send` bound
  * to the call's deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read.
+ * Never read first, then least recently read, so a call the deadline cut short continues where it stopped.
  */
 export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
   const linked = await db
@@ -350,7 +355,7 @@ export async function syncAllRepositories(db: AppDatabase, workspaceId: string, 
     .from(appRepositories)
     .innerJoin(apps, and(eq(apps.id, appRepositories.appId), eq(apps.workspaceId, appRepositories.workspaceId)))
     .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
-    .orderBy(asc(appRepositories.createdAt));
+    .orderBy(sql`${repositoryLastRead} asc nulls first`, asc(appRepositories.createdAt), asc(appRepositories.id));
   const result = {synced: 0, failed: 0, notRead: 0};
   for (const {appId} of linked) {
     const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));

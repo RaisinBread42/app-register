@@ -6,6 +6,7 @@ import {
   DEFAULT_WORKSPACE_SLUG,
   INVITATION_DAYS,
   MEMBER_ROLE,
+  NEVER_DONE_TIME,
   PLAN,
   WORKSPACE_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_FALLBACK,
@@ -52,12 +53,13 @@ export async function listWorkspaceIds(db: AppDatabase): Promise<string[]> {
 
 /**
  * [110] Every workspace's id for a daily job call that a deadline may cut short: the workspace whose least recent time
- * in `times` (rows of `workspace_id` and `done_at`) is oldest goes first, so the next call continues where it stopped.
- * A null `done_at` (never done) counts as the oldest of all, as does a workspace with no rows. Ties go oldest workspace first.
+ * in `times` (rows of `workspace_id` and `done_at`, one per source) is oldest goes first. A null `done_at` (never done)
+ * counts as the oldest of all. A workspace with no rows has nothing to read and goes last. Ties go oldest workspace
+ * first. Each call's work inside a workspace goes stalest first too, so the next call continues where one stopped.
  */
 export async function listWorkspaceIdsStalestFirst(db: AppDatabase, times: SQL): Promise<string[]> {
-  const stalest = sql`(select min(coalesce(times.done_at, '-infinity')) from (${times}) as times where times.workspace_id = ${workspaces.id})`;
-  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(sql`${stalest} asc nulls first`, asc(workspaces.createdAt), asc(workspaces.id));
+  const stalest = sql`(select min(coalesce(times.done_at, ${NEVER_DONE_TIME})) from (${times}) as times where times.workspace_id = ${workspaces.id})`;
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(sql`${stalest} asc nulls last`, asc(workspaces.createdAt), asc(workspaces.id));
   return rows.map((row) => row.id);
 }
 

@@ -1,4 +1,4 @@
-import {and, asc, eq, inArray} from 'drizzle-orm';
+import {and, asc, eq, inArray, sql} from 'drizzle-orm';
 import {
   ADVISORY_POINTS,
   ADVISORY_SEVERITY,
@@ -6,6 +6,7 @@ import {
   DEPENDENCY_CHECK_ERROR,
   MONITORING_FOLLOW_UP_BUDGET_MS,
   MONITORING_SOURCE_ID,
+  NEVER_DONE_TIME,
   HEALTH_DIMENSION,
   HEALTH_STATUS,
   MAJOR_BEHIND_POINTS,
@@ -269,11 +270,16 @@ export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, app
   return resolved;
 }
 
+/** [110] A dependency that gets a check time: a package npm does not know never does, so it is left out of the daily job's order. */
+export const getsCheckTime = sql`${appDependencies.checkError} is distinct from ${DEPENDENCY_CHECK_ERROR.notFound}`;
+
 /**
  * Refreshes every active app in the workspace, one app at a time. The daily job
  * calls this. An app archived while it runs is skipped. [110] Past the daily job
  * call's `deadline` no further app is checked, and within one no further package:
- * what was not checked keeps what it had, and `notRead` counts those apps.
+ * what was not checked keeps what it had, and `notRead` counts those apps. The app
+ * checked least recently goes first (never checked first), so a call the deadline
+ * cut short continues where it stopped.
  */
 export async function refreshWorkspaceDependencyHealth(
   db: AppDatabase,
@@ -282,11 +288,14 @@ export async function refreshWorkspaceDependencyHealth(
   scoreCause: ScoreCause | null = SCORE_CAUSE.dependencyCheck,
   deadline?: Date,
 ): Promise<RefreshSummary & {apps: number; notRead: number}> {
+  const stalest = sql`min(coalesce(${appDependencies.checkedAt}, ${NEVER_DONE_TIME})) filter (where ${getsCheckTime})`;
   const withDependencies = await db
-    .selectDistinct({id: apps.id})
+    .select({id: apps.id})
     .from(apps)
     .innerJoin(appDependencies, eq(appDependencies.appId, apps.id))
-    .where(activeAppsIn(workspaceId));
+    .where(activeAppsIn(workspaceId))
+    .groupBy(apps.id)
+    .orderBy(sql`${stalest} asc nulls last`, asc(apps.createdAt), asc(apps.id));
   const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0, notRead: 0};
   const outcomes: SourceOutcome[] = [];
   for (const [index, app] of withDependencies.entries()) {

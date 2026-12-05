@@ -1258,6 +1258,8 @@ export const DAILY_JOB_NOT_REACHED = 'NotReached';
  * Also the name of an answer's count of such sources or rows.
  */
 export const SOURCE_NOT_READ = 'notRead';
+/** [110] Postgres' time before every other: in the daily job's order, a source never read or checked counts as the oldest. */
+export const NEVER_DONE_TIME = '-infinity';
 
 /** HTTP status codes the API answers with and the UI reacts to. */
 export const HTTP_STATUS = {

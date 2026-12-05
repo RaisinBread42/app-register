@@ -13,6 +13,7 @@ import {
   GITHUB_API_URL,
   MEMBER_ROLE,
   NPM_REGISTRY_URL,
+  PLAN,
   SOURCE_NOT_READ,
   SOURCE_PROVIDER,
 } from '@/lib/constants';
@@ -23,6 +24,7 @@ import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey, revokeApiKey} from '@/lib/services/api-keys';
 import {createApp} from '@/lib/services/apps';
 import {createPerson} from '@/lib/services/people';
+import {setWorkspacePlan} from '@/lib/services/plans';
 import {signIn} from '@/lib/services/sessions';
 import {addCredential, linkRepository} from '@/lib/services/source-sync';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
@@ -99,6 +101,8 @@ describe('[110] the nightly job reads every workspace', () => {
   let homeCredentialId: string;
   let rileyId: string;
   let clientPortalId: string;
+  let clientCredentialId: string;
+  let morganId: string;
 
   /** [110] The injected clock: Date only is faked, and it jumps to the call's deadline as GitHub answers `path`. */
   function reachDeadlineAfter(path: string) {
@@ -120,6 +124,7 @@ describe('[110] the nightly job reads every workspace', () => {
     t = await createTestDb();
     const first = await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP);
     home = first.workspaceId;
+    morganId = first.userId;
     // As on UAT: `npm run api-key:create -- "Jobs"` made the key for the default workspace, and the server holds the same value.
     ({key: jobKey, id: jobKeyId} = await createApiKey(t.db, home, 'Jobs'));
     vi.stubEnv(ENV.apiKey, jobKey);
@@ -136,8 +141,8 @@ describe('[110] the nightly job reads every workspace', () => {
     rileyId = (await createPerson(t.db, client, {name: 'Riley Owner', email: 'riley@example.test'})).id;
     const clientPortal = await createApp(t.db, client, {name: 'Client Portal', kind: APP_KIND.inHouse, ownerId: rileyId});
     clientPortalId = clientPortal.id;
-    const clientToken = await addCredential(t.db, client, {provider: SOURCE_PROVIDER.github, label: 'Client read-only', token: 'fictional_token_0123456789_harbour'}, SYSTEM_ACTOR);
-    await linkRepository(t.db, client, clientPortal.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'client-portal', credentialId: clientToken.id});
+    clientCredentialId = (await addCredential(t.db, client, {provider: SOURCE_PROVIDER.github, label: 'Client read-only', token: 'fictional_token_0123456789_harbour'}, SYSTEM_ACTOR)).id;
+    await linkRepository(t.db, client, clientPortal.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'client-portal', credentialId: clientCredentialId});
     github.asked.length = 0;
   });
 
@@ -325,6 +330,63 @@ describe('[110] the nightly job reads every workspace', () => {
     const repository = async (appId: string) => (await callApi(homeKey, 'GET', `/api/apps/${appId}/repository`)).body.repository;
     expect(await repository(portalId)).toMatchObject({syncedAt: expect.any(String), syncError: null});
     expect(await repository(api.id)).toMatchObject({syncedAt: null, syncError: null});
+  }, 60_000);
+
+  it('[110] a workspace too big for one call is read stalest first inside too: over three nights of a call and its retry, the default workspace and every one of its repositories are read each night', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The client is on the paid plan with 16 more repositories, each taking 20 s of the call's 240 s: 12 fit in one call.
+    await setWorkspacePlan(t.db, client, PLAN.paid, SYSTEM_ACTOR);
+    const services = Array.from({length: 16}, (_, index) => `/repos/harbour-org/service-${index + 1}`);
+    for (const [index, path] of services.entries()) {
+      const app = await createApp(t.db, client, {name: `Harbour Service ${index + 1}`, kind: APP_KIND.inHouse, ownerId: rileyId});
+      await linkRepository(t.db, client, app.id, {provider: SOURCE_PROVIDER.github, owner: 'harbour-org', name: path.split('/').pop() as string, credentialId: clientCredentialId});
+    }
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      if (services.includes(String(input).replace(GITHUB_API_URL, ''))) {
+        vi.setSystemTime(Date.now() + 20_000);
+      }
+      return github.send(input, init);
+    }) as typeof fetch);
+    const firstNight = Date.now();
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
+      github.asked.length = 0;
+      // The job's call, cut short by the deadline, then its retry (replicaRetryLimit: 1).
+      expect((await callApi(jobKey, 'POST', '/api/sources/sync')).status, `night ${night + 1}`).toBe(500);
+      await callApi(jobKey, 'POST', '/api/sources/sync');
+      expect(github.asked, `night ${night + 1}: the default workspace is read`).toContain('/repos/octo-org/portal');
+      expect(services.filter((path) => !github.asked.includes(path)), `night ${night + 1}: none of the client's repositories is left`).toEqual([]);
+    }
+  }, 60_000);
+
+  it('[110] a workspace with nothing to read or check goes last, after any workspace with a source never read', async () => {
+    const quiet = (await createWorkspace(t.db, morganId, 'Quiet Studio')).id;
+    const order = (body: {workspaces: WorkspaceRun[]}) => body.workspaces.map((run) => run.workspaceId);
+    // Only the client has something to check (a hosting row, checked as it is added): it goes first, the rest oldest first.
+    const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
+    expect((await callApi(clientKey, 'POST', `/api/apps/${clientPortalId}/hosting`, {body: HOSTING})).status).toBe(201);
+    expect(order((await callApi(jobKey, 'POST', '/api/monitoring/refresh')).body)).toEqual([client, home, quiet]);
+    // Both repositories were never read: oldest workspace first, and the workspace with no source last.
+    expect(order((await callApi(jobKey, 'POST', '/api/sources/sync')).body)).toEqual([home, client, quiet]);
+  }, 60_000);
+
+  it('[110] past the deadline, a workspace with no hosting rows had nothing left to check: its hosting is never "notRead"', async () => {
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    expect((await callApi(homeKey, 'POST', `/api/apps/${portalId}/dependencies`, {body: {name: 'quill-forms', currentVersion: '3.9.0'}})).status).toBe(201);
+    vi.useFakeTimers({toFake: ['Date']});
+    /** The clock reaches the deadline as npm answers: the hosting check comes after it. */
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      if (String(input).startsWith(NPM_REGISTRY_URL)) {
+        vi.setSystemTime(Date.now() + DAILY_JOB_CALL_DEADLINE_MS);
+      }
+      return github.send(input, init);
+    }) as typeof fetch);
+    const own = await callApi(homeKey, 'POST', '/api/monitoring/refresh');
+    expect(own.status).toBe(200);
+    expect(own.body.refresh.hosting).toEqual({apps: 0, hosting: 0, failedSources: [], notRead: 0});
+    const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(byWorkspace(job.body)[home]).toMatchObject({isOk: true, answer: {refresh: {hosting: {notRead: 0}}}});
   }, 60_000);
 
   it('AC4: each answer gives counts per workspace by workspace id only, with no names or emails', async () => {
