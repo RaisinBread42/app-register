@@ -2,7 +2,7 @@ import {expect, test} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /**
- * [87] Settings › Monitoring sources › Microsoft Entra ID: what is read and which permissions it needs, connecting an
+ * [87] Settings › Sources and syncing ([88]) › Microsoft Entra ID: what is read and which permissions it needs, connecting an
  * app registration (the secret shown only by its last four characters), and a read that cannot reach Microsoft showing
  * as "could not check", never as "nothing found". The outside network is blocked here; fictional ids only.
  */
@@ -27,11 +27,13 @@ test('an Admin connects Entra ID; a read that cannot reach Microsoft says it cou
 
   await page.getByRole('button', {name: 'Check now'}).click();
   await expect(page.getByText('Could not check Microsoft Entra ID yet')).toBeVisible();
-  await expect(page.getByText('Failing')).toBeVisible();
+  // [88] The Connected sources table and the card both say so.
+  await expect(page.getByText('Failing', {exact: true})).toHaveCount(2);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'settings-entra');
 
-  await page.getByRole('button', {name: 'Replace secret'}).click();
+  // The card's own Replace secret ([88] the failing banner above has one too).
+  await page.getByRole('button', {name: 'Replace secret'}).last().click();
   await page.getByRole('dialog').getByLabel('Client secret value').fill('Fictional~Secret.Value_e2e9876543210ABCD');
   await page.getByRole('dialog').getByRole('button', {name: 'Replace secret'}).click();
   await expect(page.getByText(/secret ending …ABCD/)).toBeVisible();

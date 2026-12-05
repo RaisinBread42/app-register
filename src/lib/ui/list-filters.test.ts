@@ -32,7 +32,7 @@ describe('list state in the URL', () => {
     });
   });
 
-  it('an unknown Settings section opens Monitoring sources', () => {
+  it('an unknown Settings section opens Sources and syncing', () => {
     expect(settingsSection('nope')).toBe(SETTINGS_SECTION.sources);
     expect(settingsSection(SETTINGS_SECTION.apiKeys)).toBe(SETTINGS_SECTION.apiKeys);
   });

@@ -2,12 +2,12 @@ import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
-/** [42] Settings › Monitoring sources › GitHub: what is read, before anything is connected; a token added, rotated and revoked. No real token, no call to GitHub. */
+/** [42] Settings › Sources and syncing ([88]) › GitHub: what is read, before anything is connected; a token added, rotated and revoked. No real token, no call to GitHub. */
 
 test('an Admin sees exactly what GitHub sync reads, adds a read-only token shown only by its last four characters, rotates it and revokes it', async ({page}) => {
   const suffix = randomUUID().slice(0, 4);
   await page.goto('/settings?section=sources');
-  await expect(page.getByRole('heading', {name: 'GitHub'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'GitHub', exact: true})).toBeVisible();
   await expect(page.getByText(/first of package-lock\.json or package\.json at its root/).first()).toBeVisible();
   await expect(page.getByText(/No code, issues or other files are read or stored/)).toBeVisible();
 
@@ -16,7 +16,7 @@ test('an Admin sees exactly what GitHub sync reads, adds a read-only token shown
   await dialog.getByLabel('Label').fill(`Portal read-only ${suffix}`);
   await dialog.getByLabel('Token').fill(`github_pat_11FICTIONAL0000000000_e2e${suffix}wxyz`);
   await dialog.getByRole('button', {name: 'Add token'}).click();
-  const row = page.getByRole('row').filter({hasText: `Portal read-only ${suffix}`});
+  const row = page.getByRole('table', {name: 'GitHub tokens'}).getByRole('row').filter({hasText: `Portal read-only ${suffix}`});
   await expect(row).toContainText('…wxyz');
   await expect(page.getByText(`github_pat_11FICTIONAL0000000000_e2e${suffix}wxyz`)).toHaveCount(0);
   await expectNoAxeViolations(page);

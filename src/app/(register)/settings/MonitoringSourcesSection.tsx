@@ -32,7 +32,7 @@ const STATUS_FILTERS = [
 const column = (share: number) => proportional(share, {minWidth: 96});
 
 /**
- * Settings › Monitoring sources: the Sources screen moved here (ADR 0003), showing the outside
+ * Settings › Sources and syncing ([88]: "Public sources"; a Member sees only this): the Sources screen moved here (ADR 0003), showing the outside
  * sources the register really calls, when each last answered, its last error, and the apps
  * that rely on it ([31]). Only implemented sources are listed; there is no
  * "connect a source" control until a source can be connected (spec §10 item 32).

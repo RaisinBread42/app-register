@@ -63,7 +63,7 @@ Sessions last 7 days or until sign-out; removing someone's access ends their ses
 
 ## Connecting Microsoft Entra ID ([87])
 
-No new environment variable: the app registration's credentials are entered by an Admin in Settings › Monitoring sources › Microsoft Entra ID and stored in the database, the client secret encrypted under `CREDENTIALS_KEY` (which must be set). The app calls only `login.microsoftonline.com` (the token) and `graph.microsoft.com` (read-only), so outbound HTTPS must reach both. Not connected in UAT yet: it needs the product owner's tenant and an admin's consent.
+No new environment variable: the app registration's credentials are entered by an Admin in Settings › Sources and syncing › Microsoft Entra ID and stored in the database, the client secret encrypted under `CREDENTIALS_KEY` (which must be set). The app calls only `login.microsoftonline.com` (the token) and `graph.microsoft.com` (read-only), so outbound HTTPS must reach both. Not connected in UAT yet: it needs the product owner's tenant and an admin's consent.
 
 1. **App registration.** In the Microsoft Entra admin centre › App registrations › New registration: name it `App Register`, single tenant, no redirect URI (it signs in as itself, with client credentials).
 2. **Permissions.** API permissions › Add › Microsoft Graph › **Application permissions** (not delegated):
@@ -71,7 +71,7 @@ No new environment variable: the app registration's credentials are entered by a
    - `AuditLog.Read.All`: reads the sign-ins of the last 30 days to count the people per app. Optional: without it (or without an Entra ID P1 or P2 licence, which the sign-in log needs) the apps are still listed and Settings says the sign-ins could not be counted.
    Then **Grant admin consent** for the tenant (a Global Administrator or Privileged Role Administrator). Both are read-only; nothing App Register does can change the tenant. Nothing else is needed.
 3. **Client secret.** Certificates & secrets › New client secret; choose an expiry (12 months is suggested) and copy its **Value** (not the Secret ID) at once.
-4. **Connect.** In Settings › Monitoring sources › Microsoft Entra ID › Connect, paste the Directory (tenant) ID and Application (client) ID from the registration's Overview page, and the secret's value. Then Check now (or wait for the daily job).
+4. **Connect.** In Settings › Sources and syncing › Microsoft Entra ID › Connect, paste the Directory (tenant) ID and Application (client) ID from the registration's Overview page, and the secret's value. Then Check now (or wait for the daily job).
 5. **Before the secret expires,** create a new one and use Replace secret; then delete the old one in Entra ID. An expired secret shows as Failing, with the apps read before kept. Until a read works with the new secret, Settings says "Not checked since the secret was replaced": use Check now.
 6. **Another tenant.** Connecting with a different tenant id starts afresh: the old tenant's apps and last read are removed and its open "add to the register?" proposals are ignored by the system. Apps already in the register stay.
 
@@ -85,14 +85,14 @@ Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (
 
 ## Connecting Azure ([86])
 
-The Azure connector needs no environment variable of its own: each workspace's Admin enters a service principal in Settings › Monitoring sources › Azure subscriptions, and its client secret is stored encrypted under `CREDENTIALS_KEY` (which must be set). The server must reach `login.microsoftonline.com` and `management.azure.com` over HTTPS; it calls no other Azure host. Until the product owner makes an app registration, the connector is built and tested against a fake Azure only.
+The Azure connector needs no environment variable of its own: each workspace's Admin enters a service principal in Settings › Sources and syncing › Azure subscriptions, and its client secret is stored encrypted under `CREDENTIALS_KEY` (which must be set). The server must reach `login.microsoftonline.com` and `management.azure.com` over HTTPS; it calls no other Azure host. Until the product owner makes an app registration, the connector is built and tested against a fake Azure only.
 
 Steps for the product owner (in the Azure portal, once per tenant):
 
 1. **App registration.** Microsoft Entra ID › App registrations › New registration. Name it e.g. `App Register (read-only)`, single tenant, no redirect URI. From its Overview, copy the **Directory (tenant) ID** and the **Application (client) ID**. It needs no API permissions (remove the default `User.Read` if you like): Resource Graph is read through Azure RBAC, not Microsoft Graph.
 2. **Client secret.** On the registration: Certificates & secrets › New client secret. Choose an expiry (6 or 12 months) and put a reminder in the register for it. Copy the secret's **Value** at once (not its Secret ID): Azure shows it only now.
 3. **Reader role, and nothing else.** For each subscription App Register should read (or once on a management group above them): Access control (IAM) › Add role assignment › **Reader** › members: the app registration. Do not give it Contributor or any other role: App Register only reads. Role assignments can take a few minutes to apply.
-4. **Connect.** In App Register, Settings › Monitoring sources › Azure subscriptions › Connect Azure: paste the tenant id, client id and secret value. Azure is read at once, and then every night by the daily job (`POST /api/sources/sync`).
+4. **Connect.** In App Register, Settings › Sources and syncing › Azure subscriptions › Connect Azure: paste the tenant id, client id and secret value. Azure is read at once, and then every night by the daily job (`POST /api/sources/sync`).
 5. **Optional tags.** Tag a resource `app-register` with the application's exact name (or its id) to link it at once; tag `environment` or `env` (`production`, `staging`, `dev` …) when the name does not end with it. Tag names match in any case. Untagged resources whose container image names a linked repository, or whose name matches an application, are proposed in New this week (one proposal per resource; once ignored, never again). Any other resource can be linked by hand: Link to… on the Azure card's "Not linked" table.
 
 What a failed read says, and its fix: an expired secret (add a new secret, then Replace secret in Settings), a refused secret (paste the Value, not the Secret ID), an unknown client or tenant id, no subscription visible (give the Reader role), no access to Resource Graph (Reader role), or Azure taking longer than the read's 120 s (Read now to try again; the daily job gives each call 280 s, so this keeps it inside). A failure keeps what was read before and shows on the Azure card; it is never shown as "nothing found". Rows whose values Azure could not have are skipped, and the card counts them.

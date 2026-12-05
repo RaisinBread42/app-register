@@ -28,7 +28,7 @@ type Props = {
 };
 
 /**
- * [87] Settings › Monitoring sources › Microsoft Entra ID (Admins only): exactly what is read and which permissions it
+ * [87] Settings › Sources and syncing ([88]) › Microsoft Entra ID (Admins only): exactly what is read and which permissions it
  * needs before anything is connected; once connected, the last read (a failure shows as stale, never as nothing found),
  * Check now, a new secret, or disconnecting.
  */
@@ -36,23 +36,9 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
   const isConnected = connection?.isConnected ?? false;
   const [isEditing, setIsEditing] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
-  const [tenantId, setTenantId] = useState('');
-  const [clientId, setClientId] = useState('');
-  const [clientSecret, setClientSecret] = useState('');
-  const save = useAction();
   const check = useAction();
   const disconnect = useAction();
-  const isUnchecked = connection !== null && isUncheckedSecret(connection);
-  const open = () => {
-    setTenantId(isConnected ? (connection?.tenantId ?? '') : '');
-    setClientId(isConnected ? (connection?.clientId ?? '') : '');
-    setIsEditing(true);
-  };
-  const close = () => {
-    setIsEditing(false);
-    setClientSecret('');
-    save.clearError();
-  };
+  const open = () => setIsEditing(true);
 
   return (
     <PanelCard
@@ -60,16 +46,17 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
       subtitle="Read-only. The SaaS apps your staff sign in to with the company account, and how many people use each. A new app waits for your OK in New this week."
       action={
         isKeySet && !isConnected ? (
+          // [88] Secondary, like Check now: Sources and syncing has one primary, a failing source's fix or Connect a source.
           <Button
             label="Connect"
-            variant={isFull ? 'secondary' : 'primary'}
+            variant="secondary"
             size="sm"
             isDisabled={isFull}
             tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
             onClick={open}
           />
         ) : isConnected ? (
-          <Button label="Check now" variant={isUnchecked ? 'primary' : 'secondary'} size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
+          <Button label="Check now" variant="secondary" size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
         ) : undefined
       }>
       <VStack gap={3}>
@@ -106,19 +93,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
         )}
         <FormError error={check.error ?? disconnect.error} />
       </VStack>
-      <EditDialog
-        title={isConnected ? 'Replace the client secret' : 'Connect Microsoft Entra ID'}
-        isOpen={isEditing}
-        onClose={close}
-        onSave={() => save.run(() => connectEntraAction(keys.connect, {tenantId, clientId, clientSecret}), close)}
-        isSaving={save.isPending}
-        error={save.error}
-        saveLabel={isConnected ? 'Replace secret' : 'Connect'}>
-        <TextInput label="Directory (tenant) ID" value={tenantId} onChange={(value) => setTenantId(value ?? '')} isRequired />
-        <TextInput label="Application (client) ID" value={clientId} onChange={(value) => setClientId(value ?? '')} isRequired />
-        <TextInput label="Client secret value" type="password" value={clientSecret} onChange={(value) => setClientSecret(value ?? '')} isRequired />
-        <FootNote>The secret is encrypted before it is stored and never shown again; only its last four characters are. The first read runs tonight, or now with Check now.</FootNote>
-      </EditDialog>
+      <EntraConnectDialog key={dialogKey(isConnected ? connection : null)} connection={isConnected ? connection : null} connectKey={keys.connect} isOpen={isEditing} onClose={() => setIsEditing(false)} />
       <AlertDialog
         isOpen={isDisconnecting}
         onOpenChange={(isOpen) => !isOpen && setIsDisconnecting(false)}
@@ -129,6 +104,40 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
         onAction={() => disconnect.run(() => disconnectEntraAction(keys.disconnect), () => setIsDisconnecting(false))}
       />
     </PanelCard>
+  );
+}
+
+/** A fresh connect form for each connection: its ids filled in once it is connected, empty before. */
+export const dialogKey = (connection: {tenantId: string; clientId: string} | null) => (connection ? `${connection.tenantId}/${connection.clientId}` : 'new');
+
+/**
+ * Connect Microsoft Entra ID, or replace its client secret (`connection` set). The card's buttons open it, and so does
+ * [88] the failing banner on Sources and syncing ("Replace secret"). Give it `key={dialogKey(connection)}`.
+ */
+export function EntraConnectDialog({connection, connectKey, isOpen, onClose}: {connection: {tenantId: string; clientId: string} | null; connectKey: string; isOpen: boolean; onClose: () => void}) {
+  const [tenantId, setTenantId] = useState(connection?.tenantId ?? '');
+  const [clientId, setClientId] = useState(connection?.clientId ?? '');
+  const [clientSecret, setClientSecret] = useState('');
+  const save = useAction();
+  const close = () => {
+    setClientSecret('');
+    save.clearError();
+    onClose();
+  };
+  return (
+    <EditDialog
+      title={connection ? 'Replace the client secret' : 'Connect Microsoft Entra ID'}
+      isOpen={isOpen}
+      onClose={close}
+      onSave={() => save.run(() => connectEntraAction(connectKey, {tenantId, clientId, clientSecret}), close)}
+      isSaving={save.isPending}
+      error={save.error}
+      saveLabel={connection ? 'Replace secret' : 'Connect'}>
+      <TextInput label="Directory (tenant) ID" value={tenantId} onChange={(value) => setTenantId(value ?? '')} isRequired />
+      <TextInput label="Application (client) ID" value={clientId} onChange={(value) => setClientId(value ?? '')} isRequired />
+      <TextInput label="Client secret value" type="password" value={clientSecret} onChange={(value) => setClientSecret(value ?? '')} isRequired />
+      <FootNote>The secret is encrypted before it is stored and never shown again; only its last four characters are. The first read runs tonight, or now with Check now.</FootNote>
+    </EditDialog>
   );
 }
 

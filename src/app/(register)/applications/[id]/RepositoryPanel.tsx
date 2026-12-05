@@ -44,7 +44,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
         {!isAdmin ? (
           <Text size="sm" color="secondary">No repository is linked. An Admin can link one.</Text>
         ) : credentials.length === 0 ? (
-          <Text size="sm" color="secondary">Add a read-only GitHub or Azure DevOps token in Settings › Monitoring sources first.</Text>
+          <Text size="sm" color="secondary">Add a read-only GitHub or Azure DevOps token in Settings › Sources and syncing first.</Text>
         ) : (
           <VStack gap={3}>
             <FormError error={link.error} />

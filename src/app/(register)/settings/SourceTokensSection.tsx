@@ -36,8 +36,10 @@ const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: str
   },
 };
 
+const SEALED_NOTE = 'It is encrypted before it is stored and never shown again; only its last four characters are.';
+
 /**
- * [42][43] Settings › Monitoring sources, one card per code host (Admins only): exactly what is read before anything is
+ * [42][43] Settings › Sources and syncing ([88]), one card per code host (Admins only): exactly what is read before anything is
  * connected, and the read-only tokens, shown by label and last four characters, which can be rotated or revoked.
  */
 type Props = {
@@ -63,7 +65,6 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
   const revoke = useAction();
   const close = () => {
     setIsAdding(false);
-    setRotating(null);
     setLabel('');
     setToken('');
     save.clearError();
@@ -75,9 +76,10 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
       subtitle="Read-only. An application linked to a repository has its declared dependencies read from it every day and on demand."
       action={
         isKeySet ? (
+          // [88] Secondary: Sources and syncing has one primary, a failing source's fix or Connect a source.
           <Button
             label="Add token"
-            variant={isFull ? 'secondary' : 'primary'}
+            variant="secondary"
             size="sm"
             isDisabled={isFull}
             tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
@@ -126,25 +128,18 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
         ]}
       />
       <EditDialog
-        title={rotating ? `Rotate ${rotating.label}` : `Add ${provider === SOURCE_PROVIDER.azureDevOps ? 'an' : 'a'} ${copy.title} token`}
-        isOpen={isAdding || rotating !== null}
+        title={`Add ${provider === SOURCE_PROVIDER.azureDevOps ? 'an' : 'a'} ${copy.title} token`}
+        isOpen={isAdding}
         onClose={close}
-        onSave={() =>
-          save.run(
-            () =>
-              rotating
-                ? rotateSourceCredentialAction(rotateKeys[rotating.id], rotating.id, token)
-                : addSourceCredentialAction(addKey, {provider, label, token}),
-            close,
-          )
-        }
+        onSave={() => save.run(() => addSourceCredentialAction(addKey, {provider, label, token}), close)}
         isSaving={save.isPending}
         error={save.error}
-        saveLabel={rotating ? 'Replace token' : 'Add token'}>
-        {!rotating && <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder={copy.placeholder} isRequired />}
+        saveLabel="Add token">
+        <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder={copy.placeholder} isRequired />
         <TextInput label="Token" type="password" value={token} onChange={(value) => setToken(value ?? '')} isRequired />
-        <FootNote>It is encrypted before it is stored and never shown again; only its last four characters are.</FootNote>
+        <FootNote>{SEALED_NOTE}</FootNote>
       </EditDialog>
+      <ReplaceTokenDialog credential={rotating} rotateKey={rotating ? rotateKeys[rotating.id] : ''} onClose={() => setRotating(null)} />
       <AlertDialog
         isOpen={revoking !== null}
         onOpenChange={(open) => !open && setRevoking(null)}
@@ -157,5 +152,32 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
         }
       />
     </PanelCard>
+  );
+}
+
+/**
+ * Rotate: a new secret for a token, which its repositories keep using. Open while `credential` is set. The token card's
+ * Rotate opens it, and so does [88] the failing banner on Sources and syncing ("Replace token").
+ */
+export function ReplaceTokenDialog({credential, rotateKey, onClose}: {credential: {id: string; label: string} | null; rotateKey: string; onClose: () => void}) {
+  const [token, setToken] = useState('');
+  const save = useAction();
+  const close = () => {
+    setToken('');
+    save.clearError();
+    onClose();
+  };
+  return (
+    <EditDialog
+      title={`Rotate ${credential?.label ?? 'the token'}`}
+      isOpen={credential !== null}
+      onClose={close}
+      onSave={() => credential && save.run(() => rotateSourceCredentialAction(rotateKey, credential.id, token), close)}
+      isSaving={save.isPending}
+      error={save.error}
+      saveLabel="Replace token">
+      <TextInput label="Token" type="password" value={token} onChange={(value) => setToken(value ?? '')} isRequired />
+      <FootNote>{SEALED_NOTE}</FootNote>
+    </EditDialog>
   );
 }

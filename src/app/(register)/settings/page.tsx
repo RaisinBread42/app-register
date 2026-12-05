@@ -1,20 +1,19 @@
+import {headers} from 'next/headers';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
+import {publicOriginOfPage} from '@/lib/public-origin';
 import {areInvitationsOn} from '@/lib/invitations-mode';
 import {apiClient} from '@/lib/ui/api-client';
 import {settingsSection, type SearchParams} from '@/lib/ui/list-filters';
 import {keysFor} from '../_components/idempotency-keys';
 import {AgentConnectionsSection} from './AgentConnectionsSection';
 import {ApiKeysSection} from './ApiKeysSection';
-import {AzureSection} from './AzureSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
-import {EntraSection} from './EntraSection';
-import {SourceTokensSection} from './SourceTokensSection';
-import {UpgradeCard} from '../_components/UpgradeCard';
+import {SourcesAndSyncing} from './SourcesAndSyncing';
 import {fullAllowance} from '@/lib/ui/plan-limits';
 import {NotificationsSection} from './NotificationsSection';
 import {NoticeSummariesSection} from './NoticeSummariesSection';
@@ -99,32 +98,36 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     const [apiKeys, apps] = await Promise.all([client.listApiKeys(), client.listApps()]);
     return <ApiKeysSection apiKeys={apiKeys} apps={apps.map(({id, name}) => ({id, name}))} createKey={crypto.randomUUID()} revokeKeys={keysFor(apiKeys)} />;
   }
-  const sources = <MonitoringSourcesSection sources={await client.listMonitoringSources()} />;
   if (!isAdmin) {
-    return sources;
+    return <MonitoringSourcesSection sources={await client.listMonitoringSources()} />;
   }
-  // [42] Tokens are an Admin's to manage.
+  return adminSources(client);
+}
+
+/** [88] Sources and syncing for an Admin ([42] tokens are an Admin's to manage). */
+async function adminSources(client: ReturnType<typeof apiClient>) {
   // [83] The plan only decides whether the upgrade card shows: if it cannot be read, the tokens show without it.
-  const [{credentials, isKeySet}, {azure}, plan, apps, entra] = await Promise.all([client.listSourceCredentials(), client.getAzure(), client.getPlan().catch(() => null), client.listApps(), client.getEntraConnection()]);
-  const fullSources = fullAllowance(plan, PLAN_ALLOWANCE.sources);
+  const [connected, {credentials, isKeySet}, {azure}, plan, apps, entra, publicSources] = await Promise.all([
+    client.listConnectedSources(),
+    client.listSourceCredentials(),
+    client.getAzure(),
+    client.getPlan().catch(() => null),
+    client.listApps(),
+    client.getEntraConnection(),
+    client.listMonitoringSources(),
+  ]);
   return (
-    <VStack gap={6}>
-      {fullSources && <UpgradeCard kind={PLAN_ALLOWANCE.sources} used={fullSources.used} limit={fullSources.limit} />}
-      {sources}
-      {SOURCE_PROVIDERS.map((provider) => (
-        <SourceTokensSection
-          key={provider}
-          provider={provider}
-          credentials={credentials.filter((credential) => credential.provider === provider)}
-          isKeySet={isKeySet}
-          isFull={fullSources !== null}
-          addKey={crypto.randomUUID()}
-          rotateKeys={keysFor(credentials)}
-          revokeKeys={keysFor(credentials)}
-        />
-      ))}
-      <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={crypto.randomUUID()} apps={apps.map(({id, name}) => ({id, name}))} />
-      <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} isFull={fullSources !== null} keys={{connect: crypto.randomUUID(), disconnect: crypto.randomUUID()}} />
-    </VStack>
+    <SourcesAndSyncing
+      connected={connected}
+      credentials={credentials}
+      isKeySet={isKeySet}
+      azure={azure}
+      entra={entra}
+      apps={apps.map(({id, name}) => ({id, name}))}
+      publicSources={publicSources}
+      fullSources={fullAllowance(plan, PLAN_ALLOWANCE.sources)}
+      origin={publicOriginOfPage(await headers())}
+      now={new Date().toISOString()}
+    />
   );
 }

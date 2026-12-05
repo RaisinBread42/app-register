@@ -44,7 +44,7 @@ function readLine(azure: AzureConnection): string {
 }
 
 /**
- * [86] Settings › Monitoring sources › Azure (Admins only): exactly what is read before anything is connected, the
+ * [86] Settings › Sources and syncing ([88]) › Azure (Admins only): exactly what is read before anything is connected, the
  * service principal by its ids and the last four characters of its secret, the last read, and the resources no app is
  * linked to yet. A failed read is a red banner with how to fix it, never an empty list.
  */
@@ -53,10 +53,6 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
   const [linking, setLinking] = useState<Unlinked | null>(null);
   const [linkAppId, setLinkAppId] = useState('');
   const [isDisconnecting, setIsDisconnecting] = useState(false);
-  const [tenantId, setTenantId] = useState(azure?.tenantId ?? '');
-  const [clientId, setClientId] = useState(azure?.clientId ?? '');
-  const [clientSecret, setClientSecret] = useState('');
-  const save = useAction();
   const read = useAction();
   const disconnect = useAction();
   const link = useAction();
@@ -65,13 +61,7 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
     setLinkAppId('');
     link.clearError();
   };
-  const close = () => {
-    setIsEditing(false);
-    setClientSecret('');
-    save.clearError();
-  };
   const isFailing = Boolean(azure?.lastError);
-  const replaceLabel = azure ? 'Replace secret' : 'Connect Azure';
   const status = !azure?.lastAttemptAt ? null : isFailing ? <Badge label="Failing" variant="error" /> : <Badge label="Up to date" variant="green" />;
 
   return (
@@ -80,9 +70,10 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
       subtitle="Read-only. Where each application runs, kept current every night: new resources wait for your OK in New this week."
       action={
         !isKeySet ? undefined : !azure ? (
+          // [88] Secondary: Sources and syncing has one primary, a failing source's fix or Connect a source.
           <Button
             label="Connect Azure"
-            variant={isFull ? 'secondary' : 'primary'}
+            variant="secondary"
             size="sm"
             isDisabled={isFull}
             tooltip={isFull ? `The free plan holds ${FREE_PLAN_LIMIT.sources} connected source` : undefined}
@@ -99,7 +90,6 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
             status="error"
             title={azure.lastSuccessAt ? `Azure has not answered since ${formatDateTime(azure.lastSuccessAt)}` : 'Azure could not be read'}
             description={`${azure.lastError}. What was read before is kept; nothing is shown as safe until a read works again.`}
-            endContent={isKeySet ? <Button label="Replace secret" variant="primary" onClick={() => setIsEditing(true)} /> : undefined}
             collapsible={false}
           />
         )}
@@ -130,7 +120,7 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
               {`Tenant ${azure.tenantId} · client ${azure.clientId} · secret ending …${azure.hint} · connected ${formatDateTime(azure.connectedAt)}`}
             </Text>
             <HStack gap={1} wrap="wrap">
-              {!isFailing && isKeySet && <Button label="Replace secret" variant="ghost" size="sm" onClick={() => setIsEditing(true)} />}
+              {isKeySet && <Button label="Replace secret" variant="ghost" size="sm" onClick={() => setIsEditing(true)} />}
               <Button label="Disconnect" variant="ghost" size="sm" onClick={() => setIsDisconnecting(true)} />
             </HStack>
           </VStack>
@@ -169,20 +159,7 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
           </VStack>
         </VStack>
       )}
-      <EditDialog
-        title={azure ? 'Replace the Azure service principal' : 'Connect Azure'}
-        isOpen={isEditing}
-        onClose={close}
-        onSave={() => save.run(() => connectAzureAction(connectKey, {tenantId, clientId, clientSecret}), close)}
-        isSaving={save.isPending}
-        error={save.error}
-        isSaveDisabled={!tenantId.trim() || !clientId.trim() || !clientSecret.trim()}
-        saveLabel={replaceLabel}>
-        <TextInput label="Directory (tenant) ID" value={tenantId} onChange={(value) => setTenantId(value ?? '')} isRequired />
-        <TextInput label="Application (client) ID" value={clientId} onChange={(value) => setClientId(value ?? '')} isRequired />
-        <TextInput label="Client secret value" type="password" value={clientSecret} onChange={(value) => setClientSecret(value ?? '')} isRequired />
-        <FootNote>The secret is encrypted before it is stored and never shown again; only its last four characters are. Azure is read as soon as it is saved.</FootNote>
-      </EditDialog>
+      <AzureConnectDialog azure={azure} connectKey={connectKey} isOpen={isEditing} onClose={() => setIsEditing(false)} />
       <EditDialog
         title={linking ? `Link ${linking.name} to an application` : 'Link to an application'}
         isOpen={linking !== null}
@@ -205,5 +182,37 @@ export function AzureSection({azure, isKeySet, isFull = false, connectKey, apps}
         onAction={() => disconnect.run(() => disconnectAzureAction(), () => setIsDisconnecting(false))}
       />
     </PanelCard>
+  );
+}
+
+/**
+ * Connect Azure, or replace the service principal's secret. The card's buttons open it, and so does [88] the failing banner
+ * on Sources and syncing ("Replace secret").
+ */
+export function AzureConnectDialog({azure, connectKey, isOpen, onClose}: {azure: {tenantId: string; clientId: string} | null; connectKey: string; isOpen: boolean; onClose: () => void}) {
+  const [tenantId, setTenantId] = useState(azure?.tenantId ?? '');
+  const [clientId, setClientId] = useState(azure?.clientId ?? '');
+  const [clientSecret, setClientSecret] = useState('');
+  const save = useAction();
+  const close = () => {
+    setClientSecret('');
+    save.clearError();
+    onClose();
+  };
+  return (
+    <EditDialog
+      title={azure ? 'Replace the Azure service principal' : 'Connect Azure'}
+      isOpen={isOpen}
+      onClose={close}
+      onSave={() => save.run(() => connectAzureAction(connectKey, {tenantId, clientId, clientSecret}), close)}
+      isSaving={save.isPending}
+      error={save.error}
+      isSaveDisabled={!tenantId.trim() || !clientId.trim() || !clientSecret.trim()}
+      saveLabel={azure ? 'Replace secret' : 'Connect Azure'}>
+      <TextInput label="Directory (tenant) ID" value={tenantId} onChange={(value) => setTenantId(value ?? '')} isRequired />
+      <TextInput label="Application (client) ID" value={clientId} onChange={(value) => setClientId(value ?? '')} isRequired />
+      <TextInput label="Client secret value" type="password" value={clientSecret} onChange={(value) => setClientSecret(value ?? '')} isRequired />
+      <FootNote>The secret is encrypted before it is stored and never shown again; only its last four characters are. Azure is read as soon as it is saved.</FootNote>
+    </EditDialog>
   );
 }
