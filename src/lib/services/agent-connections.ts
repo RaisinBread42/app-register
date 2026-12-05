@@ -281,6 +281,13 @@ export async function revokeAgentSession(db: AppDatabase, workspaceId: string, v
 }
 
 /**
+ * [85] Given by `handle()` to a route that is safe to repeat, which passes it to its service: the service calls it with
+ * the transaction that saved a change, and only when it saved one. It records an AI agent's change; for anyone else it
+ * does nothing.
+ */
+export type RecordChange = (tx: AppDatabase) => Promise<void>;
+
+/**
  * Records one change an AI agent saved, in the transaction that saved it: the user via the agent, when, and the call
  * (method and path, never the query or the body). Many changes have no audit event of their own; an agent's always do.
  */

@@ -11,10 +11,10 @@ import {checkDeployedVersions, receiveDeployReport} from '@/lib/services/deploy-
 export function postDeployReport(request: Request, appId: string, {isAlwaysAddOnly = false}: {isAlwaysAddOnly?: boolean} = {}): Promise<Response> {
   return handle(
     request,
-    async ({db, workspaceId, body, session, actor}) => {
+    async ({db, workspaceId, body, session, actor, recordChange}) => {
       await assertKeyMayReportFor(db, workspaceId, actor.keyId, appId);
       const isAddOnly = isAlwaysAddOnly || Boolean(session?.agentName);
-      const {report, isNew} = await receiveDeployReport(db, workspaceId, appId, jsonObject(body), {isAddOnly});
+      const {report, isNew} = await receiveDeployReport(db, workspaceId, appId, jsonObject(body), {isAddOnly, recordChange});
       return isNew ? created({report}) : ok({report});
     },
     {

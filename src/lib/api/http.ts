@@ -13,7 +13,7 @@ import {
 import {getDb, type AppDatabase} from '@/lib/db/client';
 import {apiKeyActor, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
-import {recordAgentChange} from '@/lib/services/agent-connections';
+import {recordAgentChange, type RecordChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
 import {
   ConflictError,
@@ -46,6 +46,12 @@ export type ApiContext = {
   /** [37] The signed-in user's session (token and role), or null when an API key is calling. */
   /** `agentName`: [59] the session is an AI agent's, acting for this user with fewer rights. */
   session: {id: string; token: string; userId: string; role: MemberRole; agentName: string | null} | null;
+  /**
+   * [59] Records an AI agent's change as an `agent.changed` audit event in `tx`, the transaction that saved it; nothing
+   * for anyone else. `handle()` calls it itself for a POST or PATCH. [85] A route that is safe to repeat passes it to
+   * its service instead, which calls it inside its own transaction, and only when it saved something.
+   */
+  recordChange: RecordChange;
 };
 
 /** `resource`: what a POST or PATCH answered about, so a repeat with the same Idempotency-Key can read it again. */
@@ -75,6 +81,7 @@ export type HandleOptions = {
   /**
    * A POST that is safe to repeat (a re-check, not a write of the caller's data):
    * it needs no Idempotency-Key and does not run inside a write transaction.
+   * [85] An AI agent's change through it is an audit event only where the route passes `recordChange` to its service.
    */
   isSafeToRepeat?: boolean;
   /** Largest request body accepted, in bytes; a longer one is a 400 and is not read to the end. */
@@ -87,7 +94,7 @@ export type HandleOptions = {
    * sent. If it fails the write still stands; the failure is logged by name only.
    * It does not run again when a request is repeated with the same Idempotency-Key.
    */
-  afterCommit?: (context: Omit<ApiContext, 'body'>, result: ApiResult) => Promise<unknown>;
+  afterCommit?: (context: Omit<ApiContext, 'body' | 'recordChange'>, result: ApiResult) => Promise<unknown>;
   /**
    * Scope a restricted API key needs for this route. Unrestricted keys (no scope
    * rows) and signed-in users always pass. Restricted keys without this scope get
@@ -137,7 +144,14 @@ export async function handle(
     }
     const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
     const {actor, session} = auth;
-    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session};
+    const url = new URL(request.url);
+    // [59] Every change an AI agent saves is an audit event, in the same transaction as the change.
+    const recordChange: RecordChange = async (tx) => {
+      if (session?.agentName) {
+        await recordAgentChange(tx, auth.workspaceId, session.userId, actor, `${request.method} ${url.pathname}`);
+      }
+    };
+    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session, recordChange};
     const isWrite = (IDEMPOTENT_METHODS as readonly string[]).includes(request.method);
     const followUp = async (result: ApiResult) => {
       if (!options.afterCommit) {
@@ -147,18 +161,11 @@ export async function handle(
         console.error('API follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
       });
     };
-    const url = new URL(request.url);
-    // [59] Every change an AI agent saves is an audit event, in the same transaction as the change.
-    const recordIfAgent = async (writer: AppDatabase) => {
-      if (session?.agentName) {
-        await recordAgentChange(writer, auth.workspaceId, session.userId, actor, `${request.method} ${url.pathname}`);
-      }
-    };
     if (!isWrite || options.isSafeToRepeat) {
+      // [85] A write that is safe to repeat records an agent's change in its service's own transaction (`recordChange`).
       const result = await run(context);
-      // [42] A write that is safe to repeat runs its follow-up too (a sync's dependency check), once it has committed.
+      // [42] It runs its follow-up too (a sync's dependency check), once it has committed.
       if (isWrite) {
-        await recordIfAgent(db);
         await followUp(result);
       }
       return toResponse(result);
@@ -169,8 +176,8 @@ export async function handle(
       request.headers.get(API_HEADER.idempotencyKey),
       {method: request.method, path: url.pathname + url.search, body},
       async (tx) => {
-        const result = await run({db: tx, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session});
-        await recordIfAgent(tx);
+        const result = await run({...context, db: tx});
+        await recordChange(tx);
         return result;
       },
     );

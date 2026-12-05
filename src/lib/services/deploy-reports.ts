@@ -13,6 +13,7 @@ import {
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {changeLogEntries, deployReports} from '@/lib/db/schema';
+import type {RecordChange} from './agent-connections';
 import {lockActiveApp} from './app-scope';
 import {recordFacts, recordPackageFacts} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
@@ -116,14 +117,15 @@ export function validDeployReport(body: unknown): ValidReport {
 
 /**
  * Receives a deploy report for an active app of the workspace (404 otherwise). `isAddOnly`: an AI agent's report
- * ([59]) removes nothing. Answers the report, and whether this call recorded it or found it already recorded.
+ * ([59]) removes nothing. `recordChange` is called in the transaction that records a new report, never for one already
+ * recorded. Answers the report, and whether this call recorded it or found it already recorded.
  */
 export async function receiveDeployReport(
   db: AppDatabase,
   workspaceId: string,
   appId: string,
   body: unknown,
-  options: {isAddOnly?: boolean; now?: Date} = {},
+  options: {isAddOnly?: boolean; now?: Date; recordChange?: RecordChange} = {},
 ): Promise<{report: DeployReportView; isNew: boolean}> {
   const report = validDeployReport(body);
   const now = options.now ?? new Date();
@@ -154,6 +156,7 @@ export async function receiveDeployReport(
       // Another environment: what it runs differently from production is recorded, and nothing changes.
       await recordPackageFacts(tx, workspaceId, appId, await comparePackages(tx, workspaceId, appId, report.packages, deploy), changeSource);
     }
+    await options.recordChange?.(tx);
     return {id, isNew: true};
   });
   return {report: await getDeployReport(db, workspaceId, written.id), isNew: written.isNew};
