@@ -1823,6 +1823,9 @@ export const DISCOVERY_MAX_ADD = DISCOVERY_MAX_REPOSITORIES + 200;
 export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'} as const;
 export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+/** [84] Why a candidate starts unticked in the review: a repository's stored reason, or an Azure group of databases only. */
+export const CANDIDATE_LEFT_OUT_REASON = {...LEFT_OUT_REASON, onlyDatabases: 'only_databases'} as const;
+export type CandidateLeftOutReason = (typeof CANDIDATE_LEFT_OUT_REASON)[keyof typeof CANDIDATE_LEFT_OUT_REASON];
 /** A repository name that reads as tests or a sandbox: one of these words between separators. */
 export const TEST_REPOSITORY_PATTERN = /(^|[-_. ])(test|tests|testing|sandbox)([-_. ]|$)/i;
 /** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */

@@ -40,15 +40,21 @@ describe('[84] adversarial 2: find and add', () => {
     const beta = candidates.find((row) => row.location === 'contoso / Beta')!;
     expect([alpha.name, beta.name]).toEqual(['portal', 'portal']);
 
-    // Ticking both is refused ("untick one, add, then link the other"): the Admin adds Alpha's, later Beta's.
+    // Ticking both is refused: the Admin adds Alpha's, later ticks Beta's.
     await addCandidates(t.db, t.workspaceId, {items: [{id: alpha.id, ownerId: priya}]}, ACTOR);
-    const second = await addCandidates(t.db, t.workspaceId, {items: [{id: beta.id, ownerId: priya}]}, ACTOR);
+    const second = await addCandidates(t.db, t.workspaceId, {items: [{id: beta.id, ownerId: priya}]}, ACTOR).then(
+      () => null,
+      (error: Error) => error.message,
+    );
 
-    // Beta's repository joined the app "portal", which holds Alpha's: it is not linked, so it is never read or monitored.
+    // The lead's decision (round 2, changed from "reported in withoutRepository"): a row named like an active application
+    // is refused, all or nothing, with advice that can be followed; never joined to that app and silently left unlinked.
+    expect(second).toBe(
+      "An application named 'portal' already exists. Untick this row. To monitor this repository too, add an application with another name from Applications and link this repository to it.",
+    );
     const links = await t.db.select({project: appRepositories.project}).from(appRepositories).innerJoin(apps, eq(apps.id, appRepositories.appId)).where(eq(apps.name, 'portal'));
     expect(links).toEqual([{project: 'Alpha'}]);
-    // The lead's decision: an app added without its repository link is reported, never silent.
-    expect(second.withoutRepository).toContainEqual(expect.objectContaining({app: 'portal', repository: 'contoso / Beta/portal'}));
-    expect((await getDiscovery(t.db, t.workspaceId)).addedWithoutRepository).toContainEqual(expect.objectContaining({app: 'portal', repository: 'contoso / Beta/portal'}));
+    // Beta's repository is still waiting in the review, to be added under another name.
+    expect((await getDiscovery(t.db, t.workspaceId)).candidates.map((row) => row.location)).toEqual(['contoso / Beta']);
   });
 });

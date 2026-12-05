@@ -12,7 +12,7 @@ import {Selector} from '@astryxdesign/core/Selector';
 import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APP_KIND, DISCOVERY_SOURCE, LEFT_OUT_REASON, ROUTES, SYNC_SOURCE, type DiscoverySource, type LeftOutReason, type SyncSource} from '@/lib/constants';
+import {APP_KIND, CANDIDATE_LEFT_OUT_REASON, DISCOVERY_SOURCE, ROUTES, SYNC_SOURCE, type CandidateLeftOutReason, type DiscoverySource, type SyncSource} from '@/lib/constants';
 import type {AddedWithoutRepository, Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
 import {timeAgo} from '@/lib/ui/register-view';
 import {addCandidatesAction} from '../../actions';
@@ -27,16 +27,17 @@ const column = (share: number, minWidth = 96) => proportional(share, {minWidth})
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 /** Why a row starts unticked, in words. */
-function leftOutWords(reason: LeftOutReason, row: Candidate): string {
-  if (reason === LEFT_OUT_REASON.archived) return `Archived on ${row.sourceLabel}`;
-  if (reason === LEFT_OUT_REASON.fork) return 'A fork of another repository';
+function leftOutWords(reason: CandidateLeftOutReason, row: Candidate): string {
+  if (reason === CANDIDATE_LEFT_OUT_REASON.archived) return `Archived on ${row.sourceLabel}`;
+  if (reason === CANDIDATE_LEFT_OUT_REASON.fork) return 'A fork of another repository';
+  if (reason === CANDIDATE_LEFT_OUT_REASON.onlyDatabases) return 'Only databases found';
   return 'Looks like a test repository';
 }
 
-/** The packages or resources found: never "none" when they could not be read. An Azure resource says its kind. */
+/** The packages or resources found: never "none" when they could not be read. An Azure group says its resources. */
 function foundWords(row: Candidate): string {
   if (row.kind === APP_KIND.saas) return row.detail ?? 'SaaS app';
-  if (row.source === SYNC_SOURCE.azure) return row.detail ?? 'Azure resource';
+  if (row.source === SYNC_SOURCE.azure) return `${plural(row.resources.length, 'resource')}: ${row.resources.map((resource) => `${resource.name} (${resource.kind})`).join(', ')}`;
   if (row.readError) return `Could not read: ${row.readError}`;
   return row.packageCount === null ? 'No package.json at the root' : plural(row.packageCount, 'package');
 }
@@ -76,7 +77,7 @@ function CappedNotice({sources}: {sources: DiscoverySourceView[]}) {
   );
 }
 
-/** An app added from a found repository that is not linked to it is never silent: it says which, to link from the app. */
+/** An app this add created from a found repository that is not linked to it is never silent: it says which, to link from the app. */
 function UnlinkedNotice({rows}: {rows: AddedWithoutRepository[]}) {
   if (rows.length === 0) {
     return null;
@@ -101,6 +102,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(rows.filter((row) => row.leftOutReason === null).map((row) => row.id)));
   const [owners, setOwners] = useState<Record<string, string>>({});
   const [missing, setMissing] = useState<string | null>(null);
+  const [unlinked, setUnlinked] = useState<AddedWithoutRepository[]>([]);
   const toggle = (id: string, isOn: boolean) =>
     setTicked((previous) => {
       const next = new Set(previous);
@@ -119,9 +121,14 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
     setMissing(ownerless.length > 0 ? `Choose an owner for ${ownerless.join(', ')}` : null);
     if (ownerless.length === 0) {
       add.run(
-        () => addCandidatesAction(addKey, chosen.map((row) => ({id: row.id, ...(owners[row.id] ? {ownerId: owners[row.id]} : {})}))),
+        // The owner each row shows is the owner sent: the app gets the owner the Admin saw.
+        () => addCandidatesAction(addKey, chosen.map((row) => ({id: row.id, ownerId: ownerOf(row)}))),
         // An app added without its repository stays on this page, which says which; otherwise on to Applications.
-        ({withoutRepository = []}) => (withoutRepository.length > 0 ? router.refresh() : router.push(ROUTES.applications)),
+        ({withoutRepository = []}) => {
+          setUnlinked(withoutRepository);
+          if (withoutRepository.length > 0) router.refresh();
+          else router.push(ROUTES.applications);
+        },
       );
     }
   };
@@ -132,7 +139,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
       <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
         <PageHeader title="Nothing waiting to add" description="Everything the sources found is in the register, or nothing was found yet." />
         <CappedNotice sources={discovery.sources} />
-        <UnlinkedNotice rows={discovery.addedWithoutRepository} />
+        <UnlinkedNotice rows={unlinked} />
         <Card>
           <EmptyState title="No applications to review" description="Connect a source and find your applications, or add one by hand from Applications." actions={back} />
         </Card>
@@ -144,7 +151,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
     <PageFrame crumbs={[{label: 'Get started', href: ROUTES.getStarted}, {label: 'Review what we found'}]}>
       <PageHeader title={`We found ${plural(rows.length, 'application')}`} description={`In ${sourcesLine(rows)}${latest ? ` · read ${timeAgo(latest, new Date(now))}` : ''}`} />
       <CappedNotice sources={discovery.sources} />
-      <UnlinkedNotice rows={discovery.addedWithoutRepository} />
+      <UnlinkedNotice rows={unlinked} />
       <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
         <VStack gap={0}>
           <HStack gap={4} paddingInline={5} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">

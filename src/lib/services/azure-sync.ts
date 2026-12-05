@@ -9,6 +9,7 @@ import {
   CHANGE_KIND,
   DELIVERY_ERROR_MAX_LENGTH,
   PROPOSAL_KIND,
+  PROPOSAL_STATUS,
   SYNC_SOURCE,
   type AzureResourceKind,
 } from '@/lib/constants';
@@ -272,7 +273,16 @@ function proposalFor(resource: AzureResourceRead, subscriptionName: string | nul
 async function applyRead(tx: AppDatabase, workspaceId: string, read: AzureRead, now: Date): Promise<Omit<AzureSyncResult, 'isOk' | 'error'>> {
   const targets = await matchTargets(tx, workspaceId);
   const subscriptionName = new Map(read.subscriptions.map((subscription) => [subscription.id, subscription.name]));
-  const known = new Map((await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId))).map((row) => [row.resourceId, row]));
+  // The workspace's open Azure proposals, then its resource rows, each by id, before anything is updated (LOCK ORDER in
+  // change-log.ts): an accept or an "Add N applications" meanwhile is waited for, never deadlocked with.
+  await tx
+    .select({id: proposals.id})
+    .from(proposals)
+    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure), eq(proposals.status, PROPOSAL_STATUS.open)))
+    .orderBy(asc(proposals.id))
+    .for('no key update');
+  const stored = await tx.select().from(azureResources).where(eq(azureResources.workspaceId, workspaceId)).orderBy(asc(azureResources.id)).for('no key update');
+  const known = new Map(stored.map((row) => [row.resourceId, row]));
   const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
   const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
   const facts: FactInput[] = [];

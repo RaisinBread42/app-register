@@ -2,9 +2,11 @@ import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  APP_ENVIRONMENT,
   APP_KIND,
   AUDIT_ACTION,
   AZURE_LINK,
+  CANDIDATE_LEFT_OUT_REASON,
   AZURE_DEVOPS_URL,
   DISCOVERY_MAX_REPOSITORIES,
   DISCOVERY_SOURCE,
@@ -19,7 +21,7 @@ import {
   SOURCE_PROVIDER,
   SYNC_SOURCE,
 } from '@/lib/constants';
-import {appRepositories, apps, auditEvents, azureResources, people, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
+import {appEnvironments, appRepositories, apps, auditEvents, azureResources, people, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {listAzureRepositories} from '@/lib/azure-devops';
@@ -31,7 +33,7 @@ import {PlanLimitError} from './errors';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
 import {addCredential, revokeCredential} from './source-sync';
-import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_TENANT, siteRow} from './test/fake-azure';
+import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_SUBSCRIPTION, FAKE_TENANT, siteRow} from './test/fake-azure';
 import {fakeCodeHosts, type FakeRepository} from './test/fake-code-hosts';
 
 /** [84] Connect sources and bulk review, against a fake GitHub organisation and Azure DevOps project. Fictional data only. */
@@ -207,7 +209,7 @@ describe('[84] Connect sources and bulk review', () => {
     expect(past).toMatchObject({isCapped: true, total: DISCOVERY_MAX_REPOSITORIES + 50, repositories: {length: DISCOVERY_MAX_REPOSITORIES}});
   });
 
-  it('edge: an app added while the token that found its repository is revoked is added without the link, and never silently: the answer and the review say which', async () => {
+  it('edge: an app added while the token that found its repository is revoked is added without the link, and never silently: that add\'s answer says which, and only that add\'s', async () => {
     await found();
     const bookings = await candidate('harbour-bookings');
     const [token] = await t.db.select().from(sourceCredentials);
@@ -216,7 +218,9 @@ describe('[84] Connect sources and bulk review', () => {
     expect(await t.db.select().from(appRepositories)).toEqual([]);
     const expected = [{appId: appIds[0], app: 'harbour-bookings', repository: 'harbour-digital/harbour-bookings'}];
     expect(withoutRepository).toEqual(expected);
-    expect((await getDiscovery(t.db, t.workspaceId)).addedWithoutRepository).toEqual(expected);
+    // A later add answers for its own apps only: harbour-bookings is not reported again.
+    const later = await candidate('crew-rota');
+    expect((await addCandidates(t.db, t.workspaceId, {items: [{id: later.id, ownerId: priya}]}, ACTOR)).withoutRepository.map((row) => row.app)).toEqual(['crew-rota']);
   });
 
   it('edge: one repository that cannot be read shows why, and the others are still found', async () => {
@@ -254,6 +258,37 @@ describe('[84] Connect sources and bulk review', () => {
     expect(app).toMatchObject({name: 'fleet-telemetry', kind: APP_KIND.inHouse, ownerId: priya});
     expect(await t.db.select({action: auditEvents.action, toValue: auditEvents.toValue}).from(auditEvents).where(eq(auditEvents.subjectId, appIds[0]))).toEqual([{action: AUDIT_ACTION.appAddedFromSource, toValue: 'Azure'}]);
     expect((await findApplications(t.db, t.workspaceId, azure.send, NOW))[0].proposed).toBe(0);
+  });
+
+  it('AC2/AC3: Azure resources of one application (a naming prefix, an environment suffix) are one candidate with its resources listed; adding it adds one app, links every resource and lists their environments', async () => {
+    await connectAzure(t.db, t.workspaceId, {tenantId: FAKE_TENANT, clientId: FAKE_CLIENT, clientSecret: FAKE_SECRET}, ACTOR);
+    const estate = [siteRow('app-fleet-telemetry-prod', {group: 'rg-fleet'}), siteRow('app-fleet-telemetry-staging', {group: 'rg-fleet'}), siteRow('func-fleet-telemetry-prod', {group: 'rg-fleet', kind: 'functionapp,linux'})];
+    await findApplications(t.db, t.workspaceId, fakeAzure({resources: estate}).send, NOW);
+    const {candidates} = await getDiscovery(t.db, t.workspaceId);
+    expect(candidates).toHaveLength(1);
+    const [fleet] = candidates;
+    expect(fleet).toMatchObject({name: 'fleet-telemetry', sourceLabel: 'Azure subscriptions', location: 'Harbour Production / rg-fleet', leftOutReason: null, detail: 'App Service, Function App'});
+    expect(fleet.resources.map((resource) => resource.name).sort()).toEqual(['app-fleet-telemetry-prod', 'app-fleet-telemetry-staging', 'func-fleet-telemetry-prod']);
+
+    const {appIds} = await addCandidates(t.db, t.workspaceId, {items: [{id: fleet.id, ownerId: priya}]}, ACTOR);
+    expect(appIds).toHaveLength(1);
+    expect(await t.db.select({name: apps.name}).from(apps)).toEqual([{name: 'fleet-telemetry'}]);
+    expect((await t.db.select({appId: azureResources.appId}).from(azureResources)).every((row) => row.appId === appIds[0])).toBe(true);
+    expect((await t.db.select({environment: appEnvironments.environment}).from(appEnvironments)).map((row) => row.environment).sort()).toEqual([APP_ENVIRONMENT.production, APP_ENVIRONMENT.staging].sort());
+    // Each resource kept its own proposal, now accepted for the app: none is asked about again.
+    expect(await t.db.select({status: proposals.status, appId: proposals.appId}).from(proposals)).toEqual(Array(3).fill({status: PROPOSAL_STATUS.accepted, appId: appIds[0]}));
+    expect((await findApplications(t.db, t.workspaceId, fakeAzure({resources: estate}).send, NOW))[0].proposed).toBe(0);
+  });
+
+  it('edge: an Azure group of databases only starts unticked, saying so', async () => {
+    await connectAzure(t.db, t.workspaceId, {tenantId: FAKE_TENANT, clientId: FAKE_CLIENT, clientSecret: FAKE_SECRET}, ACTOR);
+    const database = (name: string) => ({id: `/subscriptions/${FAKE_SUBSCRIPTION}/resourceGroups/rg-data/providers/Microsoft.Sql/servers/sql-harbour/databases/${name}`, name, type: 'microsoft.sql/servers/databases', resourceGroup: 'rg-data', subscriptionId: FAKE_SUBSCRIPTION});
+    await findApplications(t.db, t.workspaceId, fakeAzure({resources: [database('ledger-prod'), database('ledger-staging'), siteRow('quay-tracker')]}).send, NOW);
+    const {candidates} = await getDiscovery(t.db, t.workspaceId);
+    expect(candidates.map((row) => ({name: row.name, leftOutReason: row.leftOutReason, resources: row.resources.length}))).toEqual([
+      {name: 'quay-tracker', leftOutReason: null, resources: 1},
+      {name: 'ledger', leftOutReason: CANDIDATE_LEFT_OUT_REASON.onlyDatabases, resources: 2},
+    ]);
   });
 
   it('edge: an Azure resource already linked by its tag, or already proposed for an app, is not a candidate; one ignored is never asked again', async () => {

@@ -71,7 +71,8 @@ describe('[84] adversarial: find and add', () => {
     const added = await t.db.select({id: apps.id}).from(apps);
     const linked = await t.db.select({owner: appRepositories.owner}).from(appRepositories);
     expect({refused, apps: added.length, linked: linked.length}).toEqual({
-      refused: "Two ticked rows are both named 'portal'; untick one, add, then link the other repository from the app.",
+      // The lead's decision (round 2): advice a person can follow, since an app holds one repository.
+      refused: "Two ticked rows are both named 'portal'. Untick one. To monitor this repository too, add an application with another name from Applications and link this repository to it.",
       apps: 0,
       linked: 0,
     });

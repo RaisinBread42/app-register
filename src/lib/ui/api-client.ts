@@ -41,7 +41,7 @@ import {
   type SourceProvider,
   type AzureResourceKind,
   type DiscoverySource,
-  type LeftOutReason,
+  type CandidateLeftOutReason,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -497,7 +497,7 @@ export type SourceCredential = {
 };
 /** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
 export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean; total: number | null}[]};
-/** [84] An app added from a found repository that is not linked to it. */
+/** [84] An app an add created from a found repository that is not linked to it. */
 export type AddedWithoutRepository = {appId: string; app: string; repository: string};
 export type Candidate = {
   id: string;
@@ -507,14 +507,15 @@ export type Candidate = {
   sourceLabel: string;
   location: string | null;
   description: string | null;
-  leftOutReason: LeftOutReason | null;
+  leftOutReason: CandidateLeftOutReason | null;
   guessedOwner: {id: string; name: string} | null;
   packageCount: number | null;
   detail: string | null;
   readError: string | null;
+  resources: {name: string; kind: string; environment: string | null}[];
   foundAt: string;
 };
-export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]; addedWithoutRepository: AddedWithoutRepository[]};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
 export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 

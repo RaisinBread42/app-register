@@ -1,6 +1,7 @@
 import {handle, hasAdminRights, jsonObject, ok} from '@/lib/api/http';
 import {API_KEY_SCOPE, LINKING_CANDIDATE_KINDS, PROPOSAL_KIND, PROPOSAL_STATUS, RESOURCE_KIND, SCORE_CAUSE} from '@/lib/constants';
 import {decideProposal, getProposal, type ProposalView} from '@/lib/services/change-log';
+import {afterAdding} from '@/lib/services/discovery';
 import {ForbiddenError} from '@/lib/services/errors';
 import {syncAppNoticesSafely} from '@/lib/services/notices';
 
@@ -29,10 +30,16 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
     {
       requiredScope: API_KEY_SCOPE.appsWrite,
       isRefusedToAgents: true,
-      // [87] A SaaS app just added gets its first score, as one added by hand does.
+      // [87] A SaaS app just added gets its first score, as one added by hand does. [84] An app added from a found
+      // repository or Azure resource gets what the bulk add gives it: its repository read, then its first score.
       afterCommit: async ({db, workspaceId}, result) => {
         const {proposal} = result.body as {proposal: ProposalView};
-        if (proposal.kind === PROPOSAL_KIND.saasApp && proposal.status === PROPOSAL_STATUS.accepted && proposal.app) {
+        if (proposal.status !== PROPOSAL_STATUS.accepted || !proposal.app) {
+          return;
+        }
+        if (LINKING_CANDIDATE_KINDS.includes(proposal.kind)) {
+          await afterAdding(db, workspaceId, [proposal.app.id]);
+        } else if (proposal.kind === PROPOSAL_KIND.saasApp) {
           await syncAppNoticesSafely(db, workspaceId, proposal.app.id, SCORE_CAUSE.appEdit);
         }
       },

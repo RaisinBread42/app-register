@@ -1,4 +1,4 @@
-import {and, count, eq, isNull} from 'drizzle-orm';
+import {and, asc, count, eq, isNull} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -270,6 +270,8 @@ async function writeRead(
     .select({id: proposals.id})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, PROPOSAL_KIND.saasApp), eq(proposals.status, PROPOSAL_STATUS.open)))
+    // By id, as every other lock on proposals (LOCK ORDER in change-log.ts).
+    .orderBy(asc(proposals.id))
     .for('update');
   const known = new Map((await tx.select().from(entraApps).where(eq(entraApps.workspaceId, workspaceId)).for('update')).map((row) => [row.entraAppId, row]));
   const asked = await proposedSubjects(tx, workspaceId, PROPOSAL_KIND.saasApp);

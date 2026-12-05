@@ -1,5 +1,6 @@
-import {and, eq} from 'drizzle-orm';
-import {AZURE_LINK, PROPOSAL_STATUS, SYNC_SOURCE} from '@/lib/constants';
+import {and, asc, eq, isNull} from 'drizzle-orm';
+import {resourceNameKey} from '@/lib/azure';
+import {AZURE_LINK, PROPOSAL_KIND, PROPOSAL_STATUS, SYNC_SOURCE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appEnvironments, azureResources, proposals} from '@/lib/db/schema';
 import type {Actor} from './actor';
@@ -33,9 +34,51 @@ export async function acceptAzureProposal(tx: AppDatabase, workspaceId: string, 
   }
 }
 
+/** [84] An open new-app candidate about an Azure resource that is still unlinked, with that resource. */
+export type AzureCandidate = {proposal: typeof proposals.$inferSelect; resource: typeof azureResources.$inferSelect};
+
+/** [84] The open new-app candidates about unlinked Azure resources, by proposal id. */
+export async function openAzureCandidates(db: AppDatabase, workspaceId: string): Promise<AzureCandidate[]> {
+  return db
+    .select({proposal: proposals, resource: azureResources})
+    .from(proposals)
+    .innerJoin(azureResources, and(eq(azureResources.workspaceId, proposals.workspaceId), eq(azureResources.resourceId, proposals.subjectKey)))
+    .where(
+      and(
+        eq(proposals.workspaceId, workspaceId),
+        eq(proposals.kind, PROPOSAL_KIND.azureApp),
+        eq(proposals.status, PROPOSAL_STATUS.open),
+        isNull(proposals.appId),
+        isNull(azureResources.appId),
+      ),
+    )
+    .orderBy(asc(proposals.id));
+}
+
+/**
+ * [84] One candidate application per [86] name key: "app-fleet-telemetry-prod", "app-fleet-telemetry-staging" and
+ * "func-fleet-telemetry-prod" are one "fleet-telemetry". Each resource keeps its own proposal ([86]'s one proposal per
+ * resource); the group is the open candidates whose resource names share the key, by proposal id.
+ */
+export function groupAzureCandidates(candidates: AzureCandidate[]): AzureCandidate[][] {
+  const groups = new Map<string, AzureCandidate[]>();
+  for (const candidate of candidates) {
+    const key = resourceNameKey(candidate.resource.name);
+    groups.set(key, [...(groups.get(key) ?? []), candidate]);
+  }
+  return [...groups.values()];
+}
+
+/** [84] The open candidates in the same group as this proposal (itself among them while it is open). */
+export async function azureCandidateGroup(db: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect): Promise<AzureCandidate[]> {
+  const key = resourceNameKey(proposal.subjectName);
+  return (await openAzureCandidates(db, workspaceId)).filter((candidate) => resourceNameKey(candidate.resource.name) === key);
+}
+
 /**
  * [84] What accepting a new-app proposal about an Azure resource records: the resource is linked to the new app (by a
- * person). A resource linked to another app meanwhile is refused with a 409, so no app is added for it.
+ * person), and its environment, from the name's suffix, is listed on the app as [86] does. A resource linked to another
+ * app meanwhile is refused with a 409, so no app is added for it.
  */
 export async function linkAzureCandidate(tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, appId: string): Promise<void> {
   const [resource] = await tx
@@ -50,6 +93,9 @@ export async function linkAzureCandidate(tx: AppDatabase, workspaceId: string, p
     throw new ConflictError(`${resource.name} is linked to another application now: this proposal no longer applies`);
   }
   await tx.update(azureResources).set({appId, linkedBy: AZURE_LINK.person}).where(eq(azureResources.id, resource.id));
+  if (resource.environment) {
+    await tx.insert(appEnvironments).values({workspaceId, appId, environment: resource.environment}).onConflictDoNothing();
+  }
 }
 
 /** Once a resource is linked, its open proposals no longer apply: they are closed as ignored, by whoever linked it. */

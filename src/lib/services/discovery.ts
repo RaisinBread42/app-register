@@ -1,8 +1,10 @@
-import {and, asc, count, eq, inArray, isNull, sql} from 'drizzle-orm';
+import {and, asc, count, eq, inArray, isNull, ne, sql} from 'drizzle-orm';
 import {
   APP_KIND,
+  AZURE_RESOURCE_KIND,
   AZURE_RESOURCE_KIND_LABEL,
   CANDIDATE_KINDS,
+  CANDIDATE_LEFT_OUT_REASON,
   DELIVERY_ERROR_MAX_LENGTH,
   DISCOVERY_MAX_ADD,
   DISCOVERY_SOURCE,
@@ -19,6 +21,7 @@ import {
   SYNC_SOURCE_OF_PROVIDER,
   TEST_REPOSITORY_PATTERN,
   type AppKind,
+  type CandidateLeftOutReason,
   type DiscoverySource,
   type LeftOutReason,
   type ProposalKind,
@@ -28,6 +31,7 @@ import {
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, azureConnections, azureResources, discoveredRepositories, entraApps, entraConnections, people, proposals, sourceCredentials} from '@/lib/db/schema';
+import {resourceBaseName, resourceNameKey} from '@/lib/azure';
 import {isAzureRepositoryName, latestPusherEmail, listAzureRepositories, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, latestCommitEmail, listOrganizationRepositories, readRepository} from '@/lib/github';
 import {cleanText} from '@/lib/monitoring/feed-values';
@@ -35,8 +39,9 @@ import {open} from '@/lib/secret-box';
 import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib/source-read';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
+import {groupAzureCandidates, openAzureCandidates, type AzureCandidate} from './azure-resources';
 import {syncAzure} from './azure-sync';
-import {decideProposal, propose} from './change-log';
+import {candidateAppName, decideProposal, lockCandidates, propose} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -49,7 +54,7 @@ import {syncRepository} from './source-sync';
  * [84] "Where are your apps?": the workspace's connected sources find its applications, and a person adds the ones they
  * tick in one go. Each source adds candidates through one function in DISCOVERERS; a candidate is a proposal about no
  * application yet ([85], as [87] made it), so the review, adding and ignoring are the sync engine's. Azure subscriptions
- * ([86]) add each unlinked resource that matches no application. Adding goes through
+ * ([86]) add each unlinked resource that matches no application, grouped by [86]'s name key. Adding goes through
  * `createApp` (the free plan's limit, [83]) and is all or nothing, as a CSV import is.
  */
 
@@ -70,11 +75,11 @@ export type CandidateView = {
   kind: AppKind;
   source: SyncSource;
   sourceLabel: string;
-  /** The organisation (and project) it was found in, for a repository. */
+  /** The organisation (and project) it was found in, for a repository; the subscription and resource group, for Azure. */
   location: string | null;
   description: string | null;
   /** Why it starts unticked; null: it looks like an application. */
-  leftOutReason: LeftOutReason | null;
+  leftOutReason: CandidateLeftOutReason | null;
   /** The active person whose email matched the latest commit or push; null: no owner yet. */
   guessedOwner: {id: string; name: string} | null;
   /** Packages its manifest declares (null: no manifest, or it could not be read: see `readError`). */
@@ -82,13 +87,15 @@ export type CandidateView = {
   /** A SaaS app's detail from its source, such as how many people signed in. */
   detail: string | null;
   readError: string | null;
+  /** [84] An Azure candidate's resources (one application for the group); empty for any other. */
+  resources: {name: string; kind: string; environment: string | null}[];
   foundAt: Date;
 };
 
-/** [84] An application added from a found repository that is not linked to it (its token was revoked, or the app had one). */
+/** [84] An application an add created from a found repository that is not linked to it (its token was revoked meanwhile). */
 export type AddedWithoutRepository = {appId: string; app: string; repository: string};
 
-export type DiscoveryView = {sources: DiscoverySourceView[]; candidates: CandidateView[]; addedWithoutRepository: AddedWithoutRepository[]};
+export type DiscoveryView = {sources: DiscoverySourceView[]; candidates: CandidateView[]};
 
 export type AddInput = {items?: unknown};
 
@@ -206,6 +213,7 @@ async function discoverConnection(db: AppDatabase, workspaceId: string, connecti
  * ever). That last check runs after the found row is written, so under the row lock an add of it also takes: a find
  * during an add waits for it, then sees its decision. The guessed owner is only an active person whose email is exactly
  * the author's. The connection keeps how many it read, and whether the read stopped at the cap, for the review to say so.
+ * The rows are written in subject-key order, the order an add locks them in (LOCK ORDER in change-log.ts).
  */
 async function writeFound(
   tx: AppDatabase,
@@ -226,10 +234,9 @@ async function writeFound(
   const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
   const linked = await tx.select().from(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.provider, connection.provider)));
   const linkedKeys = new Set(linked.map((repo) => subjectKeyOf({...connection, organization: repo.owner, project: repo.project}, repo.name)));
+  const inKeyOrder = found.map((repo, index) => ({repo, detail: details[index], subjectKey: subjectKeyOf(connection, repo.name)})).sort((a, b) => (a.subjectKey < b.subjectKey ? -1 : 1));
   let proposed = 0;
-  for (const [index, repo] of found.entries()) {
-    const detail = details[index];
-    const subjectKey = subjectKeyOf(connection, repo.name);
+  for (const {repo, detail, subjectKey} of inKeyOrder) {
     const values = {
       credentialId: connection.id,
       description: repo.description,
@@ -311,12 +318,18 @@ const discoverAzure: Discover = async (db, workspaceId, send, now) => {
   if (!read.isOk) {
     return [{source: SYNC_SOURCE.azure, name: null, isOk: false, found: 0, proposed: 0, isCapped: false, total: null, error: read.error}];
   }
-  const proposed = await db.transaction((tx) => proposeAzureCandidates(tx, workspaceId, now));
-  return [{source: SYNC_SOURCE.azure, name: null, isOk: true, found: read.resources, proposed, isCapped: false, total: null, error: null}];
+  try {
+    const proposed = await db.transaction((tx) => proposeAzureCandidates(tx, workspaceId, now));
+    return [{source: SYNC_SOURCE.azure, name: null, isOk: true, found: read.resources, proposed, isCapped: false, total: null, error: null}];
+  } catch (error: unknown) {
+    // The other sources' outcomes are kept: this one says it could not be read.
+    return [{source: SYNC_SOURCE.azure, name: null, isOk: false, found: read.resources, proposed: 0, isCapped: false, total: null, error: safeMessage(error)}];
+  }
 };
 
 async function proposeAzureCandidates(tx: AppDatabase, workspaceId: string, now: Date): Promise<number> {
-  // The row lock that accepting a resource's proposal also takes: a find during an add waits, then sees its decision.
+  // By id, the row locks an accept or an add also takes (LOCK ORDER in change-log.ts): a find during an add waits, then
+  // sees its decision.
   const unlinked = await tx
     .select()
     .from(azureResources)
@@ -325,10 +338,11 @@ async function proposeAzureCandidates(tx: AppDatabase, workspaceId: string, now:
     .for('no key update');
   const asked = await tx.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.source, SYNC_SOURCE.azure)));
   const askedAbout = new Set(asked.map((proposal) => proposal.subjectKey));
-  const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
+  // [86]'s name key: a resource whose group already has an app is [86]'s to propose linking, not a new application.
+  const registerKeys = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => resourceNameKey(app.name)));
   let proposed = 0;
   for (const resource of unlinked) {
-    if (askedAbout.has(resource.resourceId) || registerNames.has(resource.name.toLowerCase())) {
+    if (askedAbout.has(resource.resourceId) || registerKeys.has(resourceNameKey(resource.name))) {
       continue;
     }
     const label = AZURE_RESOURCE_KIND_LABEL[resource.kind];
@@ -389,16 +403,64 @@ async function listSources(db: AppDatabase, workspaceId: string): Promise<Discov
   ];
 }
 
-/** The open candidates: what looks like an application first, then what starts unticked, each by name. */
+/** The same code host, organisation, project and name as the found repository (a link of any app, or of `appId`'s). */
+function sameRepository(appId?: typeof discoveredRepositories.appId) {
+  return sql`exists (select 1 from ${appRepositories} where ${appRepositories.workspaceId} = ${discoveredRepositories.workspaceId}${appId ? sql` and ${appRepositories.appId} = ${appId}` : sql``} and ${appRepositories.provider} = ${discoveredRepositories.provider} and lower(${appRepositories.owner}) = lower(${discoveredRepositories.owner}) and lower(coalesce(${appRepositories.project}, '')) = lower(coalesce(${discoveredRepositories.project}, '')) and lower(${appRepositories.name}) = lower(${discoveredRepositories.name}))`;
+}
+
+/** "Contoso Production / rg-fleet": where an Azure resource is. */
+function resourceLocation(resource: AzureCandidate['resource']): string {
+  return resource.subscriptionName ? locationOf(resource.subscriptionName, resource.resourceGroup) : resource.resourceGroup;
+}
+
+/** One review row per Azure group: named for the group, its resources listed, unticked when it is only databases. */
+function azureCandidateView(group: AzureCandidate[]): CandidateView {
+  const [first] = group;
+  const labels = [...new Set(group.map(({resource}) => AZURE_RESOURCE_KIND_LABEL[resource.kind]))];
+  return {
+    id: first.proposal.id,
+    name: resourceBaseName(first.resource.name),
+    kind: APP_KIND.inHouse,
+    source: SYNC_SOURCE.azure,
+    sourceLabel: CANDIDATE_SOURCE_LABEL[SYNC_SOURCE.azure] ?? SYNC_SOURCE_LABEL[SYNC_SOURCE.azure],
+    location: [...new Set(group.map(({resource}) => resourceLocation(resource)))].join(', '),
+    description: null,
+    leftOutReason: group.every(({resource}) => resource.kind === AZURE_RESOURCE_KIND.database) ? CANDIDATE_LEFT_OUT_REASON.onlyDatabases : null,
+    guessedOwner: null,
+    packageCount: null,
+    detail: labels.join(', '),
+    readError: null,
+    resources: group.map(({resource}) => ({name: resource.name, kind: AZURE_RESOURCE_KIND_LABEL[resource.kind], environment: resource.environment})),
+    foundAt: group.reduce((latest, {resource}) => (resource.lastSeenAt > latest ? resource.lastSeenAt : latest), first.resource.lastSeenAt),
+  };
+}
+
+/** What looks like an application first, then what starts unticked, each by name. */
+function reviewOrder(row: CandidateView): string {
+  return `${row.leftOutReason === null ? 0 : 1}${row.name.toLowerCase()}`;
+}
+
+/**
+ * The open candidates, in review order. One whose repository or Azure resource is linked to an app already is not shown:
+ * it is in the register.
+ */
 async function listCandidates(db: AppDatabase, workspaceId: string): Promise<CandidateView[]> {
   const rows = await db
     .select({proposal: proposals, found: discoveredRepositories, owner: {id: people.id, name: people.name}})
     .from(proposals)
     .leftJoin(discoveredRepositories, and(eq(discoveredRepositories.workspaceId, proposals.workspaceId), eq(discoveredRepositories.subjectKey, proposals.subjectKey), eq(proposals.kind, PROPOSAL_KIND.repositoryApp)))
     .leftJoin(people, and(eq(people.workspaceId, proposals.workspaceId), eq(people.id, discoveredRepositories.guessedOwnerId), eq(people.status, PERSON_STATUS.active)))
-    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.status, PROPOSAL_STATUS.open), isNull(proposals.appId), inArray(proposals.kind, [...CANDIDATE_KINDS])))
-    .orderBy(sql`${discoveredRepositories.leftOutReason} is not null`, sql`lower(${proposals.subjectName})`);
-  return rows.map(({proposal, found, owner}) => ({
+    .where(
+      and(
+        eq(proposals.workspaceId, workspaceId),
+        eq(proposals.status, PROPOSAL_STATUS.open),
+        isNull(proposals.appId),
+        inArray(proposals.kind, [...CANDIDATE_KINDS]),
+        ne(proposals.kind, PROPOSAL_KIND.azureApp),
+        sql`not ${sameRepository()}`,
+      ),
+    );
+  const others: CandidateView[] = rows.map(({proposal, found, owner}) => ({
     id: proposal.id,
     name: proposal.subjectName,
     kind: proposal.kind === PROPOSAL_KIND.saasApp ? APP_KIND.saas : APP_KIND.inHouse,
@@ -411,46 +473,74 @@ async function listCandidates(db: AppDatabase, workspaceId: string): Promise<Can
     packageCount: found?.packageCount ?? null,
     detail: found ? null : proposal.subjectDetail,
     readError: found?.readError ?? null,
+    resources: [],
     foundAt: found?.lastSeenAt ?? proposal.proposedAt,
   }));
+  const azure = groupAzureCandidates(await openAzureCandidates(db, workspaceId)).map(azureCandidateView);
+  return [...others, ...azure].sort((a, b) => reviewOrder(a).localeCompare(reviewOrder(b)));
 }
 
 /** The sources and the candidates waiting to be added. Never another workspace's. */
 export async function getDiscovery(db: AppDatabase, workspaceId: string): Promise<DiscoveryView> {
-  return {sources: await listSources(db, workspaceId), candidates: await listCandidates(db, workspaceId), addedWithoutRepository: await addedWithoutRepository(db, workspaceId)};
+  return {sources: await listSources(db, workspaceId), candidates: await listCandidates(db, workspaceId)};
 }
 
 /**
- * Applications added from a found repository that are still not linked to it: never silent, the add's answer and the
- * review say which, so a person links it from the app. Only active apps.
+ * Of these applications (an add's own), the ones added from a found repository that are not linked to it: never silent,
+ * the add's answer says which, so a person links it from the app. Without `appIds` (a repeat of an add, which does not
+ * keep its own), every active app added from a found repository that is not linked to it.
  */
-export async function addedWithoutRepository(db: AppDatabase, workspaceId: string): Promise<AddedWithoutRepository[]> {
+export async function addedWithoutRepository(db: AppDatabase, workspaceId: string, appIds?: string[]): Promise<AddedWithoutRepository[]> {
+  if (appIds?.length === 0) {
+    return [];
+  }
   const rows = await db
     .select({appId: apps.id, app: apps.name, owner: discoveredRepositories.owner, project: discoveredRepositories.project, name: discoveredRepositories.name})
     .from(discoveredRepositories)
     .innerJoin(apps, and(eq(apps.id, discoveredRepositories.appId), eq(apps.workspaceId, discoveredRepositories.workspaceId)))
-    .where(
-      and(
-        eq(discoveredRepositories.workspaceId, workspaceId),
-        activeAppsIn(workspaceId),
-        sql`not exists (select 1 from ${appRepositories} where ${appRepositories.workspaceId} = ${discoveredRepositories.workspaceId} and ${appRepositories.appId} = ${discoveredRepositories.appId} and ${appRepositories.provider} = ${discoveredRepositories.provider} and lower(${appRepositories.owner}) = lower(${discoveredRepositories.owner}) and lower(${appRepositories.name}) = lower(${discoveredRepositories.name}))`,
-      ),
-    )
+    .where(and(eq(discoveredRepositories.workspaceId, workspaceId), activeAppsIn(workspaceId), appIds ? inArray(apps.id, appIds) : undefined, sql`not ${sameRepository(discoveredRepositories.appId)}`))
     .orderBy(sql`lower(${apps.name})`);
   return rows.map((row) => ({appId: row.appId, app: row.app, repository: `${locationOf(row.owner, row.project)}/${row.name}`}));
 }
 
+/** What a candidate's row stands for, in the advice below. */
+const CANDIDATE_NOUN: Partial<Record<ProposalKind, string>> = {
+  [PROPOSAL_KIND.repositoryApp]: 'repository',
+  [PROPOSAL_KIND.azureApp]: 'Azure resource',
+  [PROPOSAL_KIND.saasApp]: 'SaaS app',
+};
+
+/** What a person can do with a second source of one name: monitor it under another name, linked by hand. */
+function anotherNameAdvice(kind: ProposalKind): string {
+  const noun = CANDIDATE_NOUN[kind] ?? 'source';
+  return `To monitor this ${noun} too, add an application with another name from Applications and link this ${noun} to it.`;
+}
+
+type NamedRow = {name: string; proposal: {kind: ProposalKind}};
+
 /** "Two ticked rows are both named 'portal'": one app per name, so a clash is refused before anything is added. */
-function assertDistinctNames(names: string[]): void {
-  const counts = new Map<string, {name: string; count: number}>();
-  for (const name of names) {
-    const key = name.toLowerCase();
-    counts.set(key, {name: counts.get(key)?.name ?? name, count: (counts.get(key)?.count ?? 0) + 1});
+function assertDistinctNames(rows: NamedRow[]): void {
+  const byName = new Map<string, NamedRow[]>();
+  for (const row of rows) {
+    const key = row.name.toLowerCase();
+    byName.set(key, [...(byName.get(key) ?? []), row]);
   }
-  const clashes = [...counts.values()].filter(({count}) => count > 1);
+  const clashes = [...byName.values()].filter((same) => same.length > 1);
   if (clashes.length > 0) {
-    const named = clashes.map(({name, count}) => (count === 2 ? `Two ticked rows are both named '${name}'` : `${count} ticked rows are named '${name}'`)).join('; ');
-    throw new ValidationError(`${named}; untick one, add, then link the other repository from the app.`);
+    const named = clashes.map((same) => `${same.length === 2 ? 'Two ticked rows are both' : `${same.length} ticked rows are`} named '${same[0].name}'`).join('; ');
+    throw new ValidationError(`${named}. Untick one. ${anotherNameAdvice(clashes[0][1].proposal.kind)}`);
+  }
+}
+
+/**
+ * A ticked row named like an active application is refused: adding it would join that app, which keeps its own
+ * repository, so this one would never be read. One sentence per row, saying what to do instead.
+ */
+async function assertNotInRegister(tx: AppDatabase, workspaceId: string, rows: NamedRow[]): Promise<void> {
+  const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
+  const taken = rows.filter(({name}) => registerNames.has(name.toLowerCase()));
+  if (taken.length > 0) {
+    throw new ValidationError(taken.map(({name, proposal}) => `An application named '${name}' already exists. Untick this row. ${anotherNameAdvice(proposal.kind)}`).join(' '));
   }
 }
 
@@ -478,11 +568,26 @@ function validItems(value: unknown): {id: string; ownerId: string | null}[] {
   return items;
 }
 
+/** The guessed owner of each found repository's candidate, while that person is active (as the review shows it). */
+async function guessedOwners(tx: AppDatabase, workspaceId: string, subjectKeys: string[]): Promise<Map<string, string>> {
+  if (subjectKeys.length === 0) {
+    return new Map();
+  }
+  const rows = await tx
+    .select({subjectKey: discoveredRepositories.subjectKey, ownerId: people.id})
+    .from(discoveredRepositories)
+    .innerJoin(people, and(eq(people.workspaceId, discoveredRepositories.workspaceId), eq(people.id, discoveredRepositories.guessedOwnerId), eq(people.status, PERSON_STATUS.active)))
+    .where(and(eq(discoveredRepositories.workspaceId, workspaceId), inArray(discoveredRepositories.subjectKey, subjectKeys)));
+  return new Map(rows.map((row) => [row.subjectKey, row.ownerId]));
+}
+
 /**
  * "Add N applications": accepts the ticked candidates in one transaction, each through `decideProposal` (so `createApp`
- * and its checks), owned by the person picked, else the guessed owner. All or nothing: a row with no owner, or more new
- * applications than the free plan has room for ([83], as the CSV import), or two ticked rows of one name, adds none and
- * says why. An app whose repository could not be linked is never silent: the answer lists it (`withoutRepository`).
+ * and its checks), owned by the person picked, else the guessed owner. Everything it will touch is locked first (LOCK
+ * ORDER in change-log.ts). All or nothing: a row with no owner, two ticked rows of one name, a row named like an active
+ * application, or more new applications than the free plan has room for ([83], as the CSV import), adds none and says
+ * why. An Azure group is one application, ticked once. An app this add could not link to its repository is never
+ * silent: the answer lists it (`withoutRepository`).
  */
 export async function addCandidates(
   db: AppDatabase,
@@ -492,39 +597,39 @@ export async function addCandidates(
 ): Promise<{counts: ImportSummary; appIds: string[]; withoutRepository: AddedWithoutRepository[]}> {
   const items = validItems(input.items);
   return db.transaction(async (tx) => {
-    const ids = items.map((item) => item.id);
-    // The candidates are locked first, as a single accept locks its proposal before the plan check locks the workspace
-    // row: the bulk add and an accept of the same candidate wait for each other, never deadlock.
-    const rows = await tx
-      .select({proposal: proposals, guessedOwnerId: people.id})
-      .from(proposals)
-      .leftJoin(discoveredRepositories, and(eq(discoveredRepositories.workspaceId, proposals.workspaceId), eq(discoveredRepositories.subjectKey, proposals.subjectKey), eq(proposals.kind, PROPOSAL_KIND.repositoryApp)))
-      // A guess counts only while that person is active, as the review shows it.
-      .leftJoin(people, and(eq(people.workspaceId, proposals.workspaceId), eq(people.id, discoveredRepositories.guessedOwnerId), eq(people.status, PERSON_STATUS.active)))
-      .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, ids), inArray(proposals.kind, [...CANDIDATE_KINDS])))
-      .orderBy(asc(proposals.id))
-      .for('no key update', {of: proposals});
-    if (rows.length !== items.length) {
+    const locked = new Map((await lockCandidates(tx, workspaceId, items.map((item) => item.id))).map((row) => [row.id, row]));
+    const rows = items.map((item) => ({...item, proposal: locked.get(item.id)}));
+    if (rows.some(({proposal}) => !proposal || !CANDIDATE_KINDS.includes(proposal.kind))) {
       throw new NotFoundError('Candidate not found');
     }
-    const byId = new Map(rows.map((row) => [row.proposal.id, row]));
-    const toAdd = items.map((item) => ({...item, row: byId.get(item.id)!})).filter(({row}) => row.proposal.status !== PROPOSAL_STATUS.accepted);
-    const ownerless = toAdd.filter(({ownerId, row}) => !ownerId && !row.guessedOwnerId).map(({row}) => row.proposal.subjectName);
+    // One application per Azure group, however many of its rows were sent.
+    const groups = new Set<string>();
+    const toAdd = rows
+      .map((row) => ({...row, proposal: row.proposal!, name: candidateAppName(row.proposal!)}))
+      .filter(({proposal}) => proposal.status !== PROPOSAL_STATUS.accepted)
+      .filter(({proposal, name}) => {
+        const group = proposal.kind === PROPOSAL_KIND.azureApp ? resourceNameKey(name) : proposal.id;
+        return !groups.has(group) && Boolean(groups.add(group));
+      });
+    const guesses = await guessedOwners(
+      tx,
+      workspaceId,
+      toAdd.filter(({proposal}) => proposal.kind === PROPOSAL_KIND.repositoryApp).map(({proposal}) => proposal.subjectKey),
+    );
+    const owned = toAdd.map((row) => ({...row, ownerId: row.ownerId ?? guesses.get(row.proposal.subjectKey) ?? null}));
+    const ownerless = owned.filter(({ownerId}) => !ownerId).map(({name}) => name);
     if (ownerless.length > 0) {
       throw new ValidationError(`Choose an owner for ${ownerless.join(', ')}`);
     }
-    assertDistinctNames(toAdd.map(({row}) => row.proposal.subjectName));
-    const registerNames = new Set((await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId))).map((app) => app.name.toLowerCase()));
-    const newNames = new Set(toAdd.map(({row}) => row.proposal.subjectName.toLowerCase()).filter((name) => !registerNames.has(name)));
-    await assertRoomForApps(tx, workspaceId, newNames.size);
+    assertDistinctNames(owned);
+    await assertNotInRegister(tx, workspaceId, owned);
+    await assertRoomForApps(tx, workspaceId, owned.length);
     const appIds: string[] = [];
-    for (const {id, ownerId, row} of toAdd) {
-      const decided = await decideProposal(tx, workspaceId, id, PROPOSAL_DECISION.accept, actor, {ownerId: ownerId ?? row.guessedOwnerId});
+    for (const {id, ownerId} of owned) {
+      const decided = await decideProposal(tx, workspaceId, id, PROPOSAL_DECISION.accept, actor, {ownerId});
       appIds.push(decided.app!.id);
     }
-    // The workspace's whole list, as a repeat of the request answers it (as it is now): this add's are among them.
-    const withoutRepository = await addedWithoutRepository(tx, workspaceId);
-    return {counts: {added: toAdd.length, updated: 0, unchanged: items.length - toAdd.length, removed: 0}, appIds, withoutRepository};
+    return {counts: {added: owned.length, updated: 0, unchanged: items.length - owned.length, removed: 0}, appIds, withoutRepository: await addedWithoutRepository(tx, workspaceId, appIds)};
   });
 }
 
