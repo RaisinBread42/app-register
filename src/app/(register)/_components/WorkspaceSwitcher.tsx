@@ -6,12 +6,14 @@ import {ROUTES} from '@/lib/constants';
 import {joinInvitationAction, switchWorkspaceAction} from '../actions';
 import {useCurrentWorkspace} from './current-user';
 import {FormError} from './FormError';
+import {invitationDetail} from './invitation-copy';
 import {useAction} from './use-action';
 
 /**
  * [81] The top bar's workspace: its name, always, and a menu of every workspace the person belongs to plus
  * "Create a workspace". Choosing another one moves the session there and opens its Overview. [111] Their open
- * invitations follow as "Join ‹workspace›": joining makes them a member, then opens it the same way.
+ * invitations follow, newest first, as "Join ‹workspace›" with the role and who invited: joining makes them a member,
+ * then opens it the same way.
  */
 export function WorkspaceSwitcher() {
   const workspaces = useCurrentWorkspace();
@@ -35,6 +37,7 @@ export function WorkspaceSwitcher() {
           <DropdownMenuItem
             key={invitation.id}
             label={`Join ${invitation.workspaceName}`}
+            description={invitationDetail(invitation)}
             endContent={<Text type="supporting">Invited</Text>}
             onClick={() => move.run(() => joinInvitationAction(invitation.id))}
           />

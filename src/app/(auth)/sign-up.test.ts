@@ -1,7 +1,7 @@
 import {eq} from 'drizzle-orm';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {COGNITO_FLOW_COOKIE, ENV, MEMBER_ROLE, PLAN, ROUTES, SIGN_IN_ERROR, UI_QUERY, WORKSPACE_CREATE_RATE_LIMIT} from '@/lib/constants';
+import {COGNITO_FLOW_COOKIE, COGNITO_INVITATIONS_COOKIE, ENV, MEMBER_ROLE, PLAN, ROUTES, SIGN_IN_ERROR, UI_QUERY, WORKSPACE_CREATE_RATE_LIMIT} from '@/lib/constants';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {workspaces} from '@/lib/db/schema';
@@ -145,7 +145,7 @@ describe('[111] sign-up on the sign-in page', () => {
     const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
     expect(page).toContain("You're invited");
     expect(page.indexOf('Join Contoso')).toBeLessThan(page.indexOf('Workspace name'));
-    expect(page).toContain("You're invited as Member.");
+    expect(page).toContain('As Member, invited by Morgan Admin');
     expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
     expect(html.indexOf('data-variant="primary"')).toBeLessThan(html.indexOf('Join Contoso'));
 
@@ -158,6 +158,26 @@ describe('[111] sign-up on the sign-in page', () => {
     expect(joined.destination).toBe(ROUTES.home);
     expect(await authenticateSession(t.db, joined.session?.token ?? '')).toMatchObject({workspaceId: contosoId, role: MEMBER_ROLE.member});
     expect(await workspaceCount()).toBe(before);
+  });
+
+  it('with several invitations no Join stands out (R1-1): each names who invited, newest first, and any that do not fit in the cookie are counted', async () => {
+    useCognito();
+    const real = {id: newId(), workspaceName: 'Contoso Real', role: MEMBER_ROLE.admin, invitedBy: 'Avery Admin'};
+    const spam = Array.from({length: 40}, (_, index) => ({id: newId(), workspaceName: `Northwind Traders Holdings ${index}`, role: MEMBER_ROLE.member, invitedBy: 'Mallory Stranger'}));
+    await keepSignedInAs(QUINN.email, [real, ...spam]);
+
+    const html = renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace})}));
+    const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
+
+    expect(html).not.toContain('data-variant="primary"');
+    expect(page.indexOf('Join Contoso Real')).toBeLessThan(page.indexOf('Join Northwind'));
+    expect(page).toContain('As Admin, invited by Avery Admin');
+    expect(page).toContain('As Member, invited by Mallory Stranger');
+    const shown = page.match(/Join (Contoso|Northwind)/g)?.length ?? 0;
+    expect(page).toContain(`${41 - shown} more invitations are waiting.`);
+    expect(shown).toBeGreaterThan(1);
+    // The browser keeps the cookie: well under its 4,096 bytes.
+    expect((jar.get(COGNITO_INVITATIONS_COOKIE) ?? '').length).toBeLessThan(4_000);
   });
 
   it('a name the API refuses (a pasted tab, a line separator, too long) is refused on the form with its reason, before going to Cognito', async () => {

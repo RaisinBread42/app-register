@@ -9,7 +9,7 @@ import type {MyInvitation} from '@/lib/ui/api-client';
 import {signOutAction} from '../../(register)/actions';
 import {FormError} from '../../(register)/_components/FormError';
 import {useAction} from '../../(register)/_components/use-action';
-import {ROLE_LABEL} from '../../(register)/settings/UsersSection';
+import {invitationDetail} from '../../(register)/_components/invitation-copy';
 import {joinInvitedWorkspaceAction, startOwnWorkspaceAction} from '../actions';
 import {CreateWorkspaceForm} from '../workspaces/new/CreateWorkspaceForm';
 
@@ -29,30 +29,38 @@ export function CognitoSignIn({href, error}: {href: string; error: string | null
 
 /**
  * [111] Signed in with Cognito, but in no workspace yet (new, or removed from every workspace). Their open invitations
- * come first, each with Join (the first is the one primary action); then the form of `/workspaces/new` starts their
- * own. Someone expecting an invitation can sign out instead, which also ends the Cognito session.
+ * come first, newest first, each with Join and who invited them. One invitation's Join is the primary action; with
+ * several, none is, so no stranger's invitation stands out. `more`: invitations that did not fit, said in words. Then
+ * the form of `/workspaces/new` starts their own. Someone expecting an invitation can sign out instead, which also ends
+ * the Cognito session.
  */
-export function NoWorkspace({invitations}: {invitations: MyInvitation[]}) {
+export function NoWorkspace({invitations, more}: {invitations: MyInvitation[]; more: number}) {
   const join = useAction();
+  const isOnlyOne = invitations.length === 1;
   return (
     <VStack gap={4} hAlign="stretch">
       {invitations.length > 0 && (
         <VStack gap={3} hAlign="stretch">
           <FormError error={join.error} />
-          {invitations.map((invitation, index) => (
+          {invitations.map((invitation) => (
             <VStack key={invitation.id} gap={1} hAlign="stretch">
               <Button
                 label={`Join ${invitation.workspaceName}`}
-                variant={index === 0 ? 'primary' : 'secondary'}
+                variant={isOnlyOne ? 'primary' : 'secondary'}
                 size="lg"
                 isLoading={join.isPending}
                 onClick={() => join.run(() => joinInvitedWorkspaceAction(invitation.id))}
               />
               <Text size="sm" color="secondary">
-                {`You're invited as ${ROLE_LABEL[invitation.role]}.`}
+                {invitationDetail(invitation)}
               </Text>
             </VStack>
           ))}
+          {more > 0 && (
+            <Text size="sm" color="secondary">
+              {`${more} more ${more === 1 ? 'invitation is' : 'invitations are'} waiting. Once you are in a workspace, the workspace switcher lists them all.`}
+            </Text>
+          )}
           <Divider label="or start your own" />
         </VStack>
       )}

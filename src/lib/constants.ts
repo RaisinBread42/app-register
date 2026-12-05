@@ -243,8 +243,13 @@ export const COGNITO_FLOW_MINUTES = 10;
 /** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
 export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
 export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
-/** [111] Their open invitations (workspace and role), beside it, so the sign-in page can offer Join for each. */
+/** [111] Their open invitations (workspace, role, who invited), beside it, so the sign-in page can offer Join for each. */
 export const COGNITO_INVITATIONS_COOKIE = 'app_register_invitations';
+/**
+ * [111] Browsers keep a cookie of at most 4,096 bytes, and base64url makes text a third longer: the invitations cookie
+ * keeps the newest invitations whose JSON fits in this many bytes, and how many more there are.
+ */
+export const COGNITO_INVITATIONS_COOKIE_MAX_BYTES = 2_800;
 export const COGNITO_SCOPES = 'openid email profile';
 export const COGNITO_RESPONSE_TYPE = 'code';
 export const COGNITO_GRANT_TYPE = 'authorization_code';
@@ -1065,8 +1070,12 @@ export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
 export const INVITATION_DAYS = 14;
-/** [111] The most open invitations a person is offered to join at once (oldest first), so they fit in a sign-in cookie. */
-export const MY_INVITATIONS_MAX = 5;
+/**
+ * [111] Sign-up is open, so anyone can be an Admin and invite: each person (or, for an API key, each workspace's keys)
+ * sends at most this many invitations per window, counted from the invitations themselves.
+ */
+export const INVITATION_RATE_LIMIT = 20;
+export const INVITATION_RATE_WINDOW_MS = MS_PER_HOUR;
 /** [90] How long a read-only share link works: 14 days unless the Admin picks another length, never more than 90. */
 export const SHARE_LINK_DEFAULT_DAYS = 14;
 export const SHARE_LINK_MAX_DAYS = 90;
@@ -1082,14 +1091,17 @@ export const WORKSPACE_CHANNEL = 'app-register-workspace';
 export const WORKSPACE_SLUG_FALLBACK = 'workspace';
 /**
  * [111] Sign-up is open, so workspace creation is limited: at most this many new workspaces per person, and as many per
- * visitor address (an IPv6 /64 counts as one), in each window; and at most WORKSPACE_CREATE_RATE_LIMIT_TOTAL made by
- * everyone together (as [91] caps everyone's checks), against bulk sign-up.
+ * visitor address (an IPv6 /64 counts as one), in each window; and against bulk sign-up, a sign-up (a workspace started
+ * by someone in no workspace) only while everyone together made fewer than WORKSPACE_CREATE_RATE_LIMIT_TOTAL in the
+ * window (as [91] caps everyone's checks). People already in a workspace are never held up by that cap.
  */
 export const WORKSPACE_CREATE_RATE_LIMIT = 10;
 export const WORKSPACE_CREATE_RATE_LIMIT_TOTAL = 100;
 export const WORKSPACE_CREATE_RATE_WINDOW_MS = MS_PER_HOUR;
 /** [111] What a request's address is counted as when it cannot be read: all such requests share one count. */
 export const WORKSPACE_CREATE_UNKNOWN_ADDRESS = 'unknown';
+/** [111] The advisory lock sign-ups take in turn, so a burst of them never counts past WORKSPACE_CREATE_RATE_LIMIT_TOTAL. */
+export const WORKSPACE_SIGN_UP_LOCK = 'workspace-sign-ups';
 
 export const PERSON_STATUS = {
   active: 'active',

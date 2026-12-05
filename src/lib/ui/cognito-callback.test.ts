@@ -101,7 +101,7 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
 
   it('someone in no workspace yet gets no session; the sign-in page names the email they signed in with, and [111] their invitations', async () => {
     const {flow} = startCognitoSignIn(TEST_COGNITO, '/');
-    const invitations = [{id: 'i1', workspaceName: 'Contoso', role: MEMBER_ROLE.member}];
+    const invitations = [{id: 'i1', workspaceName: 'Contoso', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin'}];
     const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'quinn@example.test', invitations)));
 
     expect(await callback(flow, {code: 'c', state: flow.state}, reject).outcome).toEqual({

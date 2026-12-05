@@ -651,8 +651,8 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
-/** [111] One of the signed-in person's own open invitations: which workspace, and as what. */
-export type MyInvitation = {id: string; workspaceName: string; role: MemberRole};
+/** [111] One of the signed-in person's own open invitations: which workspace, as what, and who invited them (a name). */
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};

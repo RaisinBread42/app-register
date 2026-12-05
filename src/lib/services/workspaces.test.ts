@@ -57,7 +57,7 @@ describe('[81] workspace invitations', () => {
     expect(await listInvitations(t.db, workspaceId)).toHaveLength(1);
     // Once Cognito verified it, Sam is offered it and joins it, as an audit event.
     await t.db.update(users).set({emailVerifiedAt: new Date()}).where(eq(users.id, unverified));
-    expect(await listMyInvitations(t.db, unverified)).toEqual([{id: invitationId, workspaceName: expect.any(String), role: MEMBER_ROLE.member}]);
+    expect(await listMyInvitations(t.db, unverified)).toEqual([{id: invitationId, workspaceName: expect.any(String), role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin'}]);
     expect(await acceptInvitation(t.db, unverified, invitationId)).toMatchObject({id: workspaceId, role: MEMBER_ROLE.member});
     expect((await listUsers(t.db, workspaceId)).map((user) => user.name)).toEqual(['Morgan Admin', 'Sam Newcomer']);
     expect(await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.invitationAccepted))).toHaveLength(1);

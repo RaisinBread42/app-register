@@ -42,11 +42,11 @@ export default async function SignInPage({searchParams}: {searchParams: Promise<
   if (isCognitoSignIn()) {
     const reason = query[UI_QUERY.signInError];
     if (reason === SIGN_IN_ERROR.noWorkspace) {
-      const invitations = await invitationsWaiting();
+      const {invitations, more} = await invitationsWaiting();
       const isInvited = invitations.length > 0;
       return (
         <AuthCard title={isInvited ? "You're invited" : 'Create your workspace'} subtitle={noWorkspaceText(await signedInAs(), isInvited)}>
-          <NoWorkspace invitations={invitations} />
+          <NoWorkspace invitations={invitations} more={more} />
         </AuthCard>
       );
     }

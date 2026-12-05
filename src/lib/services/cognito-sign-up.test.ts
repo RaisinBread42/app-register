@@ -8,7 +8,7 @@ import {userActor} from './actor';
 import {signInWithCognito, type CognitoSignInInput} from './cognito-sign-in';
 import {authenticateSession} from './sessions';
 import {TEST_COGNITO, fakeCognito, idClaims, signedToken, type FakeCognito} from './test/fake-cognito';
-import {createFirstAdmin} from './users';
+import {addUser, createFirstAdmin, removeUser} from './users';
 import {acceptInvitation, createWorkspace, inviteMember, listMyWorkspaces, revokeInvitation} from './workspaces';
 
 /**
@@ -147,6 +147,33 @@ describe('[111] sign-up: a new person starts their own free workspace', () => {
     await signInAs(QUINN);
 
     expect(await signUpsOf(quinn.id)).toEqual([signUpIn(own.workspace.id, quinn)]);
+  });
+
+  it('a sign-up is recorded once per person (R1-2): leaving every workspace and starting another records no second one', async () => {
+    const invitationId = await invite(QUINN.email);
+    await expect(signInAs(QUINN)).rejects.toMatchObject({code: 'no-workspace'});
+    await signInAs(QUINN, {invitationId});
+    const quinn = await personOf(QUINN.email);
+    await removeUser(t.db, contosoId, quinn.id, userActor('Morgan Admin', await userIdOf(MORGAN.email)), NOW);
+
+    const own = await signInAs(QUINN, {workspaceName: 'Quinn Ltd'});
+
+    expect(own.workspace.name).toBe('Quinn Ltd');
+    expect(await signUpsOf(quinn.id)).toEqual([signUpIn(contosoId, quinn)]);
+  });
+
+  it('an account an Admin added, later linked by Cognito, never records user.signed_up (R1-3): it did not sign itself up', async () => {
+    const morgan = userActor('Morgan Admin', await userIdOf(MORGAN.email));
+    const rileyId = await addUser(t.db, contosoId, {name: 'Riley Added', email: RILEY.email, password: 'a long enough password', role: MEMBER_ROLE.member}, morgan);
+    await removeUser(t.db, contosoId, rileyId, morgan, NOW);
+    const invitationId = await invite(RILEY.email);
+
+    const own = await signInAs(RILEY, {workspaceName: 'Riley Ltd'});
+    await signInAs(RILEY, {invitationId});
+
+    expect(own.workspace.name).toBe('Riley Ltd');
+    expect(await listMyWorkspaces(t.db, rileyId)).toHaveLength(2);
+    expect(await signUpsOf(rileyId)).toEqual([]);
   });
 
   it('someone who already had a workspace records no user.signed_up when joining another', async () => {
