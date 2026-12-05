@@ -8,6 +8,7 @@ import {actorColumns, userActor, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {hashPassword, validatePassword} from './passwords';
 import {atMost, requiredText, validEmail, validRole} from './validation';
+import {revokeLinksOfMaker} from './share-links';
 import {closeInvitationsFor, ensureDefaultWorkspace} from './workspaces';
 
 /**
@@ -128,6 +129,10 @@ export async function changeRole(db: AppDatabase, workspaceId: string, userId: s
     }
     await tx.update(memberships).set({role}).where(eq(memberships.id, current.id));
     await recordUserEvent(tx, workspaceId, userId, AUDIT_ACTION.userRoleChanged, actor, current.role, role);
+    if (role !== MEMBER_ROLE.admin) {
+      // [90] Only an Admin's share links work: a demoted Admin's links stop now.
+      await revokeLinksOfMaker(tx, workspaceId, userId, actor, new Date());
+    }
   });
 }
 
@@ -144,6 +149,8 @@ export async function removeUser(db: AppDatabase, workspaceId: string, userId: s
       .set({revokedAt: now})
       .where(and(eq(userSessions.workspaceId, workspaceId), eq(userSessions.userId, userId), sql`${userSessions.revokedAt} is null`));
     await recordUserEvent(tx, workspaceId, userId, AUDIT_ACTION.userRemoved, actor, current.role, null);
+    // [90] Their share links stop now and never come back, even if they rejoin.
+    await revokeLinksOfMaker(tx, workspaceId, userId, actor, now);
   });
 }
 

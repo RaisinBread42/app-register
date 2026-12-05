@@ -14,14 +14,14 @@ import {
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {people, stackCheckFindings, stackCheckPackages, stackCheckRateLimits, stackChecks, stackCheckSalts, users} from '@/lib/db/schema';
-import {rateLimitKey} from '@/lib/client-address';
+import {rateLimitKey} from '@/lib/rate-limit';
 import {readPublicPackageJson, SourceReadError} from '@/lib/github';
 import {sha256Hex} from '@/lib/hash';
 import {createFetchText} from '@/lib/monitoring/http';
 import type {Actor} from './actor';
 import {createApp, getApp, type AppDetailView} from './apps';
 import {importDependencies} from './dependency-import';
-import {NotFoundError, TooManyRequestsError, ValidationError} from './errors';
+import {NotFoundError, RateLimitedError, ValidationError} from './errors';
 import {createPackageSources, type Fetch} from './package-sources';
 import {createPerson} from './people';
 import {checkStack, parseRepositoryUrl, readStackInput, type StackInput, type StackPackage, type StackResult, type StackSources} from './stack-check';
@@ -39,6 +39,7 @@ import {checkStack, parseRepositoryUrl, readStackInput, type StackInput, type St
 export type StackCheckView = StackResult & {checkedAt: Date; expiresAt: Date};
 
 const DAY_MS = 86_400_000;
+const MS_PER_SECOND = 1000;
 const TOKEN_BYTES = 32;
 const SALT_BYTES = 32;
 const GONE = `This check result is no longer available: results are kept for ${STACK_CHECK_RESULT_DAYS} days`;
@@ -173,14 +174,17 @@ function packageFile(packages: StackPackage[]): string {
 export async function countCheck(db: AppDatabase, address: string, now: Date): Promise<void> {
   const day = isoDay(now);
   if ((await countOf(db, day, STACK_CHECK_ALL_VISITORS)) >= STACK_CHECK_DAILY_LIMIT_TOTAL) {
-    throw new TooManyRequestsError(BUSY_TODAY);
+    throw new RateLimitedError(BUSY_TODAY, secondsUntil(nextDay(now), now));
   }
   const visitor = createHmac('sha256', await daySalt(db, day)).update(rateLimitKey(address)).digest('hex');
   if ((await addOne(db, day, visitor)) > STACK_CHECK_DAILY_LIMIT_PER_ADDRESS) {
-    throw new TooManyRequestsError(`You have run ${STACK_CHECK_DAILY_LIMIT_PER_ADDRESS} free checks today: try again tomorrow, or sign up to keep watching your stack`);
+    throw new RateLimitedError(
+      `You have run ${STACK_CHECK_DAILY_LIMIT_PER_ADDRESS} free checks today: try again tomorrow, or sign up to keep watching your stack`,
+      secondsUntil(nextDay(now), now),
+    );
   }
   if ((await addOne(db, day, STACK_CHECK_ALL_VISITORS)) > STACK_CHECK_DAILY_LIMIT_TOTAL) {
-    throw new TooManyRequestsError(BUSY_TODAY);
+    throw new RateLimitedError(BUSY_TODAY, secondsUntil(nextDay(now), now));
   }
 }
 
@@ -188,7 +192,8 @@ export async function countCheck(db: AppDatabase, address: string, now: Date): P
 async function countGithubRead(db: AppDatabase, now: Date): Promise<void> {
   const hour = `${STACK_CHECK_GITHUB_HOUR_PREFIX}${String(now.getUTCHours()).padStart(2, '0')}`;
   if ((await addOne(db, isoDay(now), hour)) > STACK_CHECK_GITHUB_HOURLY_LIMIT) {
-    throw new TooManyRequestsError('GitHub is busy for the free check right now: paste your package.json instead, or try the address again in an hour');
+    const nextHour = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours() + 1));
+    throw new RateLimitedError('GitHub is busy for the free check right now: paste your package.json instead, or try the address again in an hour', secondsUntil(nextHour, now));
   }
 }
 
@@ -242,6 +247,16 @@ async function store(db: AppDatabase, tokenHash: string, result: StackResult, no
       await tx.insert(stackCheckFindings).values(result.findings.map((finding, position) => ({id: newId(), checkId, position, ...finding})));
     }
   });
+}
+
+/** The start of the next UTC day, when the day's counts start again. */
+function nextDay(now: Date): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+}
+
+/** Whole seconds from `now` to `then`, at least one: a Retry-After value. */
+function secondsUntil(then: Date, now: Date): number {
+  return Math.max(1, Math.ceil((then.getTime() - now.getTime()) / MS_PER_SECOND));
 }
 
 /** The UTC day of `now`, as YYYY-MM-DD. */

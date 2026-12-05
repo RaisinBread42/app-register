@@ -10,10 +10,14 @@ import {BrandMark} from '../(register)/_components/Brand';
 
 const GUTTER = 'calc(var(--spacing-8) + var(--spacing-1))';
 
-/** [91] The frame of a public page a signed-out visitor sees: the brand bar, the content, the "Made with" footer. */
-export function PublicFrame({endContent, children}: {endContent?: React.ReactNode; children: React.ReactNode}) {
+/**
+ * [90] The frame of a page a signed-out visitor sees (the approved mockup): an optional banner, the brand bar, the
+ * content, and the "Made with App Register" footer that invites them to track their own apps.
+ */
+export function PublicFrame({banner, endContent, children}: {banner?: React.ReactNode; endContent?: React.ReactNode; children: React.ReactNode}) {
   return (
     <VStack gap={0} minHeight="100dvh" style={{background: 'var(--color-background-body)'}}>
+      {banner}
       <HStack
         minHeight={70}
         gap={4}
@@ -40,7 +44,7 @@ export function PublicFrame({endContent, children}: {endContent?: React.ReactNod
       <Divider />
       <HStack gap={3} hAlign="center" vAlign="center" paddingBlock={5} wrap="wrap" style={{paddingInline: GUTTER}}>
         <Text type="supporting" color="secondary">
-          Made with {PRODUCT_NAME}
+          {`Made with ${PRODUCT_NAME}`}
         </Text>
         <Text type="supporting" color="secondary">
           ·

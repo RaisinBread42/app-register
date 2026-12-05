@@ -2,8 +2,8 @@
 
 import {headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {API_HEADER, ROUTES} from '@/lib/constants';
-import {clientAddress} from '@/lib/client-address';
+import {API_HEADER, ROUTES, STACK_CHECK_UNKNOWN_ADDRESS} from '@/lib/constants';
+import {visitorAddress} from '@/lib/rate-limit';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {apiClient, publicApiClient, type StackCheck} from '@/lib/ui/api-client';
 
@@ -13,7 +13,7 @@ export type CheckActionResult = ActionResult & {token?: string; check?: StackChe
 
 /** Runs the check for the visitor; their address (the platform proxy's entry) goes to the API for the rate limit only. */
 export async function runCheckAction(input: string): Promise<CheckActionResult> {
-  const address = clientAddress((await headers()).get(API_HEADER.forwardedFor));
+  const address = visitorAddress((await headers()).get(API_HEADER.forwardedFor)) ?? STACK_CHECK_UNKNOWN_ADDRESS;
   let answer: {token: string; check: StackCheck} | undefined;
   const result = await runAction(async () => {
     answer = await publicApiClient().runStackCheck(input, address);

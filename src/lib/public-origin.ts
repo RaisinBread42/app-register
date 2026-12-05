@@ -31,3 +31,8 @@ function originOf(headers: Headers, host: string, protocol: string): string {
 export function agentApprovalUrl(request: Request, userCode: string): string {
   return `${publicOrigin(request)}${ROUTES.connectAgent}?${new URLSearchParams({[UI_QUERY.code]: userCode})}`;
 }
+
+/** [90] The public, read-only page a share link opens. */
+export function shareUrl(request: Request, token: string): string {
+  return `${publicOrigin(request)}${ROUTES.share}/${token}`;
+}

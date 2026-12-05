@@ -1,4 +1,4 @@
-import {API_PATH_PREFIX, PUBLIC_UI_ROUTES, ROUTES} from '@/lib/constants';
+import {API_PATH_PREFIX, PUBLIC_UI_ROUTES, ROUTES, SHARE_TOKEN_PATTERN} from '@/lib/constants';
 
 /**
  * [37] Which requests the UI's proxy lets through without a session: the API (it has its
@@ -28,6 +28,15 @@ export function isPublicCheckPath(pathname: string): boolean {
   }
   const prefix = `${ROUTES.checkResult}/`;
   return pathname.startsWith(prefix) && TOKEN_SEGMENT.test(pathname.slice(prefix.length));
+}
+
+/**
+ * [90] A read-only share page, `/share/<token>`, and nothing else under it: the token is one well-formed path segment.
+ * The page itself checks the token; anything here that is not one is left to the sign-in gate.
+ */
+export function isSharePath(pathname: string): boolean {
+  const prefix = `${ROUTES.share}/`;
+  return pathname.startsWith(prefix) && SHARE_TOKEN_PATTERN.test(pathname.slice(prefix.length));
 }
 
 /** Any host: the check only asks whether a value stays on it. */

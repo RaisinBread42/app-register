@@ -20,9 +20,9 @@ import {
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
+  RateLimitedError,
   SignInRefusedError,
   SourceUnavailableError,
-  TooManyRequestsError,
   UnauthorizedError,
   ValidationError,
 } from '@/lib/services/errors';
@@ -294,7 +294,7 @@ function toResponse(result: ApiResult): Response {
     const body = result.body instanceof Uint8Array ? new Uint8Array(result.body) : String(result.body);
     return new Response(body, {status: result.status, headers: {...result.headers, [API_HEADER.contentType]: result.contentType}});
   }
-  return Response.json(result.body, {status: result.status});
+  return Response.json(result.body, {status: result.status, headers: result.headers});
 }
 
 /**
@@ -320,11 +320,11 @@ function errorResponse(error: unknown): Response {
   if (error instanceof NotFoundError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.notFound});
   }
+  if (error instanceof RateLimitedError) {
+    return Response.json({error: error.message}, {status: HTTP_STATUS.tooManyRequests, headers: {[API_HEADER.retryAfter]: String(error.retryAfterSeconds)}});
+  }
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});
-  }
-  if (error instanceof TooManyRequestsError) {
-    return Response.json({error: error.message}, {status: HTTP_STATUS.tooManyRequests});
   }
   if (error instanceof SourceUnavailableError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.serviceUnavailable});

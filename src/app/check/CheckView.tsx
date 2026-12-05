@@ -23,7 +23,7 @@ import {timeAgo} from '@/lib/ui/register-view';
 import {checkedLine, findingRows, findingsSummary, keepUrl, quietLine, shareUrl} from '@/lib/ui/stack-check';
 import {useAction} from '../(register)/_components/use-action';
 import {runCheckAction} from './actions';
-import {PublicFrame} from './PublicFrame';
+import {PublicFrame} from '../_public/PublicFrame';
 
 export type CheckedStack = {token: string; check: StackCheck};
 
