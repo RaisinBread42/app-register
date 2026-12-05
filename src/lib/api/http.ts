@@ -14,12 +14,14 @@ import {
   MEMBER_ROLE,
   SESSION_TOKEN_PREFIX,
   type ApiKeyScope,
+  type EntityAction,
   type MemberRole,
 } from '@/lib/constants';
 import {getDb, type AppDatabase} from '@/lib/db/client';
 import {apiKeyActor, SYSTEM_ACTOR, userActor, type Actor} from '@/lib/services/actor';
 import {authenticateApiKey} from '@/lib/services/api-keys';
 import {recordAgentChange} from '@/lib/services/agent-connections';
+import {assertEntityAccess, type EntityCaller} from '@/lib/services/legal-entities';
 import {authenticateSession} from '@/lib/services/sessions';
 import {listWorkspaceIds} from '@/lib/services/workspaces';
 import {timeLeft} from '@/lib/source-read';
@@ -129,6 +131,14 @@ export type HandleOptions = {
   isDailyJob?: boolean;
   /** [110] The order the operator's run takes the workspaces in (oldest first unless said): stalest first resumes a cut run. */
   workspaceOrder?: (db: AppDatabase) => Promise<string[]>;
+  /**
+   * [93] A CIMA route about one legal entity: its id (from the path) and what the route does to it. The server checks the
+   * caller before anything runs (`assertEntityAccess`): the entity must be in the caller's workspace, and the caller must
+   * be its tenant admin or hold a role on it that allows `action` (ENTITY_ACTION_ROLES). No role on it reads like an unknown
+   * id (404); a role that does not allow the action is a 403. AI agents and restricted keys are refused (`entityCaller`).
+   * Every CIMA route sets this; what only a tenant admin may do sets `isAdminOnly` as well.
+   */
+  entity?: {id: string; action: EntityAction};
 };
 
 /**
@@ -150,7 +160,7 @@ export async function handle(
     const db = getDb();
     const deadline = options.isDailyJob ? new Date(Date.now() + DAILY_JOB_CALL_DEADLINE_MS) : undefined;
     if (deadline && (await isOperatorCredential(db, request))) {
-      const body = await readBody(request, options.maxBodyBytes);
+      const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
       const workspaceIds = await (options.workspaceOrder ?? listWorkspaceIds)(db);
       return toResponse(await forEveryWorkspace(workspaceIds, deadline, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null, deadline})));
     }
@@ -161,6 +171,9 @@ export async function handle(
     }
     if (auth.session?.agentName && (options.isAdminOnly || options.isRefusedToAgents || request.method === HTTP_METHOD.delete)) {
       throw new ForbiddenError('An AI agent cannot do that: sign in and do it yourself');
+    }
+    if (options.entity) {
+      await assertEntityAccess(db, auth.workspaceId, options.entity.id, entityCaller(auth), options.entity.action);
     }
     const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
     const {actor, session} = auth;
@@ -202,7 +215,7 @@ export async function handle(
       },
     );
     if (once.isReplay) {
-      return toResponse({status: once.status, body: await replayBody(db, auth.workspaceId, once.resource)});
+      return toResponse({status: once.status, body: await replayBody(db, auth.workspaceId, once.resource, session?.userId ?? null)});
     }
     await followUp(once.result);
     return toResponse(once.result);
@@ -228,6 +241,22 @@ export function signedInPerson(session: ApiContext['session']): NonNullable<ApiC
     throw new ForbiddenError('Only a person signed in to App Register can do that, not an API key or an AI agent');
   }
   return session;
+}
+
+/**
+ * [93] Who asks for CIMA records (C1): a workspace Admin, or an unrestricted API key (an Admin's script, the daily job),
+ * is the tenant admin of every entity; any other signed-in person goes by their entity roles. An AI agent's session and a
+ * restricted API key are refused: CIMA has no key scope, and an agent never acts as a tenant admin.
+ */
+export function entityCaller({session, scopes}: Pick<ApiContext, 'session' | 'scopes'>): EntityCaller {
+  if (session?.agentName) {
+    throw new ForbiddenError('An AI agent cannot read or change CIMA records: sign in and do it yourself');
+  }
+  if (!session) {
+    assertScope(scopes, undefined);
+    return {userId: null, isTenantAdmin: true};
+  }
+  return {userId: session.userId, isTenantAdmin: session.role === MEMBER_ROLE.admin};
 }
 
 /** Refuses a restricted key that lacks `requiredScope`. Unrestricted keys always pass. */

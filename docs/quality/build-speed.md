@@ -7,7 +7,7 @@ was measured, what was changed, and what is still over budget.
 
 | Step | Budget | Measured 30 Nov 2026 | Status |
 | --- | --- | --- | --- |
-| Local gate (`bash scripts/gate.sh`) | 3 min | 5.8 min (peak memory 4.2 GB of 16) | Over |
+| Local gate (`bash scripts/gate.sh`) | 3 min | 42 s with no test-affecting change; about 5 min when a file most tests import changes (5 Dec, changed tests only, 4 workers) | Within for most changes |
 | CI on a PR, wall clock | 4 min | 4.0 min (5–6 min by 5 Dec; 3.7 min after [108]) | Within |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
@@ -50,10 +50,13 @@ the next feature.
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry
    (3.3 min). Build it in the deploy job with Docker layer caching (`docker/build-push-action` with the GitHub
    Actions cache) and push to the registry, so the dependency install is reused. Expected: deploy about 2 min.
-2. **Local gate (5.8 min, budget 3):** the gate runs every unit test on a 4-CPU machine. Options for the product
-   owner to choose:
-   - Locally, run lint, type check and only the tests related to the changed files (`vitest related`), and leave the
-     full suite to CI's four unit shards.
-   - Keep the full suite locally and make the slowest files faster. The PDF and governance suites take the longest.
+2. **Local gate (done 5 Dec 2026, the product owner's call):** the full suite on a 12-CPU Windows machine took
+   6.5 min and failed: with 11 workers each file's database setup ran out of time, so tests failed or were skipped.
+   The gate now runs lint, type check and only the tests affected by changes since `origin/main`
+   (`vitest run --changed origin/main`) on at most 4 workers, as on CI. CI's four unit shards still run the full suite
+   on every PR. The Stop hook also skips the gate when only docs, Markdown, `data/` or `.claude/launch.json` changed.
+   `.gitattributes` keeps `*.mjs` and `*.sh` at LF, because a CRLF checkout broke the deploy-report script's `#!` line.
+   Next: a change to a widely imported file still runs about 100 test files (about 5 min); the slowest are the page
+   renders and the PDF and governance suites.
 3. **CI (3.7 min, within budget since [108]):** when it creeps back, look first at the slowest e2e shard: a shard
    whose tests outweigh its 1.5 min of setup is worth splitting; one that does not is not.
