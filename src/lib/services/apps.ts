@@ -46,6 +46,7 @@ import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
+import {assertRoomForApps} from './plans';
 import {assertNoDemoData} from './workspaces';
 import {optionalDate, optionalHttpsUrl, optionalText, optionalWebUrl} from './validation';
 import {NO_ICON, type IconFacts} from './app-icons';
@@ -128,6 +129,8 @@ export async function createApp(
 
   await withNameCheck(() =>
     db.transaction(async (tx) => {
+      // [83] First: it holds the workspace row, so two adds cannot both take the free plan's last place.
+      await assertRoomForApps(tx, workspaceId);
       await assertNoDemoData(tx, workspaceId);
       await assertActivePeople(tx, workspaceId, assignedPeople(values));
       await tx.insert(apps).values({id, workspaceId, ...values});
@@ -482,10 +485,12 @@ export async function unarchiveApp(
   actor: Actor = SYSTEM_ACTOR,
   today = todayIso(),
 ): Promise<void> {
-  await getApp(db, workspaceId, id);
+  const app = await getApp(db, workspaceId, id);
   await withNameCheck(
     () =>
       db.transaction(async (tx) => {
+        // [83] An archived app coming back is one more active app; checked before the app's row is locked, as in createApp.
+        await assertRoomForApps(tx, workspaceId, app.archivedAt ? 1 : 0);
         const [current] = await tx
           .select({
             archivedAt: apps.archivedAt,

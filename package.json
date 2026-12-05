@@ -20,7 +20,8 @@
     "db:down": "docker compose down",
     "db:generate": "drizzle-kit generate",
     "api-key:create": "tsx scripts/api-key.ts create",
-    "api-key:revoke": "tsx scripts/api-key.ts revoke"
+    "api-key:revoke": "tsx scripts/api-key.ts revoke",
+    "set-plan": "tsx scripts/set-plan.ts"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.17",

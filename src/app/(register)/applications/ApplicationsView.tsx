@@ -75,6 +75,7 @@ import {unarchiveAppAction} from '../actions';
 import {AppCell} from '../_components/AppIdentity';
 import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
+import {UpgradeCard} from '../_components/UpgradeCard';
 import {AddApplicationDialog} from './AddApplicationDialog';
 import {ImportApplicationsDialog} from './ImportApplicationsDialog';
 import type {PersonOption} from './AppForm';
@@ -142,6 +143,8 @@ type Props = {
   importKey: string;
   /** [38] While the workspace holds demo data, nothing is added, imported or exported (D14). */
   hasDemoData?: boolean;
+  /** [83] Set when the free plan's applications are all used: the upgrade card shows, and Add and Import wait for the paid plan. */
+  fullApps?: {used: number; limit: number} | null;
   initialView: AppListView;
   isAddOpen: boolean;
   today: string;
@@ -153,7 +156,7 @@ type Props = {
  * The applications catalog (spec §4): one dense row per app with its highest active
  * issue, the apps that need attention first, and search, filters and sort in the URL.
  */
-export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, hasDemoData = false, initialView, isAddOpen, today, checked}: Props) {
+export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarchiveKeys, people, addKey, importKey, hasDemoData = false, fullApps = null, initialView, isAddOpen, today, checked}: Props) {
   const searchParams = useSearchParams();
   const [view, setView] = useState<AppListView>(initialView);
   const [isAdding, setIsAdding] = useState(isAddOpen);
@@ -219,11 +222,15 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
     update(viewForTab(next));
   };
   // [69] The page's one primary action; Import is secondary, the AI agent guide and Export quiet links.
-  const addButton = <Button label="Add application" variant="primary" onClick={() => setIsAdding(true)} />;
+  // [83] At the free plan's limit the upgrade card holds the one primary: Add and Import step back, disabled, and say why.
+  const limitTooltip = fullApps ? `The free plan holds ${fullApps.limit} applications` : undefined;
+  const addButton = (
+    <Button label="Add application" variant={fullApps ? 'secondary' : 'primary'} isDisabled={fullApps !== null} tooltip={limitTooltip} onClick={() => setIsAdding(true)} />
+  );
   // [39] Import from CSV (a dry run first) and export to CSV (a plain page load, so the file downloads).
   const [isImporting, setIsImporting] = useState(false);
   const showToast = useToast();
-  const importButton = <Button label="Import CSV" variant="secondary" onClick={() => setIsImporting(true)} />;
+  const importButton = <Button label="Import CSV" variant="secondary" isDisabled={fullApps !== null} tooltip={limitTooltip} onClick={() => setIsImporting(true)} />;
   const exportLink = (
     <Link weight="semibold" onClick={() => window.location.assign(ROUTES.applicationsExport)}>
       Export CSV
@@ -264,6 +271,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
           ) : undefined
         }
       />
+      {fullApps && !hasDemoData && <UpgradeCard used={fullApps.used} limit={fullApps.limit} />}
       {issueRecord === null && apps.length > 0 && (
         <Banner
           status="warning"

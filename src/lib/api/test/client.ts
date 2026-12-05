@@ -86,6 +86,7 @@ import * as agentRequestDecision from '@/app/api/agent-connections/requests/[cod
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
+import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
 import * as workspaceInvitationsRoute from '@/app/api/workspace/invitations/route';
 import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations/[id]/revoke/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
@@ -151,6 +152,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/digests/send': digestsSendRoute,
   '/api/workspace/export': workspaceExportRoute,
   '/api/workspace': workspaceRoute,
+  '/api/workspace/plan': workspacePlanRoute,
   '/api/workspace/invitations': workspaceInvitationsRoute,
   '/api/workspace/invitations/{id}/revoke': workspaceInvitationRevokeRoute,
   '/api/workspaces': workspacesRoute,

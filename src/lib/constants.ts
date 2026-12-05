@@ -38,6 +38,8 @@ export const ROUTES = {
   authCallback: '/auth/callback',
   /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
+  /** [83] What the free and the paid plan include, and how to upgrade. */
+  pricing: '/pricing',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -210,6 +212,8 @@ export const ENV = {
   cognitoUserPoolId: 'COGNITO_USER_POOL_ID',
   cognitoClientId: 'COGNITO_CLIENT_ID',
   cognitoDomain: 'COGNITO_DOMAIN',
+  /** [83] Where "Contact us to upgrade" on the pricing page writes to: a team mailbox, never a person's own email. */
+  upgradeContactEmail: 'UPGRADE_CONTACT_EMAIL',
 } as const;
 
 /** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
@@ -352,6 +356,8 @@ export const API_ROUTES = {
   workspaces: `${API_PATH_PREFIX}/workspaces`,
   /** [81] `GET` the current workspace's name (agents read it too); `PATCH` renames it (Admin only). */
   workspace: `${API_PATH_PREFIX}/workspace`,
+  /** [83] `GET` the workspace's plan and how much of its limits is used. */
+  workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
 } as const;
@@ -725,6 +731,8 @@ export const AUDIT_ACTION = {
   invitationRevoked: 'workspace.invitation_revoked',
   /** [81] Someone signed in with an invited email and became a member (to: the role). */
   invitationAccepted: 'workspace.invitation_accepted',
+  /** [83] An operator switched the workspace's plan (from and to: free or paid; from is empty for a workspace from before plans). */
+  workspacePlanChanged: 'workspace.plan_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -744,6 +752,8 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 
 /** Who did it, when no person or key did: a scheduled job or a check. Until sign-in ([37]) people act through an API key. */
 export const ACTOR_SYSTEM_NAME = 'System';
+/** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
+export const ACTOR_OPERATOR_NAME = 'Operator';
 /** The session setting a retention job sets to delete expired audit events ([41]); nothing else may delete them. */
 export const AUDIT_RETENTION_SETTING = 'app.audit_retention';
 export const ACTION_NOTE_MAX_LENGTH = 1000;
@@ -1571,3 +1581,17 @@ export const PACKAGE_STATE = {
   upToDate: 'up_to_date',
 } as const;
 export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
+
+/**
+ * [83] A workspace's plan. New workspaces start free; a workspace from before plans has no plan stored (null) and is
+ * never limited: it counts as paid. Only an operator changes it (`scripts/set-plan.ts`); there are no payments yet.
+ */
+export const PLAN = {free: 'free', paid: 'paid'} as const;
+export const PLANS = Object.values(PLAN);
+export type Plan = (typeof PLANS)[number];
+/** [83] What the free plan holds per workspace: active applications, and connected sources (code hosts, Azure, Entra). Monitoring, notices, digests and share links are never limited. */
+export const FREE_PLAN_LIMIT = {apps: 10, sources: 1} as const;
+/** [83] The API's `code` on a 403 when a free workspace is at its limit, so the UI, scripts and agents can tell it apart. */
+export const PLAN_LIMIT_ERROR = {apps: 'plan-limit-apps', sources: 'plan-limit-sources'} as const;
+export const PLAN_LIMIT_ERRORS = Object.values(PLAN_LIMIT_ERROR);
+export type PlanLimitErrorCode = (typeof PLAN_LIMIT_ERRORS)[number];

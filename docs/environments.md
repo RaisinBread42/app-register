@@ -28,6 +28,7 @@ Variable **names** only, never values.
 | `COGNITO_USER_POOL_ID` | ([82]) The user pool id, e.g. `eu-west-2_AbC123` (not a secret) | Host env; UAT: Bicep `cognitoUserPoolId` |
 | `COGNITO_CLIENT_ID` | ([82]) The public app client's id (PKCE, no client secret; not a secret) | Host env; UAT: Bicep `cognitoClientId` |
 | `COGNITO_DOMAIN` | ([82]) The managed-login host name, e.g. `name.auth.eu-west-2.amazoncognito.com` (no `https://`). Cognito sends people back to `${APP_PUBLIC_URL}/auth/callback`, so `APP_PUBLIC_URL` must be set too. With `cognito` and any of these missing, sign-in refuses to start and the log names what is missing | Host env; UAT: Bicep `cognitoDomain` |
+| `UPGRADE_CONTACT_EMAIL` | ([83]) The team mailbox "Contact us to upgrade" on the pricing page writes to (`mailto:`), e.g. a sales address. Never a person's own email. Unset or not an email: the pricing page asks people to contact whoever runs App Register instead | Host env |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.

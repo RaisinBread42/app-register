@@ -78,6 +78,7 @@ import {
   type RelationshipTarget,
   type RelationshipVerification,
   SCORING_VERSIONS,
+  PLANS,
   type AdvisorySeverity,
   type AdvisorySource,
   type AgentConnectionStatus,
@@ -87,6 +88,7 @@ import {
   type IncidentScope,
   type ResourceKind,
   type ScoringVersion,
+  type Plan,
   type ContractDecision,
   type DeliveryStatus,
   type EmailProvider,
@@ -150,11 +152,14 @@ export const workspaces = pgTable(
      */
     createdByUserId: uuid('created_by_user_id').references((): AnyPgColumn => users.id),
     creationKey: text('creation_key'),
+    /** [83] Free or paid. Null for a workspace from before plans: never limited, it counts as paid. */
+    plan: text('plan').$type<Plan>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (t) => [
     check('workspaces_scoring_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS)),
+    check('workspaces_plan_allowed', oneOf(t.plan, PLANS)),
     uniqueIndex('workspaces_creator_key_unique').on(t.createdByUserId, t.creationKey),
   ],
 );
