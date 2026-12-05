@@ -40,6 +40,8 @@ import {
   type OnboardingStep,
   type SourceProvider,
   type AzureResourceKind,
+  type DiscoverySource,
+  type CandidateLeftOutReason,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -484,7 +486,43 @@ export type AzureConnection = {
   linkedCount: number;
   unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
 };
-export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
+export type SourceCredential = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  /** [84] Where "Find my applications" looks; null: a token for linking only. */
+  organization: string | null;
+  project: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean; total: number | null}[]};
+/** [84] An app an add created from a found repository that is not linked to it. */
+export type AddedWithoutRepository = {appId: string; app: string; repository: string};
+export type Candidate = {
+  id: string;
+  name: string;
+  kind: AppKind;
+  source: SyncSource;
+  sourceLabel: string;
+  location: string | null;
+  description: string | null;
+  leftOutReason: CandidateLeftOutReason | null;
+  guessedOwner: {id: string; name: string} | null;
+  packageCount: number | null;
+  detail: string | null;
+  readError: string | null;
+  resources: {name: string; kind: string; environment: string | null}[];
+  /** [84] The application of its name already in the register: "Link to ‹App›" (unless it holds another repository). */
+  registerApp: {id: string; name: string} | null;
+  foundAt: string;
+};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -1035,7 +1073,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return get(API_ROUTES.sourceCredentials);
     },
     /** [42][53] Needs an Idempotency-Key: a repeat answers with the first credential (never the secret). */
-    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
+    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string}): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(API_ROUTES.sourceCredentials, idempotencyKey, input)).credential;
     },
     async rotateSourceCredential(idempotencyKey: string, id: string, token: string): Promise<SourceCredential> {
@@ -1053,6 +1091,22 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
       return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [84] The sources "Where are your apps?" offers, and the applications they found that wait to be added. */
+    async getDiscovery(): Promise<Discovery> {
+      return get<Discovery>(API_ROUTES.discovery);
+    },
+    /** [84] Reads every connected source; safe to repeat, so no Idempotency-Key. */
+    async findApplications(): Promise<DiscoveryOutcome[]> {
+      return (await request<{outcomes: DiscoveryOutcome[]}>(HTTP_METHOD.post, API_ROUTES.discoveryFind)).outcomes;
+    },
+    /** [84] Adds the ticked candidates in one go: all or nothing. */
+    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}> {
+      return post<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}>(API_ROUTES.discoveryAdd, idempotencyKey, {items});
+    },
+    /** [84] Safe to repeat, so no Idempotency-Key. */
+    async linkCandidate(candidateId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.discoveryCandidates}/${encodeURIComponent(candidateId)}/link`, {body: {appId}});
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

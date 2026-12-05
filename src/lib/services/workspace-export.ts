@@ -63,6 +63,8 @@ const WORKSPACE_TABLES: PgTable[] = [
   // [86] The Azure connection: its secret columns are secrets (SECRET_COLUMNS), so only the tenant, client and last read go out.
   schema.azureConnections,
   schema.azureResources,
+  // [84] The repositories the code hosts listed for the bulk review (no secrets).
+  schema.discoveredRepositories,
   // [93] CIMA legal entities, their reporting contacts and who holds which role on each.
   schema.legalEntities,
   schema.legalEntityContacts,
