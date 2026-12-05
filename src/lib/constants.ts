@@ -42,6 +42,8 @@ export const ROUTES = {
   check: '/check',
   checkResult: '/check/r',
   checkKeep: '/check/keep',
+  /** [83] What the free and the paid plan include, and how to upgrade. */
+  pricing: '/pricing',
   /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
   share: '/share',
 } as const;
@@ -220,6 +222,8 @@ export const ENV = {
   cognitoUserPoolId: 'COGNITO_USER_POOL_ID',
   cognitoClientId: 'COGNITO_CLIENT_ID',
   cognitoDomain: 'COGNITO_DOMAIN',
+  /** [83] Where "Contact us to upgrade" on the pricing page writes to: a team mailbox, never a person's own email. */
+  upgradeContactEmail: 'UPGRADE_CONTACT_EMAIL',
 } as const;
 
 /** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
@@ -364,6 +368,8 @@ export const API_ROUTES = {
   workspaces: `${API_PATH_PREFIX}/workspaces`,
   /** [81] `GET` the current workspace's name (agents read it too); `PATCH` renames it (Admin only). */
   workspace: `${API_PATH_PREFIX}/workspace`,
+  /** [83] `GET` the workspace's plan and how much of its limits is used. */
+  workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
@@ -743,6 +749,8 @@ export const AUDIT_ACTION = {
   invitationRevoked: 'workspace.invitation_revoked',
   /** [81] Someone signed in with an invited email and became a member (to: the role). */
   invitationAccepted: 'workspace.invitation_accepted',
+  /** [83] An operator switched the workspace's plan (from and to: free or paid; from is empty for a workspace from before plans). */
+  workspacePlanChanged: 'workspace.plan_changed',
   /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
   shareLinkCreated: 'share_link.created',
   shareLinkRevoked: 'share_link.revoked',
@@ -767,6 +775,12 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 
 /** Who did it, when no person or key did: a scheduled job or a check. Until sign-in ([37]) people act through an API key. */
 export const ACTOR_SYSTEM_NAME = 'System';
+/** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
+export const ACTOR_OPERATOR_NAME = 'Operator';
+/** [83] The longest `--by` label set-plan records with the operator (who asked, or the ticket). */
+export const OPERATOR_LABEL_MAX_LENGTH = 100;
+/** [83] set-plan's required argument naming who switched the plan. */
+export const SET_PLAN_BY_FLAG = '--by';
 /** The session setting a retention job sets to delete expired audit events ([41]); nothing else may delete them. */
 export const AUDIT_RETENTION_SETTING = 'app.audit_retention';
 export const ACTION_NOTE_MAX_LENGTH = 1000;
@@ -1671,3 +1685,20 @@ export const END_OF_LIFE_PAGE_URL = 'https://endoflife.date';
 export const NPM_PACKAGE_PAGE_URL = 'https://www.npmjs.com/package';
 /** The only web hosts a repository URL may name; it is never fetched, only read for its owner and name. */
 export const GITHUB_WEB_HOSTS: readonly string[] = ['github.com', 'www.github.com'];
+
+/**
+ * [83] A workspace's plan. New workspaces start free; a workspace from before plans has no plan stored (null) and is
+ * never limited: it counts as paid. Only an operator changes it (`scripts/set-plan.ts`); there are no payments yet.
+ */
+export const PLAN = {free: 'free', paid: 'paid'} as const;
+export const PLANS = Object.values(PLAN);
+export type Plan = (typeof PLANS)[number];
+/** [83] What the free plan holds per workspace: active applications, and connected sources (code hosts, Azure, Entra). Monitoring, notices, digests and share links are never limited. */
+export const FREE_PLAN_LIMIT = {apps: 10, sources: 1} as const;
+/** [83] What a plan limits, as the plan usage names it: active applications or connected sources. */
+export const PLAN_ALLOWANCE = {apps: 'apps', sources: 'sources'} as const;
+export type PlanAllowance = (typeof PLAN_ALLOWANCE)[keyof typeof PLAN_ALLOWANCE];
+/** [83] The API's `code` on a 403 when a free workspace is at its limit, so the UI, scripts and agents can tell it apart. */
+export const PLAN_LIMIT_ERROR = {apps: 'plan-limit-apps', sources: 'plan-limit-sources'} as const;
+export const PLAN_LIMIT_ERRORS = Object.values(PLAN_LIMIT_ERROR);
+export type PlanLimitErrorCode = (typeof PLAN_LIMIT_ERRORS)[number];

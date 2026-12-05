@@ -1,5 +1,5 @@
 -- Hand-written inverse of drizzle/0036_stack_check.sql. Run by hand (psql -f), never in UAT without a backup.
--- Roll back newest first: run this before 0035's rollback (or 0034's when there is no 0035).
+-- Roll back newest first: run this before 0035's rollback.
 -- Drops only the free stack check's own tables ([91]): shared results (kept 30 days at most) and the day's rate-limit
 -- counts and salt. No workspace data lives in them; an application someone kept from a result stays.
 BEGIN;

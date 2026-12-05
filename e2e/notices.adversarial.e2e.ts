@@ -57,8 +57,12 @@ test.afterAll(async ({request}) => resetMatches(request));
 test('A: the r shortcut confirms with a toast and offers Undo, like the Mark reviewing button', async ({page}) => {
   await page.goto('/notices');
   await expect(rows(page).first()).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(rows(page).first()).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await page.keyboard.press('r');
   // [77] Rows no longer carry a status column: the panel beside the list shows the first row's status.
   await expect(panel(page).getByText(/ · Reviewing · /), 'r did fire the server action').toBeVisible();
@@ -70,8 +74,12 @@ test('B: r on a Handled row does not silently reopen it and wipe the evidence', 
   await post(request, `/api/notice-matches/${target.id}/status`, {status: 'handled', note: 'Upgraded lodash in PR #12'});
   await page.goto('/notices?status=handled');
   await expect(rows(page).first()).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(rows(page).first()).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await page.keyboard.press('r');
   await page.waitForTimeout(1500);
   const after = (await allMatches(request)).find((row) => row.id === target.id)!;

@@ -250,7 +250,14 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1796461174304,
+      "when": 1796461105484,
+      "tag": "0035_free_plan_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796462339382,
       "tag": "0036_stack_check",
       "breakpoints": true
     }

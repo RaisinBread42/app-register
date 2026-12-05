@@ -20,6 +20,7 @@ import {
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
+  PlanLimitError,
   RateLimitedError,
   SignInRefusedError,
   SourceUnavailableError,
@@ -313,6 +314,9 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof SignInRefusedError) {
     return Response.json({error: error.message, code: error.code, ...(error.email ? {email: error.email} : {})}, {status: HTTP_STATUS.forbidden});
+  }
+  if (error instanceof PlanLimitError) {
+    return Response.json({error: error.message, code: error.code}, {status: HTTP_STATUS.forbidden});
   }
   if (error instanceof ForbiddenError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.forbidden});
