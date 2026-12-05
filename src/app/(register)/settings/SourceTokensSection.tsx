@@ -24,13 +24,13 @@ import {useAction} from '../_components/use-action';
 const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: string; placeholder: string}> = {
   [SOURCE_PROVIDER.github]: {
     title: 'GitHub',
-    read: `The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored.`,
+    read: `The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored. With an organisation, also its list of repositories and each one's latest commit author, whose email is only matched to People and never stored.`,
     token: 'Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link. A classic token with scopes is refused.',
     placeholder: 'Read-only, portal repositories',
   },
   [SOURCE_PROVIDER.azureDevOps]: {
     title: 'Azure DevOps',
-    read: `The repository's metadata (default branch, whether it is disabled), its last push (Azure DevOps names who pushed; only the date is kept), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, work items or other files are read or stored.`,
+    read: `The repository's metadata (default branch, whether it is disabled), its last push (Azure DevOps names who pushed; only the date is kept), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, work items or other files are read or stored. With a project, also its list of repositories and who pushed last, whose email is only matched to People and never stored.`,
     token: "Use a personal access token with the Code (Read) scope only, for the organization whose repositories you link. Azure DevOps does not tell App Register a token's scopes, so this cannot be checked: give it no other scope.",
     placeholder: 'Code read, Contoso organization',
   },
@@ -57,6 +57,10 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
   const [isAdding, setIsAdding] = useState(false);
   const [label, setLabel] = useState('');
   const [token, setToken] = useState('');
+  // [84] Optional: the organisation (and Azure DevOps project) whose repositories "Find my applications" reads.
+  const [organization, setOrganization] = useState('');
+  const [project, setProject] = useState('');
+  const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
   const [rotating, setRotating] = useState<SourceCredential | null>(null);
   const [revoking, setRevoking] = useState<SourceCredential | null>(null);
   const save = useAction();
@@ -66,6 +70,8 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
     setRotating(null);
     setLabel('');
     setToken('');
+    setOrganization('');
+    setProject('');
     save.clearError();
   };
 
@@ -108,6 +114,7 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
         columns={[
           {key: 'label', header: 'Token'},
           {key: 'hint', header: 'Ends with', renderCell: (row: SourceCredential) => `…${row.hint}`},
+          {key: 'organization', header: 'Finds applications in', renderCell: (row: SourceCredential) => (row.organization ? [row.organization, row.project].filter(Boolean).join(' / ') : 'Linked repositories only')},
           {key: 'repositories', header: 'Repositories', renderCell: (row: SourceCredential) => String(row.repositories)},
           {key: 'updatedAt', header: 'Changed', renderCell: (row: SourceCredential) => formatDateTime(row.updatedAt)},
           {
@@ -134,7 +141,7 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
             () =>
               rotating
                 ? rotateSourceCredentialAction(rotateKeys[rotating.id], rotating.id, token)
-                : addSourceCredentialAction(addKey, {provider, label, token}),
+                : addSourceCredentialAction(addKey, {provider, label, token, organization, project}),
             close,
           )
         }
@@ -142,6 +149,17 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
         error={save.error}
         saveLabel={rotating ? 'Replace token' : 'Add token'}>
         {!rotating && <TextInput label="Label" value={label} onChange={(value) => setLabel(value ?? '')} placeholder={copy.placeholder} isRequired />}
+        {!rotating && (
+          <TextInput
+            label={isAzure ? 'Organization' : 'Organisation'}
+            value={organization}
+            onChange={(value) => setOrganization(value ?? '')}
+            placeholder={isAzure ? 'contoso' : 'octo-org'}
+            description="Optional: its repositories are found as applications in Get started. Leave it empty to only link repositories."
+            isOptional
+          />
+        )}
+        {!rotating && isAzure && <TextInput label="Project" value={project} onChange={(value) => setProject(value ?? '')} placeholder="Portal" isOptional />}
         <TextInput label="Token" type="password" value={token} onChange={(value) => setToken(value ?? '')} isRequired />
         <FootNote>It is encrypted before it is stored and never shown again; only its last four characters are.</FootNote>
       </EditDialog>
