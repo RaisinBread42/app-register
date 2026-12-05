@@ -13,6 +13,8 @@ import {
   STACK_CHECK_NODE_ENGINE,
   STACK_CHECK_NODE_PRODUCT,
   STACK_CHECK_PROJECT_NAME_MAX_LENGTH,
+  STACK_CHECK_SPEC_KIND,
+  STACK_CHECK_SPEC_KINDS,
   VERSION_LAG,
   type AdvisorySeverity,
   type StackCheckFinding,
@@ -32,10 +34,16 @@ import {isPlainObject} from './validation';
  * `package-sources.ts`, end of support through endoflife.date's `end-of-life.ts`) and stores nothing itself.
  */
 
-export type StackInput = {projectName: string | null; nodeVersion: string | null; packages: {name: string; version: string; isDev: boolean}[]};
+/** A package as the file lists it; `version` is a kind label (STACK_CHECK_SPEC_KIND) for a local path or URL. */
+export type StackInputPackage = {name: string; version: string; isDev: boolean};
+export type StackInput = {projectName: string | null; nodeVersion: string | null; packages: StackInputPackage[]};
 
-/** A package the check looked up. `isOnNpm`: the public npm registry answered with a latest version for it. */
-export type StackPackage = {name: string; version: string; isDev: boolean; isOnNpm: boolean};
+/**
+ * A package the check looked up. `isOnNpm`: the public npm registry answered with a latest version for it.
+ * `isVersionChecked`: OSV.dev was asked about this exact version (a range or tag is not matched to advisories).
+ * `hasLowAdvisories`: OSV.dev knows only low-severity advisories for it, which are not counted as findings.
+ */
+export type StackPackage = {name: string; version: string; isDev: boolean; isOnNpm: boolean; isVersionChecked: boolean; hasLowAdvisories: boolean};
 
 /** Something to fix, with the public page it comes from. `subject` is the package, or `engines.node`. */
 export type StackFinding = {
@@ -59,6 +67,11 @@ export type StackSources = {packages: PackageSources; fetchText: FetchText};
 const TOO_LONG = 'The check took too long: try again in a minute';
 const NOT_A_PACKAGE_JSON = 'Paste a package.json, or the address of a public GitHub repository (https://github.com/owner/repository)';
 const GIT_SUFFIX = '.git';
+const REGISTRY_DOWN = 'The npm registry did not answer: try again in a minute';
+const LOCAL_SPEC = /^(file|link|portal):|^[.~/]/;
+const GIT_SPEC = /^(git(\+[a-z]+)?|github|gitlab|bitbucket|gist):|\.git(#.*)?$/;
+const URL_SPEC = /^https?:/;
+const NOT_REGISTRY_SPEC = /[:/]/;
 const SEVERITY_RANK = (severity: AdvisorySeverity | null) => ADVISORY_SEVERITIES.indexOf(severity ?? ADVISORY_SEVERITIES[0]);
 
 /** A public GitHub repository's owner and name from its web address, or null when the text is not one. Nothing is fetched. */
@@ -95,8 +108,28 @@ export function readStackInput(text: string, fallbackName: string | null = null)
   return {
     projectName: projectName(file.name) ?? projectName(fallbackName),
     nodeVersion: node || null,
-    packages: packages.map(({name, currentVersion, isDev}) => ({name, version: currentVersion, isDev})),
+    packages: packages.map(({name, currentVersion, isDev}) => ({name, version: specKind(currentVersion) ?? currentVersion, isDev})),
   };
+}
+
+/**
+ * What a dependency that is not a registry version is (a local path, a git or tarball URL, `owner/repo`), or null for
+ * a registry version, range or tag. Its text is never kept: it can hold a home folder's name or a token.
+ */
+function specKind(version: string): string | null {
+  if (LOCAL_SPEC.test(version)) {
+    return STACK_CHECK_SPEC_KIND.localPath;
+  }
+  if (GIT_SPEC.test(version)) {
+    return STACK_CHECK_SPEC_KIND.gitUrl;
+  }
+  if (URL_SPEC.test(version)) {
+    return STACK_CHECK_SPEC_KIND.tarballUrl;
+  }
+  if (version.includes('/')) {
+    return STACK_CHECK_SPEC_KIND.gitUrl;
+  }
+  return NOT_REGISTRY_SPEC.test(version) ? STACK_CHECK_SPEC_KIND.other : null;
 }
 
 function projectName(value: unknown): string | null {
@@ -106,15 +139,16 @@ function projectName(value: unknown): string | null {
 
 /**
  * Checks every package and the Node.js version against the public sources, within `signal`'s time. A package the
- * registry does not know (or did not answer for) is listed as not on npm and gets no other finding. OSV.dev or
- * endoflife.date not answering fails the whole check, so a result never claims "no known issues" it did not check.
+ * registry answers 404 for (or that is a local path or URL, never looked up) is listed as not on npm and gets no other
+ * finding. Any source not answering (npm, OSV.dev, endoflife.date) fails the whole check, so a result never claims
+ * "no known issues" it did not check.
  */
 export async function checkStack(input: StackInput, sources: StackSources, today: string, signal: AbortSignal): Promise<StackResult> {
-  const latest = await mapWithLimit(input.packages, (pkg) => latestVersion(pkg.name, sources.packages, signal));
-  const packages = input.packages.map((pkg, index) => ({...pkg, isOnNpm: latest[index] !== null}));
+  const latest = await mapWithLimit(input.packages, (pkg) => latestVersion(pkg, sources.packages, signal));
+  const onNpm = input.packages.map((pkg, index) => ({...pkg, isOnNpm: latest[index] !== null}));
   const latestOf = (name: string) => latest[input.packages.findIndex((pkg) => pkg.name === name)] ?? null;
 
-  const advisories = await advisoryFindings(packages, latestOf, sources.packages, signal);
+  const {findings: advisories, packages} = await advisoryFindings(onNpm, latestOf, sources.packages, signal);
   const endOfSupport = await endOfSupportFindings(input.nodeVersion, packages, sources.fetchText, today, signal);
   const pastEnd = new Set(endOfSupport.map((finding) => finding.subject));
   const outdated = packages
@@ -123,31 +157,35 @@ export async function checkStack(input: StackInput, sources: StackSources, today
   return {projectName: input.projectName, nodeVersion: input.nodeVersion, packages, findings: [...advisories, ...endOfSupport, ...outdated]};
 }
 
-/** The latest version, or null when the registry does not know the package or gave no usable answer. */
-async function latestVersion(name: string, sources: PackageSources, signal: AbortSignal): Promise<string | null> {
-  if (!isNpmPackageName(name)) {
+/**
+ * The latest version, or null when the registry answered 404 (it does not know the package), the name cannot be on it,
+ * or the version is a local path or URL. Any other failure fails the check: an unanswered package is not a clean one.
+ */
+async function latestVersion(pkg: StackInputPackage, sources: PackageSources, signal: AbortSignal): Promise<string | null> {
+  if (!isNpmPackageName(pkg.name) || STACK_CHECK_SPEC_KINDS.includes(pkg.version)) {
     return null;
   }
   try {
-    return await sources.latestVersion(name, signal);
+    return await sources.latestVersion(pkg.name, signal);
   } catch {
-    if (signal.aborted) {
-      throw new SourceUnavailableError(TOO_LONG);
-    }
-    return null;
+    throw new SourceUnavailableError(signal.aborted ? TOO_LONG : REGISTRY_DOWN);
   }
 }
 
-/** Every advisory that costs points in the register's health score (all but low), worst first. */
+/**
+ * Every advisory that costs points in the register's health score (all but low), worst first, and the packages marked
+ * with whether OSV.dev was asked (exact versions only) and whether it knows only low advisories for them.
+ */
 async function advisoryFindings(
-  packages: StackPackage[],
+  onNpm: Omit<StackPackage, 'isVersionChecked' | 'hasLowAdvisories'>[],
   latestOf: (name: string) => string | null,
   sources: PackageSources,
   signal: AbortSignal,
-): Promise<StackFinding[]> {
-  const exact = packages.filter((pkg) => pkg.isOnNpm && isExactVersion(pkg.version));
+): Promise<{findings: StackFinding[]; packages: StackPackage[]}> {
+  const packages = onNpm.map((pkg) => ({...pkg, isVersionChecked: pkg.isOnNpm && isExactVersion(pkg.version), hasLowAdvisories: false}));
+  const exact = packages.filter((pkg) => pkg.isVersionChecked);
   if (exact.length === 0) {
-    return [];
+    return {findings: [], packages};
   }
   let found;
   try {
@@ -155,10 +193,13 @@ async function advisoryFindings(
   } catch {
     throw new SourceUnavailableError(signal.aborted ? TOO_LONG : 'OSV.dev did not answer: try again in a minute');
   }
-  return exact
+  const counted = found.map((advisories) => advisories.filter((advisory) => ADVISORY_POINTS[advisory.severity] > 0));
+  exact.forEach((pkg, index) => {
+    pkg.hasLowAdvisories = counted[index].length === 0 && found[index].length > 0;
+  });
+  const findings = exact
     .flatMap((pkg, index) =>
-      found[index]
-        .filter((advisory) => ADVISORY_POINTS[advisory.severity] > 0)
+      counted[index]
         .map((advisory) =>
           finding(STACK_CHECK_FINDING.advisory, pkg.name, pkg.version, advisoryUrl(advisory.id), {
             severity: advisory.severity,
@@ -169,6 +210,7 @@ async function advisoryFindings(
         ),
     )
     .sort((a, b) => SEVERITY_RANK(a.severity) - SEVERITY_RANK(b.severity));
+  return {findings, packages};
 }
 
 /** Node.js and the packages endoflife.date tracks, when the version's support ended before `today`. Each product is read once. */

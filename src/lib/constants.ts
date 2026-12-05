@@ -1600,8 +1600,24 @@ export const STACK_CHECK_RESULT_DAYS = 30;
 /** Checks one visitor's address may run per day (UTC), and checks everyone together may run per day. */
 export const STACK_CHECK_DAILY_LIMIT_PER_ADDRESS = 20;
 export const STACK_CHECK_DAILY_LIMIT_TOTAL = 2000;
+/**
+ * Repository-URL checks everyone together may run per UTC hour: the check reads GitHub without an account, which
+ * GitHub allows 60 times an hour per server address; the rest is left for retries and other reads. Past it, pasting
+ * the package.json still works.
+ */
+export const STACK_CHECK_GITHUB_HOURLY_LIMIT = 40;
+/** An IPv6 visitor is counted by their /64 network (what one home or server is usually given), not each address in it. */
+export const STACK_CHECK_IPV6_PREFIX_GROUPS = 4;
 /** The rate-limit row that counts every visitor's checks of the day; a visitor's row holds a 64-character hash. */
 export const STACK_CHECK_ALL_VISITORS = 'all';
+/** The rate-limit row that counts the day's repository-URL checks in one UTC hour: this prefix and the hour (`github-07`). */
+export const STACK_CHECK_GITHUB_HOUR_PREFIX = 'github-';
+/**
+ * What a dependency that is not a registry version (a local path, a git or tarball URL, a workspace link) is stored and
+ * shown as: never its text, which can hold a home folder's name or a token. It is not looked up anywhere.
+ */
+export const STACK_CHECK_SPEC_KIND = {localPath: 'local path', gitUrl: 'git URL', tarballUrl: 'tarball URL', other: 'not a registry version'} as const;
+export const STACK_CHECK_SPEC_KINDS: readonly string[] = Object.values(STACK_CHECK_SPEC_KIND);
 /** What a request's address is counted as when it cannot be read. */
 export const STACK_CHECK_UNKNOWN_ADDRESS = 'unknown';
 /** Longest project name kept from a package.json. */

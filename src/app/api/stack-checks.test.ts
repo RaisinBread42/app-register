@@ -1,10 +1,15 @@
+import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   API_HEADER,
   GITHUB_API_URL,
   NPM_REGISTRY_URL,
   OSV_API_URL,
+  STACK_CHECK_ALL_VISITORS,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
+  STACK_CHECK_DAILY_LIMIT_TOTAL,
+  STACK_CHECK_GITHUB_HOUR_PREFIX,
+  STACK_CHECK_GITHUB_HOURLY_LIMIT,
   STACK_CHECK_FINDING,
   STACK_CHECK_INPUT_MAX_BYTES,
   STACK_CHECK_MAX_PACKAGES,
@@ -170,6 +175,30 @@ describe('[91] free public stack check', () => {
     expect(urls).toEqual([]);
   });
 
+  it('security: an IPv6 /64 is one visitor, the hour\'s GitHub reads have their own budget, and a full day adds no new visitor rows', async () => {
+    for (let i = 0; i < STACK_CHECK_DAILY_LIMIT_PER_ADDRESS; i++) {
+      await runPublicStackCheck(t.db, PACKAGE_JSON, `2001:db8:1:1::${(i + 1).toString(16)}`);
+    }
+    await expect(runPublicStackCheck(t.db, PACKAGE_JSON, '2001:db8:1:1:ffff:ffff:ffff:ffff')).rejects.toThrow(/free checks today/);
+    expect((await check(PACKAGE_JSON, {[API_HEADER.forwardedFor]: '2001:db8:1:2::1'})).status).toBe(201);
+
+    const now = new Date();
+    const day = now.toISOString().slice(0, 10);
+    const hour = `${STACK_CHECK_GITHUB_HOUR_PREFIX}${String(now.getUTCHours()).padStart(2, '0')}`;
+    await t.db.insert(stackCheckRateLimits).values({day, visitor: hour, checks: STACK_CHECK_GITHUB_HOURLY_LIMIT});
+    urls.length = 0;
+    const busy = await check('https://github.com/harbour-digital/harbour-bookings', {[API_HEADER.forwardedFor]: '203.0.113.20'});
+    expect(busy.status).toBe(429);
+    expect(busy.body.error).toMatch(/GitHub is busy.*paste your package\.json/);
+    expect(urls.filter((url) => url.startsWith(GITHUB_API_URL))).toEqual([]);
+    expect((await check(PACKAGE_JSON, {[API_HEADER.forwardedFor]: '203.0.113.20'})).status).toBe(201);
+
+    await t.db.update(stackCheckRateLimits).set({checks: STACK_CHECK_DAILY_LIMIT_TOTAL}).where(eq(stackCheckRateLimits.visitor, STACK_CHECK_ALL_VISITORS));
+    const rows = (await t.db.select().from(stackCheckRateLimits)).length;
+    expect((await check(PACKAGE_JSON, {[API_HEADER.forwardedFor]: '203.0.113.21'})).status).toBe(429);
+    expect(await t.db.select().from(stackCheckRateLimits)).toHaveLength(rows);
+  });
+
   it('security: hostile JSON and a huge file are refused with words, and nothing leaks into the prototype', async () => {
     const hostile = '{"dependencies": {"__proto__": {"polluted": "yes"}, "constructor": "1.0.0"}}';
     expect((await check(hostile)).status).toBe(400);
@@ -185,14 +214,27 @@ describe('[91] free public stack check', () => {
     expect(answer.body.error).toMatch(/larger than/);
   });
 
-  it('security: a private or missing repository is refused with words; no address is stored beyond a salted hash for one day', async () => {
+  it('security: a private or missing repository is refused with words; no address is stored beyond a salted hash for one day, which the daily retention job deletes', async () => {
     const privateRepo = await check('https://github.com/harbour-digital/secret-payroll');
     expect(privateRepo.status).toBe(400);
     expect(privateRepo.body.error).toMatch(/private/);
 
     const limits = await t.db.select().from(stackCheckRateLimits);
-    expect(limits.map((row) => row.visitor).filter((visitor) => visitor !== 'all')).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+    // Besides the visitor's hash, only the shared counters: everyone's checks of the day and the hour's GitHub reads.
+    const shared = (visitor: string) => visitor === STACK_CHECK_ALL_VISITORS || visitor.startsWith(STACK_CHECK_GITHUB_HOUR_PREFIX);
+    expect(limits.map((row) => row.visitor).filter((visitor) => !shared(visitor))).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
     expect(JSON.stringify(limits)).not.toContain('198.51.100.23');
+
+    // The daily retention job deletes earlier days' counts and salts and expired results; today's salt and counts stay.
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    await t.db.insert(stackCheckSalts).values({day: yesterday, salt: 'an-old-salt'});
+    await t.db.insert(stackCheckRateLimits).values({day: yesterday, visitor: STACK_CHECK_ALL_VISITORS, checks: 3});
+    await t.db.insert(stackChecks).values({id: crypto.randomUUID(), tokenHash: 'expired', checkedAt: new Date(0), expiresAt: new Date(1)});
+    const admin = (await createApiKey(t.db, t.workspaceId, 'Daily job')).key;
+    const retention = await callApi(admin, 'POST', '/api/retention/apply');
+    expect(retention.body.retention.stackCheck).toEqual({stackChecks: 1, stackCheckRateLimits: 1, stackCheckSalts: 1});
+    expect((await t.db.select().from(stackCheckSalts)).map((row) => row.day)).toEqual([new Date().toISOString().slice(0, 10)]);
+    expect(await t.db.select().from(stackCheckRateLimits)).toHaveLength(limits.length);
 
     // The next day's first check deletes yesterday's counts and salt.
     const tomorrow = new Date(Date.now() + 86_400_000);

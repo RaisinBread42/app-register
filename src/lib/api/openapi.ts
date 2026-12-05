@@ -112,6 +112,7 @@ import {
   STACK_CHECK_MAX_PACKAGES,
   STACK_CHECK_NODE_ENGINE,
   STACK_CHECK_RESULT_DAYS,
+  STACK_CHECK_SPEC_KINDS,
 } from '@/lib/constants';
 
 /**
@@ -486,7 +487,14 @@ const schemas = {
     expiresAt: {...timestamp, description: `The result and its share link are deleted ${STACK_CHECK_RESULT_DAYS} days after the check`},
     packages: {
       type: 'array',
-      items: strict({name: text, version: text, isDev: {type: 'boolean'}, isOnNpm: {type: 'boolean', description: 'The public npm registry knew it; when false, nothing else was checked for it'}}),
+      items: strict({
+        name: text,
+        version: {...text, description: `The version or range written; for a dependency that is not a registry version, only what it is (${STACK_CHECK_SPEC_KINDS.join(', ')}), never its text`},
+        isDev: {type: 'boolean'},
+        isOnNpm: {type: 'boolean', description: 'The public npm registry knew it; when false, nothing else was checked for it'},
+        isVersionChecked: {type: 'boolean', description: 'OSV.dev was asked about this exact version; false for a range or tag, which is not checked for advisories'},
+        hasLowAdvisories: {type: 'boolean', description: 'OSV.dev knows only low-severity advisories for it: not counted as findings'},
+      }),
     },
     findings: {
       type: 'array',
@@ -1897,9 +1905,19 @@ export const openApiSpec = {
     },
     '/api/retention/apply': {
       post: {
-        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and nothing else (Admin only). The daily job calls it; safe to repeat`,
+        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
-          200: json(strict({retention: strict({before: timestamp, alertDeliveries: {type: 'integer'}, digestDeliveries: {type: 'integer'}})}), 'Applied'),
+          200: json(
+            strict({
+              retention: strict({
+                before: timestamp,
+                alertDeliveries: {type: 'integer'},
+                digestDeliveries: {type: 'integer'},
+                stackCheck: strict({stackChecks: {type: 'integer'}, stackCheckRateLimits: {type: 'integer'}, stackCheckSalts: {type: 'integer'}}),
+              }),
+            }),
+            'Applied',
+          ),
           401: errors[401],
           403: errors[403],
           500: errors[500],

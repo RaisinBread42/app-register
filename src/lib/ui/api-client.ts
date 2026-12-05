@@ -542,12 +542,13 @@ export type StackFinding = {
   latestVersion: string | null;
   sourceUrl: string;
 };
+export type StackCheckPackage = {name: string; version: string; isDev: boolean; isOnNpm: boolean; isVersionChecked: boolean; hasLowAdvisories: boolean};
 export type StackCheck = {
   projectName: string | null;
   nodeVersion: string | null;
   checkedAt: string;
   expiresAt: string;
-  packages: {name: string; version: string; isDev: boolean; isOnNpm: boolean}[];
+  packages: StackCheckPackage[];
   findings: StackFinding[];
 };
 

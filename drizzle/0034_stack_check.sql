@@ -25,6 +25,8 @@ CREATE TABLE "stack_check_packages" (
 	"version" text NOT NULL,
 	"is_dev" boolean NOT NULL,
 	"is_on_npm" boolean NOT NULL,
+	"is_version_checked" boolean DEFAULT false NOT NULL,
+	"has_low_advisories" boolean DEFAULT false NOT NULL,
 	CONSTRAINT "stack_check_packages_position_unique" UNIQUE("check_id","position")
 );
 --> statement-breakpoint

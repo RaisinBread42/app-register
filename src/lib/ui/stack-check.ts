@@ -1,5 +1,5 @@
 import {ADVISORY_SEVERITY, ROUTES, STACK_CHECK_FINDING, UI_QUERY, type AdvisorySeverity} from '@/lib/constants';
-import type {StackCheck, StackFinding} from './api-client';
+import type {StackCheck, StackCheckPackage, StackFinding} from './api-client';
 import {formatDate, timeAgo} from './register-view';
 
 /**
@@ -102,18 +102,32 @@ export function findingRows(check: StackCheck, now: Date): FindingRow[] {
 /** Most packages named in the quiet line; more are counted instead. */
 const QUIET_NAMES_MAX = 3;
 
-/** "express 4.21.2 and twilio 5.3.0: no known issues", plus the packages the public registry does not know. Empty when there is nothing to say. */
+/**
+ * "express 4.21.2 and twilio 5.3.0: no known issues", then the packages with only low advisories, those written as a
+ * range (not matched to advisories), and those the public registry does not know. Empty when there is nothing to say.
+ */
 export function quietLine(check: StackCheck): string {
   const flagged = new Set(check.findings.map((finding) => finding.subject));
-  const clean = check.packages.filter((pkg) => pkg.isOnNpm && !flagged.has(pkg.name));
+  const quiet = check.packages.filter((pkg) => pkg.isOnNpm && !flagged.has(pkg.name));
   const unknown = check.packages.filter((pkg) => !pkg.isOnNpm).length;
-  const names = clean.map((pkg) => `${pkg.name} ${pkg.version}`);
-  const cleanPart =
-    clean.length === 0
-      ? ''
-      : clean.length <= QUIET_NAMES_MAX
-        ? `${names.slice(0, -1).join(', ')}${names.length > 1 ? ' and ' : ''}${names.at(-1)}: no known issues`
-        : `${plural(clean.length, 'other package', 'other packages')}: no known issues`;
-  const unknownPart = unknown > 0 ? `${plural(unknown, 'package is', 'packages are')} not on the public npm registry, so not checked` : '';
-  return [cleanPart, unknownPart].filter(Boolean).join(' · ');
+  return [
+    namedPart(quiet.filter((pkg) => pkg.isVersionChecked && !pkg.hasLowAdvisories), 'no known issues'),
+    namedPart(quiet.filter((pkg) => pkg.hasLowAdvisories), 'low advisories only (not counted)'),
+    namedPart(quiet.filter((pkg) => !pkg.isVersionChecked), 'version range, not checked'),
+    unknown > 0 ? `${plural(unknown, 'package is', 'packages are')} not on the public npm registry, so not checked` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** "express 4.21.2 and twilio 5.3.0: <what>", or "5 other packages: <what>" past QUIET_NAMES_MAX; empty for none. */
+function namedPart(packages: StackCheckPackage[], what: string): string {
+  if (packages.length === 0) {
+    return '';
+  }
+  if (packages.length > QUIET_NAMES_MAX) {
+    return `${plural(packages.length, 'other package', 'other packages')}: ${what}`;
+  }
+  const names = packages.map((pkg) => `${pkg.name} ${pkg.version}`);
+  return `${names.slice(0, -1).join(', ')}${names.length > 1 ? ' and ' : ''}${names.at(-1)}: ${what}`;
 }

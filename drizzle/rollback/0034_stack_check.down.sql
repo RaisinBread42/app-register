@@ -13,6 +13,6 @@ DROP TABLE IF EXISTS "stack_check_salts";
 -- Forget the migration (hash = sha256 of 0034_stack_check.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '41f7841105fd97e7922b412bd6daed43d7ccda599d6214fc485b67f0da657e00';
+WHERE "hash" = 'a9fadb298084a1bfdb19ede781a0999a0c4531b1ef33c66d6ad2b20ea0e78178';
 
 COMMIT;

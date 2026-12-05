@@ -1423,6 +1423,10 @@ export const stackCheckPackages = pgTable(
     version: text('version').notNull(),
     isDev: boolean('is_dev').notNull(),
     isOnNpm: boolean('is_on_npm').notNull(),
+    /** OSV.dev was asked about this exact version; false for a range (`0.18.x`, `*`) or tag, which nothing is matched to. */
+    isVersionChecked: boolean('is_version_checked').notNull().default(false),
+    /** OSV.dev knows only low-severity advisories for this version: not counted as findings, but never shown as clean. */
+    hasLowAdvisories: boolean('has_low_advisories').notNull().default(false),
   },
   (t) => [unique('stack_check_packages_position_unique').on(t.checkId, t.position)],
 );

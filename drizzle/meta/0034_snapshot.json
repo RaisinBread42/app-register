@@ -1,5 +1,5 @@
 {
-  "id": "96e23ffb-ced8-4704-94ed-865c00305e5f",
+  "id": "21c868dd-8116-464a-afa2-2a7e2e099f0f",
   "prevId": "b6ab00ca-3c49-4937-be43-dc630095d2b6",
   "version": "7",
   "dialect": "postgresql",
@@ -5368,6 +5368,20 @@
           "type": "boolean",
           "primaryKey": false,
           "notNull": true
+        },
+        "is_version_checked": {
+          "name": "is_version_checked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "has_low_advisories": {
+          "name": "has_low_advisories",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
