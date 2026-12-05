@@ -81,6 +81,9 @@ import {
   type RelationshipVerification,
   SCORING_VERSIONS,
   PLANS,
+  STACK_CHECK_FINDINGS,
+  STACK_CHECK_PROJECT_NAME_MAX_LENGTH,
+  type StackCheckFinding,
   type AdvisorySeverity,
   type AdvisorySource,
   type AgentConnectionStatus,
@@ -1415,6 +1418,100 @@ export const idempotencyKeys = pgTable(
     index('idempotency_keys_created_idx').on(t.createdAt),
   ],
 );
+
+/**
+ * [91] One run of the free public stack check, in no workspace: nobody signed in ran it. Its share token is random and
+ * only its hash is kept. It holds the packages and what the public sources said, never who asked; it is deleted
+ * STACK_CHECK_RESULT_DAYS after it ran (with its packages and findings).
+ */
+export const stackChecks = pgTable(
+  'stack_checks',
+  {
+    id: id(),
+    tokenHash: text('token_hash').notNull().unique('stack_checks_token_hash_unique'),
+    /** The package.json `name`, or the repository's name; null when it has neither. */
+    projectName: text('project_name'),
+    /** The Node.js version `engines.node` asks for; null when it names none. */
+    nodeVersion: text('node_version'),
+    checkedAt: timestamp('checked_at', {withTimezone: true}).notNull(),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+  },
+  (t) => [
+    check('stack_checks_project_name_length', sql`char_length(${t.projectName}) <= ${sql.raw(String(STACK_CHECK_PROJECT_NAME_MAX_LENGTH))}`),
+    index('stack_checks_expires_idx').on(t.expiresAt),
+  ],
+);
+
+/** [91] A package a stack check looked up, in the file's order. `isOnNpm`: the public npm registry knew it. */
+export const stackCheckPackages = pgTable(
+  'stack_check_packages',
+  {
+    id: id(),
+    checkId: uuid('check_id')
+      .notNull()
+      .references(() => stackChecks.id, {onDelete: 'cascade'}),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    isDev: boolean('is_dev').notNull(),
+    isOnNpm: boolean('is_on_npm').notNull(),
+    /** OSV.dev was asked about this exact version; false for a range (`0.18.x`, `*`) or tag, which nothing is matched to. */
+    isVersionChecked: boolean('is_version_checked').notNull().default(false),
+    /** OSV.dev knows only low-severity advisories for this version: not counted as findings, but never shown as clean. */
+    hasLowAdvisories: boolean('has_low_advisories').notNull().default(false),
+  },
+  (t) => [unique('stack_check_packages_position_unique').on(t.checkId, t.position)],
+);
+
+/** [91] Something to fix that a stack check found, with the public page it comes from. Worst first by `position`. */
+export const stackCheckFindings = pgTable(
+  'stack_check_findings',
+  {
+    id: id(),
+    checkId: uuid('check_id')
+      .notNull()
+      .references(() => stackChecks.id, {onDelete: 'cascade'}),
+    position: integer('position').notNull(),
+    kind: text('kind').$type<StackCheckFinding>().notNull(),
+    /** The package (or `engines.node`) and its version. */
+    subject: text('subject').notNull(),
+    version: text('version').notNull(),
+    /** What people call it ("Angular", "Node.js"); null for a plain package. */
+    label: text('label'),
+    severity: text('severity').$type<AdvisorySeverity>(),
+    advisoryId: text('advisory_id'),
+    summary: text('summary'),
+    endOfSupportOn: date('end_of_support_on', {mode: 'string'}),
+    latestVersion: text('latest_version'),
+    sourceUrl: text('source_url').notNull(),
+  },
+  (t) => [
+    unique('stack_check_findings_position_unique').on(t.checkId, t.position),
+    check('stack_check_findings_kind_allowed', oneOf(t.kind, STACK_CHECK_FINDINGS)),
+    check('stack_check_findings_severity_allowed', oneOf(t.severity, ADVISORY_SEVERITIES)),
+  ],
+);
+
+/**
+ * [91] The stack check's rate limit: checks per visitor per day (UTC). A visitor is only a salted hash of their
+ * address (the salt is the day's row in `stack_check_salts`); rows of earlier days are deleted with their salt.
+ */
+export const stackCheckRateLimits = pgTable(
+  'stack_check_rate_limits',
+  {
+    day: date('day', {mode: 'string'}).notNull(),
+    /** HMAC-SHA-256 of the address with the day's salt, or STACK_CHECK_ALL_VISITORS for everyone's total. */
+    visitor: text('visitor').notNull(),
+    checks: integer('checks').notNull().default(0),
+  },
+  (t) => [primaryKey({name: 'stack_check_rate_limits_pk', columns: [t.day, t.visitor]})],
+);
+
+/** [91] One random salt per day for the rate limit's address hashes; deleted the next day, so hashes cannot be linked across days. */
+export const stackCheckSalts = pgTable('stack_check_salts', {
+  day: date('day', {mode: 'string'}).primaryKey(),
+  salt: text('salt').notNull(),
+});
 
 export type WorkspaceRow = typeof workspaces.$inferSelect;
 export type PersonRow = typeof people.$inferSelect;

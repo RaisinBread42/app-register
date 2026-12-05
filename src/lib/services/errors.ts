@@ -40,6 +40,14 @@ export class ForbiddenError extends Error {
   }
 }
 
+/** [91] An outside source gave no usable answer in time: the API answers 503 with the message. */
+export class SourceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SourceUnavailableError';
+  }
+}
+
 /** [90] Too many requests from one visitor in a short time: the API answers 429 with a Retry-After. */
 export class RateLimitedError extends Error {
   constructor(

@@ -9,7 +9,7 @@ Variable **names** only, never values.
 | Auth | UI: each person signs in with their own email and password ([37]), or, with `AUTH_PROVIDER=cognito`, through AWS Cognito managed login ([82], [auth-cognito.md](auth-cognito.md)); roles Admin and Member per workspace; App Register's own session in an httpOnly cookie either way. API: bearer API keys (hashed in `api_keys`, one workspace per key) or a session token | Same |
 | Database | Postgres 18 via `DATABASE_URL` | Postgres 18 via `DATABASE_URL` |
 | Other services | Email sink / provider via `EMAIL_*` | Real email provider |
-| Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable` | Same |
+| Outbound HTTPS | `registry.npmjs.org` and `api.osv.dev` for dependency monitoring (free, no key). Blocked hosts only mark dependencies `unavailable`. [91] The free public stack check also calls `endoflife.date` and, without a token, `api.github.com` (60 calls an hour for the whole server; the check spends at most 40 of them an hour, then asks visitors to paste the package.json) | Same |
 | Who deploys | Agent may deploy via CI to UAT | Human only |
 
 ## Environment variables

@@ -37,6 +37,17 @@ describe('UI sign-in gate', () => {
     }
   });
 
+  it('[91] the free stack check and a shared result are public; keeping a result needs sign-in first, then comes back', () => {
+    for (const path of [ROUTES.check, `${ROUTES.checkResult}/Zq3_kX-9`]) {
+      expect(passedThrough(visit(path)), path).toBe(true);
+    }
+    for (const path of [`${ROUTES.checkResult}/a/b`, `${ROUTES.checkResult}/`, '/checkout', '/check/other']) {
+      expect(passedThrough(visit(path)), path).toBe(false);
+    }
+    const keep = visit(`${ROUTES.checkKeep}?result=Zq3_kX-9`);
+    expect(new URL(keep.headers.get('location')!).searchParams.get('next')).toBe(`${ROUTES.checkKeep}?result=Zq3_kX-9`);
+  });
+
   it('[90] AC2: a share page opens signed out, for that path only; anything else under /share still needs sign-in', () => {
     const token = 'a'.repeat(43);
     expect(passedThrough(visit(`${ROUTES.share}/${token}`))).toBe(true);

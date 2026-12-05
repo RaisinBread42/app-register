@@ -108,6 +108,14 @@ import {
   ACCESS_NOTE_MAX_LENGTH,
   ACCESS_SOURCES,
   HAND_OVER_ITEMS,
+  BYTES_PER_KB,
+  STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
+  STACK_CHECK_FINDINGS,
+  STACK_CHECK_INPUT_MAX_BYTES,
+  STACK_CHECK_MAX_PACKAGES,
+  STACK_CHECK_NODE_ENGINE,
+  STACK_CHECK_RESULT_DAYS,
+  STACK_CHECK_SPEC_KINDS,
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_VIEW_RATE_LIMIT,
@@ -485,6 +493,39 @@ const schemas = {
     workspace: strict({id, name: text}),
   }),
   Workspace: strict({id, name: text}),
+  StackCheck: strict({
+    projectName: {...nullable('string'), description: "The package.json `name`, or the repository's name"},
+    nodeVersion: {...nullable('string'), description: 'The Node.js version `engines.node` asks for, its range operators stripped'},
+    checkedAt: timestamp,
+    expiresAt: {...timestamp, description: `The result and its share link are deleted ${STACK_CHECK_RESULT_DAYS} days after the check`},
+    packages: {
+      type: 'array',
+      items: strict({
+        name: text,
+        version: {...text, description: `The version or range written; for a dependency that is not a registry version, only what it is (${STACK_CHECK_SPEC_KINDS.join(', ')}), never its text`},
+        isDev: {type: 'boolean'},
+        isOnNpm: {type: 'boolean', description: 'The public npm registry knew it; when false, nothing else was checked for it'},
+        isVersionChecked: {type: 'boolean', description: 'OSV.dev was asked about this exact version; false for a range or tag, which is not checked for advisories'},
+        hasLowAdvisories: {type: 'boolean', description: 'OSV.dev knows only low-severity advisories for it: not counted as findings'},
+      }),
+    },
+    findings: {
+      type: 'array',
+      description: 'Things to fix, worst first: advisories (all but low, by severity), then past end of support, then runtime packages a major version behind',
+      items: strict({
+        kind: {type: 'string', enum: [...STACK_CHECK_FINDINGS]},
+        subject: {...text, description: `The package, or \`${STACK_CHECK_NODE_ENGINE}\``},
+        version: text,
+        label: {...nullable('string'), description: 'What people call it (Angular, Node.js)'},
+        severity: {...nullable('string'), enum: [...ADVISORY_SEVERITIES, null]},
+        advisoryId: nullable('string'),
+        summary: nullable('string'),
+        endOfSupportOn: nullable('string', {format: 'date'}),
+        latestVersion: nullable('string'),
+        sourceUrl: {...text, description: 'The public page it comes from: OSV.dev, endoflife.date or npm'},
+      }),
+    },
+  }),
   PlanUsage: strict({
     plan: {type: 'string', enum: [...PLANS], description: 'A workspace from before plans counts as paid'},
     apps: strict({used: {type: 'integer'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
@@ -1268,6 +1309,43 @@ export const openApiSpec = {
         responses: {201: json(ref('SessionStart'), 'Created and signed in'), 400: errors[400], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
+    '/api/stack-checks': {
+      post: {
+        summary: '[91] The free public stack check. No token needed',
+        description:
+          'The body is a package.json as it is on disk, or the address of a public GitHub repository (https://github.com/owner/repository), ' +
+          `at most ${STACK_CHECK_INPUT_MAX_BYTES / BYTES_PER_KB} KB and ${STACK_CHECK_MAX_PACKAGES} packages. A repository is read only through the GitHub API ` +
+          '(its root package.json, without a token, so only a public one); no other address is ever fetched. The packages are checked against the npm registry, ' +
+          'OSV.dev and endoflife.date and the result is kept under a random share token (only its hash is stored). ' +
+          `Each visitor may run ${STACK_CHECK_DAILY_LIMIT_PER_ADDRESS} checks a day (429 past it; the address is kept only as a salted hash, deleted the next day). ` +
+          '503 when a public source does not answer in time.',
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: {description: 'A package.json, or a GitHub repository address'}}}},
+        responses: {
+          201: json(strict({token: {...text, description: `Opens the shared result at /check/r/{token}; shown only here`}, check: ref('StackCheck')}), 'Checked'),
+          400: errors[400],
+          429: json(ref('Error'), 'Too many checks today, from this visitor or in all'),
+          500: errors[500],
+          503: json(ref('Error'), 'A public source did not answer, or the check took too long'),
+        },
+      },
+    },
+    '/api/stack-checks/{token}': {
+      get: {
+        summary: '[91] A shared stack check result, for anyone with its link. No token needed',
+        security: [],
+        parameters: [pathId('token', 'The share token')],
+        responses: {200: json(strict({check: ref('StackCheck')}), 'The result'), 404: json(ref('Error'), 'Unknown or expired'), 500: errors[500]},
+      },
+    },
+    '/api/stack-checks/{token}/application': {
+      post: {
+        summary: '[91] Keep watching a checked stack: its packages become an in-house application of the workspace, owned by the signed-in person (added to People if needed)',
+        description: 'Only a person signed in themselves, not an API key or an AI agent (403). Its dependencies are then checked, for a bounded time.',
+        parameters: [pathId('token', 'The share token'), idempotencyKey],
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errors},
+      },
+    },
     '/api/users': {
       get: {
         summary: '[37] Everyone with access to the workspace and their role (Admin only)',
@@ -1909,9 +1987,19 @@ export const openApiSpec = {
     },
     '/api/retention/apply': {
       post: {
-        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and nothing else (Admin only). The daily job calls it; safe to repeat`,
+        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
-          200: json(strict({retention: strict({before: timestamp, alertDeliveries: {type: 'integer'}, digestDeliveries: {type: 'integer'}})}), 'Applied'),
+          200: json(
+            strict({
+              retention: strict({
+                before: timestamp,
+                alertDeliveries: {type: 'integer'},
+                digestDeliveries: {type: 'integer'},
+                stackCheck: strict({stackChecks: {type: 'integer'}, stackCheckRateLimits: {type: 'integer'}, stackCheckSalts: {type: 'integer'}}),
+              }),
+            }),
+            'Applied',
+          ),
           401: errors[401],
           403: errors[403],
           500: errors[500],
