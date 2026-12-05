@@ -172,6 +172,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.invitationCreated]: "invited someone to",
   [AUDIT_ACTION.invitationRevoked]: "revoked an invitation to",
   [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",
+  [AUDIT_ACTION.shareLinkCreated]: "made a read-only share link to",
+  [AUDIT_ACTION.shareLinkRevoked]: "revoked a share link to",
 };
 
 /** [34] What was decided at a cancellation deadline. */

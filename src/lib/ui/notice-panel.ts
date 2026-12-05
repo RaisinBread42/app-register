@@ -13,7 +13,8 @@ import {formatDate, formatDateTime, timeAgo} from './register-view';
 type SeverityVariant = (typeof NOTICE_SEVERITY_VARIANT)[keyof typeof NOTICE_SEVERITY_VARIANT];
 export type NoticePill = {label: string; variant: SeverityVariant | 'error' | 'warning' | 'neutral'};
 
-const DEADLINE_VARIANT: Record<ComingUpTone, NoticePill['variant']> = {
+/** How loud a deadline or coming date reads as a pill: passed is the loudest, soon is amber, later is quiet. */
+export const DEADLINE_VARIANT: Record<ComingUpTone, NoticePill['variant']> = {
   [COMING_UP_TONE.passed]: 'error',
   [COMING_UP_TONE.soon]: 'warning',
   [COMING_UP_TONE.later]: 'neutral',

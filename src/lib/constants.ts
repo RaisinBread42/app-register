@@ -38,6 +38,8 @@ export const ROUTES = {
   authCallback: '/auth/callback',
   /** [81] Create a workspace, from the top bar's switcher. */
   workspaceNew: '/workspaces/new',
+  /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
+  share: '/share',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -56,6 +58,8 @@ export const SETTINGS_SECTION = {
   data: 'data',
   /** [81] The workspace's name, its members and pending invitations (Admin only). */
   workspace: 'workspace',
+  /** [90] Read-only share links to the workspace summary (Admin only). */
+  sharing: 'sharing',
 } as const;
 export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 /** [37] The Settings sections a Member sees; Admins see them all. */
@@ -354,6 +358,9 @@ export const API_ROUTES = {
   workspace: `${API_PATH_PREFIX}/workspace`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
+  /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
+  shareLinks: `${API_PATH_PREFIX}/share-links`,
+  shared: `${API_PATH_PREFIX}/shared`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -725,6 +732,9 @@ export const AUDIT_ACTION = {
   invitationRevoked: 'workspace.invitation_revoked',
   /** [81] Someone signed in with an invited email and became a member (to: the role). */
   invitationAccepted: 'workspace.invitation_accepted',
+  /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
+  shareLinkCreated: 'share_link.created',
+  shareLinkRevoked: 'share_link.revoked',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -738,6 +748,8 @@ export const AUDIT_SUBJECT = {
   person: 'person',
   /** [81] An invitation to join the workspace. */
   invitation: 'workspace_invitation',
+  /** [90] A read-only share link to the workspace summary. */
+  shareLink: 'share_link',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -994,6 +1006,15 @@ export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
 export const INVITATION_DAYS = 14;
+/** [90] How long a read-only share link works: 14 days unless the Admin picks another length, never more than 90. */
+export const SHARE_LINK_DEFAULT_DAYS = 14;
+export const SHARE_LINK_MAX_DAYS = 90;
+/** [90] Random bytes in a share link's token (256 bits), written as base64url: 43 characters. */
+export const SHARE_TOKEN_BYTES = 32;
+export const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** [90] The public summary answers at most this many requests per visitor address per window. */
+export const SHARE_VIEW_RATE_LIMIT = 30;
+export const SHARE_VIEW_RATE_WINDOW_MS = 60_000;
 /** [81] The browser channel the register's tabs share: a tab that lands in another workspace tells the others to reload. */
 export const WORKSPACE_CHANNEL = 'app-register-workspace';
 /** [81] The slug of a workspace whose name has no letters or digits to make one from. */
@@ -1119,6 +1140,9 @@ export const API_HEADER = {
   /** [59] Where a request really came in, behind the platform's proxy: for links handed to people. */
   forwardedHost: 'x-forwarded-host',
   forwardedProto: 'x-forwarded-proto',
+  /** [90] The visitor's address, for rate-limiting the public share page; the UI server passes it on. */
+  forwardedFor: 'x-forwarded-for',
+  retryAfter: 'retry-after',
   /** [80] Served with every stored icon; and where a redirect points. */
   contentTypeOptions: 'x-content-type-options',
   contentSecurityPolicy: 'content-security-policy',
@@ -1153,6 +1177,7 @@ export const HTTP_STATUS = {
   forbidden: 403,
   notFound: 404,
   unprocessable: 422,
+  tooManyRequests: 429,
   serverError: 500,
   serviceUnavailable: 503,
 } as const;
@@ -1302,6 +1327,8 @@ export const RESOURCE_KIND = {
   invitation: 'workspace_invitation',
   /** [53] A code-host token (add, rotate, or revoke). */
   sourceCredential: 'source_credential',
+  /** [90] A read-only share link (created or revoked); a replay never shows the token again. */
+  shareLink: 'share_link',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];

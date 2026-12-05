@@ -20,6 +20,7 @@ import {
   ForbiddenError,
   IdempotencyConflictError,
   NotFoundError,
+  RateLimitedError,
   SignInRefusedError,
   UnauthorizedError,
   ValidationError,
@@ -313,6 +314,9 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof NotFoundError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.notFound});
+  }
+  if (error instanceof RateLimitedError) {
+    return Response.json({error: error.message}, {status: HTTP_STATUS.tooManyRequests, headers: {[API_HEADER.retryAfter]: String(error.retryAfterSeconds)}});
   }
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});

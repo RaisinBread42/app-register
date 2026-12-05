@@ -40,6 +40,17 @@ export class ForbiddenError extends Error {
   }
 }
 
+/** [90] Too many requests from one visitor in a short time: the API answers 429 with a Retry-After. */
+export class RateLimitedError extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterSeconds: number,
+  ) {
+    super(message);
+    this.name = 'RateLimitedError';
+  }
+}
+
 /**
  * [82] A Cognito sign-in refused for a reason the person can act on: the API answers 403 with the message, a `code`
  * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own).

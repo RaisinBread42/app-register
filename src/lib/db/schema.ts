@@ -37,6 +37,7 @@ import {
   AGENT_CONNECTION_STATUSES,
   AUDIT_ACTIONS,
   AUDIT_SUBJECTS,
+  SHARE_LINK_MAX_DAYS,
   MATCH_CONFIDENCES,
   MATCH_STATUS,
   MATCH_STATUSES,
@@ -240,6 +241,31 @@ export const workspaceInvitations = pgTable(
       .on(t.workspaceId, t.email)
       .where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null`),
     index('workspace_invitations_email_idx').on(t.email),
+  ],
+);
+
+/**
+ * [90] A read-only share link to the workspace summary. Only the SHA-256 hash of its random token is stored; the token
+ * is shown once, to the Admin who made it. It works until `expires_at` (at most SHARE_LINK_MAX_DAYS after it was made)
+ * or until revoked, and only while the person who made it is still a member of the workspace.
+ */
+export const shareLinks = pgTable(
+  'share_links',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdByUserId: uuid('created_by_user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+    revokedAt: timestamp('revoked_at', {withTimezone: true}),
+  },
+  (t) => [
+    check('share_links_expiry_after_creation', sql`${t.expiresAt} > ${t.createdAt}`),
+    check('share_links_expiry_at_most_max_days', sql`${t.expiresAt} <= ${t.createdAt} + interval '${sql.raw(String(SHARE_LINK_MAX_DAYS))} days'`),
+    index('share_links_workspace_idx').on(t.workspaceId),
   ],
 );
 

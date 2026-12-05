@@ -13,6 +13,7 @@ import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
+import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
 
@@ -50,6 +51,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {workspace: await getWorkspace(db, resource.id)};
     case RESOURCE_KIND.invitation:
       return {invitation: await getInvitation(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.shareLink:
+      return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
     case RESOURCE_KIND.accessImport:

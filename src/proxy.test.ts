@@ -37,6 +37,14 @@ describe('UI sign-in gate', () => {
     }
   });
 
+  it('[90] AC2: a share page opens signed out, for that path only; anything else under /share still needs sign-in', () => {
+    const token = 'a'.repeat(43);
+    expect(passedThrough(visit(`${ROUTES.share}/${token}`))).toBe(true);
+    for (const path of [ROUTES.share, `${ROUTES.share}/`, `${ROUTES.share}/${token}/more`, `${ROUTES.share}/short`, `/sharex/${token}`, `/settings/${token}`]) {
+      expect(passedThrough(visit(path)), path).toBe(false);
+    }
+  });
+
   it('sign-in only returns to a path on this site, never to another host', () => {
     expect(safeNextPath('/notices?status=open', ROUTES.home)).toBe('/notices?status=open');
     for (const value of ['https://evil.example', '//evil.example/x', '/\\evil.example', '', null, undefined]) {
