@@ -10,6 +10,7 @@ import {
   DISCOVERY_MAX_ADD,
   DISCOVERY_SOURCE,
   LEFT_OUT_REASON,
+  LINKING_CANDIDATE_KINDS,
   PERSON_STATUS,
   PROPOSAL_KIND,
   PROPOSAL_STATUS,
@@ -41,10 +42,10 @@ import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {candidateNameKey, groupAzureCandidates, isCandidateApp, openAzureCandidates, type AzureCandidate} from './azure-resources';
 import {syncAzure} from './azure-sync';
-import {candidateAppName, decideLocked, lockCandidates, propose} from './change-log';
+import {assertNotInRegister, candidateAppName, decideLocked, linkLocked, lockCandidates, propose, registerApps, type NamedCandidate, type RegisterApp} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
-import {errorCode, NotFoundError, ValidationError} from './errors';
+import {ConflictError, errorCode, NotFoundError, ValidationError} from './errors';
 import {syncAppNoticesSafely} from './notices';
 import {mapWithLimit} from './package-sources';
 import {assertRoomForApps} from './plans';
@@ -89,6 +90,11 @@ export type CandidateView = {
   readError: string | null;
   /** [84] An Azure candidate's resources (one application for the group); empty for any other. */
   resources: {name: string; kind: string; environment: string | null}[];
+  /**
+   * [84] The active application a repository or Azure row already is (`isCandidateApp`): it starts unticked, and "Link to
+   * ‹App›" links it there, unless that app holds another repository already (`appHasRepository`). Null for any other.
+   */
+  registerApp: {id: string; name: string} | null;
   foundAt: Date;
 };
 
@@ -437,6 +443,7 @@ function azureCandidateView(group: AzureCandidate[]): CandidateView {
     detail: labels.join(', '),
     readError: null,
     resources: byName.map(({resource}) => ({name: resource.name, kind: AZURE_RESOURCE_KIND_LABEL[resource.kind], environment: resource.environment})),
+    registerApp: null,
     foundAt: group.reduce((latest, {resource}) => (resource.lastSeenAt > latest ? resource.lastSeenAt : latest), first.resource.lastSeenAt),
   };
 }
@@ -481,10 +488,27 @@ async function listCandidates(db: AppDatabase, workspaceId: string): Promise<Can
     detail: found ? null : proposal.subjectDetail,
     readError: found?.readError ?? null,
     resources: [],
+    registerApp: null,
     foundAt: found?.lastSeenAt ?? proposal.proposedAt,
   }));
-  const azure = groupAzureCandidates(await openAzureCandidates(db, workspaceId)).map(azureCandidateView);
-  return [...others, ...azure].sort((a, b) => reviewOrder(a).localeCompare(reviewOrder(b)));
+  const groups = groupAzureCandidates(await openAzureCandidates(db, workspaceId));
+  const azure = groups.map(azureCandidateView);
+  const register = await registerApps(db, workspaceId);
+  const proposalOf = new Map([...rows.map(({proposal}) => [proposal.id, proposal] as const), ...groups.map(([first]) => [first.proposal.id, first.proposal] as const)]);
+  return [...others, ...azure].map((row) => inRegister(row, proposalOf.get(row.id)!, register)).sort((a, b) => reviewOrder(a).localeCompare(reviewOrder(b)));
+}
+
+/**
+ * A repository or Azure row an active application already has starts unticked, to Link to that app: before any other
+ * reason, since adding it is refused. A repository whose app holds another one already cannot be linked there.
+ */
+function inRegister(row: CandidateView, proposal: typeof proposals.$inferSelect, register: RegisterApp[]): CandidateView {
+  const app = LINKING_CANDIDATE_KINDS.includes(proposal.kind) ? register.find((active) => isCandidateApp(proposal, active.name)) : undefined;
+  if (!app) {
+    return row;
+  }
+  const hasRepository = proposal.kind === PROPOSAL_KIND.repositoryApp && app.hasRepository;
+  return {...row, leftOutReason: hasRepository ? CANDIDATE_LEFT_OUT_REASON.appHasRepository : CANDIDATE_LEFT_OUT_REASON.inRegister, registerApp: {id: app.id, name: app.name}};
 }
 
 /** The sources and the candidates waiting to be added. Never another workspace's. */
@@ -510,62 +534,35 @@ export async function addedWithoutRepository(db: AppDatabase, workspaceId: strin
   return rows.map((row) => ({appId: row.appId, app: row.app, repository: `${locationOf(row.owner, row.project)}/${row.name}`}));
 }
 
-/**
- * What a person does instead of adding a row that an active application already has (`app`): what links this source to
- * that application, after which the row leaves the review. Labels as the screens show them.
- */
-function joinAdvice(kind: ProposalKind, app: string): string {
-  if (kind === PROPOSAL_KIND.saasApp) {
-    return `${app} already has this name: untick this row; the next Microsoft Entra ID read links it to ${app}.`;
-  }
-  if (kind === PROPOSAL_KIND.azureApp) {
-    return `${app} already has this name: untick this row, then link these resources to it with Link to… in Settings › Monitoring sources › Azure subscriptions, and they leave this list.`;
-  }
-  return `${app} already has this name: untick this row, then link this repository on ${app}'s Dependencies tab, and it leaves this list.`;
-}
-
-type NamedRow = {name: string; proposal: Pick<typeof proposals.$inferSelect, 'kind' | 'subjectName'>};
-
 /** "'portal'", or "'Fleet Telemetry' and 'fleet-telemetry'" when the names of one application are written differently. */
-function namesOf(rows: NamedRow[]): string {
+function namesOf(rows: NamedCandidate[]): string {
   const names = [...new Set(rows.map((row) => row.name))];
   return names.map((name) => `'${name}'`).join(' and ');
 }
 
-/**
- * "Two ticked rows are both named 'portal'": one app per [86] name key, so a clash is refused before anything is added.
- */
-function assertDistinctNames(rows: NamedRow[]): void {
-  const byKey = new Map<string, NamedRow[]>();
-  for (const row of rows) {
-    const key = candidateNameKey(row.proposal);
-    byKey.set(key, [...(byKey.get(key) ?? []), row]);
-  }
-  const clashes = [...byKey.values()].filter((same) => same.length > 1);
-  if (clashes.length > 0) {
-    const named = clashes.map((same) => `${same.length === 2 ? 'Two ticked rows are both' : `${same.length} ticked rows are`} named ${namesOf(same)}`).join('; ');
-    throw new ValidationError(`${named}. Untick one of them.`);
-  }
+/** Whether one of two ticked rows would join the other's new application (`isCandidateApp`, either way round). */
+function isSameApplication(a: NamedCandidate, b: NamedCandidate): boolean {
+  return isCandidateApp(a.proposal, b.name) || isCandidateApp(b.proposal, a.name);
 }
 
 /**
- * A ticked row that an active application already has (`isCandidateApp`: its [86] name key, or a SaaS app's exact name)
- * is refused: adding it would join that app, which keeps its own repository, so this one would never be read. One
- * sentence per row, naming that application and what links the row to it. Run under the workspace lock (after the plan
- * check), so two adds at once cannot both pass it.
+ * "Two ticked rows are both named 'portal'": two rows that would be one application (an [86] name key, or two SaaS apps
+ * of one exact name) are refused before anything is added, as adding them one after the other would refuse the second.
  */
-async function assertNotInRegister(tx: AppDatabase, workspaceId: string, rows: NamedRow[]): Promise<void> {
-  const register = await tx.select({name: apps.name}).from(apps).where(activeAppsIn(workspaceId)).orderBy(asc(apps.name), asc(apps.id));
-  const taken = rows.flatMap((row) => {
-    const app = register.find((active) => isCandidateApp(row.proposal, active.name));
-    return app === undefined ? [] : [{row, app: app.name}];
-  });
-  if (taken.length > 0) {
-    throw new ValidationError(
-      taken
-        .map(({row, app}) => `${app.toLowerCase() === row.name.toLowerCase() ? '' : `'${row.name}': `}${joinAdvice(row.proposal.kind, app)}`)
-        .join(' '),
-    );
+function assertDistinctNames(rows: NamedCandidate[]): void {
+  const groups: NamedCandidate[][] = [];
+  for (const row of rows) {
+    const same = groups.find((group) => group.some((other) => isSameApplication(other, row)));
+    if (same) {
+      same.push(row);
+    } else {
+      groups.push([row]);
+    }
+  }
+  const clashes = groups.filter((same) => same.length > 1);
+  if (clashes.length > 0) {
+    const named = clashes.map((same) => `${same.length === 2 ? 'Two ticked rows are both' : `${same.length} ticked rows are`} named ${namesOf(same)}`).join('; ');
+    throw new ValidationError(`${named}. Untick one of them.`);
   }
 }
 
@@ -658,6 +655,36 @@ export async function addCandidates(
       appIds.push(decided.appId!);
     }
     return {counts: {added: owned.length, updated: 0, unchanged: items.length - owned.length, removed: 0}, appIds, withoutRepository: await addedWithoutRepository(tx, workspaceId, appIds)};
+  });
+}
+
+/**
+ * [84] "Link to ‹App›" (Admin only): links a repository or Azure candidate to `appId`, the active application of its name
+ * already in the register, and accepts it, so it leaves the review. Everything is locked in the LOCK ORDER of
+ * change-log.ts, the application last, so a rename meanwhile is waited for and the name is checked again after it: a row
+ * is never linked to an app no longer of its name. A repository is never linked to an app that holds another (409).
+ */
+export async function linkCandidate(db: AppDatabase, workspaceId: string, candidateId: string, input: {appId?: unknown}, actor: Actor): Promise<{appId: string}> {
+  const appId = typeof input.appId === 'string' ? input.appId.toLowerCase() : '';
+  if (!isUuid(appId)) {
+    throw new ValidationError('appId: the id of the application the row is named like');
+  }
+  const id = candidateId.toLowerCase();
+  if (!isUuid(id)) {
+    throw new NotFoundError('Candidate not found');
+  }
+  return db.transaction(async (tx) => {
+    const locked = await lockCandidates(tx, workspaceId, [id]);
+    const row = locked.find((proposal) => proposal.id === id);
+    if (!row || !LINKING_CANDIDATE_KINDS.includes(row.kind)) {
+      throw new NotFoundError('Candidate not found');
+    }
+    const [app] = await tx.select({id: apps.id, name: apps.name}).from(apps).where(and(activeAppsIn(workspaceId), eq(apps.id, appId))).for('no key update');
+    if (!app || !isCandidateApp(row, app.name)) {
+      throw new ConflictError(`This row is not named like ${app ? app.name : 'that application'} any more. Refresh the page to see what is still waiting.`);
+    }
+    await linkLocked(tx, workspaceId, id, locked, app, actor);
+    return {appId: app.id};
   });
 }
 

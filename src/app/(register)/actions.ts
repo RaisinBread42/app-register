@@ -534,6 +534,14 @@ export async function addCandidatesAction(idempotencyKey: string, items: {id: st
   return {...result, counts: answer?.import, withoutRepository: answer?.withoutRepository};
 }
 
+/** [84] "Link to ‹App›": a found repository or Azure group joins the application of its name already in the register. */
+export async function linkCandidateAction(candidateId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkCandidate(candidateId, appId));
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
+  return result;
+}
+
 export async function rotateSourceCredentialAction(idempotencyKey: string, id: string, token: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().rotateSourceCredential(idempotencyKey, id, token));
   revalidatePath(ROUTES.settings);

@@ -1,5 +1,8 @@
+import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
-import {freshWorkspaceAdmin, signedInPage} from './fresh-workspace';
+import postgres from 'postgres';
+import {E2E} from './e2e-config';
+import {freshWorkspaceAdmin, signedInPage, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /**
@@ -44,4 +47,53 @@ test('an Admin connects a GitHub organisation, finds applications, and a source 
   await expect(page.getByRole('heading', {name: 'Nothing waiting to add'})).toBeVisible();
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'get-started-review-empty');
+});
+
+/** A found repository waiting in the review, written as a find writes it (the outside network is blocked here). */
+async function seedFoundRepository(workspaceId: string, name: string) {
+  const sql = postgres(process.env.DATABASE_URL!, {max: 1, onnotice: () => {}});
+  const subjectKey = `github:harbour-digital/${name}`;
+  try {
+    const [credential] = await sql`insert into source_credentials (id, workspace_id, provider, label, secret_ciphertext, secret_iv, secret_tag, secret_hint, organization)
+      values (gen_random_uuid(), ${workspaceId}, 'github', ${`Harbour ${name}`}, 'fictional', 'fictional', 'fictional', 'wxyz', 'harbour-digital') returning id`;
+    await sql`insert into discovered_repositories (id, workspace_id, credential_id, provider, subject_key, owner, name, is_archived, is_fork, first_seen_at, last_seen_at)
+      values (gen_random_uuid(), ${workspaceId}, ${credential.id}, 'github', ${subjectKey}, 'harbour-digital', ${name}, false, false, now(), now())`;
+    await sql`insert into proposals (id, workspace_id, source, kind, subject_key, subject_name, evidence, status, proposed_at)
+      values (gen_random_uuid(), ${workspaceId}, 'github', 'repository_app', ${subjectKey}, ${name}, 'Found in harbour-digital', 'open', now())`;
+  } finally {
+    await sql.end();
+  }
+}
+
+test('[84] a found repository named like an application in the register starts left out, with Link to that application; Link takes it off the review', async ({browser}) => {
+  test.setTimeout(120_000);
+  const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
+  const post = async (path: string, data: unknown) => {
+    const response = await page.request.post(path, {headers: {authorization: `Bearer ${token}`, 'idempotency-key': randomUUID()}, data});
+    expect(response.ok(), `${path} ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const owner = await post('/api/people', {name: 'Robin Review', email: `robin.${randomUUID().slice(0, 8)}@example.test`});
+  const bookings = (await post('/api/apps', {name: 'Harbour Bookings', kind: 'in_house', ownerId: owner.person.id})).app as {id: string};
+  const sql = postgres(process.env.DATABASE_URL!, {max: 1, onnotice: () => {}});
+  const [{workspace_id: workspaceId}] = await sql`select workspace_id from apps where id = ${bookings.id}`;
+  await sql.end();
+  await seedFoundRepository(workspaceId, 'harbour-bookings');
+  await seedFoundRepository(workspaceId, 'crew-rota');
+
+  await page.goto('/get-started/review');
+  const row = page.getByRole('row').filter({hasText: 'harbour-bookings'});
+  await expect(row).toContainText('Already in the register as Harbour Bookings');
+  await expect(row.getByRole('checkbox')).not.toBeChecked();
+  await expect(page.getByRole('button', {name: 'Add 1 application'})).toBeVisible();
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    await expect(row.getByRole('button', {name: 'Link to Harbour Bookings'})).toBeVisible();
+    await expectNoAxeViolations(page);
+    await page.screenshot({path: `${E2E.screenshotsDir}/get-started-review-in-register-${width}.png`, fullPage: true});
+  }
+
+  await row.getByRole('button', {name: 'Link to Harbour Bookings'}).click();
+  await expect(page.getByRole('row').filter({hasText: 'harbour-bookings'})).toHaveCount(0);
+  await expect(page.getByRole('row').filter({hasText: 'crew-rota'})).toBeVisible();
 });

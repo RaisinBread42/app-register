@@ -25,14 +25,14 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRepositories, apps, auditEvents, azureResources, changeLogEntries, deployReports, discoveredRepositories, entraApps, notices, people, proposals, sourceCredentials, users} from '@/lib/db/schema';
+import {appRepositories, apps, auditEvents, azureResources, changeLogEntries, deployReports, discoveredRepositories, entraApps, entraConnections, notices, people, proposals, sourceCredentials, users} from '@/lib/db/schema';
 import {vendorOfPackage} from '@/lib/package-vendors';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
 import {acceptAzureProposal, candidateNameKey, isCandidateApp, linkAzureCandidate} from './azure-resources';
 import type {PackageChange} from './dependency-import';
-import {NotFoundError, ValidationError} from './errors';
+import {ConflictError, NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
 
 /**
@@ -284,24 +284,9 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
    * organisation that found it, unless the app already has a repository or the token was revoked since.
    */
   [PROPOSAL_KIND.repositoryApp]: async (tx, workspaceId, proposal, actor, input) => {
-    const [repo] = await tx
-      .select({found: discoveredRepositories, revokedAt: sourceCredentials.revokedAt})
-      .from(discoveredRepositories)
-      .innerJoin(sourceCredentials, and(eq(sourceCredentials.id, discoveredRepositories.credentialId), eq(sourceCredentials.workspaceId, discoveredRepositories.workspaceId)))
-      // Locked by `lockCandidates` (see LOCK ORDER): a find waits for this decision, then sees it.
-      .where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.subjectKey, proposal.subjectKey)));
-    if (!repo) {
-      throw new ValidationError('This proposal names no repository');
-    }
-    const {found} = repo;
-    const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse, description: found.description}, actor, input);
-    if (!repo.revokedAt) {
-      await tx
-        .insert(appRepositories)
-        .values({id: newId(), workspaceId, appId, provider: found.provider, owner: found.owner, project: found.project, name: found.name, credentialId: found.credentialId})
-        .onConflictDoNothing();
-    }
-    await tx.update(discoveredRepositories).set({appId}).where(eq(discoveredRepositories.id, found.id));
+    const repo = await foundRepositoryOf(tx, workspaceId, proposal);
+    const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse, description: repo.found.description}, actor, input);
+    await linkFoundRepository(tx, workspaceId, repo, appId);
   },
   /** [86] The Azure resource is linked to the app; for an environment, the app lists it too. */
   [PROPOSAL_KIND.azureLink]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, false),
@@ -312,12 +297,102 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
    */
   [PROPOSAL_KIND.azureApp]: async (tx, workspaceId, proposal, actor, input, group) => {
     const appId = await appForCandidate(tx, workspaceId, proposal, {kind: APP_KIND.inHouse}, actor, input);
-    for (const member of group) {
-      await linkAzureCandidate(tx, workspaceId, member, appId);
-    }
-    await tx.update(proposals).set({appId}).where(inArray(proposals.id, group.map((member) => member.id)));
+    await linkAzureGroup(tx, workspaceId, group, appId);
   },
 };
+
+type FoundRepository = {found: typeof discoveredRepositories.$inferSelect; revokedAt: Date | null};
+
+/** The found repository a candidate names, and whether the token that found it was revoked since. */
+async function foundRepositoryOf(tx: AppDatabase, workspaceId: string, proposal: Proposal): Promise<FoundRepository> {
+  const [repo] = await tx
+    .select({found: discoveredRepositories, revokedAt: sourceCredentials.revokedAt})
+    .from(discoveredRepositories)
+    .innerJoin(sourceCredentials, and(eq(sourceCredentials.id, discoveredRepositories.credentialId), eq(sourceCredentials.workspaceId, discoveredRepositories.workspaceId)))
+    // Locked by `lockCandidates` (see LOCK ORDER): a find waits for this decision, then sees it.
+    .where(and(eq(discoveredRepositories.workspaceId, workspaceId), eq(discoveredRepositories.subjectKey, proposal.subjectKey)));
+  if (!repo) {
+    throw new ValidationError('This proposal names no repository');
+  }
+  return repo;
+}
+
+/**
+ * Links a found repository to the app, with the token of the organisation that found it, unless that token was revoked
+ * since or the app holds a repository already (never replaced). True when it was linked.
+ */
+async function linkFoundRepository(tx: AppDatabase, workspaceId: string, {found, revokedAt}: FoundRepository, appId: string): Promise<boolean> {
+  const linked = revokedAt
+    ? []
+    : await tx
+        .insert(appRepositories)
+        .values({id: newId(), workspaceId, appId, provider: found.provider, owner: found.owner, project: found.project, name: found.name, credentialId: found.credentialId})
+        .onConflictDoNothing()
+        .returning({id: appRepositories.id});
+  await tx.update(discoveredRepositories).set({appId}).where(eq(discoveredRepositories.id, found.id));
+  return linked.length > 0;
+}
+
+/** Every resource of a locked Azure group linked to the app, their environments listed; the group's proposals name it. */
+async function linkAzureGroup(tx: AppDatabase, workspaceId: string, group: Proposal[], appId: string): Promise<void> {
+  for (const member of group) {
+    await linkAzureCandidate(tx, workspaceId, member, appId);
+  }
+  await tx.update(proposals).set({appId}).where(inArray(proposals.id, group.map((member) => member.id)));
+}
+
+/** [84] An active application as a candidate row is matched against it; `hasRepository`: it holds a linked repository. */
+export type RegisterApp = {id: string; name: string; hasRepository: boolean};
+
+/** [84] The workspace's active applications, by name: the first a row matches (`isCandidateApp`) is the one it names. */
+export async function registerApps(db: AppDatabase, workspaceId: string): Promise<RegisterApp[]> {
+  const rows = await db
+    .select({id: apps.id, name: apps.name, repositoryId: appRepositories.id})
+    .from(apps)
+    .leftJoin(appRepositories, and(eq(appRepositories.workspaceId, apps.workspaceId), eq(appRepositories.appId, apps.id)))
+    .where(activeAppsIn(workspaceId))
+    .orderBy(asc(apps.name), asc(apps.id));
+  return rows.map((row) => ({id: row.id, name: row.name, hasRepository: row.repositoryId !== null}));
+}
+
+/** A candidate row as the name checks read it: the name it shows, and its proposal. */
+export type NamedCandidate = {name: string; proposal: Pick<Proposal, 'kind' | 'subjectName'>};
+
+/**
+ * [84] Why a row an active application already has is refused, and what to do instead, naming that application. A
+ * repository or Azure group: Link to it (the review's action), unless the app holds a repository already (never unlinked
+ * for this one). A SaaS app: Entra ID's next read links it, while Entra ID is connected.
+ */
+function inRegisterAdvice(proposal: NamedCandidate['proposal'], app: RegisterApp, isEntraConnected: boolean): string {
+  if (proposal.kind === PROPOSAL_KIND.saasApp) {
+    return isEntraConnected ? `${app.name} already has this name: untick this row; the next Microsoft Entra ID read links it to ${app.name}.` : `${app.name} is already in the register: untick this row.`;
+  }
+  if (proposal.kind === PROPOSAL_KIND.repositoryApp && app.hasRepository) {
+    return `${app.name} already has a repository linked: untick this row.`;
+  }
+  return `${app.name} already has this name: untick this row and use Link to ${app.name}.`;
+}
+
+/**
+ * [84] A row that an active application already has (`isCandidateApp`: its [86] name key, or a SaaS app's exact name) is
+ * refused: adding it would join that app, which keeps its own repository, so this one would never be read. One sentence
+ * per row. The add runs it under the workspace lock (after the plan check), so two adds at once cannot both pass it; a
+ * single accept of a repository or Azure group runs it too.
+ */
+export async function assertNotInRegister(tx: AppDatabase, workspaceId: string, rows: NamedCandidate[]): Promise<void> {
+  const register = await registerApps(tx, workspaceId);
+  const taken = rows.flatMap((row) => {
+    const app = register.find((active) => isCandidateApp(row.proposal, active.name));
+    return app === undefined ? [] : [{row, app}];
+  });
+  if (taken.length === 0) {
+    return;
+  }
+  const isEntraConnected = taken.some(({row}) => row.proposal.kind === PROPOSAL_KIND.saasApp) && (await tx.select({id: entraConnections.id}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)))).length > 0;
+  throw new ValidationError(
+    taken.map(({row, app}) => `${app.name.toLowerCase() === row.name.toLowerCase() ? '' : `'${row.name}': `}${inRegisterAdvice(row.proposal, app, isEntraConnected)}`).join(' '),
+  );
+}
 
 /** [84] The name of the application a candidate becomes: an Azure group's base name ("fleet-telemetry"), else its own. */
 export function candidateAppName(proposal: Pick<Proposal, 'kind' | 'subjectName'>): string {
@@ -339,8 +414,10 @@ const AZURE_SUBJECT_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.azureLink, P
  *   2. proposals, by id;
  *   3. the rows a proposal names: found repositories (`discovered_repositories`, by subject key in byte order, `collate
  *      "C"`: the unique key a find inserts them by) and Azure resources (`azure_resources`, by id);
- *   4. the workspace row (the plan checks, `assertRoomForApps` and `assertRoomForSource`).
- * A single accept and the bulk add take 2 and 3 here, up front, in one statement each. The others point here: a find
+ *   4. the application a "Link to ‹App›" joins (`apps`, by id: a rename meanwhile waits, so the name checked is the
+ *      name linked; `linkCandidate` in `discovery.ts`);
+ *   5. the workspace row (the plan checks, `assertRoomForApps` and `assertRoomForSource`).
+ * A single accept, the bulk add and a Link take 2 and 3 here, up front, in one statement each. The others point here: a find
  * (`writeFound` and the Azure candidate step in `discovery.ts`), [86]'s Azure read, connect and "Link to…"
  * (`azure-sync.ts`), and [87]'s Entra ID read and connect (`entra-sync.ts`).
  *
@@ -441,6 +518,11 @@ export async function decideProposal(db: AppDatabase, workspaceId: string, propo
   await db.transaction(async (tx) => {
     // Everything it will touch, locked up front (see LOCK ORDER).
     const locked = isUuid(proposalId) ? await lockCandidates(tx, workspaceId, [proposalId]) : [];
+    // [84] A single accept of a repository or Azure group meets the add's register check: never joined to an app of its name.
+    const row = locked.find((proposal) => proposal.id === proposalId);
+    if (status === PROPOSAL_STATUS.accepted && row?.status === PROPOSAL_STATUS.open && LINKING_CANDIDATE_KINDS.includes(row.kind)) {
+      await assertNotInRegister(tx, workspaceId, [{name: candidateAppName(row), proposal: row}]);
+    }
     await decideLocked(tx, workspaceId, proposalId, locked, status, actor, input);
   });
   return getProposal(db, workspaceId, proposalId);
@@ -461,14 +543,56 @@ export async function decideLocked(tx: AppDatabase, workspaceId: string, proposa
   if (row.status !== PROPOSAL_STATUS.open) {
     throw new ValidationError(`This proposal was already ${row.status} by ${row.decidedBy}. Refresh the page to see what is still waiting.`);
   }
-  const group = row.kind === PROPOSAL_KIND.azureApp ? locked.filter((other) => isOpenAzureCandidate(other, candidateNameKey(row))) : [row];
+  const group = groupOf(row, locked);
   if (status === PROPOSAL_STATUS.accepted) {
     await ACCEPT[row.kind](tx, workspaceId, row, actor, input, group);
   }
+  await markDecided(tx, workspaceId, group, status, actor);
+}
+
+/** The proposals decided with this one: its locked Azure group, or itself. */
+function groupOf(row: Proposal, locked: Proposal[]): Proposal[] {
+  return row.kind === PROPOSAL_KIND.azureApp ? locked.filter((other) => isOpenAzureCandidate(other, candidateNameKey(row))) : [row];
+}
+
+async function markDecided(tx: AppDatabase, workspaceId: string, group: Proposal[], status: ProposalStatus, actor: Actor): Promise<void> {
   await tx
     .update(proposals)
     .set({status, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedByKeyId: actor.keyId, decidedAt: new Date()})
     .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.id, group.map((member) => member.id))));
+}
+
+/**
+ * [84] "Link to ‹App›": a repository or Azure candidate that `lockCandidates` locked, accepted into `app`, the active
+ * application of its name (the caller checked the name under the app's row lock). A repository is linked only to an app
+ * that holds none, with a token not revoked; an Azure group's every resource is linked, with its environments. Linking
+ * the same again changes nothing.
+ */
+export async function linkLocked(tx: AppDatabase, workspaceId: string, proposalId: string, locked: Proposal[], app: {id: string; name: string}, actor: Actor): Promise<void> {
+  const row = locked.find((proposal) => proposal.id === proposalId);
+  if (!row || !LINKING_CANDIDATE_KINDS.includes(row.kind)) {
+    throw new NotFoundError('Candidate not found');
+  }
+  if (row.status === PROPOSAL_STATUS.accepted && row.appId === app.id) {
+    return;
+  }
+  if (row.status !== PROPOSAL_STATUS.open) {
+    throw new ValidationError(`This row was already ${row.status} by ${row.decidedBy}. Refresh the page to see what is still waiting.`);
+  }
+  const group = groupOf(row, locked);
+  if (row.kind === PROPOSAL_KIND.repositoryApp) {
+    const repo = await foundRepositoryOf(tx, workspaceId, row);
+    if (repo.revokedAt) {
+      throw new ValidationError('The token that found this repository was revoked: add a new one in Settings, then find your applications again.');
+    }
+    if (!(await linkFoundRepository(tx, workspaceId, repo, app.id))) {
+      throw new ConflictError(`${app.name} already has a repository linked`);
+    }
+    await tx.update(proposals).set({appId: app.id}).where(eq(proposals.id, row.id));
+  } else {
+    await linkAzureGroup(tx, workspaceId, group, app.id);
+  }
+  await markDecided(tx, workspaceId, group, PROPOSAL_STATUS.accepted, actor);
 }
 
 function proposalView(row: typeof proposals.$inferSelect, appName: string | null): ProposalView {

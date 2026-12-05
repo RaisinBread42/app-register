@@ -15,7 +15,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {APP_KIND, CANDIDATE_LEFT_OUT_REASON, DISCOVERY_SOURCE, ROUTES, SYNC_SOURCE, type CandidateLeftOutReason, type DiscoverySource, type SyncSource} from '@/lib/constants';
 import type {AddedWithoutRepository, Candidate, Discovery, DiscoverySourceView} from '@/lib/ui/api-client';
 import {timeAgo} from '@/lib/ui/register-view';
-import {addCandidatesAction} from '../../actions';
+import {addCandidatesAction, linkCandidateAction} from '../../actions';
 import type {PersonOption} from '../../applications/AppForm';
 import {AppIcon} from '../../_components/AppIdentity';
 import {FormError} from '../../_components/FormError';
@@ -31,6 +31,8 @@ function leftOutWords(reason: CandidateLeftOutReason, row: Candidate): string {
   if (reason === CANDIDATE_LEFT_OUT_REASON.archived) return `Archived on ${row.sourceLabel}`;
   if (reason === CANDIDATE_LEFT_OUT_REASON.fork) return 'A fork of another repository';
   if (reason === CANDIDATE_LEFT_OUT_REASON.onlyDatabases) return 'Only databases found';
+  if (reason === CANDIDATE_LEFT_OUT_REASON.inRegister) return `Already in the register as ${row.registerApp?.name ?? 'an application'}`;
+  if (reason === CANDIDATE_LEFT_OUT_REASON.appHasRepository) return `${row.registerApp?.name ?? 'Its application'} already has a repository linked`;
   return 'Looks like a test repository';
 }
 
@@ -99,6 +101,8 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
   const router = useRouter();
   const rows = discovery.candidates;
   const add = useAction();
+  const link = useAction();
+  const [linking, setLinking] = useState<string | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(rows.filter((row) => row.leftOutReason === null).map((row) => row.id)));
   const [owners, setOwners] = useState<Record<string, string>>({});
   const [missing, setMissing] = useState<string | null>(null);
@@ -133,6 +137,14 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
     }
   };
   const back = <Button label="Back to sources" variant="ghost" size="sm" onClick={() => router.push(ROUTES.getStarted)} />;
+  /** "Link to ‹App›": the row joins the application of its name already in the register, and leaves this list. */
+  const linkTo = (row: Candidate, appId: string) => {
+    setLinking(row.id);
+    link.run(
+      () => linkCandidateAction(row.id, appId),
+      () => router.refresh(),
+    );
+  };
 
   if (rows.length === 0) {
     return (
@@ -162,7 +174,7 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
                   ? 'We left out what looks like tests, archives and forks. Owners are a guess: you can change any of them after adding.'
                   : 'Only an Admin can add them: the sources and their links are an Admin’s to manage.'}
               </Text>
-              <FormError error={missing ?? add.error} />
+              <FormError error={missing ?? add.error ?? link.error} />
             </VStack>
             <Button label={`Add ${plural(ticked.size, 'application')}`} variant="primary" size="lg" isDisabled={!isAdmin || ticked.size === 0} isLoading={add.isPending} onClick={submit} />
           </HStack>
@@ -192,6 +204,16 @@ export function ReviewView({discovery, people, isAdmin, addKey, now}: Props) {
                       <Text type="supporting" color="secondary">
                         {row.leftOutReason ? leftOutWords(row.leftOutReason, row) : row.kind === APP_KIND.saas ? 'SaaS' : 'In-house'}
                       </Text>
+                      {isAdmin && row.registerApp && row.leftOutReason === CANDIDATE_LEFT_OUT_REASON.inRegister && (
+                        <Button
+                          label={`Link to ${row.registerApp.name}`}
+                          variant="secondary"
+                          size="sm"
+                          isLoading={link.isPending && linking === row.id}
+                          isDisabled={link.isPending}
+                          onClick={() => linkTo(row, row.registerApp!.id)}
+                        />
+                      )}
                     </VStack>
                   </HStack>
                 ),

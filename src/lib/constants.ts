@@ -400,6 +400,8 @@ export const API_ROUTES = {
   discovery: `${API_PATH_PREFIX}/discovery`,
   discoveryFind: `${API_PATH_PREFIX}/discovery/find`,
   discoveryAdd: `${API_PATH_PREFIX}/discovery/add`,
+  /** [84] `POST …/candidates/:id/link`: links a candidate to the application of its name already in the register. */
+  discoveryCandidates: `${API_PATH_PREFIX}/discovery/candidates`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -1823,8 +1825,12 @@ export const DISCOVERY_MAX_ADD = DISCOVERY_MAX_REPOSITORIES + 200;
 export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'} as const;
 export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
-/** [84] Why a candidate starts unticked in the review: a repository's stored reason, or an Azure group of databases only. */
-export const CANDIDATE_LEFT_OUT_REASON = {...LEFT_OUT_REASON, onlyDatabases: 'only_databases'} as const;
+/**
+ * [84] Why a candidate starts unticked in the review: a repository's stored reason, an Azure group of databases only, an
+ * active application of its name already in the register (`inRegister`: Link to it instead), or that application already
+ * holding another repository (`appHasRepository`). None of these but the stored reason is kept in the database.
+ */
+export const CANDIDATE_LEFT_OUT_REASON = {...LEFT_OUT_REASON, onlyDatabases: 'only_databases', inRegister: 'in_register', appHasRepository: 'app_has_repository'} as const;
 export type CandidateLeftOutReason = (typeof CANDIDATE_LEFT_OUT_REASON)[keyof typeof CANDIDATE_LEFT_OUT_REASON];
 /** A repository name that reads as tests or a sandbox: one of these words between separators. */
 export const TEST_REPOSITORY_PATTERN = /(^|[-_. ])(test|tests|testing|sandbox)([-_. ]|$)/i;

@@ -25,16 +25,18 @@ import {appEnvironments, appRepositories, apps, auditEvents, azureResources, peo
 import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {listAzureRepositories} from '@/lib/azure-devops';
-import {createApp} from './apps';
+import {createApp, updateApp} from './apps';
 import {connectAzure} from './azure-sync';
 import {decideProposal, listChanges} from './change-log';
-import {addCandidates, afterAdding, findApplications, getDiscovery} from './discovery';
+import {addCandidates, afterAdding, findApplications, getDiscovery, linkCandidate} from './discovery';
+import {connectEntra, disconnectEntra, syncEntra} from './entra-sync';
 import {PlanLimitError} from './errors';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
 import {addCredential, revokeCredential} from './source-sync';
 import {fakeAzure, FAKE_CLIENT, FAKE_SECRET, FAKE_SUBSCRIPTION, FAKE_TENANT, siteRow} from './test/fake-azure';
 import {fakeCodeHosts, type FakeRepository} from './test/fake-code-hosts';
+import {CLIENT_ID, CLIENT_SECRET, fakeEntra, servicePrincipal, TENANT_ID} from './test/fake-entra';
 
 /** [84] Connect sources and bulk review, against a fake GitHub organisation and Azure DevOps project. Fictional data only. */
 
@@ -230,18 +232,60 @@ describe('[84] Connect sources and bulk review', () => {
     expect((await candidate('harbour-bookings')).packageCount).toBe(3);
   });
 
-  // Changed by the lead's decision (round 4, was "not proposed"): offered, then refused with advice naming the app.
-  it('edge: a repository an app in the register has the name of is offered, and adding it says how to link it to that app; a revoked token finds nothing new', async () => {
+  // Changed by the lead's decisions (round 4, was "not proposed"; round 5, the advice is the review's Link): offered, then refused.
+  it('edge: a repository an app in the register has the name of is offered, and adding it says to use Link to that app; a revoked token finds nothing new', async () => {
     await createApp(t.db, t.workspaceId, {name: 'Harbour-Bookings', kind: APP_KIND.inHouse, ownerId: priya});
     const [outcome] = await found();
     expect(outcome).toMatchObject({found: 6, proposed: 6});
     const refused = await addCandidates(t.db, t.workspaceId, {items: [{id: (await candidate('harbour-bookings')).id, ownerId: priya}]}, ACTOR).then(() => null, (error: Error) => error.message);
-    expect(refused).toBe("Harbour-Bookings already has this name: untick this row, then link this repository on Harbour-Bookings's Dependencies tab, and it leaves this list.");
+    expect(refused).toBe('Harbour-Bookings already has this name: untick this row and use Link to Harbour-Bookings.');
     const [credential] = (await getDiscovery(t.db, t.workspaceId)).sources[0].connections;
     expect(credential.found).toBe(6);
     const [token] = await t.db.select().from(sourceCredentials);
     await revokeCredential(t.db, t.workspaceId, token.id, ACTOR);
     expect(await findApplications(t.db, t.workspaceId, fakeCodeHosts(HARBOUR).send, NOW)).toEqual([]);
+  });
+
+  it('AC3: a repository an app in the register has the name of starts unticked, "Already in the register as" that app; Link to it links the repository and takes the row off the review', async () => {
+    const bookings = await createApp(t.db, t.workspaceId, {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: priya});
+    await found();
+    const row = await candidate('harbour-bookings');
+    expect({leftOut: row.leftOutReason, app: row.registerApp}).toEqual({leftOut: CANDIDATE_LEFT_OUT_REASON.inRegister, app: {id: bookings.id, name: 'Harbour Bookings'}});
+
+    expect(await linkCandidate(t.db, t.workspaceId, row.id, {appId: bookings.id}, ACTOR)).toEqual({appId: bookings.id});
+    const linked = await t.db.select({appId: appRepositories.appId, name: appRepositories.name}).from(appRepositories);
+    const [decided] = await t.db.select({status: proposals.status, appId: proposals.appId}).from(proposals).where(eq(proposals.id, row.id));
+    expect({linked, decided, inReview: (await candidate('harbour-bookings')) !== undefined, apps: (await t.db.select().from(apps)).length}).toEqual({
+      linked: [{appId: bookings.id, name: 'harbour-bookings'}],
+      decided: {status: PROPOSAL_STATUS.accepted, appId: bookings.id},
+      inReview: false,
+      apps: 1,
+    });
+    // Linking the same again changes nothing.
+    expect(await linkCandidate(t.db, t.workspaceId, row.id, {appId: bookings.id}, ACTOR)).toEqual({appId: bookings.id});
+  });
+
+  it('edge: an app renamed after the review was shown is checked again: Link to it links nothing, and the row stays', async () => {
+    const bookings = await createApp(t.db, t.workspaceId, {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: priya});
+    await found();
+    const row = await candidate('harbour-bookings');
+    await updateApp(t.db, t.workspaceId, bookings.id, {name: 'Crew Rota Legacy'});
+
+    const refused = await linkCandidate(t.db, t.workspaceId, row.id, {appId: bookings.id}, ACTOR).then(() => null, (error: Error) => error.message);
+    expect(refused).toBe('This row is not named like Crew Rota Legacy any more. Refresh the page to see what is still waiting.');
+    expect({linked: (await t.db.select().from(appRepositories)).length, inReview: (await candidate('harbour-bookings')).registerApp}).toEqual({linked: 0, inReview: null});
+  });
+
+  it('edge: a SaaS row of an application already in the register promises an Entra ID link only while Entra ID is connected', async () => {
+    await connectEntra(t.db, t.workspaceId, {tenantId: TENANT_ID, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET}, ACTOR);
+    await syncEntra(t.db, t.workspaceId, fakeEntra([servicePrincipal('aaaaaaaa-0000-4000-8000-0000000000b1', 'Miro')], []).send, NOW);
+    await createApp(t.db, t.workspaceId, {name: 'miro', kind: APP_KIND.saas, ownerId: priya});
+    const items = [{id: (await candidate('Miro')).id, ownerId: priya}];
+    const refused = () => addCandidates(t.db, t.workspaceId, {items}, ACTOR).then(() => null, (error: Error) => error.message);
+
+    expect(await refused()).toBe('miro already has this name: untick this row; the next Microsoft Entra ID read links it to miro.');
+    await disconnectEntra(t.db, t.workspaceId, ACTOR);
+    expect(await refused()).toBe('miro is already in the register: untick this row.');
   });
 
   it('AC1/AC2: a connected Azure subscription offers each unlinked resource that matches no app, found in Azure subscriptions with its kind; adding links it to the new app with an audit event', async () => {
@@ -334,6 +378,9 @@ describe('[84] Connect sources and bulk review', () => {
     expect(theirs.sources.every((source) => source.connections.length === 0)).toBe(true);
     const bookings = await candidate('harbour-bookings');
     await expect(addCandidates(t.db, other, {items: [{id: bookings.id}]}, ACTOR)).rejects.toThrow('Candidate not found');
+    const theirApp = await createApp(t.db, other, {name: 'harbour-bookings', kind: APP_KIND.inHouse, ownerId: (await createPerson(t.db, other, {name: 'Avery Owner', email: 'avery@example.test'})).id});
+    await expect(linkCandidate(t.db, other, bookings.id, {appId: theirApp.id}, ACTOR)).rejects.toThrow('Candidate not found');
+    await t.db.delete(apps).where(eq(apps.id, theirApp.id));
     // Nor may this workspace give one of its candidates an owner from another workspace.
     const outsider = (await createPerson(t.db, other, {name: 'Blake Outsider', email: 'blake@example.test'})).id;
     await expect(addCandidates(t.db, t.workspaceId, {items: [{id: bookings.id, ownerId: outsider}]}, ACTOR)).rejects.toThrow();

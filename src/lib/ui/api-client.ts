@@ -513,6 +513,8 @@ export type Candidate = {
   detail: string | null;
   readError: string | null;
   resources: {name: string; kind: string; environment: string | null}[];
+  /** [84] The application of its name already in the register: "Link to ‹App›" (unless it holds another repository). */
+  registerApp: {id: string; name: string} | null;
   foundAt: string;
 };
 export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
@@ -1044,6 +1046,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [84] Adds the ticked candidates in one go: all or nothing. */
     async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}> {
       return post<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}>(API_ROUTES.discoveryAdd, idempotencyKey, {items});
+    },
+    /** [84] Safe to repeat, so no Idempotency-Key. */
+    async linkCandidate(candidateId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.discoveryCandidates}/${encodeURIComponent(candidateId)}/link`, {body: {appId}});
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

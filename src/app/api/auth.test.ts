@@ -90,6 +90,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/share-links/{id}/revoke'],
   ['POST', '/api/discovery/find'],
   ['POST', '/api/discovery/add'],
+  ['POST', '/api/discovery/candidates/{id}/link'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');

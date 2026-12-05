@@ -905,6 +905,7 @@ const schemas = {
     detail: {...nullable('string'), description: 'A SaaS app: how many people signed in; an Azure group: the kinds of its resources'},
     readError: {...nullable('string'), description: 'Why its packages or owner could not be read'},
     resources: {type: 'array', items: strict({name: text, kind: text, environment: nullable('string')}), description: 'An Azure group: its resources, added as one application; empty for any other'},
+    registerApp: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'A repository or Azure group: the active application of its name already in the register, to link it to (see leftOutReason)'},
     foundAt: timestamp,
   }),
   SourceCredential: strict({
@@ -2080,6 +2081,24 @@ export const openApiSpec = {
           content: {'application/json': {schema: input({items: {type: 'array', minItems: 1, maxItems: DISCOVERY_MAX_ADD, items: input({id, ownerId: {...nullable('string'), description: 'Who owns it; defaults to the guessed owner'}}, ['id'])}}, ['items'])}},
         },
         responses: {200: json(strict({import: ref('DependencyImport'), withoutRepository: {type: 'array', items: ref('AddedWithoutRepository')}}), 'Added'), ...errorsAtPlanLimit},
+      },
+    },
+    '/api/discovery/candidates/{id}/link': {
+      post: {
+        summary: '[84] Link to ‹App›: links a found repository or Azure group to the active application of its name already in the register (Admin only), and takes it off the review. Safe to repeat',
+        description:
+          'The name is checked again under the application\'s row lock, so a rename meanwhile is a 409, never a link to an app of another name. A repository is never linked to an app that holds another one (409).',
+        parameters: [pathId('id', 'Candidate id (as the review lists it)')],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: {...id, description: 'The application the review names (registerApp)'}}, ['appId'])}}},
+        responses: {
+          200: json(strict({appId: id}), 'Linked'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          409: conflict,
+          500: errors[500],
+        },
       },
     },
     '/api/proposals/{id}/decision': {
