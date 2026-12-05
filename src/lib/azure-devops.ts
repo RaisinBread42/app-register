@@ -1,5 +1,5 @@
-import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
-import {parseJson, SourceReadError, timedGet, type RepositoryRead} from '@/lib/source-read';
+import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, DISCOVERY_MAX_REPOSITORIES, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {parseJson, SourceReadError, timedGet, type ListedRepository, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
 
 /**
  * [43] The only calls App Register makes to Azure DevOps Repos, all read-only, with a personal access token limited to
@@ -8,6 +8,9 @@ import {parseJson, SourceReadError, timedGet, type RepositoryRead} from '@/lib/s
  * 2. GET …/repositories/{repo}/pushes?$top=1: when it was last pushed to (the answer names who pushed; only the date is kept).
  * 3. GET …/repositories/{repo}/items?path=/{file} on the default branch: the raw text of one agreed manifest file at the
  *    repository root (MANIFEST_FILES, in order), and nothing else. A file larger than the import limit is not read.
+ * [84] And, for a connected project, finding its applications:
+ * 4. GET {org}/{project}/_apis/git/repositories: its repositories (name, disabled, fork).
+ * 5. GET …/repositories/{repo}/pushes?$top=1: who pushed last (their sign-in name), only to match it to People.
  * Redirects are not followed (Azure DevOps answers a refused token with a sign-in page or a redirect), every call and its
  * body have a time limit, and the token never appears in an error.
  */
@@ -30,6 +33,14 @@ export function isAzureRepositoryName(organization: string, project: string, nam
   return ORGANIZATION_PATTERN.test(organization) && NAME_PATTERN.test(project) && PROJECT_PATTERN.test(project) && NAME_PATTERN.test(name);
 }
 
+/** [84] Whether an organization and project are names Azure DevOps could have. */
+export function isAzureProjectName(organization: string, project: string): boolean {
+  return ORGANIZATION_PATTERN.test(organization) && NAME_PATTERN.test(project) && PROJECT_PATTERN.test(project);
+}
+
+const headersFor = (token: string) => ({authorization: `Basic ${Buffer.from(`:${token}`).toString('base64')}`, accept: 'application/json'});
+const projectUrl = (organization: string, project: string) => `${AZURE_DEVOPS_URL}/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/git/repositories`;
+
 function failure(status: number): SourceReadError {
   if (status === HTTP_STATUS.unauthorized || status === NON_AUTHORITATIVE || (status >= 300 && status < 400)) {
     return new SourceReadError('Azure DevOps refused the token: rotate it in Settings › Monitoring sources');
@@ -47,8 +58,8 @@ export async function readAzureRepository(organization: string, project: string,
   if (!isAzureRepositoryName(organization, project, name)) {
     throw new SourceReadError('Not an Azure DevOps organization, project and repository name');
   }
-  const headers = {authorization: `Basic ${Buffer.from(`:${token}`).toString('base64')}`, accept: 'application/json'};
-  const repoUrl = `${AZURE_DEVOPS_URL}/${encodeURIComponent(organization)}/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(name)}`;
+  const headers = headersFor(token);
+  const repoUrl = `${projectUrl(organization, project)}/${encodeURIComponent(name)}`;
   const version = `api-version=${AZURE_DEVOPS_API_VERSION}`;
   const meta = await timedGet(`${repoUrl}?${version}`, headers, send, HOST_NAME);
   if (meta.response.status !== HTTP_STATUS.ok) {
@@ -87,4 +98,37 @@ export async function readAzureRepository(organization: string, project: string,
     break;
   }
   return read;
+}
+
+/** [84] The project's repositories, as Azure DevOps lists them (the values are checked by the caller before they are kept). */
+export async function listAzureRepositories(organization: string, project: string, token: string, send: typeof fetch = fetch): Promise<RepositoryList> {
+  if (!isAzureProjectName(organization, project)) {
+    throw new SourceReadError('Not an Azure DevOps organization and project name');
+  }
+  const answer = await timedGet(`${projectUrl(organization, project)}?api-version=${AZURE_DEVOPS_API_VERSION}`, headersFor(token), send, HOST_NAME);
+  if (answer.response.status !== HTTP_STATUS.ok) {
+    throw answer.response.status === HTTP_STATUS.notFound ? new SourceReadError('Project not found, or the token cannot read it') : failure(answer.response.status);
+  }
+  const listed = (parseJson(await answer.body()) as {value?: unknown} | null)?.value;
+  if (!Array.isArray(listed)) {
+    throw new SourceReadError('Azure DevOps answered in an unexpected shape');
+  }
+  // Azure DevOps lists a project's repositories in one answer (no pages): past the cap, the rest are left unread, and it says so.
+  const repositories: ListedRepository[] = listed
+    .slice(0, DISCOVERY_MAX_REPOSITORIES)
+    .map((repo: {name?: unknown; isDisabled?: unknown; isFork?: unknown}) => ({name: repo?.name, description: null, isArchived: repo?.isDisabled === true, isFork: repo?.isFork === true}));
+  return {repositories, isCapped: listed.length > DISCOVERY_MAX_REPOSITORIES, total: listed.length};
+}
+
+/** [84] The sign-in name (an email for a Microsoft account) of whoever pushed last, or null when nobody has. */
+export async function latestPusherEmail(organization: string, project: string, name: string, token: string, send: typeof fetch = fetch): Promise<string | null> {
+  if (!isAzureRepositoryName(organization, project, name)) {
+    throw new SourceReadError('Not an Azure DevOps organization, project and repository name');
+  }
+  const answer = await timedGet(`${projectUrl(organization, project)}/${encodeURIComponent(name)}/pushes?$top=1&api-version=${AZURE_DEVOPS_API_VERSION}`, headersFor(token), send, HOST_NAME);
+  if (answer.response.status !== HTTP_STATUS.ok) {
+    throw failure(answer.response.status);
+  }
+  const uniqueName = (parseJson(await answer.body()) as {value?: {pushedBy?: {uniqueName?: unknown}}[]} | null)?.value?.[0]?.pushedBy?.uniqueName;
+  return typeof uniqueName === 'string' ? uniqueName : null;
 }

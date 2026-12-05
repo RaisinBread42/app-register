@@ -3,8 +3,8 @@ import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
-import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
-import {isRepositoryName, readRepository} from '@/lib/github';
+import {isAzureProjectName, isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
+import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github';
 import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
@@ -20,7 +20,19 @@ import {errorCode, NotFoundError, ValidationError} from './errors';
  * by the daily job. Nothing else from the repository is stored. A failed read keeps what was read before and says why.
  */
 
-export type CredentialView = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: Date; updatedAt: Date};
+/** [84] `organization` (and, for Azure DevOps, `project`): where "Find my applications" looks; null for a token that only links repositories. */
+export type CredentialView = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  organization: string | null;
+  project: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
 export type RepositoryView = {
   appId: string;
   provider: SourceProvider;
@@ -106,21 +118,52 @@ export async function listCredentials(db: AppDatabase, workspaceId: string): Pro
     hint: row.secretHint,
     isRevoked: row.revokedAt !== null,
     repositories: usesOf.get(row.id) ?? 0,
+    organization: row.organization,
+    project: row.project,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }));
 }
 
+/**
+ * [84] Where a token finds applications: a GitHub organisation, or an Azure DevOps organization and project. Both left
+ * out (or blank): the token only links repositories, as before.
+ */
+function validScope(provider: SourceProvider, input: {organization?: unknown; project?: unknown}): {organization: string | null; project: string | null} {
+  const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+  if (blank(input.organization) && blank(input.project)) {
+    return {organization: null, project: null};
+  }
+  const organization = validText(input.organization, 'organization');
+  if (provider === SOURCE_PROVIDER.github) {
+    if (!blank(input.project) || !isOrganizationName(organization)) {
+      throw new ValidationError('organization: a GitHub organisation name, such as octo-org (no project)');
+    }
+    return {organization, project: null};
+  }
+  const project = validText(input.project, 'project');
+  if (!isAzureProjectName(organization, project)) {
+    throw new ValidationError('organization and project: an Azure DevOps organization and project, such as contoso / Portal');
+  }
+  return {organization, project};
+}
+
 /** Stores a token, encrypted; only its last four characters are ever shown again. [83] Refused past the free plan's connected sources. */
-export async function addCredential(db: AppDatabase, workspaceId: string, input: {provider?: unknown; label?: unknown; token?: unknown}, actor: Actor): Promise<CredentialView> {
+export async function addCredential(
+  db: AppDatabase,
+  workspaceId: string,
+  input: {provider?: unknown; label?: unknown; token?: unknown; organization?: unknown; project?: unknown},
+  actor: Actor,
+): Promise<CredentialView> {
   const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
   const label = validText(input.label, 'label');
+  const scope = validScope(provider, input);
   const token = validToken(input.token);
   const sealed = sealToken(token);
   const id = newId();
   await db.transaction(async (tx) => {
     await assertRoomForSource(tx, workspaceId);
-    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
+    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, ...scope, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
     await recordCredentialEvent(tx, workspaceId, id, 'added', label, actor);
   });
   return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
