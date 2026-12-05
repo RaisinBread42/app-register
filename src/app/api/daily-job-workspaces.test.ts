@@ -2,7 +2,18 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, APPLICATIONS_REGISTER_SCOPES, DAILY_JOB_SCOPE, DEPLOY_REPORT_SCOPES, ENV, GITHUB_API_URL, MEMBER_ROLE, SOURCE_PROVIDER} from '@/lib/constants';
+import {
+  APP_KIND,
+  APPLICATIONS_REGISTER_SCOPES,
+  DAILY_JOB_CALL_DEADLINE_MS,
+  DAILY_JOB_NOT_REACHED,
+  DAILY_JOB_SCOPE,
+  DEPLOY_REPORT_SCOPES,
+  ENV,
+  GITHUB_API_URL,
+  MEMBER_ROLE,
+  SOURCE_PROVIDER,
+} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -74,6 +85,22 @@ describe('[110] the nightly job reads every workspace', () => {
   let jobKeyId: string;
   let blakeSession: string;
   let github: ReturnType<typeof fakeGitHub>;
+  let averyId: string;
+  let portalId: string;
+  let homeCredentialId: string;
+
+  /** [110] The injected clock: Date only is faked, and it jumps to the call's deadline as GitHub answers `path`. */
+  function reachDeadlineAfter(path: string) {
+    vi.useFakeTimers({toFake: ['Date']});
+    const answer = github.send;
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (String(input).endsWith(path)) {
+        vi.setSystemTime(Date.now() + DAILY_JOB_CALL_DEADLINE_MS);
+      }
+      return response;
+    }) as typeof fetch);
+  }
 
   beforeEach(async () => {
     vi.stubEnv(ENV.credentialsKey, randomBytes(32).toString('base64'));
@@ -86,10 +113,10 @@ describe('[110] the nightly job reads every workspace', () => {
     ({key: jobKey, id: jobKeyId} = await createApiKey(t.db, home, 'Jobs'));
     vi.stubEnv(ENV.apiKey, jobKey);
 
-    const avery = await createPerson(t.db, home, {name: 'Avery Owner', email: 'avery@example.test'});
-    const portal = await createApp(t.db, home, {name: 'Northwind Portal', kind: APP_KIND.inHouse, ownerId: avery.id});
-    const homeToken = await addCredential(t.db, home, {provider: SOURCE_PROVIDER.github, label: 'Northwind read-only', token: 'fictional_token_0123456789_northwind'}, SYSTEM_ACTOR);
-    await linkRepository(t.db, home, portal.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'portal', credentialId: homeToken.id});
+    averyId = (await createPerson(t.db, home, {name: 'Avery Owner', email: 'avery@example.test'})).id;
+    portalId = (await createApp(t.db, home, {name: 'Northwind Portal', kind: APP_KIND.inHouse, ownerId: averyId})).id;
+    homeCredentialId = (await addCredential(t.db, home, {provider: SOURCE_PROVIDER.github, label: 'Northwind read-only', token: 'fictional_token_0123456789_northwind'}, SYSTEM_ACTOR)).id;
+    await linkRepository(t.db, home, portalId, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'portal', credentialId: homeCredentialId});
 
     // A client's workspace, made in the app (a free sign-up), with its own Admin and a repository its token cannot read.
     client = (await createWorkspace(t.db, first.userId, 'Harbour Client')).id;
@@ -104,6 +131,7 @@ describe('[110] the nightly job reads every workspace', () => {
 
   afterEach(() => {
     failing.clear();
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -116,8 +144,8 @@ describe('[110] the nightly job reads every workspace', () => {
     // What the job's log shows: it ran for every workspace, and for how many.
     expect(sync.body).toMatchObject({scope: DAILY_JOB_SCOPE.all, workspaceCount: 2});
     expect(byWorkspace(sync.body)).toEqual({
-      [home]: {isOk: true, answer: {sync: {synced: 1, failed: 0}, azure: null, entra: null}},
-      [client]: {isOk: true, answer: {sync: {synced: 0, failed: 1}, azure: null, entra: null}},
+      [home]: {isOk: true, answer: {sync: {synced: 1, failed: 0, notRead: 0}, azure: null, entra: null}},
+      [client]: {isOk: true, answer: {sync: {synced: 0, failed: 1, notRead: 0}, azure: null, entra: null}},
     });
     for (const path of DAILY_JOB_PATHS.slice(1)) {
       const call = await callApi(jobKey, 'POST', path);
@@ -177,6 +205,37 @@ describe('[110] the nightly job reads every workspace', () => {
     expect(send.status).toBe(500);
     expect(byWorkspace(send.body)[home]).toEqual({isOk: false, status: 400, error: 'ValidationError', message: alone.body.error});
     expect(byWorkspace(send.body)[client]).toMatchObject({isOk: true});
+  }, 60_000);
+
+  it('[110] past the call\'s deadline no further workspace is started: each one left is NotReached (503), and the call answers 500', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The clock reaches the deadline as GitHub answers the default workspace's last read; the client's comes after it.
+    reachDeadlineAfter('/repos/octo-org/portal/contents/package.json?ref=main');
+    const sync = await callApi(jobKey, 'POST', '/api/sources/sync');
+    expect(sync.status).toBe(500);
+    expect(byWorkspace(sync.body)).toEqual({
+      [home]: {isOk: true, answer: {sync: {synced: 1, failed: 0, notRead: 0}, azure: null, entra: null}},
+      [client]: {isOk: false, status: 503, error: DAILY_JOB_NOT_REACHED, message: expect.any(String)},
+    });
+    expect(github.asked).not.toContain('/repos/octo-org/client-portal');
+    expect(logged).toHaveBeenCalledWith(expect.any(String), {notReached: 1});
+  }, 60_000);
+
+  it('[110] inside a workspace, a read that would start after the deadline does not start, and the reads before it are kept', async () => {
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    const api = await createApp(t.db, home, {name: 'Northwind API', kind: APP_KIND.inHouse, ownerId: averyId});
+    await linkRepository(t.db, home, api.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'portal-api', credentialId: homeCredentialId});
+    github.asked.length = 0;
+    reachDeadlineAfter('/repos/octo-org/portal/contents/package.json?ref=main');
+    // A workspace's own key: its single-workspace call has the same deadline.
+    const sync = await callApi(homeKey, 'POST', '/api/sources/sync');
+    expect(sync.status).toBe(200);
+    expect(sync.body).toEqual({sync: {synced: 1, failed: 0, notRead: 1}, azure: null, entra: null});
+    expect(github.asked).not.toContain('/repos/octo-org/portal-api');
+    // The read before the deadline is kept; the one after is untouched, not failed: it shows as never read.
+    const repository = async (appId: string) => (await callApi(homeKey, 'GET', `/api/apps/${appId}/repository`)).body.repository;
+    expect(await repository(portalId)).toMatchObject({syncedAt: expect.any(String), syncError: null});
+    expect(await repository(api.id)).toMatchObject({syncedAt: null, syncError: null});
   }, 60_000);
 
   it('AC4: each answer gives counts per workspace by workspace id only, with no names or emails', async () => {
@@ -252,7 +311,7 @@ describe('[110] the nightly job reads every workspace', () => {
       github.asked.length = 0;
       const sync = await callApi(jobKey, 'POST', '/api/sources/sync');
       expect(sync.status).toBe(200);
-      expect(sync.body).toEqual({sync: {synced: 1, failed: 0}, azure: null, entra: null});
+      expect(sync.body).toEqual({sync: {synced: 1, failed: 0, notRead: 0}, azure: null, entra: null});
       expect(github.asked).not.toContain('/repos/octo-org/client-portal');
     }
     // And an empty bearer against an empty server value is still refused.

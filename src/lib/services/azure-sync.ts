@@ -17,7 +17,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appEnvironments, appRepositories, apps, auditEvents, azureConnections, azureResources, proposals, workspaces} from '@/lib/db/schema';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
-import {SourceReadError} from '@/lib/source-read';
+import {DeadlinePassedError, SourceReadError} from '@/lib/source-read';
 import {actorColumns, SYSTEM_ACTOR, type Actor} from './actor';
 import {closeOpenProposals} from './azure-resources';
 import {propose, recordFacts, type FactInput} from './change-log';
@@ -357,6 +357,10 @@ export async function syncAzure(db: AppDatabase, workspaceId: string, send: type
     });
     return counts ? {isOk: true, error: null, ...counts} : {isOk: false, error: CONNECTION_CHANGED, resources: 0, linked: 0, proposed: 0, facts: 0, skipped: 0};
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline: nothing is written, and the caller answers it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     if (error instanceof SourceReadError || error instanceof CredentialsKeyError) {
       return fail(error.message);
     }

@@ -105,7 +105,7 @@ describe('[42] source tokens and repositories API', () => {
     expect(linked.body.repository).toMatchObject({owner: 'octo-org', name: 'portal', syncError: expect.stringMatching(/refused the token/)});
     expect((await api('POST', `/api/apps/${app.id}/repository`, {owner: 'octo-org', name: '../x', credentialId: credential.id})).status).toBe(400);
     expect((await api('DELETE', `/api/apps/${app.id}/repository`)).status).toBe(204);
-    expect((await api('POST', '/api/sources/sync')).body.sync).toEqual({synced: 0, failed: 0});
+    expect((await api('POST', '/api/sources/sync')).body.sync).toEqual({synced: 0, failed: 0, notRead: 0});
   }, 60_000);
 
   it('without CREDENTIALS_KEY no token can be added, and the list says so', async () => {

@@ -3,6 +3,8 @@ import {readBytesUpTo} from '@/lib/capped-body';
 import {
   API_HEADER,
   BYTES_PER_MB,
+  DAILY_JOB_CALL_DEADLINE_MS,
+  DAILY_JOB_NOT_REACHED,
   DAILY_JOB_SCOPE,
   ENV,
   HTTP_STATUS,
@@ -19,6 +21,7 @@ import {authenticateApiKey} from '@/lib/services/api-keys';
 import {recordAgentChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
 import {listWorkspaceIds} from '@/lib/services/workspaces';
+import {timeLeft} from '@/lib/source-read';
 import {
   ConflictError,
   errorCode,
@@ -50,6 +53,8 @@ export type ApiContext = {
   /** [37] The signed-in user's session (token and role), or null when an API key is calling. */
   /** `agentName`: [59] the session is an AI agent's, acting for this user with fewer rights. */
   session: {id: string; token: string; userId: string; role: MemberRole; agentName: string | null} | null;
+  /** [110] On the daily job's calls only: when the call stops starting work (DAILY_JOB_CALL_DEADLINE_MS after it began). */
+  deadline?: Date;
 };
 
 /** `resource`: what a POST or PATCH answered about, so a repeat with the same Idempotency-Key can read it again. */
@@ -117,7 +122,8 @@ export type HandleOptions = {
   /**
    * [110] One of the daily job's five calls (safe to repeat). The operator's job credential, the bearer equal to the
    * server's own APP_REGISTER_API_KEY, runs it for every workspace, one at a time (`forEveryWorkspace`). Every other
-   * key and every session acts on its own workspace, as on any route.
+   * key and every session acts on its own workspace, as on any route. Either way the call has a deadline
+   * (`ApiContext.deadline`), after which it starts no further workspace and no further outbound read.
    */
   isDailyJob?: boolean;
 };
@@ -139,9 +145,10 @@ export async function handle(
 ): Promise<Response> {
   try {
     const db = getDb();
-    if (options.isDailyJob && (await isOperatorCredential(db, request))) {
+    const deadline = options.isDailyJob ? new Date(Date.now() + DAILY_JOB_CALL_DEADLINE_MS) : undefined;
+    if (deadline && (await isOperatorCredential(db, request))) {
       const body = await readBody(request, options.maxBodyBytes);
-      return toResponse(await forEveryWorkspace(db, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null})));
+      return toResponse(await forEveryWorkspace(db, deadline, (workspaceId) => run({db, workspaceId, body, scopes: null, actor: SYSTEM_ACTOR, session: null, deadline})));
     }
     const auth = await authenticate(db, request);
     assertScope(auth.scopes, options.requiredScope);
@@ -153,7 +160,7 @@ export async function handle(
     }
     const body = await readBody(request, options.maxBodyBytes, options.isStrictUtf8);
     const {actor, session} = auth;
-    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session};
+    const context: ApiContext = {db, workspaceId: auth.workspaceId, body, scopes: auth.scopes, actor, session, deadline};
     const isWrite = (IDEMPOTENT_METHODS as readonly string[]).includes(request.method);
     const followUp = async (result: ApiResult) => {
       if (!options.afterCommit) {
@@ -299,14 +306,22 @@ type WorkspaceRun =
   | {workspaceId: string; isOk: true; answer: unknown}
   | {workspaceId: string; isOk: false; status: number; error: string; message: string};
 
+/** [110] What a workspace's entry says when the call's deadline passed before its turn. */
+const NOT_REACHED_MESSAGE = 'Not started: the call reached its deadline first';
+
 /**
- * [110] Runs a daily job call's work for every workspace, one after another. An error in one is logged by workspace id,
- * name and code only, and the others still run. The answer is 500 when any workspace failed, so the job fails visibly.
- * It says `scope: all` and how many workspaces it covered, so the job's log shows the operator path was taken.
+ * [110] Runs a daily job call's work for every workspace, one after another, oldest first. An error in one is logged by
+ * workspace id, name and code only, and the others still run. Once `deadline` has passed no further workspace is
+ * started: each left reads `NotReached` (503). The answer is 500 when any workspace failed or was not reached, so the
+ * job fails visibly. It says `scope: all` and how many workspaces it covered, so the job's log shows the operator path.
  */
-async function forEveryWorkspace(db: AppDatabase, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
+async function forEveryWorkspace(db: AppDatabase, deadline: Date, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
   const runs: WorkspaceRun[] = [];
   for (const workspaceId of await listWorkspaceIds(db)) {
+    if (timeLeft(deadline) === 0) {
+      runs.push({workspaceId, isOk: false, status: HTTP_STATUS.serviceUnavailable, error: DAILY_JOB_NOT_REACHED, message: NOT_REACHED_MESSAGE});
+      continue;
+    }
     try {
       runs.push({workspaceId, isOk: true, answer: (await work(workspaceId)).body});
     } catch (error) {
@@ -316,6 +331,10 @@ async function forEveryWorkspace(db: AppDatabase, work: (workspaceId: string) =>
       const {error: message} = (await answered.json()) as {error: string};
       runs.push({workspaceId, isOk: false, status: answered.status, error: name, message});
     }
+  }
+  const notReached = runs.filter((run) => !run.isOk && run.error === DAILY_JOB_NOT_REACHED).length;
+  if (notReached > 0) {
+    console.error('Daily job call reached its deadline', {notReached});
   }
   const isAllOk = runs.every((run) => run.isOk);
   const body = {scope: DAILY_JOB_SCOPE.all, workspaceCount: runs.length, workspaces: runs};

@@ -130,7 +130,9 @@ import {
   PROPOSAL_STATUSES,
   SYNC_SOURCES,
   BYTES_PER_KB,
+  DAILY_JOB_NOT_REACHED,
   DAILY_JOB_SCOPE,
+  SOURCE_NOT_READ,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
   STACK_CHECK_FINDINGS,
   STACK_CHECK_INPUT_MAX_BYTES,
@@ -197,10 +199,13 @@ const planLimited = json(
 );
 const errorsAtPlanLimit = {...errors, 403: planLimited};
 
+/** [110] A source the daily job call's deadline stopped: it keeps what it had. */
+const notRead = {const: SOURCE_NOT_READ, description: 'The call\'s deadline stopped this read; it keeps what it had'};
+
 /**
  * [110] A daily job call's 200 and 500: the route's own answer for the caller's workspace; or, for the operator's job
  * credential (the bearer equal to the server's APP_REGISTER_API_KEY), `scope: all` and every workspace's answer by id
- * only, and 500 when any workspace failed (the others still ran).
+ * only, and 500 when any workspace failed (the others still ran) or was not reached before the call's deadline.
  */
 function dailyJob(answer: Schema, description: string) {
   const everyWorkspace = strict({
@@ -215,8 +220,8 @@ function dailyJob(answer: Schema, description: string) {
           strict({
             workspaceId: id,
             isOk: {const: false},
-            status: {type: 'integer', description: 'The status this workspace\'s own call would have answered'},
-            error: {...text, description: 'The error\'s name; it is logged with the workspace id and error code'},
+            status: {type: 'integer', description: 'The status this workspace\'s own call would have answered; 503 when it was not reached'},
+            error: {...text, description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline passed before this workspace's turn`},
             message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one)'},
           }),
         ],
@@ -225,7 +230,7 @@ function dailyJob(answer: Schema, description: string) {
   });
   return {
     200: json({oneOf: [answer, everyWorkspace]}, `${description}; the operator's job credential gets every workspace's answer`),
-    500: json({oneOf: [ref('Error'), everyWorkspace]}, 'Unexpected error; for the operator\'s job credential, a workspace failed and the others still ran'),
+    500: json({oneOf: [ref('Error'), everyWorkspace]}, 'Unexpected error; for the operator\'s job credential, a workspace failed or was not reached, and the others still ran'),
   };
 }
 
@@ -2137,9 +2142,13 @@ export const openApiSpec = {
         responses: {
           ...dailyJob(
             strict({
-              sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}),
-              azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
-              entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
+              sync: strict({
+                synced: {type: 'integer'},
+                failed: {type: 'integer'},
+                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had'},
+              }),
+              azure: {oneOf: [ref('AzureSync'), notRead, {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
+              entra: {oneOf: [ref('EntraSync'), notRead, {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
             }),
             'Synced',
           ),

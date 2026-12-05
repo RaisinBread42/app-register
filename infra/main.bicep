@@ -214,7 +214,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
     configuration: {
       triggerType: 'Schedule'
       scheduleTriggerConfig: {cronExpression: '17 5 * * *', parallelism: 1, replicaCompletionCount: 1} // 05:17 UTC daily
-      replicaTimeout: 1500 // [41][42] five calls; the job waits at most 280 s for each ([110] the app may still be working through workspaces after that)
+      replicaTimeout: 1500 // [41][42] five calls; the job waits at most 280 s for each, and [110] the app starts no work after 240 s of one (DAILY_JOB_CALL_DEADLINE_MS)
       replicaRetryLimit: 1
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: [{name: 'ui-api-key', value: uiApiKey}]
