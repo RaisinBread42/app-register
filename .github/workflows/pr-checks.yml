@@ -128,10 +128,19 @@ jobs:
 
       # [114] Shards of about equal recorded run time (scripts/test-shards.mjs); Vitest's --shard splits by file count,
       # so slow files clustered on one shard. The files go through xargs: a path holds [id], which the shell would expand.
+      # Each file's run time on CI's own runners is kept, to refresh scripts/test-durations.json from.
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
         run: |
           files="$(node scripts/test-shards.mjs list unit ${{ matrix.shard }} 4)"
-          xargs npx vitest run <<< "$files"
+          xargs npx vitest run --reporter=default --reporter=./scripts/unit-durations-reporter.mjs \
+            --outputFile=unit-durations.json <<< "$files"
+
+      - name: Upload each test file's run time
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-durations-${{ matrix.shard }}
+          path: unit-durations.json
+          retention-days: 14
 
   e2e:
     runs-on: ubuntu-latest

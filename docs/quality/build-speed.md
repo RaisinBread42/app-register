@@ -79,11 +79,12 @@ the next feature.
 When one shard runs about 30 s longer than the others, or after adding several slow test files, record the run
 times again and commit `scripts/test-durations.json`:
 
-- Unit, on a machine with nothing else running:
-  `npx vitest run --reporter=default --reporter=./scripts/unit-durations-reporter.mjs --outputFile=/tmp/unit.json`,
-  then `node scripts/test-shards.mjs record unit /tmp/unit.json`. The reporter counts the whole time a worker spends
-  on each file (import, hooks and tests). Vitest's JSON report leaves out the import and the hooks, where each file
-  migrates its PGlite database: about 40% of the unit suite's time.
+- Unit: download the four `unit-durations-N` artifacts of a recent CI run, then
+  `node scripts/test-shards.mjs record unit unit-durations-*/unit-durations.json`. Each unit job writes them with
+  `scripts/unit-durations-reporter.mjs`, which counts the whole time a worker spends on each file (import, hooks and
+  tests). Vitest's JSON report leaves out the import and the hooks, where each file migrates its PGlite database: about
+  40% of the unit suite's time. Use CI's times, not a local run's: the first recording, from a local run, put 3.6 min
+  of work on one CI shard and 2.2–2.8 min on the others.
 - e2e: download the six `e2e-artifacts-N` artifacts of a recent CI run, then
   `node scripts/test-shards.mjs record e2e e2e-artifacts-*/report.json`.
 
