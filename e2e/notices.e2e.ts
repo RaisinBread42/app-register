@@ -53,9 +53,12 @@ test('the inbox works by keyboard: j moves between notices, Enter opens, ? lists
   await page.goto('/notices');
   // [38] A page-wide loading state streams first: wait for the inbox before using its keys.
   await expect(page.locator('a[data-inbox-row]').first()).toBeVisible();
-  await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
-  await page.keyboard.press('j');
-  await expect(page.locator('a[data-inbox-row]').first()).toBeFocused();
+  // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
+  await expect(async () => {
+    await page.getByRole('heading', {level: 1, name: 'Notices'}).click();
+    await page.keyboard.press('j');
+    await expect(page.locator('a[data-inbox-row]').first()).toBeFocused({timeout: 1000});
+  }).toPass({timeout: 15_000});
   await page.keyboard.press('j');
   const second = page.locator('a[data-inbox-row]').nth(1);
   await expect(second).toBeFocused();

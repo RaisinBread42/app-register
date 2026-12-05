@@ -46,6 +46,7 @@ import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
+import {assertRoomForApps} from './plans';
 import {assertNoDemoData} from './workspaces';
 import {optionalDate, optionalHttpsUrl, optionalText, optionalWebUrl} from './validation';
 import {NO_ICON, type IconFacts} from './app-icons';
@@ -128,6 +129,8 @@ export async function createApp(
 
   await withNameCheck(() =>
     db.transaction(async (tx) => {
+      // [83] First: it holds the workspace row, so two adds cannot both take the free plan's last place.
+      await assertRoomForApps(tx, workspaceId);
       await assertNoDemoData(tx, workspaceId);
       await assertActivePeople(tx, workspaceId, assignedPeople(values));
       await tx.insert(apps).values({id, workspaceId, ...values});
@@ -499,6 +502,8 @@ export async function unarchiveApp(
         if (!current?.archivedAt) {
           return;
         }
+        // [83] Coming back is one more active app: decided from the row locked above, never from a read before.
+        await assertRoomForApps(tx, workspaceId);
         // [52] Owner must be active; refuse before restore. Inactive backup is cleared (same lock).
         await assertActivePeople(tx, workspaceId, [current.ownerId]);
         let backupOwnerId = current.backupOwnerId;

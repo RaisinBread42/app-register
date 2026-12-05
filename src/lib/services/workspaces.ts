@@ -6,6 +6,7 @@ import {
   DEFAULT_WORKSPACE_SLUG,
   INVITATION_DAYS,
   MEMBER_ROLE,
+  PLAN,
   WORKSPACE_NAME_MAX_LENGTH,
   WORKSPACE_SLUG_FALLBACK,
   type AuditAction,
@@ -137,7 +138,8 @@ export async function createWorkspace(db: AppDatabase, userId: string, name: unk
     }
     const id = newId();
     const base = slugFor(cleanName);
-    const row = {id, name: cleanName, createdByUserId: userId, creationKey};
+    // [83] A new workspace starts on the free plan.
+    const row = {id, name: cleanName, createdByUserId: userId, creationKey, plan: PLAN.free};
     const [inserted] = await tx.insert(workspaces).values({...row, slug: base}).onConflictDoNothing({target: workspaces.slug}).returning({id: workspaces.id});
     if (!inserted) {
       // The slug is taken: a short random part keeps it unique without asking the person for another name.

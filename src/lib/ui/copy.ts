@@ -179,6 +179,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeResolved]: "stopped reporting",
   [AUDIT_ACTION.workspaceCreated]: "created",
   [AUDIT_ACTION.workspaceRenamed]: "renamed",
+  [AUDIT_ACTION.workspacePlanChanged]: "changed the plan of",
   [AUDIT_ACTION.invitationCreated]: "invited someone to",
   [AUDIT_ACTION.invitationRevoked]: "revoked an invitation to",
   [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",

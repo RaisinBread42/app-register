@@ -1,5 +1,5 @@
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDERS, UI_QUERY, type SettingsSection} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
 import {areInvitationsOn} from '@/lib/invitations-mode';
 import {apiClient} from '@/lib/ui/api-client';
@@ -12,6 +12,8 @@ import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
 import {SourceTokensSection} from './SourceTokensSection';
+import {UpgradeCard} from '../_components/UpgradeCard';
+import {fullAllowance} from '@/lib/ui/plan-limits';
 import {NotificationsSection} from './NotificationsSection';
 import {NoticeSummariesSection} from './NoticeSummariesSection';
 import {ScoringSection} from './ScoringSection';
@@ -100,9 +102,12 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return sources;
   }
   // [42] Tokens are an Admin's to manage.
-  const {credentials, isKeySet} = await client.listSourceCredentials();
+  // [83] The plan only decides whether the upgrade card shows: if it cannot be read, the tokens show without it.
+  const [{credentials, isKeySet}, plan] = await Promise.all([client.listSourceCredentials(), client.getPlan().catch(() => null)]);
+  const fullSources = fullAllowance(plan, PLAN_ALLOWANCE.sources);
   return (
     <VStack gap={6}>
+      {fullSources && <UpgradeCard kind={PLAN_ALLOWANCE.sources} used={fullSources.used} limit={fullSources.limit} />}
       {sources}
       {SOURCE_PROVIDERS.map((provider) => (
         <SourceTokensSection
@@ -110,6 +115,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
           provider={provider}
           credentials={credentials.filter((credential) => credential.provider === provider)}
           isKeySet={isKeySet}
+          isFull={fullSources !== null}
           addKey={crypto.randomUUID()}
           rotateKeys={keysFor(credentials)}
           revokeKeys={keysFor(credentials)}

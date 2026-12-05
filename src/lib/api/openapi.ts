@@ -87,6 +87,9 @@ import {
   SCORE_CAUSES,
   MEMBER_ROLES,
   SIGN_IN_ERRORS,
+  FREE_PLAN_LIMIT,
+  PLAN_LIMIT_ERRORS,
+  PLANS,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   SCORING_APPROVAL_NOTE_MAX_LENGTH,
@@ -152,6 +155,13 @@ const errors = {
   422: json(ref('Error'), 'Idempotency-Key already used for a different request'),
   500: json(ref('Error'), 'Unexpected error (details are logged by error code only)'),
 };
+
+/** [83] A 403 that is either a scope refusal (no code) or a free workspace at its limit (`code`: which limit). */
+const planLimited = json(
+  strict({error: text, code: {type: 'string', enum: [...PLAN_LIMIT_ERRORS]}}, ['code']),
+  `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
+);
+const errorsAtPlanLimit = {...errors, 403: planLimited};
 
 const pathId = (name: string, description: string) => ({
   name,
@@ -475,6 +485,11 @@ const schemas = {
     workspace: strict({id, name: text}),
   }),
   Workspace: strict({id, name: text}),
+  PlanUsage: strict({
+    plan: {type: 'string', enum: [...PLANS], description: 'A workspace from before plans counts as paid'},
+    apps: strict({used: {type: 'integer'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
+    sources: strict({used: {type: 'integer', description: 'Connected sources: code-host tokens not revoked'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
+  }),
   MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
   Invitation: strict({
     id,
@@ -889,6 +904,7 @@ const schemas = {
     counts: strict(Object.fromEntries(IMPORT_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
     newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
     planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
+    appsRoom: {...nullable('integer'), description: '[83] How many more active applications the plan has room for; null when it has no limit. The commit refuses (403) when counts.create is more'},
   }),
   Onboarding: strict({
     steps: {
@@ -1004,7 +1020,7 @@ export const openApiSpec = {
         summary: 'Create an app and schedule its notice alerts',
         parameters: [idempotencyKey],
         requestBody: body('AppInput'),
-        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errors},
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Created'), ...errorsAtPlanLimit},
       },
     },
     '/api/apps/import/dry-run': {
@@ -1030,7 +1046,7 @@ export const openApiSpec = {
           '`added` are created applications, `updated` updated ones, `unchanged` the rows skipped; `removed` is always 0. Needs a signed-in user or a full-access key.',
         parameters: [idempotencyKey, {name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}}, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
         requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
-        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errors},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...errorsAtPlanLimit},
       },
     },
     '/api/apps/export': {
@@ -1108,7 +1124,7 @@ export const openApiSpec = {
       post: {
         summary: 'Unarchive an app: active again (its name must be free), notice alerts rescheduled, notices checked again; appends an audit event',
         parameters: [appId, idempotencyKey],
-        responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errors},
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Unarchived'), ...errorsAtPlanLimit},
       },
     },
     '/api/agent-connections': {
@@ -1634,7 +1650,7 @@ export const openApiSpec = {
           '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
-        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: errors[403], 422: errors[422], 500: errors[500]},
+        responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
       },
     },
     '/api/settings/source-credentials/{id}/rotate': {
@@ -1804,6 +1820,12 @@ export const openApiSpec = {
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
         responses: {200: json(strict({workspace: ref('Workspace')}), 'Renamed'), ...errors},
+      },
+    },
+    '/api/workspace/plan': {
+      get: {
+        summary: `[83] The workspace's plan and how much of each limit it uses. The free plan holds ${FREE_PLAN_LIMIT.apps} active applications and ${FREE_PLAN_LIMIT.sources} connected source; monitoring, notices, digests and share links are never limited`,
+        responses: {200: json(strict({plan: ref('PlanUsage')}), 'Plan'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/workspace/invitations': {

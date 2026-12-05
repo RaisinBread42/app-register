@@ -246,6 +246,13 @@
       "when": 1796459807059,
       "tag": "0034_share_links",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796461105484,
+      "tag": "0035_free_plan_limits",
+      "breakpoints": true
     }
   ]
 }

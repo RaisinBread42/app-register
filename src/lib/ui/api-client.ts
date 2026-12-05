@@ -35,6 +35,7 @@ import {
   type HistoryChange,
   type IconFailure,
   type ImportRowAction,
+  type Plan,
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
@@ -483,7 +484,11 @@ export type ImportPlan = {
   counts: Record<ImportRowAction, number>;
   newPeople: string[];
   planHash: string;
+  /** [83] How many more active applications the plan has room for; null when it has no limit. */
+  appsRoom: number | null;
 };
+/** [83] The workspace's plan and how much of each limit it uses (OpenAPI `PlanUsage`); a null limit is none. */
+export type PlanUsage = {plan: Plan; apps: {used: number; limit: number | null}; sources: {used: number; limit: number | null}};
 /** [39] What a committed import did: `added` created, `updated`, `unchanged` skipped rows. */
 export type AppImportCounts = {added: number; updated: number; unchanged: number; removed: number};
 
@@ -769,6 +774,14 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async renameWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
       return (await patch<{workspace: Workspace}>(API_ROUTES.workspace, idempotencyKey, {name})).workspace;
+    },
+    /** [81] The workspace this session works in. */
+    async getWorkspace(): Promise<Workspace> {
+      return (await get<{workspace: Workspace}>(API_ROUTES.workspace)).workspace;
+    },
+    /** [83] The workspace's plan and its limits, for the upgrade card. */
+    async getPlan(): Promise<PlanUsage> {
+      return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
     },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {
