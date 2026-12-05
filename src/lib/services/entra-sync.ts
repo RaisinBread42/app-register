@@ -9,19 +9,20 @@ import {
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   PROPOSAL_KIND,
+  PROPOSAL_STATUS,
   SYNC_SOURCE,
   type EntraConnectionChange,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
-import {apps, auditEvents, entraApps, entraConnections} from '@/lib/db/schema';
+import {apps, auditEvents, entraApps, entraConnections, proposals} from '@/lib/db/schema';
 import {countEntraSignIns, entraToken, isGuid, listEntraApps, type EntraApp} from '@/lib/entra';
 import {cleanText} from '@/lib/monitoring/feed-values';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {SourceReadError} from '@/lib/source-read';
-import {actorColumns, type Actor} from './actor';
+import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
-import {propose, recordFacts, type FactInput} from './change-log';
+import {ignoreOpenProposals, propose, proposedSubjects, recordFacts, updateOpenProposalDetail, type FactInput} from './change-log';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 
@@ -46,14 +47,17 @@ export type EntraConnectionView = {
   lastError: string | null;
   signInsCountedAt: Date | null;
   signInsError: string | null;
-  /** SaaS apps the last reads listed, and how many of them are in the register. */
+  /** When the credentials were set, while no read has worked with them yet; null once one has. */
+  credentialsChangedAt: Date | null;
+  /** SaaS apps the last reads listed, and how many of them are active apps in the register. */
   apps: number;
   appsInRegister: number;
   createdAt: Date;
   updatedAt: Date;
 };
 
-export type EntraSyncResult = {isOk: boolean; apps: number; proposed: number; facts: number; isCounted: boolean; error: string | null};
+/** `apps` is null when the read failed: nothing was listed, which is not the same as no apps. */
+export type EntraSyncResult = {isOk: boolean; apps: number | null; proposed: number; facts: number; isCounted: boolean; error: string | null};
 
 const HINT_LENGTH = 4;
 const SECRET_MIN_LENGTH = 10;
@@ -109,8 +113,9 @@ export async function getEntraConnection(db: AppDatabase, workspaceId: string): 
     return null;
   }
   const [counts] = await db
-    .select({apps: count(), appsInRegister: count(entraApps.appId)})
+    .select({apps: count(), appsInRegister: count(apps.id)})
     .from(entraApps)
+    .leftJoin(apps, and(eq(apps.id, entraApps.appId), activeAppsIn(workspaceId)))
     .where(eq(entraApps.workspaceId, workspaceId));
   return {
     id: row.id,
@@ -123,6 +128,7 @@ export async function getEntraConnection(db: AppDatabase, workspaceId: string): 
     lastError: row.lastError,
     signInsCountedAt: row.signInsCountedAt,
     signInsError: row.signInsError,
+    credentialsChangedAt: row.credentialsChangedAt,
     apps: counts.apps,
     appsInRegister: counts.appsInRegister,
     createdAt: row.createdAt,
@@ -130,23 +136,44 @@ export async function getEntraConnection(db: AppDatabase, workspaceId: string): 
   };
 }
 
-/** Connects (or reconnects with new credentials) the workspace's app registration; the secret is stored encrypted. */
+/**
+ * Connects (or reconnects with new credentials) the workspace's app registration; the secret is stored encrypted. Until a
+ * read works with the new credentials, Settings says they were not checked. Another tenant starts afresh: the old
+ * tenant's read, its apps and its open proposals go (the proposals ignored by the system); the same tenant keeps all.
+ */
 export async function connectEntra(db: AppDatabase, workspaceId: string, input: {tenantId?: unknown; clientId?: unknown; clientSecret?: unknown}, actor: Actor): Promise<EntraConnectionView> {
   const tenantId = validGuid(input.tenantId, 'tenantId');
   const clientId = validGuid(input.clientId, 'clientId');
   const secret = validSecret(input.clientSecret);
   const sealed = sealSecret(secret);
-  const values = {tenantId, clientId, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: secret.slice(-HINT_LENGTH), lastError: null, disconnectedAt: null};
   await db.transaction(async (tx) => {
+    const [before] = await tx.select({tenantId: entraConnections.tenantId, disconnectedAt: entraConnections.disconnectedAt}).from(entraConnections).where(eq(entraConnections.workspaceId, workspaceId));
     // [83] A new connection is a connected source; replacing the secret of a live one adds nothing.
-    const [live] = await tx.select({id: entraConnections.id}).from(entraConnections).where(and(eq(entraConnections.workspaceId, workspaceId), isNull(entraConnections.disconnectedAt)));
-    if (!live) {
+    if (!before || before.disconnectedAt) {
       await assertRoomForSource(tx, workspaceId);
     }
+    const isOtherTenant = before !== undefined && before.tenantId !== tenantId;
+    const fresh = isOtherTenant ? {lastSuccessAt: null, signInsCountedAt: null, signInsError: null} : {};
+    const values = {
+      tenantId,
+      clientId,
+      secretCiphertext: sealed.ciphertext,
+      secretIv: sealed.iv,
+      secretTag: sealed.tag,
+      secretHint: secret.slice(-HINT_LENGTH),
+      lastError: null,
+      disconnectedAt: null,
+      credentialsChangedAt: new Date(),
+      ...fresh,
+    };
     await tx
       .insert(entraConnections)
       .values({id: newId(), workspaceId, ...values})
       .onConflictDoUpdate({target: entraConnections.workspaceId, set: values});
+    if (isOtherTenant) {
+      await tx.delete(entraApps).where(eq(entraApps.workspaceId, workspaceId));
+      await ignoreOpenProposals(tx, workspaceId, SYSTEM_ACTOR, {source: SYNC_SOURCE.entraId, kind: PROPOSAL_KIND.saasApp});
+    }
     await recordConnectionEvent(tx, workspaceId, ENTRA_CONNECTION_CHANGE.connected, clientId, actor);
   });
   return (await getEntraConnection(db, workspaceId))!;
@@ -194,7 +221,7 @@ export async function syncEntra(db: AppDatabase, workspaceId: string, send: type
   }
   const fail = async (message: string): Promise<EntraSyncResult> => {
     await db.update(entraConnections).set({lastAttemptAt: now, lastError: cleanText(message, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(entraConnections.id, connection.id));
-    return {isOk: false, apps: 0, proposed: 0, facts: 0, isCounted: false, error: message};
+    return {isOk: false, apps: null, proposed: 0, facts: 0, isCounted: false, error: message};
   };
   let listed: EntraApp[];
   let counts: Map<string, number> | null = null;
@@ -237,26 +264,48 @@ async function writeRead(
   if (!current || current.disconnectedAt || current.secretCiphertext !== connection.secretCiphertext || current.tenantId !== connection.tenantId) {
     return null;
   }
-  const known = new Map((await tx.select().from(entraApps).where(eq(entraApps.workspaceId, workspaceId))).map((row) => [row.entraAppId, row]));
-  // An app someone already keeps in the register (by name) is linked to it, never proposed.
+  // Lock in the order a person's accept does (its proposal, then the Entra app), so an accept that commits meanwhile is
+  // waited for and read as it ended: its link kept and its proposal never made again.
+  await tx
+    .select({id: proposals.id})
+    .from(proposals)
+    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, PROPOSAL_KIND.saasApp), eq(proposals.status, PROPOSAL_STATUS.open)))
+    .for('update');
+  const known = new Map((await tx.select().from(entraApps).where(eq(entraApps.workspaceId, workspaceId)).for('update')).map((row) => [row.entraAppId, row]));
+  const asked = await proposedSubjects(tx, workspaceId, PROPOSAL_KIND.saasApp);
+  // An app someone already keeps in the register (by name) is linked to it, never proposed. A link to an archived app
+  // counts as no link.
   const registerApps = await tx.select({id: apps.id, name: apps.name}).from(apps).where(activeAppsIn(workspaceId));
+  const isActive = new Set(registerApps.map((app) => app.id));
   const byName = new Map(registerApps.map((app) => [app.name.toLowerCase(), app.id]));
   const facts: FactInput[] = [];
   let proposed = 0;
   for (const app of listed) {
     const row = known.get(app.entraAppId);
     const people = counts ? (counts.get(app.entraAppId) ?? 0) : null;
-    const appId = row?.appId ?? byName.get(app.name.toLowerCase()) ?? null;
-    if (row?.appId && people !== null && row.signedInPeople !== null && row.signedInPeople !== people) {
-      facts.push({appId: row.appId, source: SYNC_SOURCE.entraId, kind: CHANGE_KIND.signInPeopleChanged, subject: app.name, fromValue: String(row.signedInPeople), toValue: String(people), occurredAt: now});
+    const linked = row?.appId && isActive.has(row.appId) ? row.appId : null;
+    const appId = linked ?? byName.get(app.name.toLowerCase()) ?? null;
+    if (appId && people !== null && row && row.signedInPeople !== null && row.signedInPeople !== people) {
+      facts.push({appId, source: SYNC_SOURCE.entraId, kind: CHANGE_KIND.signInPeopleChanged, subject: app.name, fromValue: String(row.signedInPeople), toValue: String(people), occurredAt: now});
     }
     const counted = people === null ? {} : {signedInPeople: people, countedAt: now};
+    const storedAppId = appId ?? row?.appId ?? null;
     if (row) {
-      await tx.update(entraApps).set({name: app.name, appId, lastSeenAt: now, ...counted}).where(eq(entraApps.id, row.id));
+      await tx.update(entraApps).set({name: app.name, appId: storedAppId, lastSeenAt: now, ...counted}).where(eq(entraApps.id, row.id));
     } else {
-      await tx.insert(entraApps).values({id: newId(), workspaceId, entraAppId: app.entraAppId, name: app.name, appId, firstSeenAt: now, lastSeenAt: now, ...counted});
+      await tx.insert(entraApps).values({id: newId(), workspaceId, entraAppId: app.entraAppId, name: app.name, appId: storedAppId, firstSeenAt: now, lastSeenAt: now, ...counted});
     }
-    if (appId === null) {
+    if (appId !== null && asked.has(app.entraAppId)) {
+      // Added by hand (or accepted) meanwhile: an open "add it?" has nothing left to ask.
+      await ignoreOpenProposals(tx, workspaceId, SYSTEM_ACTOR, {source: SYNC_SOURCE.entraId, kind: PROPOSAL_KIND.saasApp, subjectKey: app.entraAppId});
+    } else if (appId === null && asked.has(app.entraAppId)) {
+      // Asked once, ever; an open question shows the latest count.
+      const detail = peopleDetail(people);
+      if (detail !== null) {
+        await updateOpenProposalDetail(tx, workspaceId, PROPOSAL_KIND.saasApp, app.entraAppId, detail);
+      }
+    } else if (storedAppId === null) {
+      // Never asked, and never in the register (an app archived since is not asked about again).
       const isNew = await propose(tx, workspaceId, {
         appId: null,
         source: SYNC_SOURCE.entraId,
@@ -273,7 +322,7 @@ async function writeRead(
   await recordFacts(tx, workspaceId, facts);
   await tx
     .update(entraConnections)
-    .set({lastAttemptAt: now, lastSuccessAt: now, lastError: null, signInsError: signInsError === null ? null : cleanText(signInsError, DELIVERY_ERROR_MAX_LENGTH), ...(counts ? {signInsCountedAt: now} : {})})
+    .set({lastAttemptAt: now, lastSuccessAt: now, lastError: null, credentialsChangedAt: null, signInsError: signInsError === null ? null : cleanText(signInsError, DELIVERY_ERROR_MAX_LENGTH), ...(counts ? {signInsCountedAt: now} : {})})
     .where(eq(entraConnections.id, connection.id));
   return {isOk: true, apps: listed.length, proposed, facts: facts.length, isCounted: counts !== null, error: signInsError};
 }

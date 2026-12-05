@@ -2,7 +2,7 @@
   "name": "app-register",
   "version": "0.1.0",
   "private": true,
-  "description": "Obsidian Software \u2014 flat-priced SaaS and in-house app register for lean IT teams",
+  "description": "Obsidian Software — flat-priced SaaS and in-house app register for lean IT teams",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -28,6 +28,7 @@
     "@astryxdesign/theme-neutral": "0.7.17",
     "@fontsource/inter": "5.3.0",
     "@fontsource/poppins": "5.3.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@stylexjs/stylex": "0.19.2",
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",

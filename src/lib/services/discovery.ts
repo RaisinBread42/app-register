@@ -279,7 +279,7 @@ const discoverAzureDevOps: Discover = async (db, workspaceId, send, now) => {
 /** [87] Entra ID's read already proposes each new SaaS app. */
 const discoverEntra: Discover = async (db, workspaceId, send, now) => {
   const read = await syncEntra(db, workspaceId, send, now);
-  return read ? [{source: SYNC_SOURCE.entraId, name: null, isOk: read.isOk, found: read.apps, proposed: read.proposed, isCapped: false, error: read.isOk ? null : read.error}] : [];
+  return read ? [{source: SYNC_SOURCE.entraId, name: null, isOk: read.isOk, found: read.apps ?? 0, proposed: read.proposed, isCapped: false, error: read.isOk ? null : read.error}] : [];
 };
 
 const DISCOVERERS: Discover[] = [discoverGitHub, discoverAzureDevOps, discoverEntra];

@@ -167,6 +167,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.personDataRemoved]: "removed a person's name and email from",
   [AUDIT_ACTION.workspaceExported]: "exported every record of",
   [AUDIT_ACTION.sourceCredentialChanged]: "changed a source token of",
+  [AUDIT_ACTION.azureConnectionChanged]: 'changed the Azure connection of',
   [AUDIT_ACTION.relationshipAdded]: "recorded a relationship of",
   [AUDIT_ACTION.relationshipRemoved]: "removed a relationship of",
   [AUDIT_ACTION.accessAdded]: "recorded access to",

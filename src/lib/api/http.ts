@@ -16,6 +16,7 @@ import {authenticateApiKey} from '@/lib/services/api-keys';
 import {recordAgentChange} from '@/lib/services/agent-connections';
 import {authenticateSession} from '@/lib/services/sessions';
 import {
+  ConflictError,
   errorCode,
   ForbiddenError,
   IdempotencyConflictError,
@@ -241,6 +242,19 @@ async function readBody(request: Request, maxBytes?: number, isStrictUtf8 = fals
   }
 }
 
+/**
+ * [89] For a route that checks rights on each call it makes (MCP): the 401 a request without a valid session or API key
+ * gets from every route, or null when its token is good. Nothing else runs here.
+ */
+export async function refuseSignedOut(request: Request): Promise<Response | null> {
+  try {
+    await authenticate(getDb(), request);
+    return null;
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
 /** The bearer token is a signed-in user's session ([37]) or an API key; either picks the workspace. */
 async function authenticate(
   db: AppDatabase,
@@ -326,6 +340,9 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof RateLimitedError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.tooManyRequests, headers: {[API_HEADER.retryAfter]: String(error.retryAfterSeconds)}});
+  }
+  if (error instanceof ConflictError) {
+    return Response.json({error: error.message}, {status: HTTP_STATUS.conflict});
   }
   if (error instanceof IdempotencyConflictError) {
     return Response.json({error: error.message}, {status: HTTP_STATUS.unprocessable});

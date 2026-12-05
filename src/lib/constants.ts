@@ -364,12 +364,18 @@ export const API_ROUTES = {
   retention: `${API_PATH_PREFIX}/retention/apply`,
   /** [42] Code-host tokens, stored encrypted: list and add; `/:id/rotate` and `/:id/revoke` (Admin only). */
   sourceCredentials: `${API_PATH_PREFIX}/settings/source-credentials`,
-  /** [42] The daily job syncs every linked repository (Admin only). */
+  /** [42] The daily job syncs every linked repository (Admin only); [86] and reads Azure. */
   sourcesSync: `${API_PATH_PREFIX}/sources/sync`,
   /** [87] The Microsoft Entra ID connection (Admin only): `GET` its status, `POST` connects it; `POST …/disconnect`. */
   entraConnection: `${API_PATH_PREFIX}/settings/entra`,
   /** [87] Reads Microsoft Entra ID now (Admin only); the daily job reads it with `POST /api/sources/sync`. */
   entraSync: `${API_PATH_PREFIX}/sources/entra/sync`,
+  /** [86] The Azure connection: `GET`, `POST` connects or replaces it, `DELETE` disconnects (Admin only). */
+  azureSettings: `${API_PATH_PREFIX}/settings/azure`,
+  /** [86] Reads Azure now (Admin only). */
+  azureSync: `${API_PATH_PREFIX}/sources/azure/sync`,
+  /** [86] An Azure resource: `/:id/link` links it to an app (Admin only). */
+  azureResources: `${API_PATH_PREFIX}/settings/azure/resources`,
   /** [79] CSV import of who has access to which application (a dry run, then the commit). */
   accessImportDryRun: `${API_PATH_PREFIX}/access/import/dry-run`,
   accessImport: `${API_PATH_PREFIX}/access/import`,
@@ -738,6 +744,8 @@ export const AUDIT_ACTION = {
   workspaceExported: 'workspace.exported',
   /** [42] A code-host token was added, rotated or revoked (to: which; the note names the token's label, never the token). */
   sourceCredentialChanged: 'source.credential_changed',
+  /** [86] The Azure connection was made, its secret replaced, or it was disconnected (to: which; never the secret). */
+  azureConnectionChanged: 'source.azure_changed',
   /** [37] Someone acknowledged a deadline reminder for the app (the note says which one). */
   alertAcknowledged: 'notice_alert.acknowledged',
   /** [37] Someone put a failed deadline reminder back in the queue for the app. */
@@ -1208,6 +1216,28 @@ export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
 export const MARKDOWN_CONTENT_TYPE = 'text/markdown; charset=utf-8';
 export const AGENT_GUIDE_FILE_NAME = 'app-register-agent-guide.md';
 
+/** [89] The MCP server for AI assistants: where it is served, how it names itself, and its tools. */
+export const MCP_PATH = '/api/mcp';
+export const MCP_SERVER_NAME = 'app-register';
+/** Kept equal to `version` in server.json (a test checks it). */
+export const MCP_SERVER_VERSION = '1.0.0';
+/** One JSON-RPC body: room for the largest deploy report, which a tool call carries. */
+export const MCP_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
+/** What a client must accept to talk Streamable HTTP. */
+export const MCP_ACCEPT = 'application/json, text/event-stream';
+export const MCP_TOOL = {
+  currentWorkspace: 'current_workspace',
+  listApplications: 'list_applications',
+  addApplication: 'add_application',
+  recordPackages: 'record_packages',
+  recordAccess: 'record_access',
+  listNotices: 'list_notices',
+  listPeople: 'list_people',
+  addPerson: 'add_person',
+} as const;
+/** [89] JSON-RPC 2.0's code for a request the server will not take (here: a batch, which MCP 2025-06-18 dropped). */
+export const JSON_RPC_INVALID_REQUEST = -32600;
+
 /**
  * [46] Generated notice summaries (D12: extractive only, no LLM). A notice whose source text is at least this long gets
  * one: its first sentences, quoted as they are, at most this many characters.
@@ -1402,6 +1432,8 @@ export const RESOURCE_KIND = {
   entraConnection: 'entra_connection',
   /** [90] A read-only share link (created or revoked); a replay never shows the token again. */
   shareLink: 'share_link',
+  /** [86] The workspace's Azure connection (connected or its secret replaced); a replay never shows the secret. */
+  azureConnection: 'azure_connection',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -1695,7 +1727,7 @@ export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
 
 // [85] Sync engine: deploy reports, the change log and proposals
 /** Where a fact or a proposal came from. Later sources ([86] Azure, [87] Entra ID) add theirs here. */
-export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops', entraId: 'entra_id'} as const;
+export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id'} as const;
 export const SYNC_SOURCES = Object.values(SYNC_SOURCE);
 export type SyncSource = (typeof SYNC_SOURCES)[number];
 /** How a source is named to people, and as the source of a relationship an API key accepts. */
@@ -1704,6 +1736,7 @@ export const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
   [SYNC_SOURCE.github]: 'GitHub',
   [SYNC_SOURCE.azureDevOps]: 'Azure DevOps',
   [SYNC_SOURCE.entraId]: 'Microsoft Entra ID',
+  [SYNC_SOURCE.azure]: 'Azure',
 };
 /** The sync source of a repository read from each code host. */
 export const SYNC_SOURCE_OF_PROVIDER: Record<SourceProvider, SyncSource> = {
@@ -1719,6 +1752,8 @@ export const CHANGE_KIND = {
   noticeResolved: 'notice_resolved',
   /** [87] How many people signed in to a SaaS app in the register, in the last 30 days, changed (Microsoft Entra ID). */
   signInPeopleChanged: 'sign_in_people_changed',
+  /** [86] An Azure resource linked to the app reports another runtime (subject: the resource's name). */
+  runtimeChanged: 'runtime_changed',
 } as const;
 export const CHANGE_KINDS = Object.values(CHANGE_KIND);
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
@@ -1727,6 +1762,10 @@ export const PROPOSAL_KIND = {
   thirdPartyService: 'third_party_service',
   /** [87] A SaaS app staff sign in to that the register does not list yet: accepting adds it to the register. */
   saasApp: 'saas_app',
+  /** [86] An Azure resource no tag links, whose repository or name points at the app: link it to the app? */
+  azureLink: 'azure_link',
+  /** [86] The same, in an environment the app does not list yet: add it as that environment of the app? */
+  azureEnvironment: 'azure_environment',
   /** [84] A repository of a connected GitHub organisation or Azure DevOps project: accepting adds an in-house app linked to it. */
   repositoryApp: 'repository_app',
 } as const;
@@ -1857,3 +1896,39 @@ export type PlanAllowance = (typeof PLAN_ALLOWANCE)[keyof typeof PLAN_ALLOWANCE]
 export const PLAN_LIMIT_ERROR = {apps: 'plan-limit-apps', sources: 'plan-limit-sources'} as const;
 export const PLAN_LIMIT_ERRORS = Object.values(PLAN_LIMIT_ERROR);
 export type PlanLimitErrorCode = (typeof PLAN_LIMIT_ERRORS)[number];
+
+// [86] Azure connector (Resource Graph)
+/** The only Azure hosts called: Microsoft sign-in for a token, and Azure Resource Manager for Resource Graph. Read-only. */
+export const AZURE_LOGIN_URL = 'https://login.microsoftonline.com';
+export const AZURE_MANAGEMENT_URL = 'https://management.azure.com';
+export const AZURE_RESOURCE_GRAPH_API_VERSION = '2022-10-01';
+/** Rows per Resource Graph page (its maximum), and most pages read; a larger estate is a failure, not a cut list. */
+export const AZURE_PAGE_SIZE = 1000;
+export const AZURE_MAX_PAGES = 10;
+/** The tag that links a resource to an app by the app's id or exact name. Tag names are compared in lower case (Azure's are not case-sensitive). */
+export const AZURE_APP_TAG = 'app-register';
+/** Tags read for a resource's environment, in this order, compared in lower case. No other tag is used. */
+export const AZURE_ENVIRONMENT_TAGS = ['environment', 'env'] as const;
+/** Most tags a resource can have in Azure; a bag with more is not one Azure could answer, and none of it is used. */
+export const AZURE_TAGS_MAX = 50;
+/** The whole read, every call included, fits well inside the daily job's time per call; past it, nothing is written. */
+export const AZURE_READ_DEADLINE_MS = 120_000;
+/** What App Register reads from Azure. */
+export const AZURE_RESOURCE_KIND = {appService: 'app_service', functionApp: 'function_app', containerApp: 'container_app', database: 'database'} as const;
+export const AZURE_RESOURCE_KINDS = Object.values(AZURE_RESOURCE_KIND);
+export type AzureResourceKind = (typeof AZURE_RESOURCE_KINDS)[number];
+export const AZURE_RESOURCE_KIND_LABEL: Record<AzureResourceKind, string> = {
+  [AZURE_RESOURCE_KIND.appService]: 'App Service',
+  [AZURE_RESOURCE_KIND.functionApp]: 'Function App',
+  [AZURE_RESOURCE_KIND.containerApp]: 'Container App',
+  [AZURE_RESOURCE_KIND.database]: 'Database',
+};
+/** How a resource came to be linked to its app: by its tag, or by a person accepting a proposal. */
+export const AZURE_LINK = {tag: 'tag', person: 'person'} as const;
+export const AZURE_LINKS = Object.values(AZURE_LINK);
+export type AzureLink = (typeof AZURE_LINKS)[number];
+/** Longest resource name, group, subscription name, location or runtime kept; an id is longer. */
+export const AZURE_NAME_MAX_LENGTH = 260;
+export const AZURE_ID_MAX_LENGTH = 1000;
+/** Most unlinked resources the Azure card lists by name; the rest are counted. */
+export const AZURE_UNLINKED_SHOWN = 20;

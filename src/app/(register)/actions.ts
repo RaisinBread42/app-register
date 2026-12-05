@@ -551,14 +551,43 @@ export async function connectEntraAction(idempotencyKey: string, input: {tenantI
   return result;
 }
 
+/** [86] Connect Azure, or replace its service principal (Admin only); Azure is read once it is saved. */
+export async function connectAzureAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectAzure(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
 export async function disconnectEntraAction(idempotencyKey: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().disconnectEntra(idempotencyKey));
   revalidatePath(ROUTES.settings);
   return result;
 }
 
+export async function disconnectAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectAzure());
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
 export async function syncEntraAction(): Promise<ActionResult> {
   const result = await runAction(() => apiClient().syncEntra());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
+/** [86] Link an Azure resource no app is linked to yet to an application (Admin only). */
+export async function linkAzureResourceAction(resourceId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkAzureResource(resourceId, appId));
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
+/** [86] Read Azure now; a failure shows on the Azure card, not as an error. */
+export async function syncAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncAzure());
   revalidatePath(ROUTES.settings);
   revalidatePath(ROUTES.changes);
   return result;

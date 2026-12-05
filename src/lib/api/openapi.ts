@@ -9,6 +9,10 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  MCP_ACCEPT,
+  MCP_PATH,
+  MCP_REQUEST_MAX_BYTES,
+  MCP_TOOL,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
   WORKSPACE_NAME_MAX_LENGTH,
@@ -115,6 +119,8 @@ import {
   HAND_OVER_ITEMS,
   API_KEY_PURPOSES,
   CHANGE_KINDS,
+  AZURE_RESOURCE_KINDS,
+  AZURE_UNLINKED_SHOWN,
   CHANGES_WINDOW_DAYS,
   DEPLOY_FIELD_MAX_LENGTH,
   DEPLOY_REPORT_MAX_BYTES,
@@ -153,6 +159,8 @@ const text: Schema = {type: 'string'};
 const id: Schema = {type: 'string', format: 'uuid'};
 const day: Schema = {type: 'string', format: 'date'};
 const timestamp: Schema = {type: 'string', format: 'date-time'};
+/** [89] A JSON-RPC 2.0 body is one message (an object) or a batch (an array). */
+const jsonRpcTypes = ['object', 'array'];
 
 /** A response object with these required keys and nothing else. */
 function strict(properties: Record<string, Schema>, optional: string[] = []): Schema {
@@ -181,6 +189,8 @@ const errors = {
   422: json(ref('Error'), 'Idempotency-Key already used for a different request'),
   500: json(ref('Error'), 'Unexpected error (details are logged by error code only)'),
 };
+/** [86] Something changed what the request was about meanwhile (a resource linked to another app): nothing was written. */
+const conflict = json(ref('Error'), 'What the request was about changed meanwhile; nothing was written');
 
 /** [83] A 403 that is either a scope refusal (no code) or a free workspace at its limit (`code`: which limit). */
 const planLimited = json(
@@ -188,6 +198,7 @@ const planLimited = json(
   `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
 );
 const errorsAtPlanLimit = {...errors, 403: planLimited};
+const mcpMessage = ref('McpMessage');
 
 const pathId = (name: string, description: string) => ({
   name,
@@ -422,6 +433,11 @@ const hostingCheckFields = {
 
 const schemas = {
   Error: strict({error: text}),
+  /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
+  McpMessage: {
+    type: jsonRpcTypes,
+    description: 'JSON-RPC 2.0: {jsonrpc, id, result} or {jsonrpc, id, error: {code, message}}; an array for a batch',
+  },
   App: strict(appProperties),
   AppDetail: strict({
     ...appProperties,
@@ -842,14 +858,15 @@ const schemas = {
     lastError: {...nullable('string'), description: 'Why the latest read failed (never the secret)'},
     signInsCountedAt: {...nullable('string', {format: 'date-time'}), description: `When the people who signed in (last ${ENTRA_SIGN_IN_WINDOW_DAYS} days) were last counted`},
     signInsError: {...nullable('string'), description: 'Why the latest read could not count sign-ins (a permission or licence missing): the counts are then the earlier ones, never zero'},
+    credentialsChangedAt: {...nullable('string', {format: 'date-time'}), description: 'When the credentials were set, while no read has worked with them yet (not checked); null once one has'},
     apps: {type: 'integer', description: 'SaaS apps the reads listed (Microsoft first-party apps excluded)'},
-    appsInRegister: {type: 'integer', description: 'How many of them are in the register'},
+    appsInRegister: {type: 'integer', description: 'How many of them are active applications in the register'},
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
   EntraSync: strict({
     isOk: {type: 'boolean', description: 'False: nothing was written, and the connection says why (stale, never "nothing found")'},
-    apps: {type: 'integer'},
+    apps: {...nullable('integer'), description: 'SaaS apps listed; null when the read failed (nothing was listed, which is not zero apps)'},
     proposed: {type: 'integer', description: 'New SaaS apps proposed for the register'},
     facts: {type: 'integer', description: 'Changes in how many people signed in to an app in the register'},
     isCounted: {type: 'boolean', description: 'Whether sign-ins were counted this time'},
@@ -894,6 +911,40 @@ const schemas = {
     project: {...nullable('string'), description: '[84] Azure DevOps: the project whose repositories are read; null for GitHub'},
     createdAt: timestamp,
     updatedAt: timestamp,
+  }),
+  AzureConnection: strict({
+    tenantId: id,
+    clientId: id,
+    hint: {...text, description: 'The last four characters of the client secret; the secret itself is never answered'},
+    connectedAt: timestamp,
+    updatedAt: timestamp,
+    lastAttemptAt: nullable('string', {format: 'date-time'}),
+    lastSuccessAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that worked'},
+    lastError: {...nullable('string'), description: 'Why the last read failed, and how to fix it'},
+    subscriptionCount: {...nullable('integer'), description: 'Subscriptions the last good read could see'},
+    skippedCount: {...nullable('integer'), description: 'Rows the last good read skipped: their values were not ones Azure could have'},
+    resourceCount: {type: 'integer'},
+    linkedCount: {type: 'integer', description: 'Resources linked to an app, by its tag or by a person'},
+    unlinked: {
+      type: 'array',
+      maxItems: AZURE_UNLINKED_SHOWN,
+      items: strict({
+        id,
+        name: text,
+        kind: {type: 'string', enum: [...AZURE_RESOURCE_KINDS]},
+        place: {...text, description: "Its resource group, and a database's server"},
+        subscriptionName: nullable('string'),
+      }),
+    },
+  }),
+  AzureSync: strict({
+    isOk: {type: 'boolean'},
+    error: {...nullable('string'), description: 'Why the read failed, and how to fix it'},
+    resources: {type: 'integer'},
+    linked: {type: 'integer'},
+    proposed: {type: 'integer', description: 'New proposals: link a resource to an app, or add it as an environment'},
+    facts: {type: 'integer', description: 'Runtime changes recorded in the change log'},
+    skipped: {type: 'integer', description: 'Rows whose values were not ones Azure could have'},
   }),
   Repository: strict({
     appId: id,
@@ -2029,7 +2080,7 @@ export const openApiSpec = {
           required: true,
           content: {'application/json': {schema: input({decision: {type: 'string', enum: [...PROPOSAL_DECISIONS]}, ownerId: {...id, description: '[87] Who owns a new SaaS app when it is accepted; defaults to the person with your email'}}, ['decision'])}},
         },
-        responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors},
+        responses: {200: json(strict({proposal: ref('Proposal')}), 'Decided'), ...errors, 409: conflict},
       },
     },
     '/api/apps/{id}/access': {
@@ -2115,9 +2166,16 @@ export const openApiSpec = {
     },
     '/api/sources/sync': {
       post: {
-        summary: '[42] The daily job reads every linked repository of an active application, then [87] Microsoft Entra ID (Admin only). Safe to repeat',
+        summary: '[42] The daily job reads every linked repository of an active application, then [86] Azure and [87] Microsoft Entra ID (Admin only). Safe to repeat',
         responses: {
-          200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}), entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'}}), 'Synced'),
+          200: json(
+            strict({
+              sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}),
+              azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
+              entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
+            }),
+            'Synced',
+          ),
           401: errors[401],
           403: errors[403],
           500: errors[500],
@@ -2148,6 +2206,66 @@ export const openApiSpec = {
         summary: '[87] Disconnect Microsoft Entra ID (Admin only): the secret is wiped for good and the reads stop; what was read stays. Needs an Idempotency-Key',
         parameters: [idempotencyKey],
         responses: {200: json(strict({connection: ref('EntraConnection')}), 'Disconnected'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
+      },
+    },
+    '/api/sources/azure/sync': {
+      post: {
+        summary: '[86] Read Azure now (Admin only): Resource Graph across every subscription the service principal can see. 404 when Azure is not connected. Safe to repeat',
+        responses: {200: json(strict({azure: ref('AzureSync')}), 'Read'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/settings/azure': {
+      get: {
+        summary: '[86] The Azure connection and what its reads found, or null; never the client secret (Admin only)',
+        responses: {200: json(strict({azure: {oneOf: [ref('AzureConnection'), {type: 'null'}]}, isKeySet: {type: 'boolean', description: 'Whether CREDENTIALS_KEY is set, so a secret can be stored'}}), 'Azure'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+      post: {
+        summary:
+          '[86] Connect Azure with a service principal that holds the Reader role only, or replace it (Admin only). The client secret is encrypted before it is stored and never answered again; Azure is read once it is saved. 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key',
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({tenantId: id, clientId: id, clientSecret: text}, ['tenantId', 'clientId', 'clientSecret'])}}},
+        responses: {200: json(strict({azure: ref('AzureConnection')}), 'Connected'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
+      },
+      delete: {
+        summary: '[86] Disconnect Azure (Admin only): the connection and its secret are deleted; the resources read, their links and the facts recorded stay',
+        responses: {204: {description: 'Disconnected'}, 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+      },
+    },
+    '/api/settings/azure/resources/{id}/link': {
+      post: {
+        summary: '[86] Link an Azure resource no app is linked to yet to an active app (Admin only), with an audit event; its open proposals are closed. Safe to repeat',
+        parameters: [pathId('id', 'Azure resource id (as `unlinked` lists it)')],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: id}, ['appId'])}}},
+        responses: {
+          200: json(strict({azure: {oneOf: [ref('AzureConnection'), {type: 'null'}]}}), 'Linked'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          409: conflict,
+          500: errors[500],
+        },
+      },
+    },
+    [MCP_PATH]: {
+      post: {
+        summary: '[89] App Register as an MCP server for AI assistants (Streamable HTTP, stateless, JSON answers)',
+        description:
+          'The body is one JSON-RPC message of the Model Context Protocol (initialize, tools/list, tools/call); a batch is a 400. ' +
+          `The tools are ${Object.values(MCP_TOOL).join(', ')}. Each tool call is made through its REST route with the same bearer token, so its rights, scopes and audit trail are that route's: ` +
+          "an AI agent's session ([59]) or an API key, bound to one workspace. Every record_packages report sent here removes nothing, whatever the token. A refused or failed call answers 200 with a tool result marked isError that keeps the route's status and error. " +
+          `Send Accept: ${MCP_ACCEPT}. 401 without a valid token, before anything is read; 406 without that Accept; 413 over ${MCP_REQUEST_MAX_BYTES / BYTES_PER_MB} MB; 415 for a body that is not JSON. There is no GET stream (405).`,
+        requestBody: {required: true, content: {'application/json': {schema: {type: jsonRpcTypes, description: 'One JSON-RPC 2.0 message'}}}},
+        responses: {
+          200: json(mcpMessage, 'The JSON-RPC answer (a tool result, or a JSON-RPC error)'),
+          202: {description: 'Notifications only: nothing to answer'},
+          400: json(mcpMessage, 'Not a JSON-RPC message, or a batch: send one message per request'),
+          401: errors[401],
+          406: json(mcpMessage, 'The client does not accept JSON and event streams'),
+          413: json(mcpMessage, 'The body is too large'),
+          415: json(mcpMessage, 'The body is not JSON'),
+          500: errors[500],
+        },
       },
     },
     '/api/workspace': {

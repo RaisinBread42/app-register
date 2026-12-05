@@ -3,6 +3,9 @@ import {
   ALERT_RECIPIENTS_MAX,
   AUDIT_ACTION,
   CHANGE_KIND,
+  ENTRA_SIGN_IN_WINDOW_DAYS,
+  type ChangeKind,
+  PROPOSAL_KIND,
   DIGEST_CHANGES_PER_APP,
   AUDIT_SUBJECT,
   DELIVERY_ERROR_MAX_LENGTH,
@@ -311,31 +314,58 @@ export function digestContent(facts: RunFacts, personId: string, week: DigestWee
     staleSources: facts.stale.map((source) => ({name: source.name, appNames: source.appNames.filter((name) => myNames.has(name))})).filter((source) => source.appNames.length > 0),
     handled: myMatches.filter((match) => match.status === MATCH_STATUS.handled && isInWeek(match.statusChangedAt, week, timeZone)).map(asNotice),
     newThisWeek: [
-      ...facts.proposals.filter((proposal) => nameOf.has(proposal.appId) && isInWeek(proposal.proposedAt, week, timeZone)).map((proposal) => ({appName: nameOf.get(proposal.appId)!, text: `add ${proposal.subjectName} as a third-party service? (${proposal.evidence} arrived; decide in ${PRODUCT_NAME})`})),
+      ...facts.proposals.filter((proposal) => nameOf.has(proposal.appId) && isInWeek(proposal.proposedAt, week, timeZone)).map((proposal) => ({appName: nameOf.get(proposal.appId)!, text: proposalLine(proposal)})),
       ...mine.flatMap((app) => {
         const changes = facts.changes.filter((change) => change.appId === app.id && isInWeek(change.occurredAt, week, timeZone));
-        return changes.length ? [{appName: app.name, text: changesLine(changes)}] : [];
+        const text = changes.length ? changesLine(changes) : '';
+        return text ? [{appName: app.name, text}] : [];
       }),
     ],
   };
 }
 
+/** [85] A proposal to decide, in a few words; [86] an Azure resource names what it is. */
+function proposalLine(proposal: ProposalFact): string {
+  switch (proposal.kind) {
+    case PROPOSAL_KIND.thirdPartyService:
+      return `add ${proposal.subjectName} as a third-party service? (${proposal.evidence} arrived; decide in ${PRODUCT_NAME})`;
+    case PROPOSAL_KIND.azureEnvironment:
+      return `add the Azure ${proposal.subjectDetail} ${proposal.subjectName} as an environment? (decide in ${PRODUCT_NAME})`;
+    case PROPOSAL_KIND.azureLink:
+      return `link the Azure ${proposal.subjectDetail} ${proposal.subjectName}? (decide in ${PRODUCT_NAME})`;
+    case PROPOSAL_KIND.saasApp:
+    case PROPOSAL_KIND.repositoryApp:
+      return `add ${proposal.subjectName} to the register? (decide in ${PRODUCT_NAME})`;
+  }
+}
+
 /** [85] What changed on one application in the week, in a few words each: "added twilio 5.3.0, xlsx 0.20.3 → 0.20.4". */
 function changesLine(changes: ChangeFact[]): string {
-  const words = changes.map((change) => {
-    switch (change.kind) {
-      case CHANGE_KIND.packageAdded:
-        return `added ${change.subject} ${change.toValue}`;
-      case CHANGE_KIND.packageRemoved:
-        return `removed ${change.subject}`;
-      case CHANGE_KIND.packageChanged:
-        return `${change.subject} ${change.fromValue} → ${change.toValue}`;
-      case CHANGE_KIND.noticeResolved:
-        return `a notice on ${change.subject} closed by build ${change.buildId}`;
-    }
-  });
+  const words = changes.map(changeWords).filter((text) => text !== '');
   const shown = words.slice(0, DIGEST_CHANGES_PER_APP).join(', ');
   return words.length > DIGEST_CHANGES_PER_APP ? `${shown} and ${words.length - DIGEST_CHANGES_PER_APP} more` : shown;
+}
+
+/** One change in a few words; a kind this digest does not know says nothing (never a blank item). */
+function changeWords(change: ChangeFact): string {
+  const kind = change.kind as ChangeKind;
+  switch (kind) {
+    case CHANGE_KIND.packageAdded:
+      return `added ${change.subject} ${change.toValue}`;
+    case CHANGE_KIND.packageRemoved:
+      return `removed ${change.subject}`;
+    case CHANGE_KIND.packageChanged:
+      return `${change.subject} ${change.fromValue} → ${change.toValue}`;
+    case CHANGE_KIND.noticeResolved:
+      return `a notice on ${change.subject} closed by build ${change.buildId}`;
+    case CHANGE_KIND.runtimeChanged:
+      return `${change.subject} runtime ${change.fromValue} → ${change.toValue}`;
+    case CHANGE_KIND.signInPeopleChanged:
+      return `people who signed in, last ${ENTRA_SIGN_IN_WINDOW_DAYS} days: ${change.fromValue} → ${change.toValue}`;
+    default:
+      kind satisfies never;
+      return '';
+  }
 }
 
 /** What the next run would send to whom for the last complete week; sends nothing and records nothing. */

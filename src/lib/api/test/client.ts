@@ -73,6 +73,9 @@ import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
 import * as entraSyncRoute from '@/app/api/sources/entra/sync/route';
 import * as entraConnectionRoute from '@/app/api/settings/entra/route';
 import * as entraDisconnectRoute from '@/app/api/settings/entra/disconnect/route';
+import * as azureSettingsRoute from '@/app/api/settings/azure/route';
+import * as azureSyncRoute from '@/app/api/sources/azure/sync/route';
+import * as azureResourceLinkRoute from '@/app/api/settings/azure/resources/[id]/link/route';
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
@@ -98,6 +101,7 @@ import * as agentRequestDecision from '@/app/api/agent-connections/requests/[cod
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
+import * as mcpRoute from '@/app/api/mcp/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
 import * as workspaceInvitationsRoute from '@/app/api/workspace/invitations/route';
 import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations/[id]/revoke/route';
@@ -166,6 +170,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/digests/dry-run': digestsDryRunRoute,
   '/api/digests/send': digestsSendRoute,
   '/api/workspace/export': workspaceExportRoute,
+  '/api/mcp': mcpRoute,
   '/api/workspace': workspaceRoute,
   '/api/workspace/plan': workspacePlanRoute,
   '/api/workspace/invitations': workspaceInvitationsRoute,
@@ -186,6 +191,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sources/entra/sync': entraSyncRoute,
   '/api/settings/entra': entraConnectionRoute,
   '/api/settings/entra/disconnect': entraDisconnectRoute,
+  '/api/settings/azure': azureSettingsRoute,
+  '/api/sources/azure/sync': azureSyncRoute,
+  '/api/settings/azure/resources/{id}/link': azureResourceLinkRoute,
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,

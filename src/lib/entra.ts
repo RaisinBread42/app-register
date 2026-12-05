@@ -9,7 +9,7 @@ import {
   MICROSOFT_GRAPH_URL,
 } from '@/lib/constants';
 import {cleanText} from '@/lib/monitoring/feed-values';
-import {parseJson, SourceReadError, timedGet, timedPost} from '@/lib/source-read';
+import {parseJson, SourceReadError, timedGet, timedRequest} from '@/lib/source-read';
 
 /**
  * [87] The only calls App Register makes to Microsoft, all read-only, as an app registration with client credentials:
@@ -19,8 +19,8 @@ import {parseJson, SourceReadError, timedGet, timedPost} from '@/lib/source-read
  *    Needs Application.Read.All.
  * 3. GET graph.microsoft.com/v1.0/auditLogs/signIns since a date: successful sign-ins, to count the people per app.
  *    Needs AuditLog.Read.All and an Entra ID P1 or P2 licence; without them only the counts are missing.
- * Each answer names people (user ids, and more when Graph ignores `$select`): only the app's id and a count of distinct
- * users leave this module, never who. Paging links are followed only on graph.microsoft.com. Redirects are not
+ * Each sign-in names a person: only its app id and user id are kept as each page arrives, the user ids only to count
+ * distinct people per app in memory; a count per app leaves this module, never who. Paging links are followed only on graph.microsoft.com. Redirects are not
  * followed, every call has a time limit, and the secret and token never appear in an error.
  */
 
@@ -58,7 +58,12 @@ export async function entraToken(settings: EntraSettings, send: typeof fetch = f
     throw new SourceReadError('The tenant id and client id must be the GUIDs shown on the app registration');
   }
   const form = new URLSearchParams({client_id: settings.clientId, client_secret: settings.clientSecret, scope: MICROSOFT_GRAPH_SCOPE, grant_type: 'client_credentials'});
-  const answer = await timedPost(`${ENTRA_LOGIN_URL}/${settings.tenantId}/oauth2/v2.0/token`, form, send, LOGIN_HOST);
+  const answer = await timedRequest(
+    `${ENTRA_LOGIN_URL}/${settings.tenantId}/oauth2/v2.0/token`,
+    {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded', accept: 'application/json'}, body: form.toString()},
+    send,
+    LOGIN_HOST,
+  );
   if (answer.response.status !== HTTP_STATUS.ok) {
     // Microsoft's error text can echo the client id; only the status is kept.
     throw new SourceReadError(`Microsoft sign-in refused the app registration (${answer.response.status}): check the tenant id, client id and client secret, and that the secret has not expired`);
@@ -70,18 +75,28 @@ export async function entraToken(settings: EntraSettings, send: typeof fetch = f
   return token;
 }
 
-/** Every page of a Graph list, following `@odata.nextLink` on Graph only, at most `maxPages`. */
-async function graphPages(firstUrl: string, token: string, send: typeof fetch, maxPages: number, fail: (status: number) => SourceReadError): Promise<unknown[]> {
+type PageRules<T> = {
+  maxPages: number;
+  /** Why a page was refused, by its HTTP status. */
+  fail: (status: number) => SourceReadError;
+  /** What to say when the list goes on past `maxPages`: nothing from a cut list is used. */
+  tooMany: string;
+  /** What is kept of each item as soon as its page arrives; the rest of the item is dropped. */
+  pick: (item: unknown) => T;
+};
+
+/** Every page of a Graph list, following `@odata.nextLink` on Graph only, at most `rules.maxPages`. */
+async function graphPages<T>(firstUrl: string, token: string, send: typeof fetch, rules: PageRules<T>): Promise<T[]> {
   const headers = {authorization: `Bearer ${token}`, accept: 'application/json'};
-  const items: unknown[] = [];
+  const items: T[] = [];
   let url: string | null = firstUrl;
   for (let page = 0; url !== null; page += 1) {
-    if (page === maxPages) {
-      throw new SourceReadError(`Microsoft Graph listed more than ${maxPages} pages: nothing was counted from a cut list`);
+    if (page === rules.maxPages) {
+      throw new SourceReadError(rules.tooMany);
     }
     const answer = await timedGet(url, headers, send, GRAPH_HOST);
     if (answer.response.status !== HTTP_STATUS.ok) {
-      throw fail(answer.response.status);
+      throw rules.fail(answer.response.status);
     }
     const text = await answer.body();
     if (text === null) {
@@ -91,7 +106,7 @@ async function graphPages(firstUrl: string, token: string, send: typeof fetch, m
     if (!body || !Array.isArray(body.value)) {
       throw new SourceReadError('Microsoft Graph answered in an unexpected shape');
     }
-    items.push(...body.value);
+    items.push(...body.value.map(rules.pick));
     const next = body['@odata.nextLink'];
     if (next !== undefined && (typeof next !== 'string' || !next.startsWith(`${MICROSOFT_GRAPH_URL}/`))) {
       throw new SourceReadError('Microsoft Graph sent a paging link to another host: it was not followed');
@@ -108,12 +123,15 @@ async function graphPages(firstUrl: string, token: string, send: typeof fetch, m
  */
 export async function listEntraApps(tenantId: string, token: string, send: typeof fetch = fetch): Promise<EntraApp[]> {
   const query = new URLSearchParams({$select: 'appId,displayName,appOwnerOrganizationId,servicePrincipalType', $top: APP_PAGE_SIZE});
-  const items = await graphPages(`${MICROSOFT_GRAPH_URL}/v1.0/servicePrincipals?${query}`, token, send, ENTRA_MAX_APP_PAGES, (status) =>
-    graphFailure(status, 'enterprise applications', 'Application.Read.All'),
-  );
+  const items = await graphPages(`${MICROSOFT_GRAPH_URL}/v1.0/servicePrincipals?${query}`, token, send, {
+    maxPages: ENTRA_MAX_APP_PAGES,
+    fail: (status) => graphFailure(status, 'enterprise applications', 'Application.Read.All'),
+    tooMany: `Microsoft Graph listed more than ${ENTRA_MAX_APP_PAGES} pages of enterprise applications: nothing was used from a cut list`,
+    pick: (item) => item as {appId?: unknown; displayName?: unknown; appOwnerOrganizationId?: unknown; servicePrincipalType?: unknown} | null,
+  });
   const excluded = new Set<string>([...MICROSOFT_FIRST_PARTY_TENANTS, tenantId.toLowerCase()]);
   const apps = new Map<string, EntraApp>();
-  for (const item of items as {appId?: unknown; displayName?: unknown; appOwnerOrganizationId?: unknown; servicePrincipalType?: unknown}[]) {
+  for (const item of items) {
     const owner = typeof item?.appOwnerOrganizationId === 'string' ? item.appOwnerOrganizationId.toLowerCase() : '';
     const name = typeof item?.displayName === 'string' ? cleanText(item.displayName, FEED_NAME_MAX_LENGTH) : '';
     if (item?.servicePrincipalType !== SERVICE_PRINCIPAL_TYPE_APPLICATION || !isGuid(item.appId) || name === '' || excluded.has(owner)) {
@@ -129,12 +147,19 @@ export async function listEntraApps(tenantId: string, token: string, send: typeo
  * user ids are counted here and dropped; nothing about a person is returned.
  */
 export async function countEntraSignIns(token: string, since: Date, send: typeof fetch = fetch): Promise<Map<string, number>> {
-  const query = new URLSearchParams({$filter: `createdDateTime ge ${since.toISOString()} and status/errorCode eq 0`, $select: 'appId,userId', $top: SIGN_IN_PAGE_SIZE});
-  const items = await graphPages(`${MICROSOFT_GRAPH_URL}/v1.0/auditLogs/signIns?${query}`, token, send, ENTRA_MAX_SIGN_IN_PAGES, (status) =>
-    graphFailure(status, 'sign-ins', 'AuditLog.Read.All (with an Entra ID P1 or P2 licence)'),
-  );
+  // No $select: Graph's sign-in list does not honour it reliably, so each item arrives whole and only its two ids are kept.
+  const query = new URLSearchParams({$filter: `createdDateTime ge ${since.toISOString()} and status/errorCode eq 0`, $top: SIGN_IN_PAGE_SIZE});
+  const items = await graphPages(`${MICROSOFT_GRAPH_URL}/v1.0/auditLogs/signIns?${query}`, token, send, {
+    maxPages: ENTRA_MAX_SIGN_IN_PAGES,
+    fail: (status) => graphFailure(status, 'sign-ins', 'AuditLog.Read.All (with an Entra ID P1 or P2 licence)'),
+    tooMany: `Too many sign-ins to count this month (more than ${ENTRA_MAX_SIGN_IN_PAGES} pages); earlier counts kept`,
+    pick: (item) => {
+      const signIn = item as {appId?: unknown; userId?: unknown} | null;
+      return {appId: signIn?.appId, userId: signIn?.userId};
+    },
+  });
   const people = new Map<string, Set<string>>();
-  for (const item of items as {appId?: unknown; userId?: unknown}[]) {
+  for (const item of items) {
     if (isGuid(item?.appId) && isGuid(item.userId)) {
       const appId = item.appId.toLowerCase();
       const seen = people.get(appId) ?? new Set<string>();

@@ -28,6 +28,7 @@ import {vendorOfPackage} from '@/lib/package-vendors';
 import {actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {createApp} from './apps';
+import {acceptAzureProposal} from './azure-resources';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -157,6 +158,39 @@ export async function propose(db: AppDatabase, workspaceId: string, input: Propo
   return created.length > 0;
 }
 
+/** The subjects of every proposal of this kind ever made in the workspace, whatever was decided: each is asked once. */
+export async function proposedSubjects(db: AppDatabase, workspaceId: string, kind: ProposalKind): Promise<Set<string>> {
+  const rows = await db.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, kind)));
+  return new Set(rows.map((row) => row.subjectKey));
+}
+
+/** Brings the detail of a still-open proposal up to date (what the source saw last); a decided one keeps what was decided on. */
+export async function updateOpenProposalDetail(db: AppDatabase, workspaceId: string, kind: ProposalKind, subjectKey: string, subjectDetail: string): Promise<void> {
+  await db
+    .update(proposals)
+    .set({subjectDetail})
+    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, kind), eq(proposals.subjectKey, subjectKey), eq(proposals.status, PROPOSAL_STATUS.open)));
+}
+
+/**
+ * Ignores open proposals a source no longer needs answered (the app was added by hand, or the source now reads somewhere
+ * else), as `actor`, so New this week stops asking. One subject, or with `subjectKey` left out every one of that source.
+ */
+export async function ignoreOpenProposals(db: AppDatabase, workspaceId: string, actor: Actor, match: {source: SyncSource; kind: ProposalKind; subjectKey?: string}): Promise<void> {
+  await db
+    .update(proposals)
+    .set({status: PROPOSAL_STATUS.ignored, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedByKeyId: actor.keyId, decidedAt: new Date()})
+    .where(
+      and(
+        eq(proposals.workspaceId, workspaceId),
+        eq(proposals.source, match.source),
+        eq(proposals.kind, match.kind),
+        eq(proposals.status, PROPOSAL_STATUS.open),
+        match.subjectKey === undefined ? undefined : eq(proposals.subjectKey, match.subjectKey),
+      ),
+    );
+}
+
 /** The facts of what an import or a deploy changed. */
 export function recordPackageFacts(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], from: ChangeSource): Promise<void> {
   return recordFacts(
@@ -261,6 +295,9 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
     }
     await tx.update(discoveredRepositories).set({appId}).where(eq(discoveredRepositories.id, found.id));
   },
+  /** [86] The Azure resource is linked to the app; for an environment, the app lists it too. */
+  [PROPOSAL_KIND.azureLink]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, false),
+  [PROPOSAL_KIND.azureEnvironment]: (tx, workspaceId, proposal) => acceptAzureProposal(tx, workspaceId, proposal, true),
 };
 
 /**
@@ -462,13 +499,13 @@ export async function factsBetween(db: AppDatabase, workspaceId: string, appIds:
 }
 
 /** [40] Open proposals for some applications, for the weekly digest. */
-export async function openProposalsFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<{appId: string; subjectName: string; evidence: string; proposedAt: Date}[]> {
+export async function openProposalsFor(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<{appId: string; kind: ProposalKind; subjectName: string; subjectDetail: string | null; evidence: string; proposedAt: Date}[]> {
   if (appIds.length === 0) {
     return [];
   }
   return db
     // `inArray` keeps only proposals of these applications, so app_id is never null here.
-    .select({appId: sql<string>`${proposals.appId}`, subjectName: proposals.subjectName, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
+    .select({appId: sql<string>`${proposals.appId}`, kind: proposals.kind, subjectName: proposals.subjectName, subjectDetail: proposals.subjectDetail, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.appId, appIds), eq(proposals.status, PROPOSAL_STATUS.open)))
     .orderBy(proposals.proposedAt);
