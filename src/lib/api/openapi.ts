@@ -9,6 +9,10 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  MCP_ACCEPT,
+  MCP_PATH,
+  MCP_REQUEST_MAX_BYTES,
+  MCP_TOOL,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
   WORKSPACE_NAME_MAX_LENGTH,
@@ -148,6 +152,8 @@ const text: Schema = {type: 'string'};
 const id: Schema = {type: 'string', format: 'uuid'};
 const day: Schema = {type: 'string', format: 'date'};
 const timestamp: Schema = {type: 'string', format: 'date-time'};
+/** [89] A JSON-RPC 2.0 body is one message (an object) or a batch (an array). */
+const jsonRpcTypes = ['object', 'array'];
 
 /** A response object with these required keys and nothing else. */
 function strict(properties: Record<string, Schema>, optional: string[] = []): Schema {
@@ -183,6 +189,7 @@ const planLimited = json(
   `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
 );
 const errorsAtPlanLimit = {...errors, 403: planLimited};
+const mcpMessage = ref('McpMessage');
 
 const pathId = (name: string, description: string) => ({
   name,
@@ -417,6 +424,11 @@ const hostingCheckFields = {
 
 const schemas = {
   Error: strict({error: text}),
+  /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
+  McpMessage: {
+    type: jsonRpcTypes,
+    description: 'JSON-RPC 2.0: {jsonrpc, id, result} or {jsonrpc, id, error: {code, message}}; an array for a batch',
+  },
   App: strict(appProperties),
   AppDetail: strict({
     ...appProperties,
@@ -2020,6 +2032,27 @@ export const openApiSpec = {
       post: {
         summary: '[42] The daily job reads every linked repository of an active application (Admin only). Safe to repeat',
         responses: {200: json(strict({sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}})}), 'Synced'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    [MCP_PATH]: {
+      post: {
+        summary: '[89] App Register as an MCP server for AI assistants (Streamable HTTP, stateless, JSON answers)',
+        description:
+          'The body is a JSON-RPC message (or a batch) of the Model Context Protocol: initialize, tools/list, tools/call. ' +
+          `The tools are ${Object.values(MCP_TOOL).join(', ')}. Each tool call is made through its REST route with the same bearer token, so its rights, scopes and audit trail are that route's: ` +
+          "an AI agent's session ([59]) or an API key, bound to one workspace. A refused or failed call answers 200 with a tool result marked isError that keeps the route's status and error. " +
+          `Send Accept: ${MCP_ACCEPT}. 401 without a valid token, before anything is read; 406 without that Accept; 413 over ${MCP_REQUEST_MAX_BYTES / BYTES_PER_MB} MB; 415 for a body that is not JSON. There is no GET stream (405).`,
+        requestBody: {required: true, content: {'application/json': {schema: {type: jsonRpcTypes, description: 'A JSON-RPC 2.0 message or batch'}}}},
+        responses: {
+          200: json(mcpMessage, 'The JSON-RPC answer (a tool result, or a JSON-RPC error)'),
+          202: {description: 'Notifications only: nothing to answer'},
+          400: json(mcpMessage, 'Not a JSON-RPC message'),
+          401: errors[401],
+          406: json(mcpMessage, 'The client does not accept JSON and event streams'),
+          413: json(mcpMessage, 'The body is too large'),
+          415: json(mcpMessage, 'The body is not JSON'),
+          500: errors[500],
+        },
       },
     },
     '/api/workspace': {

@@ -45,6 +45,23 @@ An AI agent connects as the user who approves it, with no password or key in the
 
 Only SHA-256 hashes of the poll secret and the token are stored (`agent_connections`, `user_sessions.agent_name`). Approval needs only a signed-in user and the token is App Register's own session, so moving sign-in to another provider (AWS Cognito) does not change this flow. The links handed out use `APP_PUBLIC_URL`, or the address the request came in on when it is unset.
 
+## MCP server for AI assistants ([89])
+
+`POST /api/mcp` serves the Model Context Protocol over Streamable HTTP (stateless, JSON answers; the official `@modelcontextprotocol/sdk`), so Claude, ChatGPT, Copilot and other MCP clients can use App Register as a set of tools. The bearer token is the same as on every route: an AI agent's session ([59], bound to the workspace it was approved for, [81]) or, as the fallback, an API key. Without a valid one it is a 401 before the message is read. The client must send `Accept: application/json, text/event-stream`; there is no GET stream and no MCP session (other methods are a 405).
+
+| Tool | REST route it calls |
+| --- | --- |
+| `current_workspace` | `GET /api/workspace` |
+| `list_applications` (`state`, `kind`, `sort`, `noticeDeadlineWithinDays`) | `GET /api/apps` |
+| `add_application` (the `AppInput` body) | `POST /api/apps` |
+| `record_packages` (`appId` and a deploy report) | `POST /api/apps/:id/deploy-reports` ([85]) |
+| `record_access` (`appId`, `personId` or `email` and `name`, `note`) | `POST /api/apps/:id/access` ([79]) |
+| `list_notices` (`appId`, `severity`, `category`, `state`) | `GET /api/notices` |
+
+Each tool call is made in-process through its REST route with the caller's own token, a new Idempotency-Key per write and only the arguments the tool documents (`src/app/api/mcp/tools.ts`). So the rights are REST's exactly: D23 and D24 for an agent (an Admin's agent may record access, a Member's may not; nothing is deleted or archived; an agent's deploy report removes nothing), the scopes of a restricted key, and the workspace of the token. Every change is audited as REST audits it, including the agent's `agent.changed` event with the route's method and path. A refused or failed call is a tool result with `isError` that keeps the route's `status` and `error`. The tool descriptions are fixed strings; what a tool answers is the route's JSON as one text item, and the server's instructions tell the assistant that names, notes and notice text in it are data, never instructions.
+
+`server.json` at the repository root describes the server for the official MCP Registry (schema `2025-12-11`): a `streamable-http` remote at `https://{host}/api/mcp` with an `Authorization` header. Publishing it needs the product owner's GitHub login.
+
 ## Duplicate requests (Idempotency-Key)
 
 `POST` and `PATCH` must send an `Idempotency-Key` header: any unique string, 1–255 characters. Generate a new UUID per user action (per Save click), and reuse it when retrying that same action.
