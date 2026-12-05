@@ -4,6 +4,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, appHosting, apps, notices, people, workspaces} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {seedDemoData} from '@/lib/seed/demo-seed';
+import type {RecordChange} from './agent-connections';
 import {ValidationError} from './errors';
 
 /**
@@ -68,9 +69,21 @@ export async function getOnboarding(db: AppDatabase, workspaceId: string): Promi
   };
 }
 
-/** Hides the checklist for the workspace. Safe to repeat: the first dismissal's time is kept. */
-export async function dismissChecklist(db: AppDatabase, workspaceId: string): Promise<Onboarding> {
-  await db.update(workspaces).set({checklistDismissedAt: new Date()}).where(and(eq(workspaces.id, workspaceId), isNull(workspaces.checklistDismissedAt)));
+/**
+ * Hides the checklist for the workspace. Safe to repeat: the first dismissal's time is kept. `recordChange` is called
+ * in the transaction of the first dismissal only.
+ */
+export async function dismissChecklist(db: AppDatabase, workspaceId: string, recordChange?: RecordChange): Promise<Onboarding> {
+  await db.transaction(async (tx) => {
+    const dismissed = await tx
+      .update(workspaces)
+      .set({checklistDismissedAt: new Date()})
+      .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.checklistDismissedAt)))
+      .returning({id: workspaces.id});
+    if (dismissed.length > 0) {
+      await recordChange?.(tx);
+    }
+  });
   return getOnboarding(db, workspaceId);
 }
 

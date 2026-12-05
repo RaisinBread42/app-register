@@ -8,8 +8,8 @@ export async function POST(request: Request, {params}: {params: Promise<{id: str
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId}) => {
-      const sync = await syncRepository(db, workspaceId, id);
+    async ({db, workspaceId, recordChange}) => {
+      const sync = await syncRepository(db, workspaceId, id, fetch, new Date(), recordChange);
       return ok({repository: await getRepository(db, workspaceId, id), sync});
     },
     {requiredScope: API_KEY_SCOPE.dependenciesWrite, isSafeToRepeat: true, afterCommit: ({db, workspaceId}) => checkAfterWrite(db, workspaceId, id)},

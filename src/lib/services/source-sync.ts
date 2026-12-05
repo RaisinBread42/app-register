@@ -8,6 +8,7 @@ import {isRepositoryName, readRepository} from '@/lib/github';
 import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
+import type {RecordChange} from './agent-connections';
 import {importDependencies} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
@@ -240,8 +241,11 @@ export async function unlinkRepository(db: AppDatabase, workspaceId: string, app
   await db.delete(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)));
 }
 
-/** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
-export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncResult> {
+/**
+ * Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API).
+ * `recordChange` is called in the transaction that stores the read; a failed read stores only its reason, and no call.
+ */
+export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date(), recordChange?: RecordChange): Promise<SyncResult> {
   const [row] = isUuid(appId)
     ? await db
         .select({repo: appRepositories, credential: sourceCredentials})
@@ -299,6 +303,7 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
           syncError: message,
         })
         .where(eq(appRepositories.id, row.repo.id));
+      await recordChange?.(tx);
       return true;
     });
     if (!isStillLinked) {

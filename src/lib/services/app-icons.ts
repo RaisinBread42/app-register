@@ -19,6 +19,7 @@ import {readBytesUpTo} from '@/lib/capped-body';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid} from '@/lib/db/ids';
 import {appIcons, apps} from '@/lib/db/schema';
+import type {RecordChange} from './agent-connections';
 import {activeAppsIn} from './app-scope';
 import {NotFoundError, ValidationError} from './errors';
 import {nodeIconNetwork, whenAborted, type IconNetwork} from './icon-network';
@@ -419,8 +420,9 @@ async function storeIcon(db: AppDatabase, workspaceId: string, appId: string, ro
 /**
  * Stores a fetch's result only while the app's website is still the one it was fetched for (the app row is locked
  * for the check and the write). A save that changed or removed the website meanwhile wins: the result is dropped.
+ * `recordChange` is called in the transaction that stores the result, never for a dropped one.
  */
-async function storeIfWebsiteUnchanged(db: AppDatabase, workspaceId: string, appId: string, websiteUrl: string, result: IconResult): Promise<void> {
+async function storeIfWebsiteUnchanged(db: AppDatabase, workspaceId: string, appId: string, websiteUrl: string, result: IconResult, recordChange?: RecordChange): Promise<void> {
   await db.transaction(async (tx) => {
     const [app] = await tx.select({websiteUrl: apps.websiteUrl}).from(apps).where(and(activeAppsIn(workspaceId), eq(apps.id, appId))).for('update');
     if (app?.websiteUrl !== websiteUrl) {
@@ -428,23 +430,24 @@ async function storeIfWebsiteUnchanged(db: AppDatabase, workspaceId: string, app
     }
     const icon = result.icon ? {...result.icon, sourceUrl: withoutQuery(result.icon.sourceUrl)} : {};
     await storeIcon(tx, workspaceId, appId, {websiteUrl, ...icon, failure: result.failure});
+    await recordChange?.(tx);
   });
 }
 
 /** Fetches the app's website icon now and stores the result (the icon, or why there is none), unless the website changed meanwhile. */
-export async function refreshAppIcon(db: AppDatabase, workspaceId: string, appId: string, network: IconNetwork = nodeIconNetwork): Promise<void> {
+export async function refreshAppIcon(db: AppDatabase, workspaceId: string, appId: string, network: IconNetwork = nodeIconNetwork, recordChange?: RecordChange): Promise<void> {
   const {websiteUrl} = await activeApp(db, workspaceId, appId);
   if (!websiteUrl) {
     throw new ValidationError('Add the application\'s website first: its icon is fetched from there');
   }
-  await storeIfWebsiteUnchanged(db, workspaceId, appId, websiteUrl, await fetchSiteIcon(websiteUrl, network));
+  await storeIfWebsiteUnchanged(db, workspaceId, appId, websiteUrl, await fetchSiteIcon(websiteUrl, network), recordChange);
 }
 
 /**
  * "Fetch again": as `refreshAppIcon`, except that a fetch of the same website less than ICON_FETCH_AGAIN_AFTER_MS ago
  * stands (repeated clicks fetch nothing). Choosing the initials is not a fetch.
  */
-export async function fetchIconAgain(db: AppDatabase, workspaceId: string, appId: string, network: IconNetwork = nodeIconNetwork, now = new Date()): Promise<void> {
+export async function fetchIconAgain(db: AppDatabase, workspaceId: string, appId: string, network: IconNetwork = nodeIconNetwork, now = new Date(), recordChange?: RecordChange): Promise<void> {
   const {websiteUrl} = await activeApp(db, workspaceId, appId);
   const [last] = await db
     .select({websiteUrl: appIcons.websiteUrl, fetchedAt: appIcons.fetchedAt, wasFetched: sql<boolean>`${appIcons.bytes} is not null or ${appIcons.failure} is not null`})
@@ -452,7 +455,7 @@ export async function fetchIconAgain(db: AppDatabase, workspaceId: string, appId
     .where(and(eq(appIcons.workspaceId, workspaceId), eq(appIcons.appId, appId)));
   const isRecent = last?.wasFetched && websiteUrl !== null && last.websiteUrl === websiteUrl && now.getTime() - last.fetchedAt.getTime() < ICON_FETCH_AGAIN_AFTER_MS;
   if (!isRecent) {
-    await refreshAppIcon(db, workspaceId, appId, network);
+    await refreshAppIcon(db, workspaceId, appId, network, recordChange);
   }
 }
 
@@ -476,10 +479,16 @@ export async function iconAfterSave(db: AppDatabase, workspaceId: string, appId:
   await refreshAppIcon(db, workspaceId, appId, network);
 }
 
-/** "Use initials instead": forgets the icon; the initials show until someone fetches it again or changes the website. */
-export async function chooseInitials(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
+/**
+ * "Use initials instead": forgets the icon; the initials show until someone fetches it again or changes the website.
+ * `recordChange` is called in the transaction that stores it.
+ */
+export async function chooseInitials(db: AppDatabase, workspaceId: string, appId: string, recordChange?: RecordChange): Promise<void> {
   const {websiteUrl} = await activeApp(db, workspaceId, appId);
-  await storeIcon(db, workspaceId, appId, {websiteUrl});
+  await db.transaction(async (tx) => {
+    await storeIcon(tx, workspaceId, appId, {websiteUrl});
+    await recordChange?.(tx);
+  });
 }
 
 /** The stored icon of an app in the workspace (archived apps too, as their history shows them), or a 404. */

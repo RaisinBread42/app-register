@@ -8,8 +8,8 @@ export async function POST(request: Request, {params}: {params: Promise<{id: str
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId}) => {
-      await chooseInitials(db, workspaceId, id);
+    async ({db, workspaceId, recordChange}) => {
+      await chooseInitials(db, workspaceId, id, recordChange);
       return ok({app: await getApp(db, workspaceId, id)});
     },
     {requiredScope: API_KEY_SCOPE.appsWrite, isSafeToRepeat: true},
