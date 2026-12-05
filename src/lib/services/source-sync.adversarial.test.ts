@@ -71,7 +71,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const outcome = await syncAllRepositories(t.db, t.workspaceId, github.send).catch((error: unknown) => ({threw: (error as Error).message.slice(0, 120)}));
 
     // Contract: "A failed read keeps what was read before and says why"; the daily job "syncs every linked repository".
-    expect(outcome).toEqual({synced: 1, failed: 1});
+    expect(outcome).toEqual({synced: 1, failed: 1, notRead: 0});
     const [portal] = await t.db.select().from(appRepositories).where(eq(appRepositories.appId, fine));
     expect(portal.syncedAt).not.toBeNull();
     const [oddRow] = await t.db.select().from(appRepositories).where(eq(appRepositories.appId, odd));
@@ -205,7 +205,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     await expect(rotateCredential(t.db, t.workspaceId, credentialId, {token: TOKEN}, ACTOR)).rejects.toThrow(/revoked/);
     await expect(linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId})).rejects.toThrow(/revoked/);
     const github = fakeGitHub({'octo-org/portal': {files: {'package-lock.json': LOCK}}});
-    expect(await syncAllRepositories(t.db, t.workspaceId, github.send)).toEqual({synced: 0, failed: 1});
+    expect(await syncAllRepositories(t.db, t.workspaceId, github.send)).toEqual({synced: 0, failed: 1, notRead: 0});
     expect(github.calls).toEqual([]);
   }, 60_000);
 

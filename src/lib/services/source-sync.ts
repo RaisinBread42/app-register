@@ -1,11 +1,11 @@
 import {and, asc, count, eq, isNull} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
 import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, readRepository} from '@/lib/github';
-import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
+import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
@@ -306,6 +306,10 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     }
     return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message};
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     if (error instanceof SourceReadError || error instanceof ValidationError) {
       return fail(error.message);
     }
@@ -317,18 +321,25 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   }
 }
 
-/** The daily job: syncs every linked repository of an active application, one after another. */
-export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number}> {
+/**
+ * The daily job: syncs every linked repository of an active application, one after another. [110] With a `send` bound
+ * to the call's deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read.
+ */
+export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
   const linked = await db
     .select({appId: appRepositories.appId})
     .from(appRepositories)
     .innerJoin(apps, and(eq(apps.id, appRepositories.appId), eq(apps.workspaceId, appRepositories.workspaceId)))
     .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
     .orderBy(asc(appRepositories.createdAt));
-  const result = {synced: 0, failed: 0};
+  const result = {synced: 0, failed: 0, notRead: 0};
   for (const {appId} of linked) {
-    const outcome = await syncRepository(db, workspaceId, appId, send);
-    result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));
+    if (outcome === SOURCE_NOT_READ) {
+      result.notRead += 1;
+    } else {
+      result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    }
   }
   return result;
 }

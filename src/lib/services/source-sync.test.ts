@@ -66,7 +66,7 @@ describe('[42] GitHub sync', () => {
     expect({branch: repo.defaultBranch, archived: repo.isArchived, pushed: repo.lastPushAt?.toISOString(), file: repo.manifestFile}).toEqual({branch: 'main', archived: true, pushed: '2026-11-27T10:00:00.000Z', file: 'package-lock.json'});
 
     const onlyPackage = fakeGitHub({'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})});
-    expect(await syncAllRepositories(t.db, t.workspaceId, onlyPackage.send)).toEqual({synced: 1, failed: 0});
+    expect(await syncAllRepositories(t.db, t.workspaceId, onlyPackage.send)).toEqual({synced: 1, failed: 0, notRead: 0});
     expect(onlyPackage.calls.map((call) => call.url.split('/contents/')[1] ?? 'metadata')).toEqual(['metadata', 'package-lock.json?ref=main', 'package.json?ref=main']);
   }, 60_000);
 

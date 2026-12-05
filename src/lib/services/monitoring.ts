@@ -1,4 +1,5 @@
 import type {AppDatabase} from '@/lib/db/client';
+import {timeLeft} from '@/lib/source-read';
 import {refreshWorkspaceDependencyHealth, type RefreshSummary as DependencyRefreshSummary} from './dependency-health';
 import {refreshWorkspaceHostingHealth, type RefreshOptions, type RefreshSummary as HostingRefreshSummary} from './hosting-monitor';
 import {endExpiredSnoozes} from './notice-actions';
@@ -12,7 +13,8 @@ export type WorkspaceRefresh = {
 };
 
 /** Test seams: fake sources for each check. */
-export type WorkspaceRefreshOptions = {packageSources?: PackageSources; hosting?: RefreshOptions};
+/** `deadline`: [110] the daily job call's; past it no source is asked, and what was not checked keeps what it had. */
+export type WorkspaceRefreshOptions = {packageSources?: PackageSources; hosting?: RefreshOptions; deadline?: Date};
 
 /**
  * Runs both workspace checks, dependencies first, then hosting. Each check
@@ -25,8 +27,12 @@ export async function refreshWorkspaceHealth(
 ): Promise<WorkspaceRefresh> {
   // [33] The checks record no score of their own: the daily run records each app's score once, at its end, so a
   // change that dates brought overnight is never blamed on whichever check ran first.
-  const dependencies = await refreshWorkspaceDependencyHealth(db, workspaceId, options.packageSources, null);
-  const hosting = await refreshWorkspaceHostingHealth(db, workspaceId, {...options.hosting, scoreCause: null});
+  const dependencies = await refreshWorkspaceDependencyHealth(db, workspaceId, options.packageSources, null, options.deadline);
+  const hostingTime = timeLeft(options.deadline);
+  const hosting =
+    hostingTime === 0
+      ? {apps: 0, hosting: 0, failedSources: []}
+      : await refreshWorkspaceHostingHealth(db, workspaceId, {...options.hosting, scoreCause: null, budgetMs: hostingTime});
   // Every active app's notices follow what both checks stored (also ages end-of-support dates daily), then its score is recorded.
   await syncWorkspaceNotices(db, workspaceId, options.hosting?.now);
   // Snoozes whose date has come go back to new, with an audit event each.

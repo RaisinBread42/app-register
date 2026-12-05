@@ -20,6 +20,7 @@ import {
   type ScoreCause,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
+import {timeLeft} from '@/lib/source-read';
 import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
 import type {Advisory} from './advisories';
 import {activeAppsIn, assertActiveApp} from './app-scope';
@@ -270,13 +271,16 @@ export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, app
 
 /**
  * Refreshes every active app in the workspace, one app at a time. The daily job
- * calls this. An app archived while it runs is skipped.
+ * calls this. An app archived while it runs is skipped. [110] Past the daily job
+ * call's `deadline` no further app is checked, and within one no further package:
+ * what was not checked keeps what it had.
  */
 export async function refreshWorkspaceDependencyHealth(
   db: AppDatabase,
   workspaceId: string,
   sources: PackageSources = createPackageSources(),
   scoreCause: ScoreCause | null = SCORE_CAUSE.dependencyCheck,
+  deadline?: Date,
 ): Promise<RefreshSummary & {apps: number}> {
   const withDependencies = await db
     .selectDistinct({id: apps.id})
@@ -286,7 +290,11 @@ export async function refreshWorkspaceDependencyHealth(
   const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0};
   const outcomes: SourceOutcome[] = [];
   for (const app of withDependencies) {
-    const checked = await checkUnlessGone(db, workspaceId, app.id, {sources, scoreCause});
+    const budgetMs = timeLeft(deadline);
+    if (budgetMs === 0) {
+      break;
+    }
+    const checked = await checkUnlessGone(db, workspaceId, app.id, {sources, scoreCause, budgetMs});
     if (checked) {
       const {summary} = checked;
       outcomes.push(...checked.outcomes);
