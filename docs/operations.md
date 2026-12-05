@@ -6,7 +6,7 @@ What an operator watches in UAT, where to see it, and what is logged. PROD is ou
 
 - **The app** (Azure Container Apps): the UI and the API. Start-up applies migrations.
 - **The daily job** (an Azure Container Apps job, 05:17 UTC, `infra/main.bicep`). It calls, in order:
-  1. `POST /api/sources/sync`: GitHub and Azure DevOps repositories ([42], [43]).
+  1. `POST /api/sources/sync`: GitHub and Azure DevOps repositories ([42], [43]), then Microsoft Entra ID when connected ([87]).
   2. `POST /api/monitoring/refresh`: dependency and hosting checks.
   3. `POST /api/notice-alerts/send`: deadline reminders ([35]).
   4. `POST /api/digests/send`: the weekly digest, on its day ([40]).

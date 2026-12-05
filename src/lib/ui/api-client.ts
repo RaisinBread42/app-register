@@ -338,7 +338,8 @@ export type ApiKeyInput = {name: string; expiresOn?: string | null; purpose?: Ap
 /** [85] New this week, as `GET /api/changes` answers it. */
 export type Proposal = {
   id: string;
-  app: AppRef;
+  /** [87] Null for a new SaaS app not accepted yet. */
+  app: AppRef | null;
   source: SyncSource;
   sourceLabel: string;
   kind: ProposalKind;
@@ -440,6 +441,24 @@ export type StatusChangeInput = {status: string; note?: string | null; snoozedUn
 export type Onboarding = {steps: {step: OnboardingStep; isDone: boolean}[]; isDismissed: boolean; demoLoadedAt: string | null};
 
 /** [42] A code-host token as Settings shows it (never the token), and a linked repository with what was last read of it. */
+/** [87] The Microsoft Entra ID connection, as `GET /api/settings/entra` answers it (never the secret). */
+export type EntraConnection = {
+  id: string;
+  tenantId: string;
+  clientId: string;
+  hint: string;
+  isConnected: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  signInsCountedAt: string | null;
+  signInsError: string | null;
+  apps: number;
+  appsInRegister: number;
+  createdAt: string;
+  updatedAt: string;
+};
+export type EntraSync = {isOk: boolean; apps: number; proposed: number; facts: number; isCounted: boolean; error: string | null};
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
@@ -875,6 +894,20 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
+    },
+    async getEntraConnection(): Promise<{connection: EntraConnection | null; isKeySet: boolean}> {
+      return get(API_ROUTES.entraConnection);
+    },
+    /** [87] Needs an Idempotency-Key; the secret is never answered. */
+    async connectEntra(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<EntraConnection> {
+      return (await post<{connection: EntraConnection}>(API_ROUTES.entraConnection, idempotencyKey, input)).connection;
+    },
+    async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
+      return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [87] Safe to repeat, so no Idempotency-Key. */
+    async syncEntra(): Promise<EntraSync | null> {
+      return (await request<{entra: EntraSync | null}>(HTTP_METHOD.post, API_ROUTES.entraSync)).entra;
     },
     async listRelationships(appId: string): Promise<RelationshipsOfApp> {
       return (await get<{relationships: RelationshipsOfApp}>(`${appPath(appId)}/${API_SUB_ROUTE.relationships}`)).relationships;

@@ -1,5 +1,6 @@
-import {and, desc, eq, gte, inArray, sql} from 'drizzle-orm';
+import {and, desc, eq, gte, inArray, isNull, or, sql} from 'drizzle-orm';
 import {
+  APP_KIND,
   CHANGE_KIND,
   CHANGES_WINDOW_DAYS,
   PACKAGE_ECOSYSTEM,
@@ -20,10 +21,11 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, changeLogEntries, deployReports, notices, proposals} from '@/lib/db/schema';
+import {apps, changeLogEntries, deployReports, entraApps, notices, people, proposals, users} from '@/lib/db/schema';
 import {vendorOfPackage} from '@/lib/package-vendors';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
+import {createApp} from './apps';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import {addRelationship, listRelationships} from './relationships';
@@ -56,7 +58,8 @@ export type FactInput = {
 };
 
 export type ProposalInput = {
-  appId: string;
+  /** [87] Null for a proposal about no application yet (a new SaaS app). */
+  appId: string | null;
   source: SyncSource;
   kind: ProposalKind;
   subjectKey: string;
@@ -69,7 +72,8 @@ export type ProposalInput = {
 
 export type ProposalView = {
   id: string;
-  app: {id: string; name: string};
+  /** [87] Null for a new SaaS app not accepted yet; once accepted, the app it became. */
+  app: {id: string; name: string} | null;
   source: SyncSource;
   sourceLabel: string;
   kind: ProposalKind;
@@ -195,10 +199,16 @@ export async function recordPackageChanges(db: AppDatabase, workspaceId: string,
   }
 }
 
+/** [87] What a person may add to an answer: who owns a new SaaS app (else the person with the decider's email). */
+export type DecisionInput = {ownerId?: unknown};
+
 /** What accepting each kind of proposal records, with the closest existing model. */
-const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, actor: Actor) => Promise<void>> = {
+const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, proposal: typeof proposals.$inferSelect, actor: Actor, input: DecisionInput) => Promise<void>> = {
   /** [44] A relationship to a named service; one already recorded (by hand, since) is kept as it is. */
   [PROPOSAL_KIND.thirdPartyService]: async (tx, workspaceId, proposal, actor) => {
+    if (!proposal.appId) {
+      throw new ValidationError('This proposal names no application');
+    }
     const {dependsOn} = await listRelationships(tx, workspaceId, proposal.appId);
     if (dependsOn.some((row) => row.targetName.toLowerCase() === proposal.subjectName.toLowerCase())) {
       return;
@@ -218,13 +228,44 @@ const ACCEPT: Record<ProposalKind, (tx: AppDatabase, workspaceId: string, propos
       actor,
     );
   },
+  /**
+   * [87] A SaaS app in the register (or the active one already there by that name), owned by `ownerId` or by the person
+   * whose email is the decider's; Entra ID's app is linked to it, so its sign-in counts become facts from then on.
+   */
+  [PROPOSAL_KIND.saasApp]: async (tx, workspaceId, proposal, actor, input) => {
+    const [existing] = await tx
+      .select({id: apps.id})
+      .from(apps)
+      .where(and(activeAppsIn(workspaceId), sql`lower(${apps.name}) = lower(${proposal.subjectName})`));
+    const appId = existing?.id ?? (await createApp(tx, workspaceId, {name: proposal.subjectName, kind: APP_KIND.saas, ownerId: await ownerFor(tx, workspaceId, proposal.subjectName, actor, input)}, undefined, actor)).id;
+    await tx.update(entraApps).set({appId}).where(and(eq(entraApps.workspaceId, workspaceId), eq(entraApps.entraAppId, proposal.subjectKey), isNull(entraApps.appId)));
+    await tx.update(proposals).set({appId}).where(eq(proposals.id, proposal.id));
+  },
 };
+
+/** The owner a person named, else the active person in People with the decider's email; a 400 when there is neither. */
+async function ownerFor(tx: AppDatabase, workspaceId: string, appName: string, actor: Actor, input: DecisionInput): Promise<string> {
+  if (input.ownerId !== undefined && input.ownerId !== null) {
+    return typeof input.ownerId === 'string' ? input.ownerId : '';
+  }
+  const [self] = actor.userId
+    ? await tx
+        .select({id: people.id})
+        .from(people)
+        .innerJoin(users, eq(users.email, people.email))
+        .where(and(eq(people.workspaceId, workspaceId), eq(users.id, actor.userId)))
+    : [];
+  if (!self) {
+    throw new ValidationError(`Say who owns ${appName}: send ownerId, or add yourself to People first`);
+  }
+  return self.id;
+}
 
 /**
  * A person's answer to an open proposal: accept records it (see `ACCEPT`), ignore records nothing; both keep who decided
  * and when. Answering the same again changes nothing; the other answer to a decided proposal is a 400.
  */
-export async function decideProposal(db: AppDatabase, workspaceId: string, proposalId: string, decision: unknown, actor: Actor): Promise<ProposalView> {
+export async function decideProposal(db: AppDatabase, workspaceId: string, proposalId: string, decision: unknown, actor: Actor, input: DecisionInput = {}): Promise<ProposalView> {
   if (!(PROPOSAL_DECISIONS as readonly unknown[]).includes(decision)) {
     throw new ValidationError(`decision must be one of: ${PROPOSAL_DECISIONS.join(', ')}`);
   }
@@ -243,7 +284,7 @@ export async function decideProposal(db: AppDatabase, workspaceId: string, propo
       throw new ValidationError(`This proposal was already ${row.status} by ${row.decidedBy}`);
     }
     if (status === PROPOSAL_STATUS.accepted) {
-      await ACCEPT[row.kind](tx, workspaceId, row, actor);
+      await ACCEPT[row.kind](tx, workspaceId, row, actor, input);
     }
     await tx
       .update(proposals)
@@ -253,10 +294,10 @@ export async function decideProposal(db: AppDatabase, workspaceId: string, propo
   return getProposal(db, workspaceId, proposalId);
 }
 
-function proposalView(row: typeof proposals.$inferSelect, appName: string): ProposalView {
+function proposalView(row: typeof proposals.$inferSelect, appName: string | null): ProposalView {
   return {
     id: row.id,
-    app: {id: row.appId, name: appName},
+    app: row.appId && appName !== null ? {id: row.appId, name: appName} : null,
     source: row.source,
     sourceLabel: SYNC_SOURCE_LABEL[row.source],
     kind: row.kind,
@@ -276,7 +317,7 @@ export async function getProposal(db: AppDatabase, workspaceId: string, proposal
     ? await db
         .select({row: proposals, appName: apps.name})
         .from(proposals)
-        .innerJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
+        .leftJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
         .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.id, proposalId)))
     : [];
   if (!row) {
@@ -291,8 +332,9 @@ export async function listChanges(db: AppDatabase, workspaceId: string, now = ne
   const open = await db
     .select({row: proposals, appName: apps.name})
     .from(proposals)
-    .innerJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
-    .where(and(activeAppsIn(workspaceId), eq(proposals.workspaceId, workspaceId), eq(proposals.status, PROPOSAL_STATUS.open)))
+    .leftJoin(apps, and(eq(apps.id, proposals.appId), eq(apps.workspaceId, proposals.workspaceId)))
+    // [87] A new SaaS app's proposal is about no application yet; any other is shown while its app is active.
+    .where(and(or(isNull(proposals.appId), activeAppsIn(workspaceId)), eq(proposals.workspaceId, workspaceId), eq(proposals.status, PROPOSAL_STATUS.open)))
     .orderBy(desc(proposals.proposedAt), desc(proposals.createdAt));
   const inWindow = and(activeAppsIn(workspaceId), eq(changeLogEntries.workspaceId, workspaceId), gte(changeLogEntries.occurredAt, since));
   const packageFacts = and(inWindow, sql`${changeLogEntries.kind} <> ${CHANGE_KIND.noticeResolved}`);
@@ -367,7 +409,8 @@ export async function openProposalsFor(db: AppDatabase, workspaceId: string, app
     return [];
   }
   return db
-    .select({appId: proposals.appId, subjectName: proposals.subjectName, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
+    // `inArray` keeps only proposals of these applications, so app_id is never null here.
+    .select({appId: sql<string>`${proposals.appId}`, subjectName: proposals.subjectName, evidence: proposals.evidence, proposedAt: proposals.proposedAt})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), inArray(proposals.appId, appIds), eq(proposals.status, PROPOSAL_STATUS.open)))
     .orderBy(proposals.proposedAt);

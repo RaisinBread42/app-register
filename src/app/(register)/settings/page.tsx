@@ -11,6 +11,7 @@ import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
 import {DigestSection} from './DigestSection';
+import {EntraSection} from './EntraSection';
 import {SourceTokensSection} from './SourceTokensSection';
 import {NotificationsSection} from './NotificationsSection';
 import {NoticeSummariesSection} from './NoticeSummariesSection';
@@ -100,7 +101,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     return sources;
   }
   // [42] Tokens are an Admin's to manage.
-  const {credentials, isKeySet} = await client.listSourceCredentials();
+  const [{credentials, isKeySet}, entra] = await Promise.all([client.listSourceCredentials(), client.getEntraConnection()]);
   return (
     <VStack gap={6}>
       {sources}
@@ -115,6 +116,7 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
           revokeKeys={keysFor(credentials)}
         />
       ))}
+      <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} keys={{connect: crypto.randomUUID(), disconnect: crypto.randomUUID()}} />
     </VStack>
   );
 }

@@ -520,6 +520,26 @@ export async function revokeSourceCredentialAction(idempotencyKey: string, id: s
   return result;
 }
 
+/** [87] Connect Microsoft Entra ID (or replace its credentials), disconnect it, or read it now (Admin only). */
+export async function connectEntraAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectEntra(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function disconnectEntraAction(idempotencyKey: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectEntra(idempotencyKey));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function syncEntraAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncEntra());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
 /** [42] Link an application to a repository (Admin only) and read it at once. */
 export async function linkRepositoryAction(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().linkRepository(appId, input));

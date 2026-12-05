@@ -351,6 +351,10 @@ export const API_ROUTES = {
   sourceCredentials: `${API_PATH_PREFIX}/settings/source-credentials`,
   /** [42] The daily job syncs every linked repository (Admin only). */
   sourcesSync: `${API_PATH_PREFIX}/sources/sync`,
+  /** [87] The Microsoft Entra ID connection (Admin only): `GET` its status, `POST` connects it; `POST …/disconnect`. */
+  entraConnection: `${API_PATH_PREFIX}/settings/entra`,
+  /** [87] Reads Microsoft Entra ID now (Admin only); the daily job reads it with `POST /api/sources/sync`. */
+  entraSync: `${API_PATH_PREFIX}/sources/entra/sync`,
   /** [79] CSV import of who has access to which application (a dry run, then the commit). */
   accessImportDryRun: `${API_PATH_PREFIX}/access/import/dry-run`,
   accessImport: `${API_PATH_PREFIX}/access/import`,
@@ -424,6 +428,8 @@ export const API_SUB_ROUTE = {
   refresh: 'refresh',
   /** `POST /api/api-keys/:id/revoke`, [81] `POST /api/workspace/invitations/:id/revoke` */
   revoke: 'revoke',
+  /** [87] `POST /api/settings/entra/disconnect` */
+  disconnect: 'disconnect',
   /** [81] `POST /api/workspaces/:id/switch` */
   switch: 'switch',
   /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
@@ -1356,6 +1362,8 @@ export const RESOURCE_KIND = {
   sourceCredential: 'source_credential',
   /** [85] A proposal decided (accepted or ignored). */
   proposal: 'proposal',
+  /** [87] The Microsoft Entra ID connection (connected or disconnected); a replay never shows the secret. */
+  entraConnection: 'entra_connection',
   /** [90] A read-only share link (created or revoked); a replay never shows the token again. */
   shareLink: 'share_link',
 } as const;
@@ -1567,6 +1575,26 @@ export const GITHUB_API_VERSION = '2022-11-28';
 /** [43] Azure DevOps Services' REST API (read-only calls only). */
 export const AZURE_DEVOPS_URL = 'https://dev.azure.com';
 export const AZURE_DEVOPS_API_VERSION = '7.1';
+/** [87] Microsoft's sign-in host (the client-credentials token) and Microsoft Graph (read-only calls only). */
+export const ENTRA_LOGIN_URL = 'https://login.microsoftonline.com';
+export const MICROSOFT_GRAPH_URL = 'https://graph.microsoft.com';
+/** [87] The Graph permissions the app registration is granted, as one client-credentials scope. */
+export const MICROSOFT_GRAPH_SCOPE = `${MICROSOFT_GRAPH_URL}/.default`;
+/**
+ * [87] The tenants that own Microsoft's own (first-party) applications, such as Graph Explorer and Office 365 apps:
+ * Microsoft Services and Microsoft's corporate tenant. Their service principals are never proposed.
+ */
+export const MICROSOFT_FIRST_PARTY_TENANTS = ['f8cdef31-a31e-4b4a-93e4-5f571e91255a', '72f988bf-86f1-41af-91ab-2d7cd011db47'] as const;
+/** [87] How far back sign-ins are counted: the people who signed in to each app in the last 30 days. */
+export const ENTRA_SIGN_IN_WINDOW_DAYS = 30;
+/** [87] Most pages of service principals (999 each) and of sign-ins (1000 each) one read follows; more is a failure, never a cut list. */
+export const ENTRA_MAX_APP_PAGES = 20;
+export const ENTRA_MAX_SIGN_IN_PAGES = 200;
+/** [87] Longest client secret accepted (Entra secrets are about 40 characters). */
+export const ENTRA_SECRET_MAX_LENGTH = 400;
+/** [87] What an audit event says happened to the Entra ID connection. */
+export const ENTRA_CONNECTION_CHANGE = {connected: 'connected', disconnected: 'disconnected'} as const;
+export type EntraConnectionChange = (typeof ENTRA_CONNECTION_CHANGE)[keyof typeof ENTRA_CONNECTION_CHANGE];
 
 /** [44] What an app can depend on. */
 export const RELATIONSHIP_TARGET = {app: 'app', api: 'api', dataStore: 'data_store', service: 'service'} as const;
@@ -1630,7 +1658,7 @@ export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
 
 // [85] Sync engine: deploy reports, the change log and proposals
 /** Where a fact or a proposal came from. Later sources ([86] Azure, [87] Entra ID) add theirs here. */
-export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops'} as const;
+export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops', entraId: 'entra_id'} as const;
 export const SYNC_SOURCES = Object.values(SYNC_SOURCE);
 export type SyncSource = (typeof SYNC_SOURCES)[number];
 /** How a source is named to people, and as the source of a relationship an API key accepts. */
@@ -1638,6 +1666,7 @@ export const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
   [SYNC_SOURCE.deployReport]: 'Deploy report',
   [SYNC_SOURCE.github]: 'GitHub',
   [SYNC_SOURCE.azureDevOps]: 'Azure DevOps',
+  [SYNC_SOURCE.entraId]: 'Microsoft Entra ID',
 };
 /** The sync source of a repository read from each code host. */
 export const SYNC_SOURCE_OF_PROVIDER: Record<SourceProvider, SyncSource> = {
@@ -1651,11 +1680,17 @@ export const CHANGE_KIND = {
   packageChanged: 'package_changed',
   /** A notice's match closed: after a production deploy, the check found the advisory no longer applies to what runs. */
   noticeResolved: 'notice_resolved',
+  /** [87] How many people signed in to a SaaS app in the register, in the last 30 days, changed (Microsoft Entra ID). */
+  signInPeopleChanged: 'sign_in_people_changed',
 } as const;
 export const CHANGE_KINDS = Object.values(CHANGE_KIND);
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 /** What a proposal asks a person to decide. Judgements are never applied without one. */
-export const PROPOSAL_KIND = {thirdPartyService: 'third_party_service'} as const;
+export const PROPOSAL_KIND = {
+  thirdPartyService: 'third_party_service',
+  /** [87] A SaaS app staff sign in to that the register does not list yet: accepting adds it to the register. */
+  saasApp: 'saas_app',
+} as const;
 export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 export const PROPOSAL_STATUS = {open: 'open', accepted: 'accepted', ignored: 'ignored'} as const;

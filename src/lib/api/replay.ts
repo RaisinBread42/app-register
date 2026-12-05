@@ -12,6 +12,7 @@ import {getUser} from '@/lib/services/users';
 import {getPerson} from '@/lib/services/people';
 import {getRelationship} from '@/lib/services/relationships';
 import {getProposal} from '@/lib/services/change-log';
+import {getEntraConnection} from '@/lib/services/entra-sync';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getShareLink} from '@/lib/services/share-links';
@@ -66,6 +67,13 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
         throw new NotFoundError('API key not found');
       }
       return {apiKey: {...apiKey, key: null}};
+    }
+    case RESOURCE_KIND.entraConnection: {
+      const connection = await getEntraConnection(db, workspaceId);
+      if (!connection) {
+        throw new NotFoundError('Microsoft Entra ID is not connected');
+      }
+      return {connection};
     }
     case RESOURCE_KIND.sourceCredential: {
       const credential = (await listCredentials(db, workspaceId)).find((row) => row.id === resource.id);

@@ -10,7 +10,7 @@ import {Link} from '@astryxdesign/core/Link';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, ROUTES, UI_QUERY, UI_QUERY_ON, appRoute, type ProposalDecision} from '@/lib/constants';
+import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, PROPOSAL_KIND, ROUTES, UI_QUERY, UI_QUERY_ON, appRoute, type ProposalDecision} from '@/lib/constants';
 import type {Changes, Proposal} from '@/lib/ui/api-client';
 import {FACT_GROUPS_SHOWN, factWords, groupFacts, groupHeadline, groupMeta, proposalMeta, proposalWords, resolvedMeta, resolvedWords, sourcesLine, type FactGroup} from '@/lib/ui/changes';
 import {timeAgo} from '@/lib/ui/register-view';
@@ -137,7 +137,13 @@ function ProposalRow({proposal, isFirst, meta, keys}: {proposal: Proposal; isFir
         <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
             <Text weight="semibold">
-              {words.question} <Link href={appRoute(proposal.app.id)}>{proposal.app.name}</Link>?
+              {proposal.app && proposal.kind === PROPOSAL_KIND.thirdPartyService ? (
+                <>
+                  {words.question} <Link href={appRoute(proposal.app.id)}>{proposal.app.name}</Link>?
+                </>
+              ) : (
+                words.question
+              )}
             </Text>
             <Text color="secondary">{words.why}</Text>
             <Text type="supporting" color="secondary">
