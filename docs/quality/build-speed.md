@@ -7,8 +7,8 @@ was measured, what was changed, and what is still over budget.
 
 | Step | Budget | Measured 30 Nov 2026 | Status |
 | --- | --- | --- | --- |
-| Local gate (`bash scripts/gate.sh`) | 3 min | 5.8 min (peak memory 4.2 GB of 16) | Over |
-| CI on a PR, wall clock | 4 min | 3.2 min after [114] (4.6 min while another PR's CI held the runners; 4.1–4.7 min before) | Under, when runners are free |
+| Local gate (`bash scripts/gate.sh`) | 3 min | 42 s with no test-affecting change; about 5 min when a file most tests import changes (5 Dec, changed tests only, 4 workers) | Within for most changes |
+| CI on a PR, wall clock | 4 min | 3.2 min after [114] (4.6 min while another PR's CI held the runners; 4.1–4.7 min before) | Within, when runners are free |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
 
@@ -72,7 +72,7 @@ the next feature.
 - **Six unit shards, not four:** CI's runners vary a lot in speed. On three runs, the same shard's files took 2.5 min on one
   runner and 4 min on another, so balancing four shards still left one near 4.8 min. Six shards of about 340 s of
   recorded work each (two CI runs' times, averaged) keep a slow runner's shard under the budget.
-- **Local gate:** unchanged. It runs every unit test in one `vitest run`, without shards.
+- **Local gate:** not changed by [114]. Since #208 it runs only the tests affected by changes since `origin/main`.
 - **Result** (six unit shards, two runs):
   - Run 47581551047, with no other CI running: 3.2 min. Unit shards took 2.1–3.0 min, and e2e 2.8–3.2 min.
   - Run 47581901302: 4.6 min wall clock, while another PR's CI held the runners. Its jobs started up to 69 s late, and
@@ -100,11 +100,14 @@ times again and commit `scripts/test-durations.json`:
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry
    (3.3 min). Build it in the deploy job with Docker layer caching (`docker/build-push-action` with the GitHub
    Actions cache) and push to the registry, so the dependency install is reused. Expected: deploy about 2 min.
-2. **Local gate (5.8 min, budget 3):** the gate runs every unit test on a 4-CPU machine. Options for the product
-   owner to choose:
-   - Locally, run lint, type check and only the tests related to the changed files (`vitest related`), and leave the
-     full suite to CI's six unit shards.
-   - Keep the full suite locally and make the slowest files faster. The PDF and governance suites take the longest.
-3. **CI (4.1–4.7 min before [114]):** when it creeps back, first refresh the recorded run times (above), so
-   the shards are even again. Then look at the slowest e2e shard: a shard whose tests outweigh its 1.5 min of setup
-   is worth splitting; one that does not is not.
+2. **Local gate (done 5 Dec 2026, the product owner's call):** the full suite on a 12-CPU Windows machine took
+   6.5 min and failed: with 11 workers each file's database setup ran out of time, so tests failed or were skipped.
+   The gate now runs lint, type check and only the tests affected by changes since `origin/main`
+   (`vitest run --changed origin/main`) on at most 4 workers, as on CI. CI's six unit shards ([114]) still run the full suite
+   on every PR. The Stop hook also skips the gate when only docs, Markdown, `data/` or `.claude/launch.json` changed.
+   `.gitattributes` keeps `*.mjs` and `*.sh` at LF, because a CRLF checkout broke the deploy-report script's `#!` line.
+   Next: a change to a widely imported file still runs about 100 test files (about 5 min); the slowest are the page
+   renders and the PDF and governance suites.
+3. **CI (3.2 min after [114]):** when it creeps back, first refresh the recorded run times (above), so the shards
+   are even again. Then look at the slowest e2e shard: a shard whose tests outweigh its 1.5 min of setup is worth
+   splitting; one that does not is not.
