@@ -373,7 +373,8 @@ const repositoryLastRead = sql`case when ${appRepositories.syncedAt} is null and
 
 /**
  * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
- * repositories of active apps, the Azure connection and a connected Entra ID.
+ * repositories of active apps, the Azure connection and a connected Entra ID. A workspace with none has nothing to do
+ * in this call, so it goes last.
  */
 export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
   return listWorkspaceIdsStalestFirst(
@@ -384,6 +385,7 @@ export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<stri
         select ${azureConnections.workspaceId}, ${azureConnections.lastAttemptAt} from ${azureConnections}
         union all
         select ${entraConnections.workspaceId}, ${entraConnections.lastAttemptAt} from ${entraConnections} where ${entraConnections.disconnectedAt} is null`,
+    {isEmptyFirst: false},
   );
 }
 

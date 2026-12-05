@@ -3,7 +3,7 @@ import {SOURCE_NOT_READ} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, appHosting, apps} from '@/lib/db/schema';
 import {timeLeft} from '@/lib/source-read';
-import {getsCheckTime, refreshWorkspaceDependencyHealth, type RefreshSummary as DependencyRefreshSummary} from './dependency-health';
+import {dependencyLastTried, refreshWorkspaceDependencyHealth, type RefreshSummary as DependencyRefreshSummary} from './dependency-health';
 import {hasHostingToCheck, refreshWorkspaceHostingHealth, type RefreshOptions, type RefreshSummary as HostingRefreshSummary} from './hosting-monitor';
 import {endExpiredSnoozes} from './notice-actions';
 import {syncWorkspaceNotices} from './notices';
@@ -55,17 +55,19 @@ async function refreshHostingInTime(db: AppDatabase, workspaceId: string, option
 }
 
 /**
- * [110] The order the daily job's health refresh takes the workspaces in: least recently checked first, over the
- * dependency and hosting rows of active apps. A package npm does not know never gets a check time, so it is left out.
+ * [110] The order the daily job's health refresh takes the workspaces in: least recently tried first, over the
+ * dependency and hosting rows of active apps (a hosting row's check time is set on every try). A workspace with none
+ * goes first: it still has daily work here (notices, scores, snoozes) and makes no outbound call, so a workspace too big
+ * for one call can never keep it waiting.
  */
 export function listWorkspaceIdsByHealthStaleness(db: AppDatabase): Promise<string[]> {
   return listWorkspaceIdsStalestFirst(
     db,
-    sql`select ${appDependencies.workspaceId} as workspace_id, ${appDependencies.checkedAt} as done_at
+    sql`select ${appDependencies.workspaceId} as workspace_id, ${dependencyLastTried} as done_at
         from ${appDependencies} join ${apps} on ${apps.id} = ${appDependencies.appId} and ${apps.archivedAt} is null
-        where ${getsCheckTime}
         union all
         select ${appHosting.workspaceId}, ${appHosting.healthCheckedAt}
         from ${appHosting} join ${apps} on ${apps.id} = ${appHosting.appId} and ${apps.archivedAt} is null`,
+    {isEmptyFirst: true},
   );
 }

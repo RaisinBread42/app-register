@@ -54,12 +54,14 @@ export async function listWorkspaceIds(db: AppDatabase): Promise<string[]> {
 /**
  * [110] Every workspace's id for a daily job call that a deadline may cut short: the workspace whose least recent time
  * in `times` (rows of `workspace_id` and `done_at`, one per source) is oldest goes first. A null `done_at` (never done)
- * counts as the oldest of all. A workspace with no rows has nothing to read and goes last. Ties go oldest workspace
- * first. Each call's work inside a workspace goes stalest first too, so the next call continues where one stopped.
+ * counts as the oldest of all. A workspace with no rows makes no outbound call: it goes first with `isEmptyFirst`, else
+ * last. Ties go oldest workspace first. Each call's work inside a workspace goes stalest first too, so the next call
+ * continues where one stopped.
  */
-export async function listWorkspaceIdsStalestFirst(db: AppDatabase, times: SQL): Promise<string[]> {
+export async function listWorkspaceIdsStalestFirst(db: AppDatabase, times: SQL, {isEmptyFirst}: {isEmptyFirst: boolean}): Promise<string[]> {
   const stalest = sql`(select min(coalesce(times.done_at, ${NEVER_DONE_TIME})) from (${times}) as times where times.workspace_id = ${workspaces.id})`;
-  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(sql`${stalest} asc nulls last`, asc(workspaces.createdAt), asc(workspaces.id));
+  const order = isEmptyFirst ? sql`${stalest} asc nulls first` : sql`${stalest} asc nulls last`;
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(order, asc(workspaces.createdAt), asc(workspaces.id));
   return rows.map((row) => row.id);
 }
 

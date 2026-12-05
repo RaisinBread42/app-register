@@ -217,7 +217,7 @@ function dailyJob(answer: Schema, description: string) {
     workspaces: {
       type: 'array',
       description:
-        'One entry per workspace, by id only, in the order the call took them: for the sources sync and the health refresh, least recently read or checked first (never first, nothing to read last); oldest first otherwise',
+        'One entry per workspace, by id only, in the order the call took them: for the sources sync and the health refresh, least recently read or checked first (never first; nothing to read last in the sync, nothing to check first in the health refresh); oldest first otherwise',
       items: {
         oneOf: [
           strict({workspaceId: id, isOk: {const: true}, answer}),

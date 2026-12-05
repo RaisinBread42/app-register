@@ -13,6 +13,7 @@ import {
   GITHUB_API_URL,
   MEMBER_ROLE,
   NPM_REGISTRY_URL,
+  OSV_API_URL,
   PLAN,
   SOURCE_NOT_READ,
   SOURCE_PROVIDER,
@@ -360,13 +361,14 @@ describe('[110] the nightly job reads every workspace', () => {
     }
   }, 60_000);
 
-  it('[110] a workspace with nothing to read or check goes last, after any workspace with a source never read', async () => {
+  it('[110] a workspace with nothing to read goes last in the sources sync, and one with nothing to check goes first in the health refresh', async () => {
     const quiet = (await createWorkspace(t.db, morganId, 'Quiet Studio')).id;
     const order = (body: {workspaces: WorkspaceRun[]}) => body.workspaces.map((run) => run.workspaceId);
-    // Only the client has something to check (a hosting row, checked as it is added): it goes first, the rest oldest first.
+    // Only the client has something to check (a hosting row, checked as it is added). The others still have daily work
+    // (notices, scores, snoozes) and make no outbound call, so they go first, oldest first.
     const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
     expect((await callApi(clientKey, 'POST', `/api/apps/${clientPortalId}/hosting`, {body: HOSTING})).status).toBe(201);
-    expect(order((await callApi(jobKey, 'POST', '/api/monitoring/refresh')).body)).toEqual([client, home, quiet]);
+    expect(order((await callApi(jobKey, 'POST', '/api/monitoring/refresh')).body)).toEqual([home, quiet, client]);
     // Both repositories were never read: oldest workspace first, and the workspace with no source last.
     expect(order((await callApi(jobKey, 'POST', '/api/sources/sync')).body)).toEqual([home, client, quiet]);
   }, 60_000);
@@ -387,6 +389,74 @@ describe('[110] the nightly job reads every workspace', () => {
     expect(own.body.refresh.hosting).toEqual({apps: 0, hosting: 0, failedSources: [], notRead: 0});
     const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
     expect(byWorkspace(job.body)[home]).toMatchObject({isOk: true, answer: {refresh: {hosting: {notRead: 0}}}});
+  }, 60_000);
+
+  /**
+   * [110] Three nights of the health refresh, each the job's call and its retry. The default workspace has one package,
+   * checked quickly. `big` gets six apps of one package each, each taking 60 s of the call's 240 s, so four fit in one
+   * call; with `hasStuckPackage` also an app whose package npm never answers usably (a 503 every time). Answers, per
+   * night, whether npm was asked about the default workspace's package and which workspaces were OK on either call.
+   */
+  async function threeNightsOfHealthChecks(big: string, {hasStuckPackage}: {hasStuckPackage: boolean}) {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const npmAsked: string[] = [];
+    const clock = {isNight: false};
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `${OSV_API_URL}/querybatch`) {
+        const {queries} = JSON.parse(String(init?.body)) as {queries: unknown[]};
+        return Response.json({results: queries.map(() => ({}))});
+      }
+      if (!url.startsWith(NPM_REGISTRY_URL)) {
+        return github.send(input, init);
+      }
+      npmAsked.push(url);
+      if (url.includes('/harbour-legacy/')) {
+        return new Response('busy', {status: 503});
+      }
+      if (clock.isNight && url.includes('/harbour-svc-')) {
+        vi.setSystemTime(Date.now() + 60_000);
+      }
+      return Response.json({version: '1.2.0'});
+    }) as typeof fetch);
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    expect((await callApi(homeKey, 'POST', `/api/apps/${portalId}/dependencies`, {body: {name: 'northwind-forms', currentVersion: '1.0.0'}})).status).toBe(201);
+    const bigKey = (await createApiKey(t.db, big, 'Harbour scripts')).key;
+    const robinId = (await createPerson(t.db, big, {name: 'Robin Owner', email: 'robin@example.test'})).id;
+    for (const name of [...(hasStuckPackage ? ['harbour-legacy'] : []), ...[1, 2, 3, 4, 5, 6].map((n) => `harbour-svc-${n}`)]) {
+      const app = await createApp(t.db, big, {name: `Harbour ${name}`, kind: APP_KIND.inHouse, ownerId: robinId});
+      expect((await callApi(bigKey, 'POST', `/api/apps/${app.id}/dependencies`, {body: {name, currentVersion: '1.0.0'}})).status, name).toBe(201);
+    }
+    vi.useFakeTimers({toFake: ['Date']});
+    clock.isNight = true;
+    const firstNight = Date.now() + 24 * 60 * 60 * 1000;
+    const nights: {isHomeChecked: boolean; reached: string[]}[] = [];
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
+      const asked = npmAsked.length;
+      const reached = new Set<string>();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const refresh = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+        (refresh.body.workspaces as WorkspaceRun[]).filter((run) => run.isOk).forEach((run) => reached.add(run.workspaceId));
+      }
+      nights.push({isHomeChecked: npmAsked.slice(asked).some((url) => url.includes('/northwind-forms/')), reached: [...reached]});
+    }
+    return nights;
+  }
+
+  it.each([
+    {with: 'with a package npm never answers usably', hasStuckPackage: true},
+    {with: 'without such a package', hasStuckPackage: false},
+  ])('[110] a workspace too big for one health refresh, $with, still lets the default workspace be checked every night', async ({hasStuckPackage}) => {
+    const nights = await threeNightsOfHealthChecks(client, {hasStuckPackage});
+    expect(nights.map((night) => night.isHomeChecked)).toEqual([true, true, true]);
+  }, 60_000);
+
+  it('[110] a workspace with nothing to check is reached by the health refresh every night, even while another workspace is too big for one call', async () => {
+    // The client's workspace has an app but no package or hosting row; a newer workspace is too big for one call.
+    const big = (await createWorkspace(t.db, morganId, 'Big Harbour')).id;
+    const nights = await threeNightsOfHealthChecks(big, {hasStuckPackage: false});
+    expect(nights.map((night) => night.reached.includes(client))).toEqual([true, true, true]);
   }, 60_000);
 
   it('AC4: each answer gives counts per workspace by workspace id only, with no names or emails', async () => {
