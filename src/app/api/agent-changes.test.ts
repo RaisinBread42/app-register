@@ -1,3 +1,5 @@
+import {readdirSync, readFileSync, statSync} from 'node:fs';
+import {join} from 'node:path';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {APP_KIND, AUDIT_ACTION, CSV_CONTENT_TYPE} from '@/lib/constants';
@@ -30,6 +32,22 @@ const callApi = (token: string, method: string, url: string, options: RequestOpt
 const signedOut = (method: string, url: string, body?: unknown) => callApi('', method, url, {body, key: null});
 const npm = (name: string, version: string) => ({ecosystem: 'npm', name, version});
 const report = (buildId: string) => ({buildId, environment: 'production', commit: '9f2c4e1a7b', packages: [npm('express', '4.21.2')]});
+
+/** Safe-to-repeat routes an agent can reach that save the caller's data: each passes `recordChange` to its service. */
+const RECORDING_ROUTES = [
+  'src/app/api/apps/[id]/deploy-reports/post-deploy-report.ts',
+  'src/app/api/apps/[id]/icon/initials/route.ts',
+  'src/app/api/apps/[id]/icon/refresh/route.ts',
+  'src/app/api/apps/[id]/repository/sync/route.ts',
+  'src/app/api/onboarding/dismiss/route.ts',
+];
+/** Safe-to-repeat routes an agent can reach that save nothing of the caller's (a dry run, a re-check): no event. */
+const SAVES_NOTHING_ROUTES = ['src/app/api/apps/[id]/dependencies/refresh/route.ts', 'src/app/api/apps/[id]/hosting/refresh/route.ts', 'src/app/api/apps/import/dry-run/route.ts'];
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? sourceFiles(path) : name.endsWith('.ts') && !name.endsWith('.test.ts') ? [path] : [];
+  });
 
 describe('[85] an AI agent\'s safe-to-repeat changes are audited in their own transaction', () => {
   let admin: string;
@@ -97,6 +115,15 @@ describe('[85] an AI agent\'s safe-to-repeat changes are audited in their own tr
     expect((await callApi(agent, 'POST', '/api/onboarding/dismiss')).status).toBe(200);
     expect((await callApi(agent, 'POST', `/api/apps/${appId}/icon/initials`)).status).toBe(200);
     expect(await agentCalls()).toEqual(['POST /api/onboarding/dismiss', `POST /api/apps/${appId}/icon/initials`]);
+  });
+
+  it('edge: every safe-to-repeat route an AI agent can reach either records its change or is listed as saving nothing', () => {
+    const agentReachable = sourceFiles('src/app/api').filter((path) => {
+      const source = readFileSync(path, 'utf8');
+      return source.includes('isSafeToRepeat: true') && !source.includes('isAdminOnly: true') && !source.includes('isRefusedToAgents: true');
+    });
+    expect(agentReachable.sort()).toEqual([...RECORDING_ROUTES, ...SAVES_NOTHING_ROUTES].sort());
+    expect(RECORDING_ROUTES.filter((path) => !readFileSync(path, 'utf8').includes('recordChange'))).toEqual([]);
   });
 
   it('edge: a one-statement change is kept only with its event too: when the event cannot be written, the checklist stays shown', async () => {

@@ -243,7 +243,7 @@ export async function unlinkRepository(db: AppDatabase, workspaceId: string, app
 
 /**
  * Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API).
- * `recordChange` is called in the transaction that stores the read; a failed read stores only its reason, and no call.
+ * `recordChange` is called in the transaction that stores the read, or the reason it failed.
  */
 export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date(), recordChange?: RecordChange): Promise<SyncResult> {
   const [row] = isUuid(appId)
@@ -257,7 +257,10 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     throw new NotFoundError('No repository is linked to this app');
   }
   const fail = async (message: string): Promise<SyncResult> => {
-    await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
+    await db.transaction(async (tx) => {
+      await tx.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
+      await recordChange?.(tx);
+    });
     return {appId, isOk: false, manifestFile: null, error: message};
   };
   if (row.credential.revokedAt) {

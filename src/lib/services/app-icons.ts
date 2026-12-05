@@ -20,7 +20,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid} from '@/lib/db/ids';
 import {appIcons, apps} from '@/lib/db/schema';
 import type {RecordChange} from './agent-connections';
-import {activeAppsIn} from './app-scope';
+import {activeAppsIn, lockActiveApp} from './app-scope';
 import {NotFoundError, ValidationError} from './errors';
 import {nodeIconNetwork, whenAborted, type IconNetwork} from './icon-network';
 
@@ -481,11 +481,22 @@ export async function iconAfterSave(db: AppDatabase, workspaceId: string, appId:
 
 /**
  * "Use initials instead": forgets the icon; the initials show until someone fetches it again or changes the website.
- * `recordChange` is called in the transaction that stores it.
+ * When the initials already show for this website, nothing is stored. `recordChange` is called in the transaction that
+ * stores the choice.
  */
 export async function chooseInitials(db: AppDatabase, workspaceId: string, appId: string, recordChange?: RecordChange): Promise<void> {
   const {websiteUrl} = await activeApp(db, workspaceId, appId);
   await db.transaction(async (tx) => {
+    // The app row is locked, so two choices at once are stored and recorded once.
+    await lockActiveApp(tx, workspaceId, appId);
+    const [icon] = await tx
+      .select({websiteUrl: appIcons.websiteUrl, bytes: appIcons.bytes, failure: appIcons.failure})
+      .from(appIcons)
+      .where(and(eq(appIcons.workspaceId, workspaceId), eq(appIcons.appId, appId)));
+    const isInitialsAlready = icon !== undefined && icon.websiteUrl === websiteUrl && icon.bytes === null && icon.failure === null;
+    if (isInitialsAlready) {
+      return;
+    }
     await storeIcon(tx, workspaceId, appId, {websiteUrl});
     await recordChange?.(tx);
   });
