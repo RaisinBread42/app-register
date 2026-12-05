@@ -29,6 +29,7 @@ CREATE TABLE "entra_connections" (
 	"sign_ins_counted_at" timestamp with time zone,
 	"sign_ins_error" text,
 	"disconnected_at" timestamp with time zone,
+	"credentials_changed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "entra_connections_workspace_unique" UNIQUE("workspace_id")

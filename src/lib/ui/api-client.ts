@@ -455,12 +455,14 @@ export type EntraConnection = {
   lastError: string | null;
   signInsCountedAt: string | null;
   signInsError: string | null;
+  /** Set while no read has worked with the current credentials (always answered; optional for older answers). */
+  credentialsChangedAt?: string | null;
   apps: number;
   appsInRegister: number;
   createdAt: string;
   updatedAt: string;
 };
-export type EntraSync = {isOk: boolean; apps: number; proposed: number; facts: number; isCounted: boolean; error: string | null};
+export type EntraSync = {isOk: boolean; apps: number | null; proposed: number; facts: number; isCounted: boolean; error: string | null};
 export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 

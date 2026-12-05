@@ -24,6 +24,6 @@ ALTER TABLE "idempotency_keys" ADD CONSTRAINT "idempotency_keys_resource_kind_al
 -- Forget the migration (hash = sha256 of 0038_entra_connector.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'bcb1896687a8bc9b8e1da2d235e1f5f79989473c8323ebc46d114488252d7ffa';
+WHERE "hash" = 'c22afa136b2da52cf5ff62db907c72da109802e951ca75a7201da6243f9d2861';
 
 COMMIT;

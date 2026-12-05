@@ -42,6 +42,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
   const save = useAction();
   const check = useAction();
   const disconnect = useAction();
+  const isUnchecked = connection !== null && isUncheckedSecret(connection);
   const open = () => {
     setTenantId(isConnected ? (connection?.tenantId ?? '') : '');
     setClientId(isConnected ? (connection?.clientId ?? '') : '');
@@ -68,7 +69,7 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
             onClick={open}
           />
         ) : isConnected ? (
-          <Button label="Check now" variant="secondary" size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
+          <Button label="Check now" variant={isUnchecked ? 'primary' : 'secondary'} size="sm" isLoading={check.isPending} onClick={() => check.run(() => syncEntraAction())} />
         ) : undefined
       }>
       <VStack gap={3}>
@@ -131,16 +132,31 @@ export function EntraSection({connection, isKeySet, isFull = false, keys}: Props
   );
 }
 
-/** The last read: up to date, failing (with the last good read kept), or not read yet; and whether sign-ins were counted. */
+/** A secret replaced since the last good read: what is shown was read with the old one, the new one is not checked yet. */
+function isUncheckedSecret(connection: EntraConnection): boolean {
+  return connection.lastError === null && connection.lastSuccessAt !== null && Boolean(connection.credentialsChangedAt);
+}
+
+/** The last read: up to date, failing (with the last good read kept), not checked since a new secret, or not read yet. */
 function ReadStatus({connection}: {connection: EntraConnection}) {
   const isFailing = connection.lastError !== null;
-  const lastGood = connection.lastSuccessAt ? `Last read ${formatDateTime(connection.lastSuccessAt)}` : 'Not read yet';
+  const isUnchecked = isUncheckedSecret(connection);
   return (
     <VStack gap={2}>
       <HStack gap={2} vAlign="center" wrap="wrap">
-        {isFailing ? <Badge label="Failing" variant="error" /> : connection.lastSuccessAt ? <Badge label="Up to date" variant="green" /> : <Badge label="Not read yet" variant="neutral" />}
+        {isFailing ? (
+          <Badge label="Failing" variant="error" />
+        ) : isUnchecked ? (
+          <Badge label="Not checked since the secret was replaced" variant="warning" />
+        ) : connection.lastSuccessAt ? (
+          <Badge label="Up to date" variant="green" />
+        ) : (
+          <Badge label="Not read yet" variant="neutral" />
+        )}
         <Text type="supporting" color="secondary">
-          {lastGood} · {connection.apps} SaaS apps, {connection.appsInRegister} in the register
+          {connection.lastSuccessAt
+            ? `Last read ${formatDateTime(connection.lastSuccessAt)} · ${connection.apps} SaaS apps, ${connection.appsInRegister} in the register`
+            : 'Not read yet'}
         </Text>
       </HStack>
       {isFailing && (

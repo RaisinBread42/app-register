@@ -155,6 +155,39 @@ export async function propose(db: AppDatabase, workspaceId: string, input: Propo
   return created.length > 0;
 }
 
+/** The subjects of every proposal of this kind ever made in the workspace, whatever was decided: each is asked once. */
+export async function proposedSubjects(db: AppDatabase, workspaceId: string, kind: ProposalKind): Promise<Set<string>> {
+  const rows = await db.select({subjectKey: proposals.subjectKey}).from(proposals).where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, kind)));
+  return new Set(rows.map((row) => row.subjectKey));
+}
+
+/** Brings the detail of a still-open proposal up to date (what the source saw last); a decided one keeps what was decided on. */
+export async function updateOpenProposalDetail(db: AppDatabase, workspaceId: string, kind: ProposalKind, subjectKey: string, subjectDetail: string): Promise<void> {
+  await db
+    .update(proposals)
+    .set({subjectDetail})
+    .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, kind), eq(proposals.subjectKey, subjectKey), eq(proposals.status, PROPOSAL_STATUS.open)));
+}
+
+/**
+ * Ignores open proposals a source no longer needs answered (the app was added by hand, or the source now reads somewhere
+ * else), as `actor`, so New this week stops asking. One subject, or with `subjectKey` left out every one of that source.
+ */
+export async function ignoreOpenProposals(db: AppDatabase, workspaceId: string, actor: Actor, match: {source: SyncSource; kind: ProposalKind; subjectKey?: string}): Promise<void> {
+  await db
+    .update(proposals)
+    .set({status: PROPOSAL_STATUS.ignored, decidedBy: actor.name, decidedByUserId: actor.userId ?? null, decidedByKeyId: actor.keyId, decidedAt: new Date()})
+    .where(
+      and(
+        eq(proposals.workspaceId, workspaceId),
+        eq(proposals.source, match.source),
+        eq(proposals.kind, match.kind),
+        eq(proposals.status, PROPOSAL_STATUS.open),
+        match.subjectKey === undefined ? undefined : eq(proposals.subjectKey, match.subjectKey),
+      ),
+    );
+}
+
 /** The facts of what an import or a deploy changed. */
 export function recordPackageFacts(db: AppDatabase, workspaceId: string, appId: string, changes: PackageChange[], from: ChangeSource): Promise<void> {
   return recordFacts(

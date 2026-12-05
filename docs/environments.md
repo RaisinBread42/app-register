@@ -72,9 +72,12 @@ No new environment variable: the app registration's credentials are entered by a
    Then **Grant admin consent** for the tenant (a Global Administrator or Privileged Role Administrator). Both are read-only; nothing App Register does can change the tenant. Nothing else is needed.
 3. **Client secret.** Certificates & secrets › New client secret; choose an expiry (12 months is suggested) and copy its **Value** (not the Secret ID) at once.
 4. **Connect.** In Settings › Monitoring sources › Microsoft Entra ID › Connect, paste the Directory (tenant) ID and Application (client) ID from the registration's Overview page, and the secret's value. Then Check now (or wait for the daily job).
-5. **Before the secret expires,** create a new one and use Replace secret; then delete the old one in Entra ID. An expired secret shows as Failing, with the apps read before kept.
+5. **Before the secret expires,** create a new one and use Replace secret; then delete the old one in Entra ID. An expired secret shows as Failing, with the apps read before kept. Until a read works with the new secret, Settings says "Not checked since the secret was replaced": use Check now.
+6. **Another tenant.** Connecting with a different tenant id starts afresh: the old tenant's apps and last read are removed and its open "add to the register?" proposals are ignored by the system. Apps already in the register stay.
 
 What is stored: each SaaS app's name and application id and the number of people who signed in to it in the last 30 days. The sign-in log names people; App Register counts them and keeps only the counts, never a user id, name or email.
+
+**Personal data (record it).** The nightly read (and Check now) loads the tenant's successful sign-ins of the last 30 days into memory, only to count the distinct people per app; of each sign-in only its app id and user id are kept while counting, and they are dropped when the read ends. Nothing about a person is stored or logged. Record this processing in your DPA / records of processing (purpose: counting the users of each SaaS app; data: sign-in events of the last 30 days, held in memory for the length of one read).
 
 ## Moving to AWS Cognito ([82])
 

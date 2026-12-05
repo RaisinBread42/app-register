@@ -123,7 +123,7 @@ describe('[87] Microsoft Entra ID connector', () => {
     const before = await t.db.select().from(entraApps).orderBy(entraApps.name);
 
     const refused = await syncEntra(t.db, t.workspaceId, fakeEntra([servicePrincipal('aaaaaaaa-0000-4000-8000-0000000000ff', 'Miro')], [], {tokenStatus: 401}).send, NEXT_NIGHT);
-    expect(refused).toMatchObject({isOk: false, apps: 0, error: expect.stringMatching(/refused the app registration \(401\)/)});
+    expect(refused).toMatchObject({isOk: false, apps: null, error: expect.stringMatching(/refused the app registration \(401\)/)});
     expect(refused!.error).not.toContain(CLIENT_ID);
     const down = await syncEntra(t.db, t.workspaceId, fakeEntra(TENANT_APPS, [], {appsStatus: 503}).send, NEXT_NIGHT);
     expect(down).toMatchObject({isOk: false, error: 'Microsoft Graph answered 503 when listing enterprise applications'});

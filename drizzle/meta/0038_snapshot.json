@@ -1,5 +1,5 @@
 {
-  "id": "fb0f180b-bea8-4d70-a98f-1fbdab4489a6",
+  "id": "c7789e70-9240-44dd-9e62-01c3570f349e",
   "prevId": "b06b7fcd-1056-41de-bd6b-1d57ac20a67f",
   "version": "7",
   "dialect": "postgresql",
@@ -4006,6 +4006,12 @@
         },
         "disconnected_at": {
           "name": "disconnected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credentials_changed_at": {
+          "name": "credentials_changed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

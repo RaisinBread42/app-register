@@ -1661,6 +1661,8 @@ export const entraConnections = pgTable(
     signInsCountedAt: timestamp('sign_ins_counted_at', {withTimezone: true}),
     signInsError: text('sign_ins_error'),
     disconnectedAt: timestamp('disconnected_at', {withTimezone: true}),
+    /** When the credentials were last set; cleared by the first good read with them (until then, not checked). */
+    credentialsChangedAt: timestamp('credentials_changed_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
