@@ -86,6 +86,10 @@ import {
   STACK_CHECK_FINDINGS,
   STACK_CHECK_PROJECT_NAME_MAX_LENGTH,
   SYNC_SOURCES,
+  AZURE_LINKS,
+  AZURE_RESOURCE_KINDS,
+  type AzureLink,
+  type AzureResourceKind,
   type AccessSource,
   type AdvisorySeverity,
   type AdvisorySource,
@@ -1631,6 +1635,73 @@ export const proposals = pgTable(
     check('proposals_status_allowed', oneOf(t.status, PROPOSAL_STATUSES)),
     check('proposals_decided_shape', sql`(${t.status} = ${sql.raw(`'${PROPOSAL_STATUS.open}'`)}) = (${t.decidedAt} is null)`),
     index('proposals_workspace_status_idx').on(t.workspaceId, t.status),
+  ],
+);
+
+/**
+ * [86] The workspace's Azure connection: a service principal (tenant id, client id) whose client secret is stored only
+ * encrypted (AES-256-GCM under CREDENTIALS_KEY, like a code-host token), with its last four characters. It should hold
+ * the Reader role only. The last read's outcome is kept here: when it was tried, when it last answered, and why not.
+ */
+export const azureConnections = pgTable(
+  'azure_connections',
+  {
+    id: id(),
+    workspaceId: workspaceId().unique('azure_connections_workspace_unique'),
+    tenantId: text('tenant_id').notNull(),
+    clientId: text('client_id').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    secretIv: text('secret_iv').notNull(),
+    secretTag: text('secret_tag').notNull(),
+    secretHint: text('secret_hint').notNull(),
+    lastAttemptAt: timestamp('last_attempt_at', {withTimezone: true}),
+    lastSuccessAt: timestamp('last_success_at', {withTimezone: true}),
+    lastError: text('last_error'),
+    /** How many subscriptions the last good read could see. */
+    subscriptionCount: integer('subscription_count'),
+    /** How many rows the last good read skipped because their values were not ones Azure could have. */
+    skippedCount: integer('skipped_count'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [check('azure_connections_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`)],
+);
+
+/**
+ * [86] An Azure resource Resource Graph listed (App Service, Function App, Container App or database) and what was last
+ * read of it: where it is, its runtime and environment. Linked to an app by its `app-register` tag or by a person
+ * accepting a proposal; only a linked resource's runtime changes become facts. Never deleted by a read: a resource that
+ * stops being listed keeps its `last_seen_at`.
+ */
+export const azureResources = pgTable(
+  'azure_resources',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    /** The Azure resource id, in lower case (Azure ids are not case-sensitive). */
+    resourceId: text('resource_id').notNull(),
+    kind: text('kind').$type<AzureResourceKind>().notNull(),
+    name: text('name').notNull(),
+    resourceGroup: text('resource_group').notNull(),
+    subscriptionId: text('subscription_id').notNull(),
+    subscriptionName: text('subscription_name'),
+    location: text('location'),
+    runtime: text('runtime'),
+    environment: text('environment'),
+    appId: uuid('app_id'),
+    linkedBy: text('linked_by').$type<AzureLink>(),
+    firstSeenAt: timestamp('first_seen_at', {withTimezone: true}).notNull(),
+    lastSeenAt: timestamp('last_seen_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('azure_resources_resource_unique').on(t.workspaceId, t.resourceId),
+    foreignKey({name: 'azure_resources_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    check('azure_resources_kind_allowed', oneOf(t.kind, AZURE_RESOURCE_KINDS)),
+    check('azure_resources_environment_allowed', oneOf(t.environment, APP_ENVIRONMENTS)),
+    check('azure_resources_linked_by_allowed', oneOf(t.linkedBy, AZURE_LINKS)),
+    check('azure_resources_link_shape', sql`(${t.appId} is null) = (${t.linkedBy} is null)`),
   ],
 );
 

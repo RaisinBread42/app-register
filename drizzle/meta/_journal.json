@@ -267,6 +267,13 @@
       "when": 1796462865400,
       "tag": "0037_sync_engine",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796465933979,
+      "tag": "0038_azure_connector",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, SYNC_SOURCE} from '@/lib/constants';
+import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, PROPOSAL_KIND, SYNC_SOURCE} from '@/lib/constants';
 import type {ChangeFact, Proposal, ResolvedChange} from './api-client';
 import {NOTICE_SEVERITY_LABEL} from './copy';
 
@@ -27,6 +27,9 @@ export function groupFacts(facts: ChangeFact[]): FactGroup[] {
  * differently from production; it changed nothing) or "repository re-read:".
  */
 export function groupHeadline(group: FactGroup): string {
+  if (group.source === SYNC_SOURCE.azure) {
+    return 'runtime changed:';
+  }
   if (group.source !== SYNC_SOURCE.deployReport) {
     return 'repository re-read:';
   }
@@ -40,6 +43,8 @@ export function factWords(fact: ChangeFact): {verb: string | null; code: string}
       return {verb: 'added', code: `${fact.subject} ${fact.toValue}`};
     case CHANGE_KIND.packageRemoved:
       return {verb: 'removed', code: fact.subject};
+    case CHANGE_KIND.runtimeChanged:
+      return {verb: fact.subject, code: `${fact.fromValue} → ${fact.toValue}`};
     default:
       return {verb: null, code: `${fact.subject} ${fact.fromValue} → ${fact.toValue}`};
   }
@@ -47,12 +52,19 @@ export function factWords(fact: ChangeFact): {verb: string | null; code: string}
 
 /** The meta line under a fact row: the source, where or how, and when. */
 export function groupMeta(group: FactGroup, ago: string): string {
-  const how = group.source === SYNC_SOURCE.deployReport ? group.environment : 'nightly re-read';
+  const how = group.source === SYNC_SOURCE.deployReport ? group.environment : group.source === SYNC_SOURCE.azure ? 'nightly read' : 'nightly re-read';
   return [group.sourceLabel, how, ago].filter(Boolean).join(' · ');
 }
 
 /** The proposal's question, its reason and its button. */
 export function proposalWords(proposal: Proposal): {question: string; why: string; addLabel: string} {
+  // [86] An Azure resource: its evidence already says where it runs and why it points at the app.
+  if (proposal.kind === PROPOSAL_KIND.azureEnvironment) {
+    return {question: `Azure: new ${proposal.subjectDetail} ${proposal.subjectName}. Add it as an environment of`, why: proposal.evidence, addLabel: 'Add environment'};
+  }
+  if (proposal.kind === PROPOSAL_KIND.azureLink) {
+    return {question: `Azure: new ${proposal.subjectDetail} ${proposal.subjectName}. Link it to`, why: proposal.evidence, addLabel: 'Link'};
+  }
   const what = proposal.subjectDetail ? `${proposal.subjectName} (${proposal.subjectDetail})` : proposal.subjectName;
   const arrived = proposal.buildId ? `arrived in build ${proposal.buildId}` : `arrived in the ${proposal.sourceLabel} repository`;
   return {
