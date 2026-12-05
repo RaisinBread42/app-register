@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {describe, expect, it, vi} from 'vitest';
-import {MEMBER_ROLE, ROUTES} from '@/lib/constants';
+import {ROUTES} from '@/lib/constants';
 import {cognitoConfig} from '@/lib/auth-provider';
 import {TEST_COGNITO} from '@/lib/services/test/fake-cognito';
 import {ApiError, type CognitoSessionStart} from './api-client';
@@ -99,17 +99,17 @@ describe('[82] signing in with AWS Cognito in the browser', () => {
     expect((await refused.outcome).destination).toBe(`${ROUTES.signIn}?error=failed`);
   });
 
-  it('someone in no workspace yet gets no session; the sign-in page names the email they signed in with, and [111] their invitations', async () => {
+  it('someone in no workspace yet gets no session; [111] the sign-in page gets only the API\'s reference to them, and without one sign-in is not set up', async () => {
     const {flow} = startCognitoSignIn(TEST_COGNITO, '/');
-    const invitations = [{id: 'i1', workspaceName: 'Contoso', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin'}];
-    const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'quinn@example.test', invitations)));
+    const reject = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', 'a-sealed-reference')));
+    const noKey = vi.fn(async () => Promise.reject(new ApiError(403, 'x', 'no-workspace', null)));
 
     expect(await callback(flow, {code: 'c', state: flow.state}, reject).outcome).toEqual({
       session: null,
       destination: `${ROUTES.signIn}?error=no-workspace`,
-      signedInAs: 'quinn@example.test',
-      invitations,
+      signInReference: 'a-sealed-reference',
     });
+    expect(await callback(flow, {code: 'c', state: flow.state}, noKey).outcome).toEqual({session: null, destination: `${ROUTES.signIn}?error=not-configured`});
   });
 
   it('[111] starting a workspace past the rate limit (429) reads as such, with no session', async () => {

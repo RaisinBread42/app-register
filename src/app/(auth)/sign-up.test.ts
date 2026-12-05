@@ -1,21 +1,39 @@
+import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {COGNITO_FLOW_COOKIE, COGNITO_INVITATIONS_COOKIE, ENV, MEMBER_ROLE, PLAN, ROUTES, SIGN_IN_ERROR, UI_QUERY, WORKSPACE_CREATE_RATE_LIMIT} from '@/lib/constants';
+import {
+  API_HEADER,
+  COGNITO_FLOW_COOKIE,
+  COGNITO_SIGN_IN_REFERENCE_COOKIE,
+  COGNITO_SIGNED_IN_AS_MINUTES,
+  ENV,
+  EXTERNAL_SIGN_IN_PASSWORD_HASH,
+  MEMBER_ROLE,
+  MS_PER_SECOND,
+  PLAN,
+  ROUTES,
+  SIGN_IN_ERROR,
+  UI_QUERY,
+  WORKSPACE_CREATE_RATE_LIMIT,
+} from '@/lib/constants';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {workspaces} from '@/lib/db/schema';
+import {users, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {userActor} from '@/lib/services/actor';
+import {apiKeyActor, userActor} from '@/lib/services/actor';
+import {createApiKey} from '@/lib/services/api-keys';
 import {authenticateSession, signIn} from '@/lib/services/sessions';
+import {signInReference} from '@/lib/services/sign-in-reference';
 import {fakeCognito, idClaims, signedToken, TEST_COGNITO, type FakeCognito} from '@/lib/services/test/fake-cognito';
 import {createFirstAdmin} from '@/lib/services/users';
-import {inviteMember} from '@/lib/services/workspaces';
+import {createWorkspace, inviteMember} from '@/lib/services/workspaces';
 import {publicApiClient, type CognitoSignInRequest} from '@/lib/ui/api-client';
 import {finishCognitoSignIn} from '@/lib/ui/cognito-callback';
 import {readFlowCookie, startCognitoSignIn, type CognitoFlow} from '@/lib/ui/cognito-flow';
-import {keepSignedInAs, takeCognitoFlow} from '@/lib/ui/session-cookie';
+import {keepCognitoFlow, takeCognitoFlow} from '@/lib/ui/session-cookie';
 import {joinInvitedWorkspaceAction, startOwnWorkspaceAction} from './actions';
+import {GET as cognitoCallback} from './auth/callback/route';
 import SignInPage from './sign-in/page';
 
 let t: TestDb;
@@ -49,9 +67,15 @@ const COGNITO_ENV = {
   [ENV.cognitoClientId]: TEST_COGNITO.clientId,
   [ENV.cognitoDomain]: TEST_COGNITO.domain,
   [ENV.appPublicUrl]: 'https://app-register.example.test',
+  // [111] Seals the sign-in page's reference.
+  [ENV.credentialsKey]: randomBytes(32).toString('base64'),
 };
 const QUINN = {sub: 'cognito-sub-quinn', email: 'quinn@example.test'};
 const PASSWORD = 'a long enough password';
+const NO_WORKSPACE = {[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace};
+/** The longest names a stranger can choose: a 100-character display name and 80-character workspace names, in CJK. */
+const LONG_PERSON_NAME = '山田花子'.repeat(25);
+const longWorkspaceName = (index: number) => `${'東京商事株式会社'.repeat(10).slice(0, 78)}${String(index).padStart(2, '0')}`;
 /** Trust claims the product never makes (the guard in personal-data.test.ts). */
 const TRUST_CLAIM = /audited|certified|certification|accredited|SOC ?2|ISO ?27001/i;
 
@@ -59,11 +83,14 @@ let cognito: FakeCognito;
 let contosoId: string;
 let morganId: string;
 
-/** The page as text, tags removed. */
-async function signInPage(query: Record<string, string> = {}): Promise<string> {
-  const html = renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve(query)}));
-  return html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
+/** The page as HTML. */
+async function signInHtml(query: Record<string, string> = {}): Promise<string> {
+  return renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve(query)}));
 }
+
+/** The page as text, tags removed. */
+const asText = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');
+const signInPage = async (query: Record<string, string> = {}) => asText(await signInHtml(query));
 
 /** Where a server action sent the browser. */
 async function redirectOf(action: () => Promise<unknown>): Promise<string> {
@@ -101,21 +128,44 @@ afterEach(() => {
 const useCognito = () => Object.entries(COGNITO_ENV).forEach(([name, value]) => vi.stubEnv(name, value));
 const workspaceCount = async () => (await t.db.select({id: workspaces.id}).from(workspaces)).length;
 
-/** Quinn's first Cognito sign-in: in no workspace, so the callback keeps the email and invitations for the sign-in page. */
-async function signInInNoWorkspace() {
-  const flow = startCognitoSignIn(TEST_COGNITO, ROUTES.home).flow;
-  const outcome = await finishCognitoSignIn(flow, cognitoReturns(flow), signInThroughApi);
-  await keepSignedInAs(outcome.signedInAs ?? '', outcome.invitations);
-  return outcome;
+/** Quinn signs in with Cognito, in no workspace, through the real callback route; answers where it sends the browser. */
+async function signInInNoWorkspace(): Promise<string> {
+  const {flow} = startCognitoSignIn(TEST_COGNITO, ROUTES.home);
+  await keepCognitoFlow(flow);
+  const callback = new Request(`${APP_URL}${ROUTES.authCallback}?${cognitoReturns(flow)}`, {headers: {[API_HEADER.forwardedFor]: '203.0.113.9'}});
+  return redirectOf(() => cognitoCallback(callback));
+}
+
+/** A person with a verified email, as Cognito sign-in makes them (fictional .test domains only). */
+async function newVerifiedPerson(name: string, email: string): Promise<string> {
+  const id = newId();
+  await t.db.insert(users).values({id, name, email, passwordHash: EXTERNAL_SIGN_IN_PASSWORD_HASH, emailVerifiedAt: new Date()});
+  return id;
+}
+
+/**
+ * Strangers inviting Quinn, under the longest names, from a new workspace each time (`index`: the how-manyth). One account
+ * starts WORKSPACE_CREATE_RATE_LIMIT workspaces an hour, so a long run takes several.
+ */
+function strangersInvitingQuinn(): (index: number) => Promise<void> {
+  const strangers: string[] = [];
+  return async (index) => {
+    const which = Math.floor(index / WORKSPACE_CREATE_RATE_LIMIT);
+    strangers[which] ??= await newVerifiedPerson(LONG_PERSON_NAME, `stranger${which}@mallory-mail.test`);
+    const workspace = await createWorkspace(t.db, strangers[which], longWorkspaceName(index), null, new Date(), `198.51.100.${index + 1}`);
+    await inviteMember(t.db, workspace.id, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor(LONG_PERSON_NAME, strangers[which]));
+  };
 }
 
 describe('[111] sign-up on the sign-in page', () => {
   it('AC1: someone signed in with Cognito in no workspace is offered "Create your workspace", and Create makes them its Admin, on the free plan, landing on its Overview', async () => {
     useCognito();
-    const noWorkspace = await signInInNoWorkspace();
-    expect(noWorkspace).toEqual({session: null, destination: `${ROUTES.signIn}?error=${SIGN_IN_ERROR.noWorkspace}`, signedInAs: QUINN.email, invitations: []});
+    expect(await signInInNoWorkspace()).toBe(`${ROUTES.signIn}?error=${SIGN_IN_ERROR.noWorkspace}`);
+    // [111] Only the API's sealed reference is kept for the page: no email, no invitation.
+    expect([...jar.keys()]).toEqual([COGNITO_SIGN_IN_REFERENCE_COOKIE]);
+    expect(jar.get(COGNITO_SIGN_IN_REFERENCE_COOKIE)).not.toMatch(/quinn/i);
 
-    const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
+    const page = await signInPage(NO_WORKSPACE);
     expect(page).toContain('Create your workspace');
     expect(page).toContain(`You're signed in as ${QUINN.email}`);
     expect(page).toContain('Workspace name');
@@ -141,8 +191,8 @@ describe('[111] sign-up on the sign-in page', () => {
     const before = await workspaceCount();
     await signInInNoWorkspace();
 
-    const html = renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace})}));
-    const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
+    const html = await signInHtml(NO_WORKSPACE);
+    const page = asText(html);
     expect(page).toContain("You're invited");
     expect(page.indexOf('Join Contoso')).toBeLessThan(page.indexOf('Workspace name'));
     expect(page).toContain('As Member, invited by Morgan Admin');
@@ -160,24 +210,78 @@ describe('[111] sign-up on the sign-in page', () => {
     expect(await workspaceCount()).toBe(before);
   });
 
-  it('with several invitations no Join stands out (R1-1): each names who invited, newest first, and any that do not fit in the cookie are counted', async () => {
+  it('a stranger cannot crowd out a real invitation (R2-1): with 5, 10 and 25 of theirs under the longest names, every invitation is offered, the real one too, none stands out, and no cookie holds any', async () => {
     useCognito();
-    const real = {id: newId(), workspaceName: 'Contoso Real', role: MEMBER_ROLE.admin, invitedBy: 'Avery Admin'};
-    const spam = Array.from({length: 40}, (_, index) => ({id: newId(), workspaceName: `Northwind Traders Holdings ${index}`, role: MEMBER_ROLE.member, invitedBy: 'Mallory Stranger'}));
-    await keepSignedInAs(QUINN.email, [real, ...spam]);
+    await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId), new Date(Date.now() - 600_000));
+    const strangerInvites = strangersInvitingQuinn();
+    let sent = 0;
 
-    const html = renderToStaticMarkup(await SignInPage({searchParams: Promise.resolve({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace})}));
-    const page = await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace});
+    for (const total of [5, 10, 25]) {
+      while (sent < total) {
+        await strangerInvites(sent);
+        sent += 1;
+      }
+      await signInInNoWorkspace();
+      const html = await signInHtml(NO_WORKSPACE);
+      const page = asText(html);
 
-    expect(html).not.toContain('data-variant="primary"');
-    expect(page.indexOf('Join Contoso Real')).toBeLessThan(page.indexOf('Join Northwind'));
-    expect(page).toContain('As Admin, invited by Avery Admin');
-    expect(page).toContain('As Member, invited by Mallory Stranger');
-    const shown = page.match(/Join (Contoso|Northwind)/g)?.length ?? 0;
-    expect(page).toContain(`${41 - shown} more invitations are waiting.`);
-    expect(shown).toBeGreaterThan(1);
-    // The browser keeps the cookie: well under its 4,096 bytes.
-    expect((jar.get(COGNITO_INVITATIONS_COOKIE) ?? '').length).toBeLessThan(4_000);
+      expect({total, offered: page.match(/Join (Contoso|東京)/g)?.length, contoso: page.includes('Join Contoso'), primary: html.includes('data-variant="primary"')}).toEqual({
+        total,
+        offered: total + 1,
+        contoso: true,
+        primary: false,
+      });
+      expect(page).not.toMatch(/more invitations? (is|are) waiting/);
+      // Every cookie stays one a browser keeps (under 4,096 bytes), and none holds an invitation, a name or an email.
+      for (const [name, value] of jar) {
+        expect(Buffer.byteLength(`${name}=${value}`)).toBeLessThan(4_096);
+        expect(value).not.toMatch(/Contoso|東京|山田|Morgan|@/);
+      }
+    }
+  });
+
+  it("a copy of a real invitation reads differently (R2-2): the same workspace and inviter names, but the inviter's email domain differs; an API key's says so; no address shown, and no domain logged", async () => {
+    useCognito();
+    // Morgan signs in with Cognito, which verified morgan@example.test.
+    await t.db.update(users).set({emailVerifiedAt: new Date()}).where(eq(users.id, morganId));
+    await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId), new Date(Date.now() - 600_000));
+    // A stranger copies both names: they are theirs to choose. Their verified email is at a domain they control.
+    const copier = await newVerifiedPerson('Morgan Admin', 'morgan.admin@contoso-support.test');
+    const copy = await createWorkspace(t.db, copier, 'Contoso', null, new Date(), '198.51.100.120');
+    await inviteMember(t.db, copy.id, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', copier), new Date(Date.now() - 300_000));
+    const fabrikam = await createWorkspace(t.db, morganId, 'Fabrikam', null, new Date(), '198.51.100.121');
+    const key = await createApiKey(t.db, fabrikam.id, 'Onboarding script');
+    await inviteMember(t.db, fabrikam.id, {email: QUINN.email, role: MEMBER_ROLE.member}, apiKeyActor(key.name, key.id));
+    const logs = [vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error')];
+
+    await signInInNoWorkspace();
+    const page = await signInPage(NO_WORKSPACE);
+    const logged = JSON.stringify(logs.map((log) => log.mock.calls));
+    logs.forEach((log) => log.mockRestore());
+
+    const rows = page.match(/Join (Contoso|Fabrikam) As Member, invited [^]*?(?= Join | or start your own)/g);
+    expect(rows).toEqual([
+      'Join Fabrikam As Member, invited with an API key',
+      'Join Contoso As Member, invited by Morgan Admin · contoso-support.test',
+      'Join Contoso As Member, invited by Morgan Admin · example.test',
+    ]);
+    expect(page).not.toMatch(/morgan(\.admin)?@/);
+    expect(logged).not.toMatch(/contoso-support|example\.test|Morgan/);
+  });
+
+  it('back on the page once the sign-in reference has ended, or with a forged one, nothing is listed and they are asked to sign in again', async () => {
+    useCognito();
+    await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId));
+    await signInInNoWorkspace();
+    const [{id: quinnId}] = await t.db.select({id: users.id}).from(users).where(eq(users.email, QUINN.email));
+    const endedAt = new Date(Date.now() - (COGNITO_SIGNED_IN_AS_MINUTES * 60 + 1) * MS_PER_SECOND);
+
+    for (const reference of [signInReference(quinnId, endedAt) ?? '', `forged.${quinnId}.reference`]) {
+      jar.set(COGNITO_SIGN_IN_REFERENCE_COOKIE, reference);
+      const page = await signInPage(NO_WORKSPACE);
+      expect(page).toContain('Your sign-in took too long or was already used. Please sign in again.');
+      expect(page).not.toMatch(/Join|Contoso|quinn@/);
+    }
   });
 
   it('a name the API refuses (a pasted tab, a line separator, too long) is refused on the form with its reason, before going to Cognito', async () => {
@@ -223,6 +327,6 @@ describe('[111] sign-up on the sign-in page', () => {
     expect(page).toContain('Anyone can sign up and start a free workspace.');
     expect(page).toContain('Sign in or create an account');
     expect(page).not.toMatch(TRUST_CLAIM);
-    expect(await signInPage({[UI_QUERY.signInError]: SIGN_IN_ERROR.noWorkspace})).not.toMatch(TRUST_CLAIM);
+    expect(await signInPage(NO_WORKSPACE)).not.toMatch(TRUST_CLAIM);
   });
 });

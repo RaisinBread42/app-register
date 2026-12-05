@@ -12,8 +12,8 @@ import {useAction} from './use-action';
 /**
  * [81] The top bar's workspace: its name, always, and a menu of every workspace the person belongs to plus
  * "Create a workspace". Choosing another one moves the session there and opens its Overview. [111] Their open
- * invitations follow, newest first, as "Join ‹workspace›" with the role and who invited: joining makes them a member,
- * then opens it the same way.
+ * invitations follow, newest first, as "Join ‹workspace›" with the role and who invited (name and email domain):
+ * joining makes them a member, then opens it the same way.
  */
 export function WorkspaceSwitcher() {
   const workspaces = useCurrentWorkspace();

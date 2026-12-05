@@ -1,5 +1,5 @@
 import {HTTP_STATUS, OAUTH_PARAM, ROUTES, SIGN_IN_ERROR, SIGN_IN_ERRORS, UI_QUERY, type SignInError} from '@/lib/constants';
-import {ApiError, type CognitoSessionStart, type CognitoSignInRequest, type MyInvitation} from './api-client';
+import {ApiError, type CognitoSessionStart, type CognitoSignInRequest} from './api-client';
 import {isSameState, type CognitoFlow} from './cognito-flow';
 import {safeNextPath} from './ui-access';
 
@@ -13,10 +13,10 @@ import {safeNextPath} from './ui-access';
  */
 
 /**
- * `signedInAs`: the email of someone Cognito signed in who is in no workspace yet, for the sign-in page to name, with
- * `invitations`, their open invitations to join.
+ * [111] `signInReference`: for someone Cognito signed in who is in no workspace yet, the API's sealed, short-lived
+ * reference to them, which the sign-in page asks for their email and open invitations with.
  */
-export type CallbackOutcome = {session: CognitoSessionStart | null; destination: string; signedInAs?: string; invitations?: MyInvitation[]};
+export type CallbackOutcome = {session: CognitoSessionStart | null; destination: string; signInReference?: string};
 
 type SignInWithCognito = (input: CognitoSignInRequest) => Promise<CognitoSessionStart>;
 
@@ -48,8 +48,7 @@ export async function finishCognitoSignIn(flow: CognitoFlow | null, params: URLS
       return refused(SIGN_IN_ERROR.tooManyWorkspaces);
     }
     if (error instanceof ApiError && error.status === HTTP_STATUS.forbidden && SIGN_IN_ERRORS.includes(error.code as SignInError)) {
-      const refusal = refused(error.code as SignInError);
-      return error.code === SIGN_IN_ERROR.noWorkspace && error.email ? {...refusal, signedInAs: error.email, invitations: error.invitations} : refusal;
+      return error.code === SIGN_IN_ERROR.noWorkspace ? waitingForWorkspace(error.reference) : refused(error.code as SignInError);
     }
     if (error instanceof ApiError && error.status === HTTP_STATUS.notFound) {
       return refused(SIGN_IN_ERROR.notConfigured);
@@ -57,6 +56,14 @@ export async function finishCognitoSignIn(flow: CognitoFlow | null, params: URLS
     console.warn('Cognito sign-in refused by the API', {name: error instanceof Error ? error.name : typeof error});
     return refused(SIGN_IN_ERROR.failed);
   }
+}
+
+/**
+ * [111] Someone in no workspace goes to the sign-in page with the reference that lists their invitations. Without one
+ * (the server has no CREDENTIALS_KEY to seal it) the page could not show their invitations, so sign-in is not set up.
+ */
+function waitingForWorkspace(reference: string | null): CallbackOutcome {
+  return reference ? {...refused(SIGN_IN_ERROR.noWorkspace), signInReference: reference} : refused(SIGN_IN_ERROR.notConfigured);
 }
 
 /** The sign-in page with a reason it can put in words. */

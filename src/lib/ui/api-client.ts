@@ -628,16 +628,16 @@ export type HistoryPage = {
 export type HistoryApiQuery = {period?: string; from?: string; to?: string; appId?: string; ownerId?: string; change?: string; before?: string};
 
 /**
- * A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code` and `email`: a refused Cognito
- * sign-in's; [111] `invitations`: the open invitations of someone it signed in who is in no workspace yet.
+ * A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code`: a refused Cognito sign-in's;
+ * [111] `reference`: for someone it signed in who is in no workspace yet, what the sign-in page lists their invitations
+ * with.
  */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly code: string | null = null,
-    readonly email: string | null = null,
-    readonly invitations: MyInvitation[] = [],
+    readonly reference: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -693,8 +693,13 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
-/** [111] One of the signed-in person's own open invitations: which workspace, as what, and who invited them (a name). */
-export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null};
+/**
+ * [111] One of the person's own open invitations: which workspace, as what, and who invited them: a name and their
+ * email's domain, both null when an API key did.
+ */
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null; inviterDomain: string | null};
+/** [111] Someone Cognito signed in who is in no workspace yet: their email and every open invitation, for the sign-in page. */
+export type WaitingForWorkspace = {email: string; invitations: MyInvitation[]};
 /** [93] A CIMA legal entity, as `LegalEntity` in the OpenAPI spec. A null value is a gap nobody has recorded yet. */
 export type LegalEntity = {
   id: string;
@@ -791,7 +796,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     }
     if (!response.ok) {
       const text = (value: unknown) => (typeof value === 'string' ? value : null);
-      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.email), Array.isArray(json.invitations) ? json.invitations : []);
+      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.reference));
     }
     return json as T;
   }
@@ -815,6 +820,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
      */
     async signInWithCognito(input: CognitoSignInRequest, visitor: string | null = null): Promise<CognitoSessionStart> {
       return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input, headers: visitorHeaders(visitor)});
+    },
+    /** [111] The email and every open invitation of someone in no workspace yet, by the reference their sign-in gave (no token). */
+    async waitingForWorkspace(reference: string): Promise<WaitingForWorkspace> {
+      return request<WaitingForWorkspace>(HTTP_METHOD.post, API_ROUTES.cognitoSignInInvitations, {body: {reference}});
     },
     /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
     async runStackCheck(input: string, visitorAddress: string): Promise<{token: string; check: StackCheck}> {

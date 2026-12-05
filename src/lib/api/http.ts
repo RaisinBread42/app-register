@@ -368,7 +368,7 @@ function errorResponse(error: unknown): Response {
   }
   if (error instanceof SignInRefusedError) {
     return Response.json(
-      {error: error.message, code: error.code, ...(error.email ? {email: error.email, invitations: error.invitations} : {})},
+      {error: error.message, code: error.code, ...(error.email ? {email: error.email, invitations: error.invitations, reference: error.reference} : {})},
       {status: HTTP_STATUS.forbidden},
     );
   }

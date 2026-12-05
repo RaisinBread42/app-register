@@ -1,13 +1,26 @@
+import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {API_HEADER, APP_KIND, ENV, INVITATION_RATE_LIMIT, MEMBER_ROLE, PLAN, WORKSPACE_CREATE_RATE_LIMIT, WORKSPACE_CREATE_RATE_LIMIT_TOTAL} from '@/lib/constants';
+import {
+  API_HEADER,
+  APP_KIND,
+  COGNITO_SIGNED_IN_AS_MINUTES,
+  ENV,
+  INVITATION_RATE_LIMIT,
+  MEMBER_ROLE,
+  MS_PER_SECOND,
+  PLAN,
+  WORKSPACE_CREATE_RATE_LIMIT,
+  WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
+} from '@/lib/constants';
 import {callApi as callApiOnce, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {workspaceInvitations, workspaces} from '@/lib/db/schema';
+import {users, workspaceInvitations, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApiKey} from '@/lib/services/api-keys';
 import {createApp} from '@/lib/services/apps';
 import {createPerson} from '@/lib/services/people';
+import {signInReference} from '@/lib/services/sign-in-reference';
 import {signIn} from '@/lib/services/sessions';
 import {fakeCognito, idClaims, signedToken, TEST_COGNITO, type FakeCognito} from '@/lib/services/test/fake-cognito';
 import {createFirstAdmin} from '@/lib/services/users';
@@ -34,6 +47,8 @@ const COGNITO_ENV = {
   [ENV.cognitoClientId]: TEST_COGNITO.clientId,
   [ENV.cognitoDomain]: TEST_COGNITO.domain,
   [ENV.appPublicUrl]: 'https://app-register.example.test',
+  // [111] Seals the sign-in page's reference.
+  [ENV.credentialsKey]: randomBytes(32).toString('base64'),
 };
 const VERIFIER = 'a-pkce-verifier-of-enough-length-0123456789';
 
@@ -166,7 +181,7 @@ describe('[111] sign-up through the API', () => {
 
     const noWorkspace = await signUp('quinn', '198.51.100.50');
     expect(noWorkspace.status).toBe(403);
-    expect(noWorkspace.body).toEqual({error: expect.stringMatching(/not in any workspace yet/), code: 'no-workspace', email: 'quinn@example.test', invitations: []});
+    expect(noWorkspace.body).toEqual({error: expect.stringMatching(/not in any workspace yet/), code: 'no-workspace', email: 'quinn@example.test', invitations: [], reference: expect.any(String)});
     expect(noWorkspace.body.token).toBeUndefined();
 
     const started = await signUp('quinn', '198.51.100.50', 'Contoso');
@@ -193,7 +208,7 @@ describe('[111] sign-up through the API', () => {
     const malloryMembers = async () => JSON.stringify((await callApi(mallory.body.token, 'GET', '/api/users')).body);
 
     expect(casey.status).toBe(403);
-    expect(casey.body.invitations).toEqual([{id: invited.body.invitation.id, workspaceName: 'Northwind IT (official)', role: MEMBER_ROLE.admin, invitedBy: 'mallory'}]);
+    expect(casey.body.invitations).toEqual([{id: invited.body.invitation.id, workspaceName: 'Northwind IT (official)', role: MEMBER_ROLE.admin, invitedBy: 'mallory', inviterDomain: 'example.test'}]);
     expect(casey.body.token).toBeUndefined();
     expect(await malloryMembers()).not.toContain('casey@example.test');
 
@@ -219,7 +234,29 @@ describe('[111] sign-up through the API', () => {
     expect(casey.status).toBe(403);
     const offered = (casey.body.invitations as {workspaceName: string; invitedBy: string}[]).map((invitation) => `${invitation.workspaceName} from ${invitation.invitedBy}`);
     expect(offered).toEqual(['Contoso Real from avery', 'Spam 4 from mallory', 'Spam 3 from mallory', 'Spam 2 from mallory', 'Spam 1 from mallory', 'Spam 0 from mallory']);
+    // The sign-in page lists them again, all of them, by the reference the refusal carries.
+    const listed = await callApi('', 'POST', '/api/sessions/cognito/invitations', {key: null, body: {reference: casey.body.reference}});
+    expect(listed.body.invitations).toEqual(casey.body.invitations);
     expect(JSON.stringify(casey.body.invitations)).not.toMatch(/@example\.test/);
+  });
+
+  it(`security (R2-1): the reference a no-workspace sign-in gives lists that person's email and invitations, fresh each time, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes; a changed, made-up or ended one is a 401`, async () => {
+    const quinn = await signUp('quinn', '198.51.100.52');
+    const [{id: quinnId}] = await t.db.select({id: users.id}).from(users).where(eq(users.email, 'quinn@example.test'));
+    const list = (reference: unknown) => callApi('', 'POST', '/api/sessions/cognito/invitations', {key: null, body: {reference}});
+    expect((await list(quinn.body.reference)).body).toEqual({email: 'quinn@example.test', invitations: []});
+
+    // An invitation made after the sign-in is listed the next time the page asks.
+    const invited = (await invite(morganToken, 'quinn@example.test')).body.invitation;
+    expect((await list(quinn.body.reference)).body.invitations.map((invitation: {id: string}) => invitation.id)).toEqual([invited.id]);
+
+    const [iv, tag, ciphertext] = (quinn.body.reference as string).split('.');
+    const changed = [iv, tag, `${ciphertext.startsWith('A') ? 'B' : 'A'}${ciphertext.slice(1)}`].join('.');
+    const ended = signInReference(quinnId, new Date(Date.now() - (COGNITO_SIGNED_IN_AS_MINUTES * 60 + 1) * MS_PER_SECOND));
+    const answers = await Promise.all([changed, ended, `${iv}.${tag}`, quinnId, '', undefined].map(async (reference) => (await list(reference)).status));
+    expect(answers).toEqual([401, 401, 401, 401, 401, 401]);
+    vi.stubEnv(ENV.authProvider, 'local');
+    expect((await list(quinn.body.reference)).status).toBe(404);
   });
 
   it(`security: one person sends at most ${INVITATION_RATE_LIMIT} invitations an hour, in all their workspaces together; the next is a 429 and is not made, and others still invite`, async () => {
@@ -250,7 +287,8 @@ describe('[111] sign-up through the API', () => {
     const accept = (token: string, id: string) => callApi(token, 'POST', `/api/invitations/${id}/accept`);
 
     // Offered only to its invitee; nothing is joined until they choose it.
-    expect((await callApi(quinn, 'GET', '/api/invitations')).body.invitations).toEqual([{id: forQuinn.id, workspaceName: 'Contoso', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin'}]);
+    // Morgan signed in with a password: an email an Admin typed is no proof, so no domain is shown for it.
+    expect((await callApi(quinn, 'GET', '/api/invitations')).body.invitations).toEqual([{id: forQuinn.id, workspaceName: 'Contoso', role: MEMBER_ROLE.member, invitedBy: 'Morgan Admin', inviterDomain: null}]);
     expect((await callApi(riley, 'GET', '/api/invitations')).body.invitations).toEqual([]);
     expect((await callApi(quinn, 'GET', '/api/workspaces')).body.workspaces).toHaveLength(1);
     // Someone else's, a revoked one, a made-up one, or with an API key: refused, and nothing is joined.

@@ -18,6 +18,7 @@ import {
   WORKSPACE_CREATE_RATE_LIMIT,
   WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
   INVITATION_RATE_LIMIT,
+  COGNITO_SIGNED_IN_AS_MINUTES,
   WORKSPACE_NAME_MAX_LENGTH,
   INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
@@ -609,7 +610,13 @@ const schemas = {
     sources: strict({used: {type: 'integer', description: 'Connected sources: code-host tokens not revoked'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
   }),
   MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
-  MyInvitation: strict({id, workspaceName: text, role: {type: 'string', enum: [...MEMBER_ROLES]}, invitedBy: nullable('string')}),
+  MyInvitation: strict({
+    id,
+    workspaceName: text,
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+    invitedBy: {...nullable('string'), description: 'Who invited them, by name; null when an API key did'},
+    inviterDomain: {...nullable('string'), description: "The domain of the inviter's email, verified by Cognito (never the address); null when an API key did"},
+  }),
   Invitation: strict({
     id,
     email: {type: 'string', format: 'email'},
@@ -1492,7 +1499,7 @@ export const openApiSpec = {
     '/api/sessions/cognito': {
       post: {
         summary:
-          `[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created. [111] No invitation is accepted by signing in alone. Someone in no workspace gets a 403 with code no-workspace and their open invitations, unless they chose one to join (invitationId: only that one, still open and theirs, else a 403 with code invitation-closed) or named a workspace to start (workspaceName): then it is made with them as its Admin, on the free plan, and the session starts there. At most ${WORKSPACE_CREATE_RATE_LIMIT} workspaces an hour per person and per visitor address, and none while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour (429). 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified`,
+          `[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created. [111] No invitation is accepted by signing in alone. Someone in no workspace gets a 403 with code no-workspace, their open invitations and a sealed, short-lived reference (for POST /api/sessions/cognito/invitations), unless they chose one to join (invitationId: only that one, still open and theirs, else a 403 with code invitation-closed) or named a workspace to start (workspaceName): then it is made with them as its Admin, on the free plan, and the session starts there. At most ${WORKSPACE_CREATE_RATE_LIMIT} workspaces an hour per person and per visitor address, and none while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour (429). 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified`,
         security: [],
         requestBody: {
           required: true,
@@ -1508,13 +1515,27 @@ export const openApiSpec = {
           401: errors[401],
           403: json(
             strict(
-              {error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text, invitations: {type: 'array', items: ref('MyInvitation')}},
-              ['email', 'invitations'],
+              {error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text, invitations: {type: 'array', items: ref('MyInvitation')}, reference: nullable('string')},
+              ['email', 'invitations', 'reference'],
             ),
-            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, an invitation no longer open, or no workspace yet, with none chosen to join or named to start (email: the one they signed in with; invitations: their open ones, to join)',
+            `Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, an invitation no longer open, or no workspace yet, with none chosen to join or named to start (email: the one they signed in with; invitations: their open ones, to join; reference: lists them again for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes, null when the server has no CREDENTIALS_KEY)`,
           ),
           404: errors[404],
           429: json(ref('Error'), 'Too many workspaces started by this person, from this address or by everyone: try again after Retry-After seconds'),
+          500: errors[500],
+        },
+      },
+    },
+    '/api/sessions/cognito/invitations': {
+      post: {
+        summary: `[111] For the sign-in page, each time it shows someone in no workspace yet (no token needed): the reference from the no-workspace 403 of POST /api/sessions/cognito gives their email and every open invitation, newest first, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes. A missing, changed, made-up or ended reference is a 401. 404 unless AUTH_PROVIDER is cognito`,
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({reference: text}, ['reference'])}}},
+        responses: {
+          200: json(strict({email: text, invitations: {type: 'array', items: ref('MyInvitation')}}), 'The person and their open invitations'),
+          400: errors[400],
+          401: errors[401],
+          404: errors[404],
           500: errors[500],
         },
       },
@@ -2505,7 +2526,7 @@ export const openApiSpec = {
     },
     '/api/invitations': {
       get: {
-        summary: `[111] Every open invitation to the signed-in person, newest first: each workspace's name, the role and the inviter's name (never an email), to join. Only for an email verified by Cognito; none with password sign-in. A person signed in themselves only (not an AI agent, not an API key)`,
+        summary: `[111] Every open invitation to the signed-in person, newest first: each workspace's name, the role, the inviter's name and their email's domain (never the address), to join. Only for an email verified by Cognito; none with password sign-in. A person signed in themselves only (not an AI agent, not an API key)`,
         responses: {200: json(strict({invitations: {type: 'array', items: ref('MyInvitation')}}), 'Invitations'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },

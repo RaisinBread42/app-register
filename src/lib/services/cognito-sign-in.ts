@@ -8,8 +8,9 @@ import {userActor} from './actor';
 import {cognitoIdentity, type CognitoIdentity, type Fetch} from './cognito';
 import {NotFoundError, SignInRefusedError, UnauthorizedError, ValidationError, isUniqueViolation} from './errors';
 import {startSession} from './sessions';
+import {referencedUserId, signInReference} from './sign-in-reference';
 import {recordUserEvent} from './users';
-import {acceptInvitation, createWorkspace, listMyInvitations, startingWorkspace, workspaceName, type MyWorkspace} from './workspaces';
+import {acceptInvitation, createWorkspace, listMyInvitations, startingWorkspace, workspaceName, type MyInvitation, type MyWorkspace} from './workspaces';
 
 /**
  * [82] After Cognito managed login: who the person is in App Register, then a session of App Register's own (so API
@@ -20,7 +21,8 @@ import {acceptInvitation, createWorkspace, listMyInvitations, startingWorkspace,
  *   ASCII email, and never an account linked to a different subject of the same pool (one linked to a replaced pool
  *   is re-linked). Linking ends every earlier session of the account, opened with its password.
  * - Otherwise a new user (sign-up is open).
- * Access needs a membership: someone in no workspace gets no session, but a 403 naming their open invitations ([81]).
+ * Access needs a membership: someone in no workspace gets no session, but a 403 naming their open invitations ([81])
+ * and [111] a sealed, short-lived reference the sign-in page lists them with (`sign-in-reference.ts`).
  * [111] Signing in never accepts an invitation by itself: anyone can sign up, become an Admin and invite any email. The
  * sign-in page offers Join for each invitation, and Create your workspace; either signs them in with Cognito once more,
  * carrying the invitation (`invitationId`) or the name (`workspaceName`). Only then, with the person proved again, is
@@ -84,7 +86,7 @@ export async function signInWithCognito(
       if (!workspace) {
         console.info('Cognito sign-in: no workspace yet', {userId});
         const invitations = await listMyInvitations(tx, userId, now);
-        return {refusal: new SignInRefusedError(noWorkspace(identity.email), SIGN_IN_ERROR.noWorkspace, identity.email, invitations)};
+        return {refusal: new SignInRefusedError(noWorkspace(identity.email), SIGN_IN_ERROR.noWorkspace, identity.email, invitations, referenceFor(userId, now))};
       }
       if (change) {
         await recordInEachWorkspace(tx, userId, name, change);
@@ -103,6 +105,28 @@ export async function signInWithCognito(
     throw outcome.refusal;
   }
   return outcome.session;
+}
+
+/**
+ * [111] For the sign-in page, each time it renders: the email and every open invitation of the person a live sign-in
+ * reference names (the 403 of `signInWithCognito` gave it). Anything else is a 401: they sign in again.
+ */
+export async function waitingForWorkspace(db: AppDatabase, reference: unknown, now = new Date()): Promise<{email: string; invitations: MyInvitation[]}> {
+  const userId = referencedUserId(reference, now);
+  const [person] = await db.select({email: users.email}).from(users).where(eq(users.id, userId));
+  if (!person) {
+    throw new UnauthorizedError(TRY_AGAIN);
+  }
+  return {email: person.email, invitations: await listMyInvitations(db, userId, now)};
+}
+
+/** [111] The sign-in page's reference to the person; without CREDENTIALS_KEY there is none, and that is logged. */
+function referenceFor(userId: string, now: Date): string | null {
+  const reference = signInReference(userId, now);
+  if (!reference) {
+    console.error('Cognito sign-in: CREDENTIALS_KEY is not set, so the sign-in page cannot list invitations', {userId});
+  }
+  return reference;
 }
 
 /** [111] Someone in no workspace who named one: it is made with them as its Admin, on the free plan, within the rate limit. */

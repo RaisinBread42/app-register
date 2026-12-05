@@ -93,10 +93,11 @@ export async function hasDemoData(db: AppDatabase, workspaceId: string): Promise
 /** A workspace as its member sees it in the switcher. */
 export type MyWorkspace = {id: string; name: string; role: MemberRole};
 /**
- * [111] An open invitation, as its invitee is offered it: which workspace, as what, and who invited them (their name, so
- * a stranger's invitation can be told from a real one; null when no person did). Never an email.
+ * [111] An open invitation, as its invitee is offered it: which workspace, as what, and who invited them: their name and
+ * their email's domain (only when verified by Cognito, so a stranger cannot copy it from a domain they do not control;
+ * anyone inviting with Cognito sign-in has one), both null when an API key did. Never an email address.
  */
-export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null};
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null; inviterDomain: string | null};
 /** An invitation, as Settings › Workspace lists it (Admins only: it holds an email). It expires at `expiresAt`. */
 export type InvitationView = {
   id: string;
@@ -441,15 +442,22 @@ const inviters = alias(users, 'inviters');
 /**
  * [111] Every open, unexpired invitation to this person's own email, newest first (so a stranger's older ones never push
  * a new one out of sight): only with invitations on, and only once an identity provider verified the email, since
- * before that it proves nothing about who reads them. Each names the workspace, the role and the inviter's name, never
- * an email or who else is in it.
+ * before that it proves nothing about who reads them. Each names the workspace, the role, the inviter's name and their
+ * email's domain, only once an identity provider verified that email (worked out in the query, so the inviter's address
+ * never leaves the database), never who else is in it.
  */
 export async function listMyInvitations(db: AppDatabase, userId: string, now = new Date()): Promise<MyInvitation[]> {
   if (!areInvitationsOn()) {
     return [];
   }
   return db
-    .select({id: workspaceInvitations.id, workspaceName: workspaces.name, role: workspaceInvitations.role, invitedBy: inviters.name})
+    .select({
+      id: workspaceInvitations.id,
+      workspaceName: workspaces.name,
+      role: workspaceInvitations.role,
+      invitedBy: inviters.name,
+      inviterDomain: sql<string | null>`case when ${inviters.emailVerifiedAt} is not null then lower(split_part(${inviters.email}, '@', 2)) end`,
+    })
     .from(workspaceInvitations)
     .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
     .innerJoin(users, eq(users.email, workspaceInvitations.email))

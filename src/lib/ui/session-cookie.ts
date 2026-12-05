@@ -1,15 +1,5 @@
 import {cookies} from 'next/headers';
-import {
-  COGNITO_FLOW_COOKIE,
-  COGNITO_INVITATIONS_COOKIE,
-  COGNITO_INVITATIONS_COOKIE_MAX_BYTES,
-  COGNITO_SIGNED_IN_AS_COOKIE,
-  COGNITO_SIGNED_IN_AS_MINUTES,
-  MEMBER_ROLES,
-  ROUTES,
-  SESSION_COOKIE,
-} from '@/lib/constants';
-import type {MyInvitation} from './api-client';
+import {COGNITO_FLOW_COOKIE, COGNITO_SIGN_IN_REFERENCE_COOKIE, COGNITO_SIGNED_IN_AS_MINUTES, ROUTES, SESSION_COOKIE} from '@/lib/constants';
 import {COGNITO_FLOW_SECONDS, flowCookieValue, readFlowCookie, type CognitoFlow} from './cognito-flow';
 
 /**
@@ -48,57 +38,20 @@ export async function takeCognitoFlow(): Promise<CognitoFlow | null> {
 }
 
 /**
- * [82] The email of someone Cognito signed in who is in no workspace yet, and [111] their open invitations: only the
- * sign-in page reads them, for a few minutes, to name the email and offer Join for each invitation. A cookie holds a
- * few kilobytes, so it keeps the first (newest) invitations that fit and how many more there are.
+ * [82][111] Someone Cognito signed in who is in no workspace yet: only the API's sealed, short-lived reference to them,
+ * for the sign-in page, which asks the API for their email and every open invitation each time it renders. No email
+ * and no invitation in any cookie, so nothing a stranger chooses (names, how many) can crowd an invitation out.
  */
-export async function keepSignedInAs(email: string, invitations: MyInvitation[] = []): Promise<void> {
-  const jar = await cookies();
-  const options = {httpOnly: true, sameSite: 'lax', secure: isSecure(), path: ROUTES.signIn, maxAge: COGNITO_SIGNED_IN_AS_MINUTES * 60} as const;
-  const kept = invitationsThatFit(invitations);
-  const waiting: InvitationsWaiting = {invitations: kept, more: invitations.length - kept.length};
-  jar.set(COGNITO_SIGNED_IN_AS_COOKIE, email, options);
-  jar.set(COGNITO_INVITATIONS_COOKIE, Buffer.from(JSON.stringify(waiting)).toString('base64url'), options);
+export async function keepSignInReference(reference: string): Promise<void> {
+  (await cookies()).set(COGNITO_SIGN_IN_REFERENCE_COOKIE, reference, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecure(),
+    path: ROUTES.signIn,
+    maxAge: COGNITO_SIGNED_IN_AS_MINUTES * 60,
+  });
 }
 
-/** [111] The invitations kept for the sign-in page, newest first, and how many more did not fit in the cookie. */
-export type InvitationsWaiting = {invitations: MyInvitation[]; more: number};
-
-function invitationsThatFit(invitations: MyInvitation[]): MyInvitation[] {
-  let bytes = 0;
-  const kept: MyInvitation[] = [];
-  for (const invitation of invitations) {
-    bytes += Buffer.byteLength(JSON.stringify(invitation)) + 1;
-    if (bytes > COGNITO_INVITATIONS_COOKIE_MAX_BYTES) {
-      break;
-    }
-    kept.push(invitation);
-  }
-  return kept;
-}
-
-export async function signedInAs(): Promise<string | null> {
-  return (await cookies()).get(COGNITO_SIGNED_IN_AS_COOKIE)?.value ?? null;
-}
-
-/** [111] The open invitations kept with `keepSignedInAs`; none when the cookie is missing or not one this server wrote. */
-export async function invitationsWaiting(): Promise<InvitationsWaiting> {
-  const value = (await cookies()).get(COGNITO_INVITATIONS_COOKIE)?.value;
-  try {
-    const waiting = JSON.parse(Buffer.from(value ?? '', 'base64url').toString()) as Partial<InvitationsWaiting> | null;
-    const invitations = Array.isArray(waiting?.invitations) ? waiting.invitations.filter(isInvitation) : [];
-    return {invitations, more: Number.isSafeInteger(waiting?.more) ? Math.max(0, waiting?.more as number) : 0};
-  } catch {
-    return {invitations: [], more: 0};
-  }
-}
-
-function isInvitation(value: unknown): value is MyInvitation {
-  const invitation = value as Partial<MyInvitation> | null;
-  return (
-    typeof invitation?.id === 'string' &&
-    typeof invitation.workspaceName === 'string' &&
-    MEMBER_ROLES.includes(invitation.role as MyInvitation['role']) &&
-    (invitation.invitedBy === null || typeof invitation.invitedBy === 'string')
-  );
+export async function signInReference(): Promise<string | null> {
+  return (await cookies()).get(COGNITO_SIGN_IN_REFERENCE_COOKIE)?.value ?? null;
 }

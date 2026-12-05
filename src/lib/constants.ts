@@ -245,16 +245,15 @@ export type AuthProvider = (typeof AUTH_PROVIDER)[keyof typeof AUTH_PROVIDER];
  */
 export const COGNITO_FLOW_COOKIE = 'app_register_cognito_flow';
 export const COGNITO_FLOW_MINUTES = 10;
-/** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
-export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
-export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
-/** [111] Their open invitations (workspace, role, who invited), beside it, so the sign-in page can offer Join for each. */
-export const COGNITO_INVITATIONS_COOKIE = 'app_register_invitations';
 /**
- * [111] Browsers keep a cookie of at most 4,096 bytes, and base64url makes text a third longer: the invitations cookie
- * keeps the newest invitations whose JSON fits in this many bytes, and how many more there are.
+ * [82][111] Who signed in with Cognito but is in no workspace yet, for a few minutes: a sealed reference (their user id
+ * and when it ends), so the sign-in page asks the API for their email and every open invitation each time it renders.
+ * No invitation and no email in any cookie.
  */
-export const COGNITO_INVITATIONS_COOKIE_MAX_BYTES = 2_800;
+export const COGNITO_SIGN_IN_REFERENCE_COOKIE = 'app_register_sign_in_reference';
+export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
+/** [111] What a sign-in reference is for, sealed inside it, so nothing else sealed with the same key reads as one. */
+export const SIGN_IN_REFERENCE_PURPOSE = 'cognito-sign-in-reference';
 export const COGNITO_SCOPES = 'openid email profile';
 export const COGNITO_RESPONSE_TYPE = 'code';
 export const COGNITO_GRANT_TYPE = 'authorization_code';
@@ -333,6 +332,8 @@ export const API_ROUTES = {
   stackChecks: `${API_PATH_PREFIX}/stack-checks`,
   /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
   cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
+  /** [111] `POST` (no token) with the sign-in reference: the email and open invitations of someone in no workspace yet. */
+  cognitoSignInInvitations: `${API_PATH_PREFIX}/sessions/cognito/invitations`,
   /** [37] The workspace's users and their roles (Admin only). */
   users: `${API_PATH_PREFIX}/users`,
   apps: `${API_PATH_PREFIX}/apps`,

@@ -28,13 +28,12 @@ export function CognitoSignIn({href, error}: {href: string; error: string | null
 }
 
 /**
- * [111] Signed in with Cognito, but in no workspace yet (new, or removed from every workspace). Their open invitations
- * come first, newest first, each with Join and who invited them. One invitation's Join is the primary action; with
- * several, none is, so no stranger's invitation stands out. `more`: invitations that did not fit, said in words. Then
- * the form of `/workspaces/new` starts their own. Someone expecting an invitation can sign out instead, which also ends
- * the Cognito session.
+ * [111] Signed in with Cognito, but in no workspace yet (new, or removed from every workspace). Every open invitation
+ * comes first, newest first, each with Join and who invited them (name and email domain). One invitation's Join is the
+ * primary action; with several, none is, so no stranger's invitation stands out. Then the form of `/workspaces/new`
+ * starts their own. Someone expecting an invitation can sign out instead, which also ends the Cognito session.
  */
-export function NoWorkspace({invitations, more}: {invitations: MyInvitation[]; more: number}) {
+export function NoWorkspace({invitations}: {invitations: MyInvitation[]}) {
   const join = useAction();
   const isOnlyOne = invitations.length === 1;
   return (
@@ -56,11 +55,6 @@ export function NoWorkspace({invitations, more}: {invitations: MyInvitation[]; m
               </Text>
             </VStack>
           ))}
-          {more > 0 && (
-            <Text size="sm" color="secondary">
-              {`${more} more ${more === 1 ? 'invitation is' : 'invitations are'} waiting. Once you are in a workspace, the workspace switcher lists them all.`}
-            </Text>
-          )}
           <Divider label="or start your own" />
         </VStack>
       )}

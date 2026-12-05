@@ -1,8 +1,8 @@
 import {redirect} from 'next/navigation';
-import {ROUTES, SIGN_IN_ERROR, SIGN_IN_ERRORS, UI_QUERY, type SignInError} from '@/lib/constants';
+import {HTTP_STATUS, ROUTES, SIGN_IN_ERROR, SIGN_IN_ERRORS, UI_QUERY, type SignInError} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
-import {publicApiClient} from '@/lib/ui/api-client';
-import {invitationsWaiting, signedInAs} from '@/lib/ui/session-cookie';
+import {ApiError, publicApiClient, type WaitingForWorkspace} from '@/lib/ui/api-client';
+import {signInReference} from '@/lib/ui/session-cookie';
 import {AuthCard} from '../AuthCard';
 import {CognitoSignIn, NoWorkspace} from './CognitoSignIn';
 import {SignInForm} from './SignInForm';
@@ -23,10 +23,28 @@ const SIGN_IN_ERROR_TEXT: Record<SignInError, string> = {
 };
 
 /** [111] Someone signed in with no workspace joins one they are invited to, or starts their own: the words name their email. */
-function noWorkspaceText(email: string | null, isInvited: boolean): string {
-  const who = email ? `You're signed in as ${email}` : "You're signed in";
+function noWorkspaceText(email: string, isInvited: boolean): string {
   const what = isInvited ? 'Join a workspace you are invited to, or start a free one of your own.' : 'Start a free one: you will be its Admin.';
-  return `${who}, but you're not in any workspace yet. ${what}`;
+  return `You're signed in as ${email}, but you're not in any workspace yet. ${what}`;
+}
+
+/**
+ * [111] Who signed in with no workspace, and every open invitation of theirs, read from the API each time the page
+ * renders, by the reference their sign-in left; null once it has ended (they sign in again).
+ */
+async function waitingForWorkspace(): Promise<WaitingForWorkspace | null> {
+  const reference = await signInReference();
+  if (!reference) {
+    return null;
+  }
+  try {
+    return await publicApiClient().waitingForWorkspace(reference);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === HTTP_STATUS.unauthorized) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -41,16 +59,18 @@ export default async function SignInPage({searchParams}: {searchParams: Promise<
   const next = typeof nextParam === 'string' ? nextParam : null;
   if (isCognitoSignIn()) {
     const reason = query[UI_QUERY.signInError];
-    if (reason === SIGN_IN_ERROR.noWorkspace) {
-      const {invitations, more} = await invitationsWaiting();
-      const isInvited = invitations.length > 0;
+    const waiting = reason === SIGN_IN_ERROR.noWorkspace ? await waitingForWorkspace() : null;
+    if (waiting) {
+      const isInvited = waiting.invitations.length > 0;
       return (
-        <AuthCard title={isInvited ? "You're invited" : 'Create your workspace'} subtitle={noWorkspaceText(await signedInAs(), isInvited)}>
-          <NoWorkspace invitations={invitations} more={more} />
+        <AuthCard title={isInvited ? "You're invited" : 'Create your workspace'} subtitle={noWorkspaceText(waiting.email, isInvited)}>
+          <NoWorkspace invitations={waiting.invitations} />
         </AuthCard>
       );
     }
-    const error = SIGN_IN_ERRORS.includes(reason as SignInError) ? SIGN_IN_ERROR_TEXT[reason as SignInError] : null;
+    // Back on the page after the sign-in's reference ended: they sign in again to see their invitations.
+    const shown = reason === SIGN_IN_ERROR.noWorkspace ? SIGN_IN_ERROR.expired : reason;
+    const error = SIGN_IN_ERRORS.includes(shown as SignInError) ? SIGN_IN_ERROR_TEXT[shown as SignInError] : null;
     const start = next ? `${ROUTES.cognitoSignIn}?${new URLSearchParams({[UI_QUERY.next]: next})}` : ROUTES.cognitoSignIn;
     return (
       <AuthCard title="Sign in" subtitle="Anyone can sign up and start a free workspace. Sign in, or create your account, on the AWS Cognito sign-in page.">

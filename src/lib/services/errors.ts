@@ -70,8 +70,9 @@ export class RateLimitedError extends Error {
 
 /**
  * [82] A Cognito sign-in refused for a reason the person can act on: the API answers 403 with the message, a `code`
- * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own) and [111]
- * their open invitations, to join with a click.
+ * (one of SIGN_IN_ERROR) and, for someone in no workspace yet, the email they signed in with (their own), [111] their
+ * open invitations, to join with a click, and `reference`: the sealed, short-lived reference the sign-in page lists
+ * their invitations with (null when the server has no CREDENTIALS_KEY to seal it).
  */
 export class SignInRefusedError extends ForbiddenError {
   constructor(
@@ -79,6 +80,7 @@ export class SignInRefusedError extends ForbiddenError {
     readonly code: SignInError,
     readonly email: string | null = null,
     readonly invitations: MyInvitation[] = [],
+    readonly reference: string | null = null,
   ) {
     super(message);
     this.name = 'SignInRefusedError';
