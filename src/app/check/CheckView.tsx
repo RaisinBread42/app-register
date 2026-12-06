@@ -12,11 +12,13 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Link} from '@astryxdesign/core/Link';
 import {List, ListItem} from '@astryxdesign/core/List';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
+import {ROUTES} from '@/lib/constants';
 import type {StackCheck} from '@/lib/ui/api-client';
 import {CopyIcon} from '@/lib/ui/icons';
 import {timeAgo} from '@/lib/ui/register-view';
@@ -28,6 +30,8 @@ import {PublicFrame} from '../_public/PublicFrame';
 export type CheckedStack = {token: string; check: StackCheck};
 
 const LINK_COPIED = 'Link copied';
+const RETENTION = 'Your pasted content is not retained. Package results are kept for 30 days so you can share them.';
+const INPUT_LABEL = 'Paste a package.json or a public GitHub repository URL';
 
 /**
  * [91] The free stack check (mockup 6): paste a package.json or a public GitHub repository address, see how many things
@@ -58,54 +62,116 @@ export function CheckView({initial, origin, now}: {initial: CheckedStack | null;
       }>
       <VStack gap={1}>
         <Heading level={1}>Is your stack out of date?</Heading>
-        <Text color="secondary">
-          A free check against public security advisories and end-of-support dates. What you paste is not kept: only the packages and their result, for 30 days, so you can share it.
+        <Text size="lg" color="secondary">
+          Find known security advisories and unsupported dependencies before they become a problem.
+        </Text>
+        <Text type="supporting" color="secondary">
+          Checked against OSV.dev, endoflife.date and npm · no account required
         </Text>
       </VStack>
 
-      <HStack gap={6} wrap="wrap" vAlign="start">
-        <VStack gap={0} style={{flex: '2 1 20rem', minWidth: 0}}>
+      <HStack gap={4} wrap="wrap" vAlign="start">
+        <VStack gap={0} style={{flex: checked ? '2 1 20rem' : '1 1 20rem', minWidth: 0}}>
           <Card padding={5}>
-            <VStack gap={3}>
+            <VStack gap={4}>
+              <VStack gap={1}>
+                <Heading level={2}>Check your application stack</Heading>
+                <Text type="supporting" color="secondary">
+                  {INPUT_LABEL}.
+                </Text>
+              </VStack>
               {action.error && (
                 <VStack role="alert">
                   <Banner status="error" title="Not checked" description={action.error} collapsible={false} />
                 </VStack>
               )}
               <TextArea
-                label="Paste a package.json or a public GitHub repository URL"
+                label={INPUT_LABEL}
+                isLabelHidden
                 value={input}
                 onChange={setInput}
-                rows={13}
+                rows={10}
                 hasSpellCheck={false}
                 width="100%"
-                placeholder="https://github.com/owner/repository"
+                placeholder={'https://github.com/owner/repository\n\nOr paste package.json content here…'}
               />
-              <HStack gap={2} vAlign="center" hAlign="between" wrap="wrap">
-                <Text type="supporting" color="secondary">
-                  {checked ? `Checked ${timeAgo(checked.check.checkedAt, new Date(drawnAt))}` : 'Checked against OSV.dev, endoflife.date and npm'}
-                </Text>
-                <Button label={checked ? 'Check again' : 'Check my stack'} variant={checked ? 'secondary' : 'primary'} isLoading={action.isPending} onClick={runCheck} />
-              </HStack>
+              <Text type="supporting" color="secondary">
+                {checked && `Checked ${timeAgo(checked.check.checkedAt, new Date(drawnAt))}. `}
+                {RETENTION}
+              </Text>
+              <Button
+                label={checked ? 'Check again' : 'Check my stack'}
+                variant={checked ? 'secondary' : 'primary'}
+                width="100%"
+                isLoading={action.isPending}
+                onClick={runCheck}
+              />
             </VStack>
           </Card>
         </VStack>
 
-        <VStack gap={0} style={{flex: '3 1 28rem', minWidth: 0}}>
+        <VStack gap={0} style={{flex: checked ? '3 1 28rem' : '1 1 20rem', minWidth: 0}}>
           {checked ? <Result checked={checked} origin={origin} now={new Date(drawnAt)} /> : <NoResultYet />}
         </VStack>
       </HStack>
+      {!checked && <TrackYourApps />}
     </PublicFrame>
   );
 }
 
+const WHAT_YOU_SEE: {title: string; detail: string; variant: 'error' | 'warning' | 'accent'}[] = [
+  {title: 'Security advisories', detail: 'Find known issues affecting the versions you use.', variant: 'error'},
+  {title: 'End of support', detail: 'Identify dependencies that no longer receive support.', variant: 'warning'},
+  {title: 'Available updates', detail: 'See packages that are a major version behind.', variant: 'accent'},
+];
+
+/** Figma 32:5458: before a check, what the result will hold, one row per kind of finding. */
 function NoResultYet() {
   return (
-    <Card padding={6}>
-      <VStack gap={1}>
-        <Text weight="semibold">Your result appears here</Text>
-        <Text color="secondary">Known security advisories, packages past end of support and packages a major version behind, each with its source.</Text>
+    <Card padding={5}>
+      <VStack gap={3}>
+        <VStack gap={1}>
+          <Heading level={2}>What you’ll see</Heading>
+          <Text type="supporting" color="secondary">
+            A prioritised, source-backed report.
+          </Text>
+        </VStack>
+        <List aria-label="What the result holds" hasDividers edge="flush">
+          {WHAT_YOU_SEE.map((kind) => (
+            <ListItem
+              key={kind.title}
+              align="start"
+              label={
+                <VStack gap={1}>
+                  <HStack gap={2} vAlign="center">
+                    <StatusDot variant={kind.variant} label={kind.title} />
+                    <Text weight="semibold">{kind.title}</Text>
+                  </HStack>
+                  <Text type="supporting" color="secondary">
+                    {kind.detail}
+                  </Text>
+                </VStack>
+              }
+            />
+          ))}
+        </List>
+        <Text color="secondary">Your result appears here after a check.</Text>
       </VStack>
+    </Card>
+  );
+}
+
+/** Figma 32:5458: a quiet invitation to track their own applications; the page's one primary stays "Check my stack". */
+function TrackYourApps() {
+  return (
+    <Card variant="muted" padding={5}>
+      <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
+        <VStack gap={1} style={{flex: '1 1 20rem', minWidth: 0}}>
+          <Heading level={2}>Keep your applications monitored</Heading>
+          <Text color="secondary">App Register tracks dependencies, hosting, ownership and renewal deadlines in one place.</Text>
+        </VStack>
+        <Button label="Track your apps free" variant="secondary" href={ROUTES.signIn} />
+      </HStack>
     </Card>
   );
 }
@@ -122,7 +188,7 @@ function Result({checked: {token, check}, origin, now}: {checked: CheckedStack; 
     }
   };
   return (
-    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
+    <Card padding={0} style={{overflow: 'hidden'}}>
       <VStack gap={0}>
         <VStack gap={2} padding={6} style={{background: rows.length > 0 ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
           <Text type="supporting" color="secondary">

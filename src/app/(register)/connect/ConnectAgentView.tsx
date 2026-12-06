@@ -4,6 +4,10 @@ import {useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
+import {Card} from '@astryxdesign/core/Card';
+import {Divider} from '@astryxdesign/core/Divider';
+import {Grid} from '@astryxdesign/core/Grid';
+import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {Selector} from '@astryxdesign/core/Selector';
@@ -140,6 +144,41 @@ function CodeForm({code}: {code: string}) {
           <Button label="Continue" variant="primary" isDisabled={typed.trim() === ''} onClick={open} />
         </HStack>
       </PanelCard>
+      <BeforeYouConnect />
     </VStack>
+  );
+}
+
+const GUIDANCE = [
+  {title: 'Verify the code', body: 'Only enter a code shown by your own agent. Never approve a code sent by someone else.'},
+  {title: 'Review its permissions', body: 'Next you see what the agent can add and change, then approve or deny it.'},
+  {title: 'Time-limited access', body: `It stays connected for ${AGENT_SESSION_MINUTES} minutes. Disconnect it sooner at any time in Settings › AI agents.`},
+];
+
+/** Figma 30:3716: what to check before connecting, three steps side by side (stacked on a phone), then the reassurance. */
+function BeforeYouConnect() {
+  return (
+    <Card padding={4}>
+      <VStack gap={3}>
+        <Heading level={2}>Before you connect</Heading>
+        <Divider />
+        <Grid columns={{minWidth: 220}} gap={5}>
+          {GUIDANCE.map((step) => (
+            <VStack key={step.title} gap={1}>
+              <Text weight="semibold" size="sm">
+                {step.title}
+              </Text>
+              <Text type="supporting" color="secondary">
+                {step.body}
+              </Text>
+            </VStack>
+          ))}
+        </Grid>
+        <Divider />
+        <Text type="supporting" color="secondary">
+          No account password or API key needs to be shared with the agent.
+        </Text>
+      </VStack>
+    </Card>
   );
 }
