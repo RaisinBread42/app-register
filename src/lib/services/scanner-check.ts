@@ -39,7 +39,7 @@ export type ScannerCheck = {
   checkedAt: string;
 };
 
-/** [139] The answer to a call made while a check runs and none has finished yet: ask again in a few seconds. */
+/** [139] The answer to a call made while a check is running: ask again in a few seconds. */
 export const SCANNER_CHECK_RUNNING = {error: 'A scanner check is running: ask again in a few seconds', isRunning: true} as const;
 
 const MESSAGES: Record<ScannerCheckStatus, string> = {
@@ -92,7 +92,10 @@ function readSignatures(reply: string, now: Date): ScannerSignatures | null {
   return {version: Number(match[1]), date: date.toISOString(), isStale};
 }
 
-/** When the check started, and when its latest attempt to reach clamd started: the wait for clamd is the time between. */
+/**
+ * When the check started, and when its latest attempt to reach clamd started, on the monotonic clock (`performance.now()`,
+ * which a change of the system time cannot move): the wait for clamd is the time between.
+ */
 type Clock = {startedAt: number; attemptAt: number};
 
 /**
@@ -101,7 +104,7 @@ type Clock = {startedAt: number; attemptAt: number};
  */
 async function versionOnceListening(address: ClamdAddress, timeoutMs: number, startupWaitMs: number, clock: Clock): Promise<string> {
   for (;;) {
-    clock.attemptAt = Date.now();
+    clock.attemptAt = performance.now();
     try {
       return await clamdVersion(address, timeoutMs);
     } catch (error) {
@@ -114,16 +117,15 @@ async function versionOnceListening(address: ClamdAddress, timeoutMs: number, st
 }
 
 function answer(status: ScannerCheckStatus, clock: Clock, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures'>> = {}): ScannerCheck {
-  const now = Date.now();
   return {
     status,
     isPassed: status === SCANNER_CHECK_STATUS.detected,
     message: MESSAGES[status],
     detectedAs: found.detectedAs ?? null,
     signatures: found.signatures ?? null,
-    startupWaitMs: clock.attemptAt - clock.startedAt,
-    scanMs: now - clock.attemptAt,
-    checkedAt: new Date(now).toISOString(),
+    startupWaitMs: Math.round(clock.attemptAt - clock.startedAt),
+    scanMs: Math.round(performance.now() - clock.attemptAt),
+    checkedAt: new Date().toISOString(),
   };
 }
 
@@ -137,7 +139,7 @@ export async function checkScanner(
   address: ClamdAddress | null,
   {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS}: ScannerCheckOptions = {},
 ): Promise<ScannerCheck> {
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const clock: Clock = {startedAt, attemptAt: startedAt};
   if (!address) {
     return answer(SCANNER_CHECK_STATUS.unreachable, clock);
@@ -163,9 +165,9 @@ const WHOLE_SERVER = 'scanner-check';
 
 /**
  * [139] `run` at most SCANNER_CHECK_RATE_LIMIT times in each SCANNER_CHECK_RATE_WINDOW_MS, so the public route cannot be
- * used to load clamd. The limit is counted first, before any work. Only the call that starts a check waits for it. A
- * call the limit refuses, or one made while a check runs, answers at once with the last finished check, or null when
- * none has finished yet.
+ * used to load clamd. The limit is counted first, before any work. Only the call that starts a check waits for it. Any
+ * other call answers at once: null while a check is running (never an older result, which could be hours old when the
+ * same process serves a re-run deploy), else the last finished check, from within the window.
  */
 export function limitedScannerCheck(run: () => Promise<ScannerCheck>): (now?: number) => Promise<ScannerCheck | null> {
   const allow = createRateLimiter(SCANNER_CHECK_RATE_LIMIT, SCANNER_CHECK_RATE_WINDOW_MS);
@@ -173,7 +175,10 @@ export function limitedScannerCheck(run: () => Promise<ScannerCheck>): (now?: nu
   let isRunning = false;
   return async (now = Date.now()) => {
     const {isAllowed} = allow(WHOLE_SERVER, now);
-    if (!isAllowed || isRunning) {
+    if (isRunning) {
+      return null;
+    }
+    if (!isAllowed) {
       return last;
     }
     isRunning = true;

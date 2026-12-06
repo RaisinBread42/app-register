@@ -947,7 +947,7 @@ const schemas = {
     scanMs: {type: 'integer', minimum: 0, description: 'How long the scan took once ClamAV took the connection (VERSION, then INSTREAM), in ms'},
     checkedAt: {...timestamp, description: 'When the real check finished: a call within the rate limit gets an earlier one'},
   }),
-  /** [139] The answer to a call made while the first scanner check is still running. */
+  /** [139] The answer to a call made while a scanner check is running. */
   ScannerCheckRunning: strict({error: text, isRunning: {const: true}}),
   /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
   McpMessage: {
@@ -5214,13 +5214,13 @@ export const openApiSpec = {
     },
     [SCANNER_CHECK_PATH]: {
       get: {
-        summary: `[139] Proves a real malware scan (no token needed): streams the EICAR anti-virus test string to ClamAV and answers with the verdict, the signature version and date ClamAV reports, and how long it waited for ClamAV and how long the scan took. Takes no input. At most ${SCANNER_CHECK_RATE_LIMIT} real check every ${SCANNER_CHECK_RATE_WINDOW_MS / MS_PER_SECOND} s for the whole server, and only the call that starts it waits for it: any other call gets the last finished result at once, or, while the first check is still running, a 503 with Retry-After. Never cached`,
+        summary: `[139] Proves a real malware scan (no token needed): streams the EICAR anti-virus test string to ClamAV and answers with the verdict, the signature version and date ClamAV reports, and how long it waited for ClamAV and how long the scan took. Takes no input. At most ${SCANNER_CHECK_RATE_LIMIT} real check every ${SCANNER_CHECK_RATE_WINDOW_MS / MS_PER_SECOND} s for the whole server, and only the call that starts it waits for it: any other call answers at once: a 503 with Retry-After while a check is running, else the last result. Never cached`,
         security: [],
         responses: {
           200: json(ref('ScannerCheck'), 'ClamAV has signatures and detected the EICAR test string'),
           503: json(
             {oneOf: [ref('ScannerCheck'), ref('ScannerCheckRunning')]},
-            `The check failed (status names the reason: not detected, no signatures, unreachable, timeout), or the first check is still running (isRunning; ask again after Retry-After, ${SCANNER_CHECK_RUNNING_RETRY_SECONDS} s)`,
+            `The check failed (status names the reason: not detected, no signatures, unreachable, timeout), or a check is running (isRunning; ask again after Retry-After, ${SCANNER_CHECK_RUNNING_RETRY_SECONDS} s)`,
           ),
         },
       },

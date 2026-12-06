@@ -12,7 +12,7 @@ const checkAtMostOnceAMinute = limitedScannerCheck(() => checkScanner(parseClamd
  * CLAMAV_ADDRESS and answers with the verdict, clamd's signature version and date, and how long it waited for clamd and
  * how long the scan took. 200 when clamd detected it, 503 naming the reason otherwise. It reads nothing from the request.
  * At most one real check a minute for the whole server, and only the call that starts it waits for it: any other call
- * answers at once with the last finished result, or, while the first check is still running, 503 with Retry-After.
+ * answers at once: 503 with Retry-After while a check is running (never an older result), else the last result.
  * Never cached.
  */
 export async function GET(): Promise<Response> {

@@ -98,14 +98,26 @@ describe('[139] Deploy UAT: prove a real ClamAV scan', () => {
     );
   });
 
-  it('AC5: only a scan over its 15 s budget is a warning; a long wait for the scanner to start is logged, not warned', async () => {
-    const slowStart = await runStep(answer(HTTP_STATUS.ok, scannerCheck(SCANNER_CHECK_STATUS.detected, {startupWaitMs: 89_000, scanMs: 15_000})));
-    const slowScan = await (async () => {
+  it('AC5: only a scan over its 15 s budget (in ms) is a warning; a long wait for the scanner to start is logged, not warned', async () => {
+    const steps = [
+      scannerCheck(SCANNER_CHECK_STATUS.detected, {startupWaitMs: 89_000, scanMs: 15_000}),
+      scannerCheck(SCANNER_CHECK_STATUS.detected, {scanMs: 15_001}),
+      // A timing the app does not send reads as 0, never as a garbled line.
+      {...scannerCheck(SCANNER_CHECK_STATUS.detected), startupWaitMs: undefined, scanMs: undefined},
+    ];
+    const results = [];
+    for (const check of steps) {
+      results.push(await runStep(answer(HTTP_STATUS.ok, check)));
       await new Promise<void>((resolve) => server!.close(() => resolve()));
-      return runStep(answer(HTTP_STATUS.ok, scannerCheck(SCANNER_CHECK_STATUS.detected, {scanMs: 15_001})));
-    })();
-    expect({code: slowStart.code, warnings: slowStart.lines.filter((line) => line.startsWith('::warning::'))}).toEqual({code: 0, warnings: []});
-    expect({code: slowScan.code, last: slowScan.lines.at(-1)}).toEqual({code: 0, last: '::warning::The scan took 15 s, over its 15 s budget.'});
+    }
+    server = null;
+    expect(results.map(({code, lines}) => ({code, warnings: lines.filter((line) => line.startsWith('::warning::'))}))).toEqual([
+      {code: 0, warnings: []},
+      {code: 0, warnings: ['::warning::The scan took 15001 ms, over its 15000 ms budget.']},
+      {code: 0, warnings: []},
+    ]);
+    expect(results[0].lines[0]).toMatch(/Waited 89 s for the scanner to start; the scan took 15 s\.$/);
+    expect(results[2].lines[0]).toMatch(/Waited 0 s for the scanner to start; the scan took 0 s\.$/);
   });
 
   it('edge: while another call\'s check is still running (503, isRunning), the step asks again, then reports the result', async () => {

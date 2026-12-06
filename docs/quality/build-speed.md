@@ -141,8 +141,9 @@ times again and commit `scripts/test-durations.json`:
   - Measured before merge, against fakes on 127.0.0.1 (this machine cannot reach UAT's clamd): a few milliseconds.
   - On UAT: to be measured on the first UAT deploy.
 - **The wait for clamd to start** (no budget of its own).
-  - On a deploy the check runs on a new replica, and clamd opens its port only after loading its signatures. So the
-    check usually waits for clamd first, for up to 90 s.
+  - A deploy of a new commit starts a new replica, and clamd opens its port only after loading its signatures. So the
+    check usually waits for clamd first, for up to 90 s. A re-run on the same commit can reuse the running replica,
+    where clamd is already up and the wait is near 0.
   - That wait is part of the deploy's time, not the scan's.
   - On UAT: to be measured on the first UAT deploy.
 

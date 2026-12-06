@@ -121,9 +121,9 @@ describe('[139] the scanner check', () => {
       message: 'ClamAV detected the EICAR test string: scanning works.',
       detectedAs: 'Win.Test.EICAR_HDB-1',
       signatures: {version: SIGNATURE_VERSION, date: '2026-12-05T09:24:02.000Z', isStale: false},
-      // The clock is stopped here, so no time passes; the edge case below measures them.
-      startupWaitMs: 0,
-      scanMs: 0,
+      // Timed on the monotonic clock; the edge case below measures them.
+      startupWaitMs: expect.any(Number),
+      scanMs: expect.any(Number),
       checkedAt: new Date(built.getTime() + MS_PER_DAY).toISOString(),
     });
     expect(clamd.commands).toEqual([VERSION, INSTREAM]);
@@ -187,7 +187,7 @@ describe('[139] the scanner check', () => {
     expect(check.scanMs).toBeLessThan(1000);
   });
 
-  it('AC2: the rate limit runs before any work: one real check a minute for the whole server; only the call that starts it waits, others answer at once with the last finished result', async () => {
+  it('AC2: the rate limit runs before any work: one real check a minute for the whole server; only the call that starts it waits; others answer at once, null while a check runs (never an older result), else the last result', async () => {
     let finish: (check: ScannerCheck) => void = () => {};
     const run = vi.fn(() => new Promise<ScannerCheck>((resolve) => (finish = resolve)));
     const check = limitedScannerCheck(run);
@@ -201,8 +201,13 @@ describe('[139] the scanner check', () => {
     expect(await atOnce(check(SCANNER_CHECK_RATE_WINDOW_MS + 2))).toBe(done);
     expect(run).toHaveBeenCalledTimes(1);
     // The window that started with the call made while the first check ran is over: the next call runs a real check.
-    void check(2 * SCANNER_CHECK_RATE_WINDOW_MS + 1);
+    const second = check(2 * SCANNER_CHECK_RATE_WINDOW_MS + 1);
     expect(run).toHaveBeenCalledTimes(2);
+    // While it runs, a call never gets the older finished result (it could be hours old on a re-run deploy): null.
+    expect(await atOnce(check(2 * SCANNER_CHECK_RATE_WINDOW_MS + 2))).toBeNull();
+    const again = {status: SCANNER_CHECK_STATUS.unreachable} as ScannerCheck;
+    finish(again);
+    expect(await second).toBe(again);
   });
 
   it('AC3: no file in the repository holds the EICAR test string; the one assembled at run time is the real one', () => {
