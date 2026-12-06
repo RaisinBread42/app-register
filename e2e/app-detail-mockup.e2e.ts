@@ -6,8 +6,8 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
 
 /**
  * [77] The application page matches its approved mockup: identity with Edit details and a "···" menu, the hero (count,
- * what to fix first, severity pills, coverage) beside Needs attention with Copy fix instructions (#119), About and the
- * Health score side by side, then the tabs in a card with no Overview tab. Seeded demo workspace, read only, except where
+ * what to fix first, severity pills, coverage) beside the open notices with Copy fix instructions (#119), Business context and
+ * the Health score side by side, then the tabs in a card with no Overview tab. Seeded demo workspace, read only, except where
  * a test makes its own app or workspace. Fictional data only.
  */
 
@@ -24,7 +24,7 @@ async function openPortal(page: Page, request: APIRequestContext, query = '') {
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
 }
 
-const hero = (page: Page) => page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+const hero = (page: Page) => page.getByRole('heading', {level: 2, name: /^Open notices/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
 const card = (page: Page, title: string) => page.getByRole('heading', {level: 2, name: title}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
@@ -48,7 +48,7 @@ test('the hero: the count of open notices, what to fix first and its next step, 
     await expect(panel.getByText(new RegExp(`^${severity} \\d+$`))).toBeVisible();
   }
   await expect(panel.getByText(/^\d+ of \d+ items? checked · checked/)).toBeVisible();
-  await expect(panel.getByRole('heading', {level: 2, name: /^Needs attention · \d+$/})).toBeVisible();
+  await expect(panel.getByRole('heading', {level: 2, name: /^Open notices \d+$/})).toBeVisible();
   await expect(panel.getByText(/ · OSV · found /).first()).toBeVisible();
   await expect(panel.getByRole('button', {name: /^Copy fix instructions for .*request smuggling/})).toBeVisible();
   // The outage is not fixed by a code change, so it has no copy option.
@@ -81,9 +81,9 @@ test('#119 when the browser refuses the clipboard, a dialog shows the Markdown t
   await expectNoAxeViolations(page);
 });
 
-test('About this application and the Health score sit side by side below the hero, above the tabs', async ({page, request}) => {
+test('Business context and the Health score sit side by side below the hero, above the tabs', async ({page, request}) => {
   await openPortal(page, request);
-  const about = card(page, 'About this application');
+  const about = card(page, 'Business context');
   for (const label of ['Owner', 'Backup owner', 'Criticality', 'Environments', 'Runs on', 'Code', 'If it stops', 'Data it holds', 'Contract']) {
     await expect(about.getByText(label, {exact: true})).toBeVisible();
   }
@@ -102,7 +102,7 @@ test('the Health score: "/ 100" with its word and coverage, what lowers it, and 
   const score = card(page, 'Health score');
   await expect(score).toContainText('/ 100');
   await expect(score.getByText(/^Coverage: \d+ of \d+ monitorable/)).toBeVisible();
-  await expect(score.getByText('What lowers it', {exact: true})).toBeVisible();
+  await expect(score.getByText('Contributing findings', {exact: true})).toBeVisible();
   await expect(score.getByText(/^−\d+$/).first()).toBeVisible();
   const toggle = score.getByRole('button', {name: 'How the score works'});
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -118,7 +118,7 @@ test('the Health score: "/ 100" with its word and coverage, what lowers it, and 
 test('the tabs: Dependencies (with its at-risk count) opens first, no Overview tab, and ?tab=overview falls back to Dependencies', async ({page, request}) => {
   await openPortal(page, request);
   const names = await page.getByRole('tab').allInnerTexts();
-  expect(names.map((name) => name.replace(/\s+/g, ' ').trim())).toEqual(['Dependencies 1 at risk', 'Hosting · 1', 'Licences', expect.stringMatching(/^Relationships( · \d+)?$/), expect.stringMatching(/^People with access( · \d+)?$/), 'Activity']);
+  expect(names.map((name) => name.replace(/\s+/g, ' ').trim())).toEqual(['Dependencies · 1 at risk', 'Hosting · 1', 'Licences', expect.stringMatching(/^Relationships( · \d+)?$/), expect.stringMatching(/^People with access( · \d+)?$/), 'Activity']);
   await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
   await openPortal(page, request, '?tab=overview');
   await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
@@ -163,7 +163,7 @@ test('Archive sits in the "More actions" menu: it asks first, archives, and offe
   await expect(page.getByText(`${name} is active again`).first()).toBeVisible();
 });
 
-test('a deadline in Needs attention shows when it is due and "Record decision", which opens the Licences tab', async ({browser}) => {
+test('a deadline in Open notices shows when it is due and "Record decision", which opens the Licences tab', async ({browser}) => {
   const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
   const post = async (path: string, data?: unknown) => {
     const response = await page.request.post(path, {headers: {authorization: `Bearer ${token}`, 'idempotency-key': randomUUID()}, data});

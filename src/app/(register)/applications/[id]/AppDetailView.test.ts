@@ -183,14 +183,14 @@ describe('[77] one primary action in every state', () => {
   });
 });
 
-describe('[77] the hero and Needs attention', () => {
+describe('[77][119] the hero and its open notices', () => {
   it('leads with the count, what to fix first, and how much is checked and when', async () => {
     const text = textOf(await render({notices: [notice(NOTICE_SEVERITY.critical), notice(NOTICE_SEVERITY.medium)]}));
     expect(text).toContain('1 critical of 2 open notices');
     expect(text).toContain('Fix xlsx first');
     expect(text).toContain('8 of 8 items checked · checked 4 min ago');
     expect(text).toContain('In-house · Bookings · owner Avery Fictional · checked 4 min ago');
-    expect(text).toContain('Needs attention · 2');
+    expect(text).toContain('Open notices 2');
   });
 
   it('offers fix instructions for all and for each notice a code change fixes, named by what they copy (#119)', async () => {
@@ -220,12 +220,12 @@ describe('[77] the hero and Needs attention', () => {
   it('notices that could not be loaded: says so, with no count and nothing to copy', async () => {
     const text = textOf(await render({notices: null}));
     expect(text).toContain('Notices could not be loaded');
-    expect(text).not.toContain('Needs attention ·');
+    expect(text, 'no count beside the heading').not.toMatch(/Open notices \d/);
     expect(text).not.toContain('Copy fix instructions for all');
   });
 });
 
-describe('[77] identity, About and the score', () => {
+describe('[77][119] identity, Business context and the score', () => {
   it('Edit details and Archive (in "More actions") show only for an active app; an archived one offers Unarchive', async () => {
     const active = await render({notices: []});
     expect(textOf(active)).toContain('Edit details');
@@ -237,7 +237,7 @@ describe('[77] identity, About and the score', () => {
     expect(textOf(archived)).toContain('Unarchive');
   });
 
-  it('About shows label-above-value pairs, with "None: built in-house" as the contract of an in-house app', async () => {
+  it('Business context shows label-above-value pairs, with "None: built in-house" as the contract of an in-house app', async () => {
     const text = textOf(await render({notices: []}));
     for (const pair of ['Owner Avery Fictional', 'Backup owner Blake Fictional', 'Criticality High', 'Environments Production, staging', 'Runs on Vercel Hosting', 'Code git.example.test/acme/harbour-bookings', 'Contract None: built in-house']) {
       expect(text).toContain(pair);
@@ -247,7 +247,7 @@ describe('[77] identity, About and the score', () => {
   it('the score card: "48 / 100", its word, what lowers it, and "How the score works" closed until asked', async () => {
     const html = await render({notices: []});
     expect(textOf(html)).toContain('48 / 100');
-    expect(textOf(html)).toContain('What lowers it xlsx: critical advisory −40');
+    expect(textOf(html)).toContain('Contributing findings xlsx: critical advisory −40');
     expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]{0,200}How the score works/);
     expect(textOf(html)).not.toContain('Starting score');
   });
@@ -268,6 +268,6 @@ describe('[77] the tabs', () => {
     const html = await render({notices: []});
     // Each tab draws its label twice (once hidden, to hold the width of the bold selected label).
     const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
-    expect(tabs).toEqual(['Dependencies Dependencies 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Activity Activity']);
+    expect(tabs).toEqual(['Dependencies · 1 at risk Dependencies · 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Activity Activity']);
   });
 });
