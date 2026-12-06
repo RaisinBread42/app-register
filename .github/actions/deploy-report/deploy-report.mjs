@@ -4,7 +4,8 @@
  * newer) and posts its direct runtime dependencies, with their installed versions, to App Register. [130] It also posts
  * the indirect runtime packages (every other package installed that the lockfile does not mark dev or devOptional),
  * each with the direct packages that bring it in, as a separate list App Register accepts as optional. [132] It reads
- * pnpm's pnpm-lock.yaml (format 6 or 9) the same way, with js-yaml vendored beside it (./vendor). Plain Node, no
+ * pnpm's pnpm-lock.yaml (format 6 or 9) and [133] yarn.lock (classic or Berry, with package.json beside it) the same way,
+ * with js-yaml vendored beside it (./vendor). Plain Node, no
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
@@ -15,7 +16,7 @@
  */
 import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
-import {basename} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {FAILSAFE_SCHEMA, load} from './vendor/js-yaml.mjs';
 
@@ -30,12 +31,15 @@ const PNPM_LOCKFILE = 'pnpm-lock.yaml';
 const PNPM_FORMATS = ['6.0', '6.1', '9.0'];
 const PNPM_ROOT = '.';
 const PACKAGE_JSON = 'package.json';
-const PACKAGE_MANAGER_LOCKFILE = {npm: NPM_LOCKFILE, pnpm: PNPM_LOCKFILE};
+/** [133] yarn's lockfile: classic (yarn 1) or Berry (yarn 2+, YAML). It needs package.json beside it. */
+const YARN_LOCKFILE = 'yarn.lock';
+const LOCKFILES = [NPM_LOCKFILE, PNPM_LOCKFILE, YARN_LOCKFILE];
+const PACKAGE_MANAGER_LOCKFILE = {npm: NPM_LOCKFILE, pnpm: PNPM_LOCKFILE, yarn: YARN_LOCKFILE};
 /** [132] App Register's longest package name and version. */
 const NAME_MAX_LENGTH = 214;
 const VERSION_MAX_LENGTH = 256;
-/** [132] A dependency on a local folder: no registry knows it, so it is not reported. */
-const LOCAL_PREFIXES = ['link:', 'file:'];
+/** [132][133] A dependency on a local folder, a workspace or a patched package: no registry knows it, so it is not reported. */
+const LOCAL_PREFIXES = ['link:', 'file:', 'portal:', 'patch:', 'workspace:'];
 const DEFAULT_COMPONENT = 'main';
 const HTTPS = 'https:';
 const HTTP = 'http:';
@@ -118,20 +122,8 @@ export function readPnpmLockfile(text) {
       return {...resolved, section: key, isDev};
     }),
   );
-  // The same package twice in one list is refused, as App Register refuses it; in several lists the last one counts.
-  const listed = new Set();
-  for (const item of direct) {
-    const listKey = `${item.section}:${item.name.toLowerCase()}`;
-    if (listed.has(listKey)) {
-      throw new Error(`"${item.name}" is listed more than once in ${PNPM_LOCKFILE}`);
-    }
-    listed.add(listKey);
-  }
-  const byName = new Map(direct.map((item) => [item.name.toLowerCase(), item]));
-  const runtime = [...byName.values()].filter((item) => !item.isDev && item.key !== null);
-  const packages = runtime.map(({name, version}) => ({ecosystem: NPM, name, version}));
   const unreadImporters = importers ? Object.keys(importers).filter((path) => path !== PNPM_ROOT).sort() : [];
-  return {packages, indirectPackages: pnpmIndirect(direct, runtime, lockfile), unreadImporters};
+  return {packages: runtimePackages(direct, PNPM_LOCKFILE), indirectPackages: indirectFromGraph(direct, pnpmGraph(lockfile)), unreadImporters};
 }
 
 const PNPM_SECTIONS = [
@@ -171,13 +163,37 @@ function resolvePnpm(listedAs, written, isV6) {
   return {name, version, key};
 }
 
-/** Every package the direct runtime dependencies need, in turn, with the direct ones that bring it in (none past WALK_MAX_STEPS). */
-function pnpmIndirect(direct, runtime, lockfile) {
+/** [132] pnpm's graph for `indirectFromGraph`: each package's dependencies and optional dependencies, as written. */
+function pnpmGraph(lockfile) {
+  return {
+    has: (key) => Object.hasOwn(lockfile.graph, key),
+    needs: (key) => {
+      const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
+      return ['dependencies', 'optionalDependencies'].flatMap((need) =>
+        Object.entries(isPlain(entry?.[need]) ? entry[need] : {}).map(([listedAs, written]) => {
+          if (typeof written !== 'string') {
+            throw lockfile.fail(`gives no version for "${listedAs}"`);
+          }
+          return {target: resolvePnpm(listedAs, written, lockfile.isV6), isOptional: need === 'optionalDependencies'};
+        }),
+      );
+    },
+    fail: lockfile.fail,
+  };
+}
+
+/**
+ * [132][133] Every package the direct runtime dependencies need, in turn, with the direct ones that bring each in, as
+ * App Register's src/lib/services/lockfile-graph.ts does: a walk stops at another direct runtime dependency; past
+ * WALK_MAX_STEPS "brought in by" is left out, and a file whose first walk alone passes it is refused.
+ */
+function indirectFromGraph(direct, graph) {
+  const runtime = direct.filter((item) => !item.isDev && item.key !== null);
   const directKeys = new Set(runtime.map((item) => `${item.name.toLowerCase()}@${item.version}`));
   const stops = new Set(runtime.map((item) => item.key));
   const found = new Map();
   let reachSteps = 0;
-  const isReached = walkPnpm(runtime.map((item) => item.key), stops, lockfile, (target) => {
+  const isReached = walkGraph(runtime.map((item) => item.key), stops, graph, (target) => {
     const key = `${target.name.toLowerCase()}@${target.version}`;
     const isRecordable = isPackageName(target.name) && target.version !== '' && target.version.length <= VERSION_MAX_LENGTH && !WHITESPACE_OR_CONTROL.test(target.version);
     if (!directKeys.has(key) && isRecordable && !found.has(key)) {
@@ -185,12 +201,12 @@ function pnpmIndirect(direct, runtime, lockfile) {
     }
   }, () => ++reachSteps <= WALK_MAX_STEPS);
   if (!isReached) {
-    throw lockfile.fail('is too large to read: its packages need each other more often than a lockfile can');
+    throw graph.fail('is too large to read: its packages need each other more often than a lockfile can');
   }
   let steps = 0;
   for (const item of runtime) {
     const visit = (target) => found.get(`${target.name.toLowerCase()}@${target.version}`)?.via.add(item.name);
-    if (!walkPnpm([item.key], stops, lockfile, visit, () => ++steps <= WALK_MAX_STEPS)) {
+    if (!walkGraph([item.key], stops, graph, visit, () => ++steps <= WALK_MAX_STEPS)) {
       found.forEach((known) => known.via.clear());
       break;
     }
@@ -203,37 +219,254 @@ function pnpmIndirect(direct, runtime, lockfile) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
-function walkPnpm(starts, stops, lockfile, visit, canStep = () => true) {
+function walkGraph(starts, stops, graph, visit, canStep) {
   const seen = new Set(starts);
   const queue = [...starts];
   while (queue.length > 0) {
-    const key = queue.pop();
-    const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
-    for (const need of ['dependencies', 'optionalDependencies']) {
-      for (const [listedAs, written] of Object.entries(isPlain(entry?.[need]) ? entry[need] : {})) {
-        if (!canStep()) {
-          return false;
-        }
-        if (typeof written !== 'string') {
-          throw lockfile.fail(`gives no version for "${listedAs}"`);
-        }
-        const target = resolvePnpm(listedAs, written, lockfile.isV6);
-        if (target.key === null || seen.has(target.key) || stops.has(target.key)) {
+    for (const {target, isOptional} of graph.needs(queue.pop())) {
+      if (!canStep()) {
+        return false;
+      }
+      if (target.key === null || seen.has(target.key) || stops.has(target.key)) {
+        continue;
+      }
+      if (!graph.has(target.key)) {
+        if (isOptional) {
           continue;
         }
-        if (!Object.hasOwn(lockfile.graph, target.key)) {
-          if (need === 'optionalDependencies') {
-            continue;
-          }
-          throw lockfile.fail(`lists ${target.name}@${target.version} but does not describe it`);
-        }
-        seen.add(target.key);
-        queue.push(target.key);
-        visit(target);
+        throw graph.fail(`lists ${target.name}@${target.version} but does not describe it`);
       }
+      seen.add(target.key);
+      queue.push(target.key);
+      visit(target);
     }
   }
   return true;
+}
+
+/** The direct runtime packages a report sends: once per name, as the last list has them; the same name twice in one list is refused. */
+function runtimePackages(direct, file) {
+  const listed = new Set();
+  for (const item of direct) {
+    const listKey = `${item.section}:${item.name.toLowerCase()}`;
+    if (listed.has(listKey)) {
+      throw new Error(`"${item.name}" is listed more than once in ${file}`);
+    }
+    listed.add(listKey);
+  }
+  const byName = new Map(direct.map((item) => [item.name.toLowerCase(), item]));
+  return [...byName.values()].filter((item) => !item.isDev && item.key !== null).map(({name, version}) => ({ecosystem: NPM, name, version}));
+}
+
+/**
+ * [133] The direct runtime dependencies and indirect runtime packages of a yarn.lock, classic or Berry, with the
+ * project's package.json (which says what is direct and what is dev-only), by the same rules as App Register's own
+ * reading (src/lib/services/yarn-lockfile.ts), which a test holds this to. A file it cannot read is refused whole.
+ */
+export function readYarnLockfile(text, packageJsonText) {
+  let packageJson;
+  try {
+    packageJson = JSON.parse(packageJsonText);
+  } catch {
+    packageJson = null;
+  }
+  if (!isPlain(packageJson)) {
+    throw new Error(`The ${PACKAGE_JSON} beside ${YARN_LOCKFILE} is not a JSON object`);
+  }
+  const isClassic = /^# yarn lockfile v1\s*$/m.test(text);
+  const lockfile = isClassic ? readClassicYarn(text) : readBerryYarn(text);
+  let unreadImporters;
+  if (isClassic) {
+    const field = isPlain(packageJson.workspaces) ? packageJson.workspaces.packages : packageJson.workspaces;
+    unreadImporters = Array.isArray(field) ? field.filter((item) => typeof item === 'string') : [];
+  } else {
+    const folders = new Set();
+    for (const entry of lockfile.entries.values()) {
+      const at = entry.resolution?.indexOf('@workspace:') ?? -1;
+      const folder = at > 0 ? entry.resolution.slice(at + '@workspace:'.length) : null;
+      if (folder !== null && folder !== '.') {
+        folders.add(folder);
+      }
+    }
+    unreadImporters = [...folders];
+  }
+  const direct = PNPM_SECTIONS.flatMap(({key, isDev}) => {
+    const section = packageJson[key];
+    if (section === undefined) {
+      return [];
+    }
+    if (!isPlain(section) || Object.values(section).some((range) => typeof range !== 'string')) {
+      throw new Error(`"${key}" in ${PACKAGE_JSON} must map package names to versions`);
+    }
+    return Object.entries(section).map(([listedAs, range]) => {
+      const resolved = resolveYarn(listedAs, range, lockfile, isClassic, true);
+      if (resolved.key !== null && !lockfile.entries.has(resolved.key)) {
+        if (isClassic && unreadImporters.length > 0) {
+          return {name: listedAs, version: `workspace:${range}`, key: null, isDev, section: key};
+        }
+        throw lockfile.fail(`does not list ${listedAs}@${range}, which ${PACKAGE_JSON} asks for`);
+      }
+      return {...resolved, isDev, section: key};
+    });
+  });
+  const graph = {
+    has: (key) => lockfile.entries.has(key),
+    needs: (key) => {
+      const entry = lockfile.entries.get(key);
+      return Object.entries(entry?.needs ?? {}).map(([name, range]) => ({target: resolveYarn(name, range, lockfile, isClassic, false), isOptional: entry.optional.has(name)}));
+    },
+    fail: lockfile.fail,
+  };
+  return {packages: runtimePackages(direct, PACKAGE_JSON), indirectPackages: indirectFromGraph(direct, graph), unreadImporters: unreadImporters.sort()};
+}
+
+/** A dependency's real name, installed version and key in yarn.lock; a local one, or a direct patch:, is not followed. */
+function resolveYarn(listedAs, range, lockfile, isClassic, isDirect) {
+  if (LOCAL_PREFIXES.some((prefix) => range.startsWith(prefix)) && !(range.startsWith('patch:') && !isDirect)) {
+    return {name: listedAs, version: range, key: null};
+  }
+  const asWritten = `${listedAs}@${range}`;
+  const key = isClassic || /^[a-z]+:/.test(range) || lockfile.entries.has(asWritten) ? asWritten : `${listedAs}@npm:${range}`;
+  const entry = lockfile.entries.get(key);
+  const named = entry?.resolution ?? (range.startsWith('npm:') ? range.slice('npm:'.length) : null);
+  const at = named ? named.indexOf('@', named.startsWith('@') ? 1 : 0) : -1;
+  const realName = at > 0 && isPackageName(named.slice(0, at)) ? named.slice(0, at) : listedAs;
+  return {name: realName, version: entry?.version ?? range, key};
+}
+
+/** Classic yarn.lock: `descriptor[, descriptor…]:` blocks with indented `key value` lines and dependency lists. */
+function readClassicYarn(text) {
+  const fail = (problem) => new Error(`${YARN_LOCKFILE} (format 1) ${problem}`);
+  const entries = new Map();
+  let current = null;
+  let section = null;
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (line.trim() === '' || line.startsWith('#')) {
+      return;
+    }
+    const indent = line.length - line.trimStart().length;
+    const content = line.trim();
+    const where = `at line ${index + 1}`;
+    if (indent === 0) {
+      if (!content.endsWith(':')) {
+        throw fail(`could not be read ${where}: a package should end with ":"`);
+      }
+      current = {version: '', resolution: null, needs: {}, optional: new Set()};
+      for (const descriptor of yarnTokens(content.slice(0, -1), ', ', fail, where)) {
+        if (entries.has(descriptor)) {
+          throw fail(`lists ${descriptor} twice`);
+        }
+        entries.set(descriptor, current);
+      }
+      section = null;
+      return;
+    }
+    if (current === null) {
+      throw fail(`could not be read ${where}: an indented line comes before any package`);
+    }
+    if (indent === 2) {
+      section = content.endsWith(':') ? content.slice(0, -1) : null;
+      if (section === null) {
+        const [key, value] = yarnTokens(content, ' ', fail, where);
+        if (key === 'version') {
+          current.version = value ?? '';
+        }
+      }
+      return;
+    }
+    if (indent === 4 && (section === 'dependencies' || section === 'optionalDependencies')) {
+      const [name, range] = yarnTokens(content, ' ', fail, where);
+      if (range === undefined) {
+        throw fail(`could not be read ${where}: "${name}" has no range`);
+      }
+      current.needs[name] = range;
+      if (section === 'optionalDependencies') {
+        current.optional.add(name);
+      }
+      return;
+    }
+    if (indent !== 4) {
+      throw fail(`could not be read ${where}: unexpected indentation`);
+    }
+  });
+  for (const [descriptor, entry] of entries) {
+    if (entry.version === '') {
+      throw fail(`gives no version for ${descriptor}`);
+    }
+  }
+  return {entries, fail};
+}
+
+function yarnTokens(text, separator, fail, where) {
+  const found = [];
+  let rest = text;
+  while (rest !== '') {
+    if (rest.startsWith('"')) {
+      let end = -1;
+      for (let i = 1; i < rest.length; i++) {
+        if (rest[i] === '\\') {
+          i++;
+        } else if (rest[i] === '"') {
+          end = i;
+          break;
+        }
+      }
+      if (end === -1) {
+        throw fail(`could not be read ${where}: a quote is not closed`);
+      }
+      try {
+        found.push(JSON.parse(rest.slice(0, end + 1)));
+      } catch {
+        throw fail(`could not be read ${where}: a quoted value is not valid`);
+      }
+      rest = rest.slice(end + 1);
+    } else {
+      const end = rest.indexOf(separator);
+      found.push(end === -1 ? rest : rest.slice(0, end));
+      rest = end === -1 ? '' : rest.slice(end);
+    }
+    if (rest.startsWith(separator)) {
+      rest = rest.slice(separator.length);
+    } else if (rest !== '') {
+      throw fail(`could not be read ${where}: values should be separated by "${separator.trim() || 'a space'}"`);
+    }
+  }
+  return found;
+}
+
+/** Berry yarn.lock: YAML, one key per package (its descriptors joined by ", "). */
+function readBerryYarn(text) {
+  let file;
+  try {
+    file = load(text, {schema: FAILSAFE_SCHEMA});
+  } catch (error) {
+    throw new Error(`${YARN_LOCKFILE} could not be read: ${error.reason ?? error.message}`);
+  }
+  const metadata = isPlain(file) ? file.__metadata : undefined;
+  if (!isPlain(metadata) || typeof metadata.version !== 'string') {
+    throw new Error(`This is not a ${YARN_LOCKFILE}: it has no __metadata version`);
+  }
+  const fail = (problem) => new Error(`${YARN_LOCKFILE} (format ${metadata.version}) ${problem}`);
+  const entries = new Map();
+  for (const [key, value] of Object.entries(file)) {
+    if (key === '__metadata') {
+      continue;
+    }
+    if (!isPlain(value) || typeof value.version !== 'string' || typeof value.resolution !== 'string') {
+      throw fail(`describes ${key} in a shape it cannot read`);
+    }
+    const needs = isPlain(value.dependencies) ? value.dependencies : {};
+    if (Object.values(needs).some((range) => typeof range !== 'string')) {
+      throw fail(`gives a dependency of ${key} with no range`);
+    }
+    const meta = isPlain(value.dependenciesMeta) ? value.dependenciesMeta : {};
+    const optional = new Set(Object.keys(meta).filter((name) => isPlain(meta[name]) && meta[name].optional === 'true'));
+    const entry = {version: value.version, resolution: value.resolution, needs, optional};
+    for (const descriptor of key.split(', ')) {
+      entries.set(descriptor.trim(), entry);
+    }
+  }
+  return {entries, fail};
 }
 
 /** An npm package name, as App Register accepts one (`isNpmPackageName`), optionally scoped. */
@@ -255,17 +488,19 @@ export function chooseLockfile({explicit = '', exists = existsSync, readText = (
   if (named && exists(named)) {
     return named;
   }
-  const present = [NPM_LOCKFILE, PNPM_LOCKFILE].filter((file) => exists(file));
+  const present = LOCKFILES.filter((file) => exists(file));
   if (present.length <= 1) {
     return present[0] ?? NPM_LOCKFILE;
   }
-  const [npmTime, pnpmTime] = present.map((file) => lastChanged(file));
-  if (npmTime === null || pnpmTime === null || npmTime === pnpmTime) {
-    // A shallow checkout (actions/checkout's default) has one commit, so both seem changed by it: sending the wrong
+  const times = present.map((file) => lastChanged(file));
+  const newest = Math.max(...times.map((time) => time ?? -Infinity));
+  const newestFiles = present.filter((_, index) => times[index] === newest);
+  if (times.some((time) => time === null) || newestFiles.length !== 1) {
+    // A shallow checkout (actions/checkout's default) has one commit, so all seem changed by it: sending the wrong
     // lockfile's packages from production would rewrite the register, so the action stops and says what to set.
-    throw new Error(`Both ${NPM_LOCKFILE} and ${PNPM_LOCKFILE} are here and git cannot tell which changed last (a shallow checkout has one commit): set "packageManager" in ${PACKAGE_JSON}, the action's lockfile input, or fetch-depth: 0`);
+    throw new Error(`${present.join(', ')} are all here and git cannot tell which changed last (a shallow checkout has one commit): set "packageManager" in ${PACKAGE_JSON}, the action's lockfile input, or fetch-depth: 0`);
   }
-  return pnpmTime > npmTime ? PNPM_LOCKFILE : NPM_LOCKFILE;
+  return newestFiles[0];
 }
 
 function packageManagerLockfile(packageJson) {
@@ -460,10 +695,10 @@ function required(name) {
 async function main() {
   const path = chooseLockfile({explicit: process.env.DEPLOY_LOCKFILE?.trim()});
   const lockfile = readFileSync(path, 'utf8');
-  const isPnpm = basename(path) === PNPM_LOCKFILE;
-  const pnpm = isPnpm ? readPnpmLockfile(lockfile) : null;
-  if (pnpm?.unreadImporters.length) {
-    console.warn(`App Register: only the root project of this pnpm workspace is reported; not read: ${pnpm.unreadImporters.join(', ')}`);
+  const kind = basename(path);
+  const read = kind === PNPM_LOCKFILE ? readPnpmLockfile(lockfile) : kind === YARN_LOCKFILE ? readYarnLockfile(lockfile, readFileSync(join(dirname(path), PACKAGE_JSON), 'utf8')) : null;
+  if (read?.unreadImporters.length) {
+    console.warn(`App Register: only the root project of this workspace is reported; not read: ${read.unreadImporters.join(', ')}`);
   }
   const report = await sendReport({
     url: required('APP_REGISTER_URL'),
@@ -473,8 +708,8 @@ async function main() {
     environment: required('DEPLOY_ENVIRONMENT'),
     component: process.env.DEPLOY_COMPONENT?.trim() || DEFAULT_COMPONENT,
     commit: required('DEPLOY_COMMIT'),
-    packages: pnpm ? pnpm.packages : packagesFromLockfile(lockfile),
-    indirectPackages: pnpm ? pnpm.indirectPackages : indirectFromLockfile(lockfile),
+    packages: read ? read.packages : packagesFromLockfile(lockfile),
+    indirectPackages: read ? read.indirectPackages : indirectFromLockfile(lockfile),
   });
   console.log(`App Register: read ${path}`);
   const {added, removed, changed} = report.changes;

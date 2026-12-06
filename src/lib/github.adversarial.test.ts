@@ -109,6 +109,7 @@ describe('ADV42 GitHub reads have a time limit (adversarial)', () => {
       `${GITHUB_API_URL}/repos/octo-org/portal/contents/package.json?ref=main`,
       `${GITHUB_API_URL}/repos/octo-org/portal/contents/package-lock.json?ref=main`,
       `${GITHUB_API_URL}/repos/octo-org/portal/contents/pnpm-lock.yaml?ref=main`,
+      `${GITHUB_API_URL}/repos/octo-org/portal/contents/yarn.lock?ref=main`,
     ]);
   });
 

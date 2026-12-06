@@ -53,8 +53,8 @@ describe('[43] Azure DevOps sync', () => {
     await linked();
     const azure = fakeAzure({'package-lock.json': LOCK, 'secrets.txt': 'never read'});
     expect(await syncRepository(t.db, t.workspaceId, appId, azure.send)).toMatchObject({isOk: true, manifestFile: 'package-lock.json'});
-    expect(azure.calls.map((call) => call.url.split('?')[0].replace(REPO, '') || 'metadata')).toEqual(['metadata', '/pushes', '/items', '/items', '/items']);
-    expect(azure.calls.slice(2).map((call) => new URLSearchParams(call.url.split('?')[1]).get('path'))).toEqual(['/package.json', '/package-lock.json', '/pnpm-lock.yaml']);
+    expect(azure.calls.map((call) => call.url.split('?')[0].replace(REPO, '') || 'metadata')).toEqual(['metadata', '/pushes', '/items', '/items', '/items', '/items']);
+    expect(azure.calls.slice(2).map((call) => new URLSearchParams(call.url.split('?')[1]).get('path'))).toEqual(['/package.json', '/package-lock.json', '/pnpm-lock.yaml', '/yarn.lock']);
     expect(azure.calls.every((call) => call.authorization === `Basic ${Buffer.from(`:${PAT}`).toString('base64')}`)).toBe(true);
   }, 60_000);
 

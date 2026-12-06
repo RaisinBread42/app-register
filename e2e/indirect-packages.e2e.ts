@@ -37,7 +37,7 @@ test('an imported lockfile shows an indirect package at risk with the direct pac
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto(`/applications/${app.id}`);
   const panel = page.getByRole('tabpanel');
-  await expect(panel.getByText('Indirect packages need a lockfile: package-lock.json (npm 7 or later) or pnpm-lock.yaml')).toBeVisible();
+  await expect(panel.getByText('Indirect packages need a lockfile: package-lock.json (npm 7 or later), pnpm-lock.yaml or yarn.lock')).toBeVisible();
   await panel.getByRole('button', {name: 'Import package file'}).click();
   const dialog = page.getByRole('dialog', {name: 'Import a package file'});
   await dialog.locator('input[type=file]').setInputFiles({name: 'package-lock.json', mimeType: 'application/json', buffer: Buffer.from(LOCKFILE)});

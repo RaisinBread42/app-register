@@ -58,9 +58,10 @@ describe('[42] GitHub sync', () => {
       '/repos/octo-org/portal/contents/package.json?ref=main',
       '/repos/octo-org/portal/contents/package-lock.json?ref=main',
       '/repos/octo-org/portal/contents/pnpm-lock.yaml?ref=main',
+      '/repos/octo-org/portal/contents/yarn.lock?ref=main',
     ]);
     expect(github.calls.every((call) => call.headers.authorization === `Bearer ${TOKEN}`)).toBe(true);
-    expect(MANIFEST_FILES).toEqual(['package-lock.json', 'pnpm-lock.yaml', 'package.json']);
+    expect(MANIFEST_FILES).toEqual(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json']);
   }, 60_000);
 
   it('AC2: linking and syncing imports the declared dependencies and the metadata; package.json is read when there is no lockfile; the daily job syncs every link', async () => {
@@ -73,7 +74,7 @@ describe('[42] GitHub sync', () => {
 
     const onlyPackage = fakeGitHub({'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})});
     expect(await syncAllRepositories(t.db, t.workspaceId, onlyPackage.send)).toEqual({synced: 1, failed: 0, notRead: 0});
-    expect(onlyPackage.calls.map((call) => call.url.split('/contents/')[1] ?? 'metadata')).toEqual(['metadata', 'package.json?ref=main', 'package-lock.json?ref=main', 'pnpm-lock.yaml?ref=main']);
+    expect(onlyPackage.calls.map((call) => call.url.split('/contents/')[1] ?? 'metadata')).toEqual(['metadata', 'package.json?ref=main', 'package-lock.json?ref=main', 'pnpm-lock.yaml?ref=main', 'yarn.lock?ref=main']);
   }, 60_000);
 
   it('AC3: the token is stored only encrypted and shown by its last four characters; rotating replaces it; revoking stops every sync', async () => {

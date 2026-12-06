@@ -115,9 +115,9 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const check = await checkNow(appId);
 
     expect(check.status).toBe(200);
-    expect(githubCalls(outside)).toEqual([REPO, `${REPO}/contents/package.json?ref=main`, `${REPO}/contents/package-lock.json?ref=main`, `${REPO}/contents/pnpm-lock.yaml?ref=main`]);
+    expect(githubCalls(outside)).toEqual([REPO, `${REPO}/contents/package.json?ref=main`, `${REPO}/contents/package-lock.json?ref=main`, `${REPO}/contents/pnpm-lock.yaml?ref=main`, `${REPO}/contents/yarn.lock?ref=main`]);
     const firstRegistryCall = outside.urls.findIndex((url) => !url.startsWith(GITHUB_API_URL));
-    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/contents/pnpm-lock.yaml?ref=main`));
+    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/contents/yarn.lock?ref=main`));
     const app = (await api('GET', `/api/apps/${appId}`)).body.app;
     expect(app.dependencies.map((d: {name: string; currentVersion: string; checkedAt: string | null}) => [d.name, d.currentVersion, d.checkedAt !== null])).toEqual([
       ['left-pad', '1.3.0', true],
@@ -339,7 +339,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const realNow = Date.now.bind(Date);
     const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
       // [132] The read's last file: the lockfile choice asks for package.json and each lockfile.
-      if (url.includes('/contents/pnpm-lock.yaml')) {
+      if (url.includes('/contents/yarn.lock')) {
         vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS + 1);
       }
     });
@@ -457,7 +457,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const realNow = Date.now.bind(Date);
     const outside = fakeOutside(repo, {advisories: {'wordwrap@0.0.2': [WORDWRAP_ADVISORY]}}, async (url) => {
       // [132] The read's last file: the lockfile choice asks for package.json and each lockfile.
-      if (url.includes('/contents/pnpm-lock.yaml')) {
+      if (url.includes('/contents/yarn.lock')) {
         vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS - 3_000);
       }
     });
