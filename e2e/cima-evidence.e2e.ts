@@ -9,6 +9,7 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
  */
 
 const DAY_MS = 86_400_000;
+const PACK = 'CIMA cybersecurity: Rule and Statement of Guidance (April 2023)';
 const EVIDENCE = 'Outsourcing register review';
 const FILE_EVIDENCE = 'Restore test log';
 const FINDING = 'Restore took longer than the recovery objective';
@@ -28,7 +29,7 @@ async function entityWithControls(page: Page): Promise<string> {
   await expect(page.getByRole('heading', {level: 1, name})).toBeVisible();
   const overview = page.url();
   await page.goto(`${overview}/controls`);
-  await page.getByRole('button', {name: /^Load /}).click();
+  await page.getByRole('button', {name: `Load ${PACK}`}).click();
   await page.getByRole('button', {name: 'Review source mapping'}).click();
   const review = page.getByRole('dialog');
   await review.getByRole('textbox', {name: 'What you checked'}).fill('Checked each clause against the April 2023 documents.');
