@@ -31,6 +31,7 @@ import {
   type DigestSettings,
   type NotificationSettings,
   type PlannedEmail,
+  type DependencyCheck,
   type DependencyImport,
   type IndirectPackage,
   type RepositoryChoices,
@@ -188,10 +189,16 @@ export async function withdrawIndirectNotAffectedAction(idempotencyKey: string, 
   return result;
 }
 
-export async function refreshDependenciesAction(appId: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().refreshDependencies(appId));
+/** [131] Check now: what it read, changed, resolved and left open comes back for the tab to show. */
+export type CheckDependenciesResult = ActionResult & {check?: DependencyCheck};
+
+export async function checkDependenciesAction(appId: string): Promise<CheckDependenciesResult> {
+  let check: DependencyCheck | undefined;
+  const result = await runAction(async () => {
+    check = await apiClient().checkDependencies(appId);
+  });
   refreshApps();
-  return result;
+  return {...result, check};
 }
 
 export async function removeDependencyAction(appId: string, dependencyId: string): Promise<ActionResult> {
@@ -726,12 +733,6 @@ export async function refreshIconAction(appId: string): Promise<ActionResult> {
 /** [80] Show the app's initials instead of its fetched icon. */
 export async function chooseInitialsAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().chooseInitials(appId));
-  refreshApps();
-  return result;
-}
-
-export async function syncRepositoryAction(appId: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().syncRepository(appId));
   refreshApps();
   return result;
 }

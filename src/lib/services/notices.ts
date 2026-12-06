@@ -534,10 +534,11 @@ function indirectClosingReason(appName: string, component: string, advisoryId: s
 
 /**
  * The sync as a follow-up to a write or a check: a failure is logged (by name only) and
- * never fails the write or the check that triggered it; the next sync tries again.
+ * never fails the write or the check that triggered it; the next sync tries again. [131] It answers the matches it
+ * closed, or null when it failed, so a caller that reports on it (Check now) can say the notices were not updated.
  */
-export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<ResolvedMatch[]> {
-  let resolved: ResolvedMatch[] = [];
+export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<ResolvedMatch[] | null> {
+  let resolved: ResolvedMatch[] | null = null;
   try {
     resolved = await syncAppNotices(db, workspaceId, appId, now);
   } catch (error) {
