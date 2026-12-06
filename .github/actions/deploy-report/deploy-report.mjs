@@ -44,6 +44,10 @@ const DEFAULT_COMPONENT = 'main';
 const HTTPS = 'https:';
 const HTTP = 'http:';
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+const KEY_VARIABLE = 'APP_REGISTER_DEPLOY_KEY';
+/** [153] An empty key is nearly always a secret the job cannot read: a job reads an environment's secrets only when it names that environment. */
+export const MISSING_KEY = `${KEY_VARIABLE} is not set: the step's api-key is empty. If the key is an environment secret, give this job \`environment: <that environment>\` (a job reads only the secrets of the environment it names); otherwise keep it as a repository secret`;
+const FAILED = 'App Register deploy report failed';
 /** [130] What a package needs at run time: its dependencies, optional ones and the peers npm 7+ installs. */
 const NEEDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 const NESTED_MODULES = `/${MODULES_PREFIX}`;
@@ -700,12 +704,27 @@ export async function sendReport({url, apiKey, appId, buildId, environment, comp
   return answer.report;
 }
 
-function required(name) {
+function required(name, missing = `${name} is not set`) {
   const value = process.env[name]?.trim();
   if (!value) {
-    throw new Error(`${name} is not set`);
+    throw new Error(missing);
   }
   return value;
+}
+
+/**
+ * [153] The line a failed report prints. In GitHub Actions it is an `::error` annotation, shown on the run's summary even
+ * when `continue-on-error` keeps the run green; anywhere else a plain line.
+ * @param {string} message
+ * @param {Record<string, string | undefined>} env
+ */
+export function failureLine(message, env = process.env) {
+  const text = `${FAILED}: ${message}`;
+  if (env.GITHUB_ACTIONS !== 'true') {
+    return text;
+  }
+  const data = text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+  return `::error title=${FAILED}::${data}`;
 }
 
 async function main() {
@@ -718,7 +737,7 @@ async function main() {
   }
   const report = await sendReport({
     url: required('APP_REGISTER_URL'),
-    apiKey: required('APP_REGISTER_DEPLOY_KEY'),
+    apiKey: required(KEY_VARIABLE, MISSING_KEY),
     appId: required('APP_REGISTER_APP_ID'),
     buildId: required('DEPLOY_BUILD_ID'),
     environment: required('DEPLOY_ENVIRONMENT'),
@@ -735,7 +754,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
-    console.error(`App Register deploy report failed: ${error.message}`);
+    console.error(failureLine(error.message));
     process.exitCode = 1;
   });
 }
