@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {and, eq, isNull} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, APP_KINDS, PERSON_STATUS} from '@/lib/constants';
+import {APP_KIND, PERSON_STATUS, SOFTWARE_APP_KINDS} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, apps, noticeAlerts, people} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -26,7 +26,7 @@ describe('demo seed', () => {
     expect(result.appsCreated).toBe(DEMO_APPS.length);
 
     const rows = await t.db.select().from(apps).where(and(eq(apps.workspaceId, t.workspaceId), isNull(apps.archivedAt)));
-    expect(new Set(rows.map((row) => row.kind))).toEqual(new Set(APP_KINDS));
+    expect(new Set(rows.map((row) => row.kind))).toEqual(new Set(SOFTWARE_APP_KINDS));
     const alerts = await t.db.select().from(noticeAlerts).where(eq(noticeAlerts.workspaceId, t.workspaceId));
     expect(new Set(alerts.map((alert) => alert.offsetDays))).toEqual(new Set([90, 60, 30]));
 
@@ -39,7 +39,7 @@ describe('demo seed', () => {
   it('running it twice adds nothing the second time', async () => {
     await seedDemoData(t.db, t.workspaceId, TODAY);
     const again = await seedDemoData(t.db, t.workspaceId, TODAY);
-    expect(again).toEqual({peopleCreated: 0, appsCreated: 0, appsSkipped: DEMO_APPS.length});
+    expect(again).toEqual({peopleCreated: 0, appsCreated: 0, appsSkipped: DEMO_APPS.length, entitiesCreated: 0});
   });
 
   it('refuses a workspace that already holds real (non-demo) apps', async () => {

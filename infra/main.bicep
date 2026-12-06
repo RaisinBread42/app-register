@@ -19,7 +19,7 @@ param postgresPassword string
 param uiPassword string = ''
 
 @secure()
-@description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). Empty on the first deploy, before any key exists.')
+@description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). [110] The app holds it too, so the job\'s five calls cover every workspace. Empty on the first deploy, before any key exists.')
 param uiApiKey string = ''
 
 @secure()
@@ -41,6 +41,15 @@ param cognitoClientId string = ''
 
 @description('[82] The managed-login host name, e.g. name.auth.eu-west-2.amazoncognito.com (the Domain output). Not a secret.')
 param cognitoDomain string = ''
+
+@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. It needs 1.5 vCPU and 3 GiB more (ClamAV documents 3 GiB as its minimum; the replica becomes 1.75 vCPU and 3.5 GiB). [127] On in UAT since 6 Dec 2026, the product owner\'s decision; the Deploy UAT workflow adds the same container, so applying this template keeps it. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
+param clamavEnabled bool = true
+
+@description('[127] The ClamAV image in this template\'s registry, as repository:tag, pinned to a version. The Deploy UAT workflow copies docker.io/clamav/<repository:tag> there (`az acr import`), so UAT pulls it with the app\'s identity, never from Docker Hub; keep it equal to CLAMAV_IMAGE in .github/workflows/deploy-uat.yml. A new environment needs that copy before the app is deployed with clamavEnabled. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
+param clamavImage string = 'clamav:1.4.7'
+
+@description('[142] How many times a day freshclam looks for new signatures (the clamav image\'s own default is once). 12, every 2 hours, is freshclam\'s documented default; keep it equal to FRESHCLAM_CHECKS in scripts/uat-clamav-sidecar.sh.')
+param freshclamChecks int = 12
 
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
@@ -139,11 +148,13 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
       secrets: concat(
         [{name: 'database-url', value: databaseUrl}],
         empty(uiPassword) ? [] : [{name: 'ui-password', value: uiPassword}],
-        empty(credentialsKey) ? [] : [{name: 'credentials-key', value: credentialsKey}]
+        empty(credentialsKey) ? [] : [{name: 'credentials-key', value: credentialsKey}],
+        // [110] The daily job's key, the same secret the job sends.
+        empty(uiApiKey) ? [] : [{name: 'ui-api-key', value: uiApiKey}]
       )
     }
     template: {
-      containers: [
+      containers: concat([
         {
           name: 'app'
           image: image
@@ -163,6 +174,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
             ],
             // [37] The UI needs no API key: it acts with each user's session. UI_PASSWORD only until the first Admin exists.
             empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}],
+            // [110] Only to recognise the daily job's bearer: on its five calls the app then runs every workspace's work.
+            empty(uiApiKey) ? [] : [{name: 'APP_REGISTER_API_KEY', secretRef: 'ui-api-key'}],
             // [42] Encrypts source tokens at rest; without it the GitHub sync cannot be set up.
             empty(credentialsKey) ? [] : [{name: 'CREDENTIALS_KEY', secretRef: 'credentials-key'}],
             // [82] Sign-in: local until authProvider is cognito. The Cognito ids are public values, not secrets.
@@ -170,10 +183,21 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
             empty(cognitoRegion) ? [] : [{name: 'COGNITO_REGION', value: cognitoRegion}],
             empty(cognitoUserPoolId) ? [] : [{name: 'COGNITO_USER_POOL_ID', value: cognitoUserPoolId}],
             empty(cognitoClientId) ? [] : [{name: 'COGNITO_CLIENT_ID', value: cognitoClientId}],
-            empty(cognitoDomain) ? [] : [{name: 'COGNITO_DOMAIN', value: cognitoDomain}]
+            empty(cognitoDomain) ? [] : [{name: 'COGNITO_DOMAIN', value: cognitoDomain}],
+            // [95] C5: the malware scanner beside the app, when it runs. Unset: uploaded evidence waits for its scan.
+            clamavEnabled ? [{name: 'CLAMAV_ADDRESS', value: 'localhost:3310'}] : []
           )
         }
-      ]
+      ], clamavEnabled ? [
+        // [95] C5: clamd in the same replica, reached over localhost only (no ingress). It never sees anything but the
+        // bytes the app streams to it, and answers clean or found.
+        {
+          name: 'clamav'
+          image: '${registry.properties.loginServer}/${clamavImage}'
+          env: [{name: 'FRESHCLAM_CHECKS', value: string(freshclamChecks)}]
+          resources: {cpu: json('1.5'), memory: '3Gi'}
+        }
+      ] : [])
       // Exactly one replica: always on so the first page load is fast (no cold start),
       // and never more than one because migrations run at start-up.
       scale: {minReplicas: 1, maxReplicas: 1}
@@ -194,7 +218,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
 // zone (once per person and week), and does nothing while it is off in Settings › Notifications.
 // [41] Last, the retention policy: deliveries older than two years are removed (audit events are kept).
 // [42] First of all, the linked GitHub repositories are read, so the health refresh checks what they declare.
-var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.SYNC_URL,process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
+// [110] Each call covers every workspace, because the app holds the same key. An answer without "scope":"all" ran for
+// one workspace only (the app's APP_REGISTER_API_KEY unset, different or revoked): the job says so and fails.
+var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.SYNC_URL,process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});const t=await r.text();console.log(r.status,t);if(!t.includes(`"scope":"all"`)){console.error("Ran for one workspace only: APP_REGISTER_API_KEY on the app is unset, differs from the job key, or the key is revoked");ok=false}ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
 
 resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empty(uiApiKey)) {
   name: '${name}-refresh'
@@ -208,7 +234,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
     configuration: {
       triggerType: 'Schedule'
       scheduleTriggerConfig: {cronExpression: '17 5 * * *', parallelism: 1, replicaCompletionCount: 1} // 05:17 UTC daily
-      replicaTimeout: 1500 // [41][42] five calls of at most 280 s each
+      replicaTimeout: 1500 // [41][42] five calls; the job waits at most 280 s for each, and [110] the app starts no work after 240 s of one (DAILY_JOB_CALL_DEADLINE_MS)
       replicaRetryLimit: 1
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: [{name: 'ui-api-key', value: uiApiKey}]

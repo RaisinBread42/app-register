@@ -42,10 +42,12 @@ describe('[41] export, personal data and retention API', () => {
     expect((await api('POST', '/api/retention/apply')).body.retention).toMatchObject({alertDeliveries: 0, digestDeliveries: 0});
   }, 60_000);
 
-  it('a key from Settings gets 403 on all three: the export holds everyone\'s emails', async () => {
+  it('a key from Settings gets 403 on all four: the export holds everyone\'s emails', async () => {
     const scoped = (await createApiKey(t.db, t.workspaceId, 'From Settings', {scopes: [...APPLICATIONS_REGISTER_SCOPES]})).key;
     expect((await callApi(scoped, 'GET', '/api/workspace/export')).status).toBe(403);
     expect((await callApi(scoped, 'POST', '/api/retention/apply')).status).toBe(403);
     expect((await callApi(scoped, 'POST', `/api/people/${crypto.randomUUID()}/remove-personal-data`)).status).toBe(403);
+    // [140] Nor may it ask how many approved inspection reports name someone.
+    expect((await callApi(scoped, 'GET', `/api/people/${crypto.randomUUID()}/remove-personal-data`)).status).toBe(403);
   }, 60_000);
 });

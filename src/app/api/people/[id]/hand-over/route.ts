@@ -1,4 +1,4 @@
-import {handle, jsonObject, ok} from '@/lib/api/http';
+import {entityReader, handle, jsonObject, ok} from '@/lib/api/http';
 import {RESOURCE_KIND} from '@/lib/constants';
 import {handOver} from '@/lib/services/leavers';
 
@@ -11,8 +11,8 @@ export async function POST(request: Request, {params}: {params: Promise<{id: str
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body, actor}) => {
-      const footprint = await handOver(db, workspaceId, id, jsonObject(body), actor);
+    async ({db, workspaceId, body, actor, session, scopes}) => {
+      const footprint = await handOver(db, workspaceId, id, jsonObject(body), actor, entityReader({session, scopes}));
       return ok({footprint}, {kind: RESOURCE_KIND.handOver, id: footprint.person.id});
     },
     {isAdminOnly: true},

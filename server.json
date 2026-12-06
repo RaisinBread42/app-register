@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RaisinBread42/app-register",
+  "title": "App Register",
+  "description": "App Register for AI assistants. Agent token: 60 min. With an API key, changes are the key's.",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/RaisinBread42/app-register",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{host}/api/mcp",
+      "variables": {
+        "host": {
+          "description": "The host name of your App Register, for example register.example.com",
+          "isRequired": true
+        }
+      },
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer, then an AI agent connection token (it lasts 60 minutes) or an App Register API key",
+          "value": "Bearer {token}",
+          "isRequired": true,
+          "isSecret": true,
+          "variables": {
+            "token": {
+              "description": "An AI agent connection token (60 minutes; changes recorded as the user via the agent) or an API key (changes recorded as the key's, not via an agent)",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

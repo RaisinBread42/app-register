@@ -1,0 +1,2 @@
+ALTER TABLE "app_package_files" DROP CONSTRAINT "app_package_files_file_name_allowed";--> statement-breakpoint
+ALTER TABLE "app_package_files" ADD CONSTRAINT "app_package_files_file_name_allowed" CHECK ("app_package_files"."file_name" in ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json'));

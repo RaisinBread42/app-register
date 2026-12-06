@@ -14,6 +14,7 @@ import {assertActiveApp} from './app-scope';
 import {clearFoundAdvisories, loadDependencies, replaceManualAdvisories, type DependencyRecord} from './dependency-advisories';
 import {dependencyStatus, UNCHECKED} from './dependency-health';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
+import {isNewerThanLatest} from './package-versions';
 import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {atMost, optionalText, requiredText} from './validation';
@@ -27,7 +28,7 @@ export type DependencyInput = {
 };
 
 /** JSON shape of an app dependency in the API: the row plus its own status. */
-export type DependencyView = Omit<DependencyRecord, 'workspaceId'> & {status: HealthStatus};
+export type DependencyView = Omit<DependencyRecord, 'workspaceId' | 'deployComponent'> & {status: HealthStatus; isNewerThanLatest: boolean};
 
 const DEPENDENCY_NOT_FOUND = 'Dependency not found';
 
@@ -203,6 +204,7 @@ function toView(row: DependencyRecord): DependencyView {
     checkedAt: row.checkedAt,
     checkError: row.checkError,
     status: dependencyStatus(row),
+    isNewerThanLatest: isNewerThanLatest(row.currentVersion, row.latestVersion),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

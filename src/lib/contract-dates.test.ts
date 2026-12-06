@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {cancellationDeadline, isDeadlinePassed, isTimeZone, todayIn} from './contract-dates';
+import {cancellationDeadline, instantFromLocal, isDeadlinePassed, isTimeZone, todayIn} from './contract-dates';
 
 /** [34] Date maths for cancellation deadlines: month ends, leap years, time zones, daylight saving. */
 describe('contract dates', () => {
@@ -52,5 +52,20 @@ describe('contract dates', () => {
   it('only real time zones are accepted', () => {
     expect(['UTC', 'Europe/London', 'America/New_York', 'Asia/Kolkata'].every(isTimeZone)).toBe(true);
     expect(['Mars/Olympus', '', 'GMT+5', 'not a zone'].some(isTimeZone)).toBe(false);
+  });
+
+  it('[100] a wall-clock time skipped by a clock change resolves to the hour after, and a repeated one to the earlier instant, in New York and London', () => {
+    const at = (local: string, zone: string) => instantFromLocal(local, zone)?.toISOString();
+    // New York springs forward at 02:00 on 8 Mar 2026: 02:30 does not exist and is 03:30 EDT.
+    expect(at('2026-03-08T02:30', 'America/New_York')).toBe('2026-03-08T07:30:00.000Z');
+    // It falls back at 02:00 on 1 Nov 2026: 01:30 happens twice; the first is 01:30 EDT.
+    expect(at('2026-11-01T01:30', 'America/New_York')).toBe('2026-11-01T05:30:00.000Z');
+    // London springs forward at 01:00 on 29 Mar 2026, and falls back at 02:00 on 25 Oct 2026.
+    expect(at('2026-03-29T01:30', 'Europe/London')).toBe('2026-03-29T01:30:00.000Z');
+    expect(at('2026-10-25T01:30', 'Europe/London')).toBe('2026-10-25T00:30:00.000Z');
+    // An ordinary time, and dates that do not exist.
+    expect(at('2026-12-01T10:00', 'America/Cayman')).toBe('2026-12-01T15:00:00.000Z');
+    expect(at('2026-11-31T10:00', 'America/Cayman')).toBeUndefined();
+    expect(at('2026-12-01T10:00Z', 'America/Cayman')).toBeUndefined();
   });
 });

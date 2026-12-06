@@ -19,6 +19,7 @@ import {
 } from '@/lib/constants';
 import {readTextUpTo} from '@/lib/capped-body';
 import {isAdvisoryId, normaliseAdvisory, type Advisory} from './advisories';
+import {isExactVersion} from './package-versions';
 import {isPlainObject} from './validation';
 
 /**
@@ -38,12 +39,18 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export type PackageVersion = {name: string; version: string};
 
+/**
+ * [130] An advisory as found for one package@version, with the first version OSV lists as fixing it there (null when it
+ * lists none). Left out by a source that does not say.
+ */
+export type CheckedAdvisory = Advisory & {fixedVersion?: string | null};
+
 /** Both lookups stop early when `signal` aborts (the caller ran out of time). */
 export type PackageSources = {
   /** The latest published version, or null when the registry does not know the package. Throws when it gives no usable answer. */
   latestVersion(name: string, signal?: AbortSignal): Promise<string | null>;
   /** Known advisories for each package@version, in the order given. Throws when the source gives no usable answer. */
-  advisories(packages: PackageVersion[], signal?: AbortSignal): Promise<Advisory[][]>;
+  advisories(packages: PackageVersion[], signal?: AbortSignal): Promise<CheckedAdvisory[][]>;
 };
 
 /** npm's own rule for package names (older packages may use capitals). Anything else is never sent anywhere. */
@@ -100,7 +107,7 @@ export function createPackageSources(send: Fetch = fetch): PackageSources {
     return JSON.parse(text);
   }
 
-  async function advisory(id: string, signal?: AbortSignal): Promise<Advisory | null> {
+  async function advisory(id: string, signal?: AbortSignal): Promise<Detail | null> {
     const found = await json(await request(`${OSV_API_URL}/vulns/${encodeURIComponent(id)}`, {}, signal));
     if (!isPlainObject(found)) {
       throw malformed();
@@ -109,7 +116,8 @@ export function createPackageSources(send: Fetch = fetch): PackageSources {
       return null;
     }
     // Stored under the id that was asked for, whatever id the document itself claims.
-    return normaliseAdvisory({id, aliases: found.aliases, summary: found.summary, severity: severityOf(id, found)});
+    const normalised = normaliseAdvisory({id, aliases: found.aliases, summary: found.summary, severity: severityOf(id, found)});
+    return normalised && {advisory: normalised, fixes: fixedVersions(found.affected)};
   }
 
   async function advisoryIdPage(queries: AdvisoryQuery[], signal?: AbortSignal): Promise<AdvisoryIdPage[]> {
@@ -180,13 +188,65 @@ export function createPackageSources(send: Fetch = fetch): PackageSources {
         idsPerPackage.push(...(await advisoryIds(packages.slice(start, start + OSV_BATCH_SIZE), signal)));
       }
       const uniqueIds = [...new Set(idsPerPackage.flat())];
-      const details = new Map<string, Advisory | null>();
+      const details = new Map<string, Detail | null>();
       await mapWithLimit(uniqueIds, async (id) => {
         details.set(id, await advisory(id, signal));
       });
-      return idsPerPackage.map((ids) => ids.map((id) => details.get(id)).filter((found): found is Advisory => !!found));
+      return idsPerPackage.map((ids, index) =>
+        ids.flatMap((id) => {
+          const detail = details.get(id);
+          return detail ? [{...detail.advisory, fixedVersion: firstFixAfter(detail.fixes.get(packages[index].name.toLowerCase()) ?? [], packages[index].version)}] : [];
+        }),
+      );
     },
   };
+}
+
+/** One advisory's document: the advisory, and the versions OSV lists as fixing it, by npm package name (lower case). */
+type Detail = {advisory: Advisory; fixes: Map<string, string[]>};
+
+/** Most fixed versions read from one advisory, so a hostile answer cannot make the work grow. */
+const FIXES_READ_MAX = 200;
+
+/**
+ * [130] The `fixed` events of an OSV document's `affected` list, for npm packages only, by package name. Each must be an
+ * exact version (anything else is dropped): it is shown to people as the version to move to.
+ */
+function fixedVersions(affected: unknown): Map<string, string[]> {
+  const fixes = new Map<string, string[]>();
+  let read = 0;
+  for (const item of Array.isArray(affected) ? affected : []) {
+    const pkg = isPlainObject(item) && isPlainObject(item.package) ? item.package : undefined;
+    if (!pkg || pkg.ecosystem !== OSV_ECOSYSTEM_NPM || typeof pkg.name !== 'string' || !Array.isArray(item.ranges)) {
+      continue;
+    }
+    for (const range of item.ranges) {
+      for (const event of isPlainObject(range) && Array.isArray(range.events) ? range.events : []) {
+        const fixed = isPlainObject(event) ? event.fixed : undefined;
+        if (read < FIXES_READ_MAX && typeof fixed === 'string' && fixed.length <= DEPENDENCY_VERSION_MAX_LENGTH && isExactVersion(fixed)) {
+          read++;
+          const key = pkg.name.toLowerCase();
+          fixes.set(key, [...(fixes.get(key) ?? []), fixed]);
+        }
+      }
+    }
+  }
+  return fixes;
+}
+
+const RELEASE_PARTS = /^(\d+)\.(\d+)\.(\d+)/;
+
+/** Major, minor and patch of an exact version, compared in that order (a pre-release counts as its release). */
+function compareReleases(a: string, b: string): number {
+  const [left, right] = [RELEASE_PARTS.exec(a), RELEASE_PARTS.exec(b)];
+  const difference = [1, 2, 3].map((part) => Number(left?.[part] ?? 0) - Number(right?.[part] ?? 0)).find((delta) => delta !== 0);
+  return difference ?? 0;
+}
+
+/** [130] The lowest fixed version above the one installed: the one to move to. Null when OSV lists none above it. */
+function firstFixAfter(fixes: string[], installed: string): string | null {
+  const later = fixes.filter((fixed) => compareReleases(fixed, installed) > 0).sort(compareReleases);
+  return later[0] ?? null;
 }
 
 function malformed(): Error {

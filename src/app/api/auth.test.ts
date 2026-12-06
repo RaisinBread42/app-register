@@ -2,10 +2,11 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {AUDIT_ACTION, MATCH_STATUS, MEMBER_ROLE} from '@/lib/constants';
+import {API_KEY_SCOPE, AUDIT_ACTION, CALENDAR_KIND, CALENDAR_REMINDER_KIND, CALENDAR_SOURCE, CIMA_REPORT_KIND, DEFAULT_ENTITY_TIME_ZONE, DELIVERY_STATUS, MATCH_STATUS, MEMBER_ROLE, SESSION_TOKEN_PREFIX} from '@/lib/constants';
 import {callApi, ROUTES} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {apiKeys, apps, auditEvents, workspaces} from '@/lib/db/schema';
+import {apiKeys, apps, auditEvents, cimaAssessments, cimaBoardActions, cimaBoardDecisions, cimaCalendarReminders, cimaCalendarTasks, userSessions, workspaces} from '@/lib/db/schema';
+import {sha256Hex} from '@/lib/hash';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -29,7 +30,9 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
-const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
+const PUBLIC_ROUTES = ['/api/openapi.json', '/api/health/scanner', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
+/** [95] A download link's token: B is refused before any token is looked at. */
+const DOWNLOAD_TOKEN = 'ab'.repeat(32);
 /** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */
 const SELF_ROUTES = ['/api/sessions/current', '/api/sessions/current/password'];
 
@@ -60,14 +63,26 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/digests/send'],
   ['GET', '/api/workspace/export'],
   ['POST', '/api/retention/apply'],
+  ['GET', '/api/people/{id}/remove-personal-data'],
   ['POST', '/api/people/{id}/remove-personal-data'],
   ['GET', '/api/settings/source-credentials'],
   ['POST', '/api/settings/source-credentials'],
   ['POST', '/api/settings/source-credentials/{id}/rotate'],
   ['POST', '/api/settings/source-credentials/{id}/revoke'],
+  ['GET', '/api/settings/source-credentials/{id}/repositories'],
   ['POST', '/api/apps/{id}/repository'],
   ['DELETE', '/api/apps/{id}/repository'],
   ['POST', '/api/sources/sync'],
+  ['POST', '/api/sources/entra/sync'],
+  ['GET', '/api/settings/entra'],
+  ['POST', '/api/settings/entra'],
+  ['POST', '/api/settings/entra/disconnect'],
+  ['GET', '/api/settings/azure'],
+  ['POST', '/api/settings/azure'],
+  ['DELETE', '/api/settings/azure'],
+  ['POST', '/api/sources/azure/sync'],
+  ['POST', '/api/settings/azure/resources/{id}/link'],
+  ['GET', '/api/settings/connected-sources'],
   ['POST', '/api/apps/{id}/access/{accessId}/remove'],
   ['POST', '/api/access/import/dry-run'],
   ['POST', '/api/access/import'],
@@ -76,13 +91,23 @@ const ADMIN_ONLY: [string, string][] = [
   ['GET', '/api/workspace/invitations'],
   ['POST', '/api/workspace/invitations'],
   ['POST', '/api/workspace/invitations/{id}/revoke'],
+  ['GET', '/api/share-links'],
+  ['POST', '/api/share-links'],
+  ['POST', '/api/share-links/{id}/revoke'],
+  ['POST', '/api/discovery/find'],
+  ['POST', '/api/discovery/add'],
+  ['POST', '/api/discovery/candidates/{id}/link'],
+  ['POST', '/api/cima/entities'],
+  ['POST', '/api/cima/entities/{id}/archive'],
+  ['POST', '/api/cima/entities/{id}/roles'],
+  ['POST', '/api/cima/entities/{id}/roles/{roleId}/remove'],
 ];
 
 const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[template][method] === 'function');
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; deployReport: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string; assessment: string; decision: string; boardAction: string; calendarDelivery: string; snapshot: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -103,10 +128,86 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     const app = (await api('POST', '/api/apps', {name: 'Contoso CRM', kind: 'saas', ownerId: person.id, renewalDate: '2027-06-30', noticeDeadline: '2027-04-30'})).body.app;
     const dependency = (await api('POST', `/api/apps/${app.id}/dependencies`, {name: 'left-pad', currentVersion: '1.0.0'})).body.dependency;
     const hosting = (await api('POST', `/api/apps/${app.id}/hosting`, {provider: 'Self-hosted box', service: 'VM'})).body.hosting;
+    // [128] A deploy report (uat: it changes nothing), so the deploy history has something of A's to give away.
+    const deployReport = (await api('POST', `/api/apps/${app.id}/deploy-reports`, {buildId: 'contoso-7', environment: 'uat', commit: 'c0ffee1', packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.0.1'}]})).body.report;
     const notice = (await api('POST', '/api/notices', {category: 'pricing', severity: 'high', title: 'Price rises 8%', summary: 'From £10 to £10.80.', appIds: [app.id]})).body.notice;
     const alert = (await api('GET', `/api/apps/${app.id}`)).body.app.alerts[0];
     const apiKey = (await api('POST', '/api/api-keys', {name: 'A agent'})).body.apiKey;
-    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId};
+    // [93] A CIMA legal entity, its compliance owner being A's Admin.
+    const entity = (await api('POST', '/api/cima/entities', {legalName: 'Contoso Trust Ltd', licenceType: 'corporate_services', reportingContactIds: [person.id], complianceOwnerUserId: first.userId})).body.entity;
+    const entityRole = (await api('GET', `/api/cima/entities/${entity.id}/roles`)).body.roles[0];
+    // [94] Its CIMA control pack, loaded (unreviewed), and one of its controls.
+    const pack = (await api('POST', `/api/cima/entities/${entity.id}/packs`, {packKey: 'cima_cyber_2023'})).body.pack;
+    const control = (await api('GET', `/api/cima/entities/${entity.id}/controls`)).body.controls[0];
+    // [96] Its application linked to the entity as an asset.
+    const asset = (await api('POST', `/api/cima/entities/${entity.id}/assets`, {appId: app.id, businessFunction: 'Client onboarding'})).body.asset;
+    // [97] A provider of that entity, with an arrangement.
+    const provider = (await api('POST', `/api/cima/entities/${entity.id}/providers`, {legalName: 'Contoso Trust Hosting Ltd', appIds: [app.id]})).body.provider;
+    const arrangement = (await api('POST', `/api/cima/entities/${entity.id}/providers/${provider.id}/arrangements`, {service: 'Hosting', ownerId: person.id})).body.arrangement;
+    // [100] An incident on it, with a drafted notification.
+    const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
+    const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
+    // [95] Evidence linked to its control (added by A's Admin, signed in: an API key cannot add evidence), and a finding about it.
+    const evidence = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/evidence`, {body: {title: 'Contoso access review', collectedOn: '2026-11-02', expiresOn: '2027-11-02', url: 'https://evidence.example.test/review', controlIds: [control.id]}})).body.evidence;
+    const finding = (await api('POST', `/api/cima/entities/${entity.id}/findings`, {title: 'Contoso stale accounts', severity: 'high', source: 'Internal audit', controlIds: [control.id]})).body.finding;
+    // [99] A risk in its register.
+    const risk = (await api('POST', `/api/cima/entities/${entity.id}/risks`, {title: 'Loss of the hosting provider'})).body.risk;
+    // [98] An agreement with that provider for the arrangement, with an obligation.
+    const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
+    const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
+    // [101] An annual assessment of it, against its pack, and a board decision with a follow-up action (stored directly: a schedule and an active pack are set up in cima-assessments.test.ts).
+    const [assessmentId, decisionId, boardActionId] = [newId(), newId(), newId()];
+    await t.db.insert(cimaAssessments).values({id: assessmentId, workspaceId: first.workspaceId, entityId: entity.id, packId: pack.id, dueOn: '2027-03-31', requiresIndependence: true, startedByName: 'Morgan Admin'});
+    await t.db.insert(cimaBoardDecisions).values({id: decisionId, workspaceId: first.workspaceId, entityId: entity.id, assessmentId, decidedOn: '2026-11-30', title: 'Contoso Trust board: fund a second site', recordedByName: 'Morgan Admin'});
+    await t.db.insert(cimaBoardActions).values({id: boardActionId, workspaceId: first.workspaceId, entityId: entity.id, decisionId, title: 'Contoso Trust: price two sites'});
+    // [103] Its technical security evidence tasks (set up by A's Admin, signed in: an API key cannot); one of them.
+    const securityTask = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
+    // [104] A continuity plan covering that asset and provider, a recovery exercise scheduled for it, and an exit task of the arrangement.
+    const plan = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans`, {title: 'Contoso Trust continuity plan', assetIds: [asset.id], providerIds: [provider.id]})).body.plan;
+    const exercise = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans/${plan.id}/exercises`, {title: 'Restore the CRM', assetId: asset.id, scheduledOn: '2027-01-15'})).body.exercise;
+    const exitTask = (await api('POST', `/api/cima/entities/${entity.id}/arrangements/${arrangement.id}/exit-tasks`, {title: 'Export the client data'})).body.exitTask;
+    // [102] A calendar task for the finding and a failed reminder of it (stored directly: the daily run makes them in cima-calendar.test.ts).
+    const [calendarTaskId, calendarDeliveryId] = [newId(), newId()];
+    await t.db.insert(cimaCalendarTasks).values({id: calendarTaskId, workspaceId: first.workspaceId, entityId: entity.id, kind: CALENDAR_KIND.remediation, sourceKind: CALENDAR_SOURCE.finding, sourceId: finding.id, dueOn: '2027-03-31', timeZone: DEFAULT_ENTITY_TIME_ZONE});
+    await t.db.insert(cimaCalendarReminders).values({id: calendarDeliveryId, workspaceId: first.workspaceId, entityId: entity.id, taskId: calendarTaskId, recipientUserId: first.userId, kind: CALENDAR_REMINDER_KIND.reminder, offsetDays: 30, status: DELIVERY_STATUS.failed, lastError: 'Error'});
+    // [106] A report snapshot of it (generated by A's Admin, signed in: an API key cannot).
+    const snapshot = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/report-snapshots`)).body.snapshot;
+    a = {
+      app: app.id,
+      person: person.id,
+      dependency: dependency.id,
+      hosting: hosting.id,
+      deployReport: deployReport.id,
+      notice: notice.id,
+      match: notice.matches[0].id,
+      alert: alert.id,
+      apiKey: apiKey.id,
+      admin: first.userId,
+      entity: entity.id,
+      entityRole: entityRole.id,
+      asset: asset.id,
+      pack: pack.id,
+      control: control.id,
+      incident: incident.id,
+      notification: notification.id,
+      provider: provider.id,
+      arrangement: arrangement.id,
+      evidence: evidence.id,
+      finding: finding.id,
+      risk: risk.id,
+      agreement: agreement.id,
+      clause: agreement.current.clauses[0].id,
+      obligation: obligation.id,
+      assessment: assessmentId,
+      decision: decisionId,
+      boardAction: boardActionId,
+      securityTask: securityTask.id,
+      plan: plan.id,
+      exercise: exercise.id,
+      exitTask: exitTask.id,
+      calendarDelivery: calendarDeliveryId,
+      snapshot: snapshot.id,
+    };
   });
 
   /** A real path for a route template, filled with workspace A's ids. */
@@ -120,10 +221,38 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       '/api/notice-alerts/': a.alert,
       '/api/api-keys/': a.apiKey,
       '/api/users/': a.admin,
+      '/api/cima/entities/': a.entity,
     };
     return template
       .replace('{dependencyId}', a.dependency)
+      .replace('{packageId}', newId())
       .replace('{hostingId}', a.hosting)
+      .replace('{roleId}', a.entityRole)
+      .replace('{providerId}', a.provider)
+      .replace('{arrangementId}', a.arrangement)
+      .replace('{packId}', a.pack)
+      .replace('{controlId}', a.control)
+      .replace('{assetId}', a.asset)
+      .replace('{incidentId}', a.incident)
+      .replace('{notificationId}', a.notification)
+      .replace('{evidenceId}', a.evidence)
+      .replace('{findingId}', a.finding)
+      .replace('{token}', DOWNLOAD_TOKEN)
+      .replace('{riskId}', a.risk)
+      .replace('{exceptionId}', newId())
+      .replace('{agreementId}', a.agreement)
+      .replace('{clauseId}', a.clause)
+      .replace('{obligationId}', a.obligation)
+      .replace('{assessmentId}', a.assessment)
+      .replace('{decisionId}', a.decision)
+      .replace('{actionId}', a.boardAction)
+      .replace('{planId}', a.plan)
+      .replace('{exerciseId}', a.exercise)
+      .replace('{deliveryId}', a.calendarDelivery)
+      .replace('{snapshotId}', a.snapshot)
+      .replace('{kind}', CIMA_REPORT_KIND.risks)
+      // Two kinds of task share the parameter name: [103] security evidence tasks and [104] exit tasks.
+      .replace('{taskId}', template.includes('/security/') ? a.securityTask : a.exitTask)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 
@@ -138,7 +267,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
         calls += 1;
         expect(call.status, `${method} ${template} must be answered as B, not refused as signed out`).not.toBe(401);
         const text = JSON.stringify(call.body ?? '');
-        const isLeak = Object.values(a).some((id) => text.includes(id)) || text.includes('Contoso CRM') || text.includes('avery@example.test');
+        const isLeak = Object.values(a).some((id) => text.includes(id)) || text.includes('Contoso CRM') || text.includes('Contoso Trust') || text.includes('avery@example.test');
         if (isLeak || (call.status < 300 && template.includes('{'))) {
           leaks.push(`${method} ${template} → ${call.status}`);
         }
@@ -189,6 +318,26 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     expect(event.actorUserId).not.toBeNull();
     const session = await callApi(tokens.memberA, 'GET', '/api/sessions/current');
     expect(session.body).toMatchObject({user: {name: 'Riley Member', role: MEMBER_ROLE.member}});
+  });
+
+  it('[129] AC5 and [130] AC8: only a signed-in person marks an advisory Not affected or withdraws it, on a direct or an indirect package: API keys and AI agents get 403', async () => {
+    const agent = `${SESSION_TOKEN_PREFIX}agent-for-not-affected-test`;
+    await t.db.insert(userSessions).values({id: newId(), workspaceId: (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, userId: a.admin, tokenHash: sha256Hex(agent), expiresAt: new Date(Date.now() + 3_600_000), agentName: 'Claude'});
+    const restricted = (await createApiKey(t.db, (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, 'A dependency writer', {scopes: [API_KEY_SCOPE.dependenciesWrite]})).key;
+    const body = {advisoryId: 'GHSA-4r6h-8v6p-xvw6', reason: 'Fixed outside the registry in this version.'};
+    const templates = [
+      '/api/apps/{id}/dependencies/{dependencyId}/not-affected',
+      '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw',
+      '/api/apps/{id}/indirect-packages/{packageId}/not-affected',
+      '/api/apps/{id}/indirect-packages/{packageId}/not-affected/withdraw',
+    ];
+    for (const template of templates) {
+      for (const token of [keyA, restricted, agent]) {
+        expect((await callApi(token, 'POST', pathFor(template), {body})).status, `${template} as ${token.slice(0, 4)}`).toBe(403);
+      }
+      // A person is let through to the rule itself: left-pad has no such advisory, and the app no such indirect package.
+      expect((await callApi(tokens.memberA, 'POST', pathFor(template), {body})).status).toBe(404);
+    }
   });
 
   it('AC1: signing in, then out, through the API: the token works until DELETE /api/sessions/current, then is a 401', async () => {

@@ -5,6 +5,7 @@ import {Badge} from '@astryxdesign/core/Badge';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {DateInput} from '@astryxdesign/core/DateInput';
+import {Divider} from '@astryxdesign/core/Divider';
 import {Drawer} from '@astryxdesign/core/Drawer';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
@@ -21,7 +22,7 @@ import {APP_TAB, AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_C
 import type {Dependency, Notice} from '@/lib/ui/api-client';
 import {MATCH_CONFIDENCE_LABEL} from '@/lib/ui/copy';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
-import {nextStep, tomorrow, type InboxRow} from '@/lib/ui/notice-inbox';
+import {nextStep, notAffectedChoice, tomorrow, type InboxRow, type NotAffectedPackage} from '@/lib/ui/notice-inbox';
 import {affectsDetail, alsoOnThisPackage, noticePill, otherNoticeLine, panelMeta, sourceLine} from '@/lib/ui/notice-panel';
 import {formatDate} from '@/lib/ui/register-view';
 import {assignMatchAction, changeMatchStatusAction, linkNoticeAction} from '../actions';
@@ -29,6 +30,7 @@ import type {PersonOption} from '../applications/AppForm';
 import {AppIcon} from '../_components/AppIdentity';
 import {CopyFixButton} from '../_components/CopyFixButton';
 import {FormError} from '../_components/FormError';
+import {NotAffectedButton} from '../_components/NotAffected';
 import {isoDate} from '../_components/iso-date';
 import {useAction} from '../_components/use-action';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
@@ -45,12 +47,12 @@ export const DONE_MESSAGE: Record<MatchStatus, string> = {
 const NOTE_LABEL: Partial<Record<MatchStatus, string>> = {[MATCH_STATUS.handled]: 'Evidence', [MATCH_STATUS.snoozed]: 'Why it is snoozed'};
 /** [77] The panel's title, which the page focuses when a person chooses a notice. */
 export const NOTICE_PANEL_TITLE_ID = 'notice-panel-title';
-const PADDING = 6;
+const PADDING = 4;
 
 /** [77] An application the page knows, with its repository for Copy fix instructions (#119). */
-/** An active app, with each package's latest known version for Copy fix instructions (#119). */
+/** An active app, with each package's latest known version for Copy fix instructions (#119), and [129] its advisories for "Not affected…". */
 /** `iconVersion`: [80] its stored icon's version, or null for its initials. */
-export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; iconVersion: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
+export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; iconVersion: string | null; packages: (NotAffectedPackage & Pick<Dependency, 'latestVersion'>)[]};
 
 type Props = {
   row: InboxRow | null;
@@ -69,8 +71,8 @@ type Props = {
 };
 
 /**
- * The open notice (the [77] mockup, docs/design/screens.md): its pill, kind, status and owner, the title and what it
- * affects; then "What to do" with its actions under it (one primary); then the evidence as label and value pairs. Each
+ * The open notice ([118], Figma 30:3296 / 30:3388): its pill, kind, status and owner, the title and what it affects; then
+ * "What to do" with its actions under it (one primary); then the evidence, each part separated by a hairline. Each
  * action confirms with a toast that offers Undo. The page mounts one per notice (keyed by match), so nothing typed for
  * one notice carries over to the next.
  */
@@ -99,10 +101,14 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
   // [36] A licensing or pricing notice a person entered: no source checks it again.
   const isEntered = (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(notice.category);
   const isOpen = OPEN_MATCH_STATUSES.includes(match.status);
+  // #119: a code change fixes an advisory or an end of support, so an agent can start on it.
+  const canCopyFix = isOpen && isCodeFixable(notice);
   const pill = noticePill(row, today);
   const affects = affectsDetail(row);
   const alsoHere = alsoOnThisPackage(row, notices);
   const app = activeApps.find(({id}) => id === match.app.id);
+  // [129] An open notice on an advisory monitoring found offers "Not affected…", as the application page does.
+  const notAffected = isOpen ? notAffectedChoice(row, app?.packages ?? []) : null;
   const reset = () => {
     setMode(null);
     setNote('');
@@ -150,7 +156,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
           {/* The same close control every dialog has ([30]); Escape closes it too. */}
           <IconButton label="Close" icon={<Icon icon="close" />} variant="ghost" size="sm" onClick={close} />
         </HStack>
-        <Heading level={2} ref={titleRef} id={isPanel ? NOTICE_PANEL_TITLE_ID : undefined} tabIndex={-1}>
+        <Heading level={2} ref={titleRef} id={isPanel ? NOTICE_PANEL_TITLE_ID : undefined} tabIndex={-1} style={{fontSize: 'var(--font-size-xl)'}}>
           {notice.title}
         </Heading>
         <HStack gap={2} vAlign="center">
@@ -162,11 +168,20 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
         </HStack>
       </VStack>
 
+      <Divider />
       {/* [70] What to do and its actions come before the evidence: the next step is the most obvious thing here. */}
-      <VStack gap={3} padding={PADDING} style={{backgroundColor: 'var(--color-accent-muted)'}}>
-        <VStack gap={1}>
+      <VStack gap={3} padding={PADDING}>
+        <VStack gap={1} hAlign="start">
           <Heading level={3}>What to do</Heading>
           <Text>{nextStep(notice, match, today)}</Text>
+          {canCopyFix && (
+            <CopyFixButton
+              label="Copy fix instructions"
+              variant="ghost"
+              size="sm"
+              markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages})}
+            />
+          )}
         </VStack>
         <FormError error={action.error} />
 
@@ -217,40 +232,43 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
           </VStack>
         )}
         {mode === null && (
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            {/* The one primary leads: Mark reviewing, then Mark handled once reviewing (as [70] decided), or Reopen. */}
-            {match.status === MATCH_STATUS.new && (
-              <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
-            )}
-            {match.status === MATCH_STATUS.reviewing && <Button label="Mark handled" variant="primary" onClick={() => setMode('handle')} />}
-            {!isOpen && <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />}
-            {/* #119: a code change fixes an advisory or an end of support, so an agent can start on it. */}
-            {isOpen && isCodeFixable(notice) && (
-              <CopyFixButton
-                label="Copy fix instructions"
-                markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages})}
+          <VStack gap={2}>
+            <HStack gap={2} wrap="wrap" vAlign="center">
+              {/* The one primary leads: Mark reviewing, then Mark handled once reviewing (as [70] decided), or Reopen. */}
+              {match.status === MATCH_STATUS.new && (
+                <Button label="Mark reviewing" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.reviewing)} />
+              )}
+              {match.status === MATCH_STATUS.reviewing && <Button label="Mark handled" variant="primary" onClick={() => setMode('handle')} />}
+              {!isOpen && <Button label="Reopen" variant="primary" isLoading={action.isPending} onClick={() => setStatus(MATCH_STATUS.new)} />}
+              {notice.category === NOTICE_CATEGORY.deadline && (
+                <Button label="Record decision" variant="secondary" href={appTabRoute(match.app.id, APP_TAB.licence)} />
+              )}
+              <Button
+                label="Assign owner"
+                variant="secondary"
+                onClick={() => {
+                  setAssignee(match.assignee?.id ?? null);
+                  setMode('assign');
+                }}
               />
+              {isOpen && <Button label="Snooze" variant="secondary" onClick={() => setMode('snooze')} />}
+              {notAffected && <NotAffectedButton appId={match.app.id} dependency={notAffected.dependency} advisories={[notAffected.advisory]} />}
+              {match.status === MATCH_STATUS.new && <Button label="Mark handled" variant="secondary" onClick={() => setMode('handle')} />}
+              {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
+            </HStack>
+            {/* [118] Only beside Copy fix instructions: there, "review" could be taken for "fix". */}
+            {match.status === MATCH_STATUS.new && canCopyFix && (
+              <Text type="supporting" color="secondary">
+                Mark reviewing records your review; it does not apply a fix.
+              </Text>
             )}
-            {notice.category === NOTICE_CATEGORY.deadline && (
-              <Button label="Record decision" variant="secondary" href={appTabRoute(match.app.id, APP_TAB.licence)} />
-            )}
-            {match.status === MATCH_STATUS.new && <Button label="Mark handled" variant="secondary" onClick={() => setMode('handle')} />}
-            {isOpen && <Button label="Snooze" variant="ghost" onClick={() => setMode('snooze')} />}
-            <Button
-              label="Assign owner"
-              variant="ghost"
-              onClick={() => {
-                setAssignee(match.assignee?.id ?? null);
-                setMode('assign');
-              }}
-            />
-            {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
-          </HStack>
+          </VStack>
         )}
       </VStack>
 
+      <Divider />
       <VStack padding={PADDING}>
-        <MetadataList label={{position: isPanel ? 'start' : 'top', width: '34%'}}>
+        <MetadataList label={{position: 'top'}}>
           <MetadataListItem label="What happened">
             <VStack gap={1}>
               {/* [46] Generated, extractive: the first sentences of the text below, quoted as they are, and marked so. */}
@@ -270,15 +288,14 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
             </VStack>
           </MetadataListItem>
           <MetadataListItem label="Why we think so">
-            <VStack gap={1}>
+            <VStack gap={2} hAlign="start">
               <Text>{match.matchReason}</Text>
-              <Text type="supporting" color="secondary">
-                {MATCH_CONFIDENCE_LABEL[match.confidence]}
-              </Text>
+              <Badge label={MATCH_CONFIDENCE_LABEL[match.confidence]} variant="neutral" />
             </VStack>
           </MetadataListItem>
           <MetadataListItem label="Source">
-            <VStack gap={1}>
+            {/* [118] Figma: the source sits in a quiet well of its own. */}
+            <VStack gap={1} padding={3} style={{backgroundColor: 'var(--color-background-muted)', borderRadius: 'var(--radius-element)'}}>
               {notice.sourceUrl ? (
                 <Link href={notice.sourceUrl} target="_blank">
                   {isEntered ? 'Open the link given' : `View source: ${notice.sourceName}`}
@@ -311,7 +328,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
   );
 
   return isPanel ? (
-    <Card padding={0} elevation="med">
+    <Card padding={0}>
       {body}
     </Card>
   ) : (

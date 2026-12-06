@@ -293,13 +293,13 @@ describe('App Register UI', () => {
     expect(second.summary).toEqual({added: 0, updated: 1, unchanged: 0, removed: 2});
     expect(await actions.importDependenciesAction(key(), appId, 'not a package file')).toEqual({
       ok: false,
-      error: 'The file must be JSON: send package.json or package-lock.json as the request body',
+      error: 'The file must be package.json, package-lock.json, pnpm-lock.yaml or yarn.lock (with its package.json), sent as the request body',
     });
 
     const app = await api.getApp(appId);
     expect(app.dependencies).toMatchObject([{name: 'quill-forms', currentVersion: '5.0.2', latestVersion: '5.0.2', advisories: [], status: HEALTH_STATUS.ok}]);
     expect(app.health).toMatchObject({score: 100, status: HEALTH_STATUS.ok});
-    expect(await actions.refreshDependenciesAction(appId)).toEqual({ok: true});
+    expect((await actions.checkDependenciesAction(appId)).ok).toBe(true);
   });
 
   it('the applications list sorts lowest health first and filters by needs attention, healthy or not monitored; apps with no score come last and are never healthy', async () => {

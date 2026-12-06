@@ -5,7 +5,9 @@ import {
   API_KEY_PREFIX,
   API_KEY_SCOPE_LABEL,
   API_KEY_STATUS,
+  API_KEY_SCOPES,
   APPLICATIONS_REGISTER_SCOPES,
+  DEPLOY_REPORT_SCOPES,
   type ApiKeyScope,
   type ApiKeyStatus,
 } from '@/lib/constants';
@@ -13,6 +15,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {apiKeyScopes, apiKeys} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
+import {assertActiveApp} from './app-scope';
 import {NotFoundError, ValidationError} from './errors';
 import {atMost, optionalDate, requiredText} from './validation';
 
@@ -27,6 +30,7 @@ export type CreatedApiKey = {
   expiresAt: string | null;
   scopes: ApiKeyScope[];
   scopeLabel: string;
+  appId: string | null;
 };
 
 export type ListedApiKey = {
@@ -40,6 +44,8 @@ export type ListedApiKey = {
   lastUsedAt: string | null;
   status: ApiKeyStatus;
   revokedAt: string | null;
+  /** [85] The one application a deploy key reports for; null for every other key. */
+  appId: string | null;
 };
 
 export type ApiKeyAuth = {
@@ -56,6 +62,8 @@ export type CreateApiKeyOptions = {
   expiresOn?: string | null;
   /** Empty/omitted = unrestricted. Settings passes APPLICATIONS_REGISTER_SCOPES. */
   scopes?: readonly ApiKeyScope[];
+  /** [85] A deploy key's application: an active app of the workspace (404 otherwise). */
+  appId?: string | null;
 };
 
 /** Creates a key for a workspace. The returned `key` is the only copy: store it now. */
@@ -69,6 +77,10 @@ export async function createApiKey(
   const expiresAt = expiryFromDate(options.expiresOn);
   const scopes = [...(options.scopes ?? [])];
   assertKnownScopes(scopes);
+  const appId = options.appId ?? null;
+  if (appId !== null) {
+    await assertActiveApp(db, workspaceId, appId);
+  }
   const key = API_KEY_PREFIX + randomBytes(32).toString('base64url');
   const row = {
     id: newId(),
@@ -77,6 +89,7 @@ export async function createApiKey(
     keyHash: hashApiKey(key),
     keyPrefix: key.slice(0, VISIBLE_KEY_LENGTH),
     expiresAt,
+    appId,
   };
   // One transaction: a failed scope insert must not leave an unrestricted key.
   await db.transaction(async (tx) => {
@@ -95,7 +108,22 @@ export async function createApiKey(
     expiresAt: toIso(expiresAt),
     scopes,
     scopeLabel: scopeLabelFor(scopes),
+    appId,
   };
+}
+
+/**
+ * [85] 404 when the key is bound to another application than `appId`: a deploy key leaked from one pipeline cannot
+ * write to another app. Keys bound to no app, and signed-in people (no key), pass.
+ */
+export async function assertKeyMayReportFor(db: AppDatabase, workspaceId: string, keyId: string | null, appId: string): Promise<void> {
+  if (keyId === null) {
+    return;
+  }
+  const [row] = await db.select({appId: apiKeys.appId}).from(apiKeys).where(and(eq(apiKeys.workspaceId, workspaceId), eq(apiKeys.id, keyId)));
+  if (row?.appId && row.appId !== appId) {
+    throw new NotFoundError('App not found');
+  }
 }
 
 /** Keys in a workspace, newest first. Never includes the secret. */
@@ -129,6 +157,7 @@ export async function listApiKeys(db: AppDatabase, workspaceId: string): Promise
       lastUsedAt: toIso(row.lastUsedAt),
       status: statusOf(row, now),
       revokedAt: toIso(row.revokedAt),
+      appId: row.appId,
     };
   });
 }
@@ -236,15 +265,18 @@ function scopeLabelFor(scopes: readonly ApiKeyScope[]): string {
   if (scopes.length === 0) {
     return API_KEY_SCOPE_LABEL.fullAccess;
   }
-  const wanted = new Set(APPLICATIONS_REGISTER_SCOPES);
-  if (scopes.length === wanted.size && scopes.every((scope) => wanted.has(scope))) {
+  const isExactly = (wanted: readonly ApiKeyScope[]) => scopes.length === wanted.length && scopes.every((scope) => wanted.includes(scope));
+  if (isExactly(APPLICATIONS_REGISTER_SCOPES)) {
     return API_KEY_SCOPE_LABEL.applicationsRegister;
+  }
+  if (isExactly(DEPLOY_REPORT_SCOPES)) {
+    return API_KEY_SCOPE_LABEL.deployReports;
   }
   return scopes.slice().sort().join(', ');
 }
 
 function assertKnownScopes(scopes: readonly ApiKeyScope[]): void {
-  const allowed = new Set<string>(APPLICATIONS_REGISTER_SCOPES);
+  const allowed = new Set<string>(API_KEY_SCOPES);
   for (const scope of scopes) {
     if (!allowed.has(scope)) {
       throw new ValidationError(`Unknown API key scope: ${scope}`);

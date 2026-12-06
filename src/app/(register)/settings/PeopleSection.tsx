@@ -39,6 +39,9 @@ function stillHolds(leaver: Leaver): string {
     leaver.backs > 0 && `backs up ${leaver.backs}`,
     leaver.activeAccess > 0 && `has access to ${leaver.activeAccess}`,
     leaver.openNotices > 0 && `${leaver.openNotices} open ${leaver.openNotices === 1 ? 'notice' : 'notices'}`,
+    leaver.arrangements > 0 && `owns ${leaver.arrangements} outsourcing ${leaver.arrangements === 1 ? 'arrangement' : 'arrangements'}`,
+    leaver.agreements > 0 && `owns ${leaver.agreements} ${leaver.agreements === 1 ? 'contract' : 'contracts'}`,
+    leaver.obligations > 0 && `${leaver.obligations} open contract ${leaver.obligations === 1 ? 'obligation' : 'obligations'}`,
   ].filter(Boolean);
   return parts.join(', ');
 }
@@ -53,6 +56,7 @@ export function PeopleSection({people, leavers = [], keys}: {people: Person[]; l
   const save = useAction();
   const markLeft = useAction();
   const reactivate = useAction();
+  const hasLeavers = leavers.length > 0;
 
   function openEdit(person: Person | null) {
     save.clearError();
@@ -88,7 +92,8 @@ export function PeopleSection({people, leavers = [], keys}: {people: Person[]; l
           Active people who can own applications. Mark someone as left when they go; their applications keep them until
           reassigned.
         </Text>
-        <Button label="+ Add person" variant="primary" onClick={() => openEdit(null)} />
+        {/* [121] With leavers to hand over, the first one's checklist is the one primary (Figma 30:3964); else adding a person is. */}
+        <Button label="+ Add person" variant={hasLeavers ? 'secondary' : 'primary'} onClick={() => openEdit(null)} />
       </HStack>
       {justLeft && (
         <Banner
@@ -111,7 +116,7 @@ export function PeopleSection({people, leavers = [], keys}: {people: Person[]; l
         />
       )}
       <FormError error={reactivate.error} />
-      {leavers.length > 0 && (
+      {hasLeavers && (
         <PanelCard title="Leavers to hand over" subtitle="People who left and still own, back up or have access to an application, or have open notices." isFlush>
           <Table
             aria-label="Leavers to hand over"
@@ -120,13 +125,17 @@ export function PeopleSection({people, leavers = [], keys}: {people: Person[]; l
             columns={[
               {key: 'name', header: 'Name', renderCell: (leaver: Leaver) => <Link href={personRoute(leaver.id)}>{leaver.name}</Link>},
               {key: 'holds', header: 'Still holds', renderCell: stillHolds},
-              {key: 'actions', header: '', renderCell: (leaver: Leaver) => <Button label="Open checklist" variant="secondary" size="sm" href={personRoute(leaver.id)} />},
+              {
+                key: 'actions',
+                header: '',
+                renderCell: (leaver: Leaver) => <Button label="Open checklist" variant={leaver.id === leavers[0].id ? 'primary' : 'secondary'} size="sm" href={personRoute(leaver.id)} />,
+              },
             ]}
           />
         </PanelCard>
       )}
       <PanelCard title="Owners and backup owners" subtitle={`${people.length} active ${people.length === 1 ? 'person' : 'people'}`} isFlush>
-      <Table
+        <Table
         data={people}
         idKey="id"
         hasHover

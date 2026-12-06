@@ -38,6 +38,7 @@ import {useCurrentUser} from '../../../_components/current-user';
 import {isoDate} from '../../../_components/iso-date';
 import {useAction} from '../../../_components/use-action';
 import {handOverKey} from '@/lib/ui/hand-over-keys';
+import {CIMA_TAB, cimaAgreementRoute, cimaEntityRoute, cimaProviderRoute} from '@/lib/constants';
 
 export type PersonKeys = {
   markLeft: string;
@@ -75,7 +76,7 @@ const todayIso = () => {
  * they hold, and an Admin starts the checklist from here. Members view only.
  */
 export function PersonView({footprint, recipients, keys}: {footprint: Footprint; recipients: {id: string; name: string}[]; keys: PersonKeys}) {
-  const {person, owns, backs, access, notices, progress} = footprint;
+  const {person, owns, backs, access, notices, arrangements, risks, agreements, obligations, progress} = footprint;
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
   const hasLeft = person.status === PERSON_STATUS.left;
   const canAct = isAdmin && hasLeft;
@@ -88,7 +89,6 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
   const remove = useAction();
   const markLeft = useAction();
   const roles: RoleRow[] = [...owns.map((app) => ({...app, kind: HAND_OVER_ITEM.owner})), ...backs.map((app) => ({...app, kind: HAND_OVER_ITEM.backupOwner}))];
-  const open = roles.length + access.length + notices.length;
 
   function openHandOver(item: HandingOver['item']) {
     handOver.clearError();
@@ -129,7 +129,12 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
       />
 
       {hasLeft && (
-        <ChecklistHero progress={progress} open={open} canAct={canAct && roles.length + notices.length > 0} onHandOverAll={() => openHandOver(null)} />
+        <ChecklistHero
+          progress={progress}
+          open={{owns: owns.length, backs: backs.length, access: access.length, notices: notices.length, arrangements: arrangements.length, risks: risks.length, agreements: agreements.length, obligations: obligations.length}}
+          canAct={canAct && roles.length + notices.length > 0}
+          onHandOverAll={() => openHandOver(null)}
+        />
       )}
       <FormError error={remove.error} />
 
@@ -238,6 +243,48 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
         />
       </PanelCard>
 
+      {arrangements.length > 0 && (
+        <PanelCard title="Outsourcing arrangements" subtitle="CIMA arrangements they are the accountable owner of. Give each a new owner on its provider's page." isFlush>
+          <Table
+            aria-label="Outsourcing arrangements they own"
+            data={arrangements}
+            idKey="id"
+            columns={[
+              {key: 'provider', header: 'Provider', renderCell: (row: Footprint['arrangements'][number]) => <Link href={cimaProviderRoute(row.entityId, row.providerId)}>{row.providerName}</Link>},
+              {key: 'service', header: 'Service', renderCell: (row: Footprint['arrangements'][number]) => row.service},
+            ]}
+          />
+        </PanelCard>
+      )}
+
+      {risks.length > 0 && (
+        <PanelCard title="CIMA risks" subtitle="Risks they are the accountable owner of. Give each a new owner on its entity's Risks tab." isFlush>
+          <Table
+            aria-label="CIMA risks they own"
+            data={risks}
+            idKey="id"
+            columns={[{key: 'title', header: 'Risk', renderCell: (row: Footprint['risks'][number]) => <Link href={cimaEntityRoute(row.entityId, CIMA_TAB.risks)}>{row.title}</Link>}]}
+          />
+        </PanelCard>
+      )}
+
+      {agreements.length + obligations.length > 0 && (
+        <PanelCard title="Contracts" subtitle="CIMA contract agreements they are the accountable owner of, and open obligations they own. Give each a new owner on the agreement's page." isFlush>
+          <Table
+            aria-label="Contracts and obligations they own"
+            data={[
+              ...agreements.map((row) => ({id: row.id, href: cimaAgreementRoute(row.entityId, row.id), label: row.title, detail: `Agreement with ${row.providerName}`})),
+              ...obligations.map((row) => ({id: row.id, href: cimaAgreementRoute(row.entityId, row.agreementId), label: row.description, detail: `Obligation due ${formatDate(row.dueOn)}`})),
+            ]}
+            idKey="id"
+            columns={[
+              {key: 'label', header: 'Contract item', renderCell: (row) => <Link href={row.href}>{row.label}</Link>},
+              {key: 'detail', header: 'What', renderCell: (row) => row.detail},
+            ]}
+          />
+        </PanelCard>
+      )}
+
       <EditDialog
         title={handingOver?.item ? `Hand over ${handingOver.item.label}` : `Hand everything ${person.name} holds to one person`}
         isOpen={handingOver !== null}
@@ -289,9 +336,31 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
   );
 }
 
-/** The checklist's answer first: how much is done, in words and as a bar, and when it is complete, says so. */
-function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footprint['progress']; open: number; canAct: boolean; onHandOverAll: () => void}) {
-  if (open === 0) {
+type OpenCounts = {owns: number; backs: number; access: number; notices: number; arrangements: number; risks: number; agreements: number; obligations: number};
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** What is still theirs, in words ("2 applications owned · 1 backup role"), leaving out what is zero. */
+function openBreakdown({owns, backs, access, notices, arrangements, risks, agreements, obligations}: OpenCounts): string[] {
+  return [
+    owns > 0 && plural(owns, 'application owned', 'applications owned'),
+    backs > 0 && plural(backs, 'backup role', 'backup roles'),
+    access > 0 && `${access} access to remove`,
+    notices > 0 && plural(notices, 'assigned notice', 'assigned notices'),
+    arrangements > 0 && plural(arrangements, 'outsourcing arrangement owned', 'outsourcing arrangements owned'),
+    risks > 0 && plural(risks, 'CIMA risk owned', 'CIMA risks owned'),
+    agreements > 0 && plural(agreements, 'contract owned', 'contracts owned'),
+    obligations > 0 && plural(obligations, 'contract obligation owned', 'contract obligations owned'),
+  ].filter((part): part is string => Boolean(part));
+}
+
+/**
+ * The checklist's answer first (Figma 30:5352): how many items are still theirs as the display line, in the warning
+ * colour, the bar, then what they are and how much is done; when it is complete, says so.
+ */
+function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footprint['progress']; open: OpenCounts; canAct: boolean; onHandOverAll: () => void}) {
+  const openCount = open.owns + open.backs + open.access + open.notices + open.arrangements + open.risks + open.agreements + open.obligations;
+  if (openCount === 0) {
     return (
       <Banner
         status="success"
@@ -301,15 +370,20 @@ function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footp
       />
     );
   }
+  const hasHandOver = open.owns + open.backs + open.notices + open.arrangements + open.risks + open.agreements + open.obligations > 0;
+  const verb = open.access === 0 ? 'to hand over' : hasHandOver ? 'to hand over or remove' : 'to remove';
   return (
-    <Card elevation="med">
+    <Card padding={4}>
       <HStack gap={6} vAlign="center" hAlign="between" wrap="wrap">
         <VStack gap={2} style={{flex: '1 1 20rem'}}>
-          <Text type="display-1" display="block" hasTabularNumbers>
-            {`${progress.done} of ${progress.total} done`}
+          <Text type="display-2" display="block" hasTabularNumbers style={{color: 'var(--color-text-warning)'}}>
+            {`${plural(openCount, 'item', 'items')} ${verb}`}
           </Text>
           <ProgressBar label="Leaver checklist" value={progress.done} max={progress.total} isLabelHidden />
-          <Text color="secondary">{`${open} still to hand over or mark removed.`}</Text>
+          <Text color="secondary">
+            {[...openBreakdown(open), ''].join(' · ')}
+            <Text color="secondary">{`${progress.done} of ${progress.total} done`}</Text>
+          </Text>
         </VStack>
         {canAct && <Button label="Hand all over to one person" variant="primary" onClick={onHandOverAll} />}
       </HStack>

@@ -1,0 +1,44 @@
+# [141] Print the UAT clamav container's recent log, so freshclam's signature updates (or why they fail) and any clamd
+# restart can be read without the Azure portal. Read-only: it changes nothing. Never PROD.
+# [142] It also runs on every push to main, which logs the replica that is running before Deploy UAT replaces it (a
+# deploy takes minutes, this takes one), and once a day, so the log is there without a person starting it.
+# Auth: the same GitHub OIDC sign-in as Deploy UAT (the Entra app trusts this repo's `uat` environment only).
+name: UAT ClamAV log
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AZURE_CLIENT_ID: 429cb974-de5d-4621-a171-e4763264fa3d
+  AZURE_TENANT_ID: c1868a72-a9be-4493-8e97-ba4c1d64c30e
+  AZURE_SUBSCRIPTION_ID: 02e2a342-0d63-4fe6-8054-d8faa4d8618d
+  RESOURCE_GROUP: rg-app-register-uat
+  APP_NAME: appreg-uat
+  CLAMAV_CONTAINER: clamav
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    environment: uat
+    steps:
+      - name: Sign in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: The clamav container's log (freshclam and clamd)
+        run: az containerapp logs show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --container "$CLAMAV_CONTAINER" --type console --tail 300 --format text
+
+      # [142] The system log comes as JSON only (`--format text` is refused).
+      - name: The replica's system log (restarts, memory kills)
+        run: az containerapp logs show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --type system --tail 100 --format json

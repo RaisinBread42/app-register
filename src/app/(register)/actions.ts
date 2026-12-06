@@ -1,19 +1,25 @@
 'use server';
 
 import {revalidatePath} from 'next/cache';
-import {cookies} from 'next/headers';
+import {cookies, headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {PERSON_STATUS, ROUTES, SESSION_COOKIE, type AgentDecision, type SourceProvider, type ContractDecision, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type PackKey, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
-import {runAction, type ActionResult} from '@/lib/ui/action-result';
+import {visitorAddress} from '@/lib/rate-limit';
+import {ACTION_MESSAGE, runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
+import {REMOVAL_CHECK_FAILED} from '@/lib/ui/personal-data';
+import {forgetSignInReference} from '@/lib/ui/session-cookie';
 import {
   apiClient,
   signOutApiClient,
   type ApiKey,
+  type AddedWithoutRepository,
   type AppImportCounts,
+  type DiscoveryOutcome,
   type ImportPlan,
   type ApiKeyInput,
+  type ShareLink,
   type ContractInput,
   type EnteredNoticeInput,
   type NewUserInput,
@@ -25,8 +31,23 @@ import {
   type DigestSettings,
   type NotificationSettings,
   type PlannedEmail,
+  type DependencyCheck,
   type DependencyImport,
+  type IndirectPackage,
+  type RepositoryChoices,
   type PersonInput,
+  type LegalEntityInput,
+  type ArrangementInput,
+  type ProviderInput,
+  type AgreementInput,
+  type AgreementTerms,
+  type ClauseInput,
+  type ObligationInput,
+  type DueDiligenceCheckInput,
+  type RiskInput,
+  type RiskPolicyInput,
+  type AssetFactsInput,
+  type EntityControlInput,
   type StatusChangeInput,
   type UndoTarget,
 } from '@/lib/ui/api-client';
@@ -140,10 +161,44 @@ export async function importDependenciesAction(
   return {...result, summary};
 }
 
-export async function refreshDependenciesAction(appId: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().refreshDependencies(appId));
+/** [129] Marks an advisory Not affected on one package's version in use. */
+export async function markNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markNotAffected(idempotencyKey, appId, dependencyId, {advisoryId, reason}));
   refreshApps();
   return result;
+}
+
+/** [129] Withdraws the Not affected record that applies to an advisory. */
+export async function withdrawNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawNotAffected(idempotencyKey, appId, dependencyId, advisoryId));
+  refreshApps();
+  return result;
+}
+
+/** [130] AC8: marks an advisory Not affected on an indirect package's installed version. */
+export async function markIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markIndirectNotAffected(idempotencyKey, appId, packageId, {advisoryId, reason}));
+  refreshApps();
+  return result;
+}
+
+/** [130] AC8: withdraws the Not affected record that applies to an indirect package's advisory. */
+export async function withdrawIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawIndirectNotAffected(idempotencyKey, appId, packageId, advisoryId));
+  refreshApps();
+  return result;
+}
+
+/** [131] Check now: what it read, changed, resolved and left open comes back for the tab to show. */
+export type CheckDependenciesResult = ActionResult & {check?: DependencyCheck};
+
+export async function checkDependenciesAction(appId: string): Promise<CheckDependenciesResult> {
+  let check: DependencyCheck | undefined;
+  const result = await runAction(async () => {
+    check = await apiClient().checkDependencies(appId);
+  });
+  refreshApps();
+  return {...result, check};
 }
 
 export async function removeDependencyAction(appId: string, dependencyId: string): Promise<ActionResult> {
@@ -226,6 +281,13 @@ export async function createApiKeyAction(
   return {...result, apiKey};
 }
 
+/** [85] Accepts or ignores a proposal from New this week; accepting records it on the application. */
+export async function decideProposalAction(idempotencyKey: string, id: string, decision: ProposalDecision, ownerId?: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().decideProposal(idempotencyKey, id, decision, ownerId));
+  refreshApps();
+  return result;
+}
+
 export async function revokeApiKeyAction(idempotencyKey: string, id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().revokeApiKey(idempotencyKey, id));
   revalidatePath(ROUTES.settings);
@@ -254,6 +316,7 @@ function refreshNotices() {
 /**
  * [37] Signs out: the session ends at once and the cookie is cleared. The cookie goes even when the API
  * call fails or the session had already ended (a 401 redirects): the token was only ever in that cookie.
+ * [111] So does the sign-in page's reference to someone in no workspace yet (Sign out on "You're invited").
  */
 export async function signOutAction(): Promise<void> {
   // [82] With Cognito, sign-out always ends at Cognito's /logout, whatever the API answers: else Cognito's own session
@@ -265,14 +328,32 @@ export async function signOutAction(): Promise<void> {
     await runAction(() => signOutApiClient().signOut());
   } finally {
     (await cookies()).delete(SESSION_COOKIE);
+    await forgetSignInReference();
   }
   redirect(destination);
 }
 
-/** [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). */
+/**
+ * [81] Creates a workspace, moves this session into it and opens its Overview (with the first-run checklist). [111] The
+ * visitor's address goes along for the rate limit.
+ */
 export async function createWorkspaceAction(idempotencyKey: string, name: string): Promise<ActionResult> {
+  const visitor = visitorAddress((await headers()).get(API_HEADER.forwardedFor));
   const result = await runAction(async () => {
-    const workspace = await apiClient().createWorkspace(idempotencyKey, name);
+    const workspace = await apiClient().createWorkspace(idempotencyKey, name, visitor);
+    await apiClient().switchWorkspace(workspace.id);
+  });
+  if (!result.ok) {
+    return result;
+  }
+  revalidatePath(ROUTES.home, 'layout');
+  redirect(ROUTES.home);
+}
+
+/** [111] Joins the workspace of one of the person's open invitations, moves this session there and opens its Overview. */
+export async function joinInvitationAction(invitationId: string): Promise<ActionResult> {
+  const result = await runAction(async () => {
+    const workspace = await apiClient().acceptInvitation(invitationId);
     await apiClient().switchWorkspace(workspace.id);
   });
   if (!result.ok) {
@@ -309,6 +390,25 @@ export async function inviteMemberAction(idempotencyKey: string, input: InviteIn
 /** [81] Admin: revokes an open invitation. */
 export async function revokeInvitationAction(idempotencyKey: string, id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().revokeInvitation(idempotencyKey, id));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export type CreateShareLinkResult = ActionResult & {shareLink?: ShareLink};
+
+/** [90] Admin: makes a read-only share link; its address is only in this answer. */
+export async function createShareLinkAction(idempotencyKey: string, expiresInDays: number): Promise<CreateShareLinkResult> {
+  let shareLink: ShareLink | undefined;
+  const result = await runAction(async () => {
+    shareLink = await apiClient().createShareLink(idempotencyKey, expiresInDays);
+  });
+  revalidatePath(ROUTES.settings);
+  return {...result, shareLink};
+}
+
+/** [90] Admin: revokes a share link; it stops working at once. */
+export async function revokeShareLinkAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().revokeShareLink(idempotencyKey, id));
   revalidatePath(ROUTES.settings);
   return result;
 }
@@ -464,6 +564,21 @@ export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
   return {...result, dryRun};
 }
 
+export type RemovalPreviewResult = ActionResult & {approvedReportSnapshots?: number};
+
+/** [140] Before an Admin confirms a removal: how many approved CIMA inspection report snapshots name the person and keep the name. */
+export async function removalPreviewAction(id: string): Promise<RemovalPreviewResult> {
+  let approvedReportSnapshots: number | undefined;
+  const result = await runAction(async () => {
+    approvedReportSnapshots = (await apiClient().removalPreview(id)).approvedReportSnapshots;
+  });
+  // The check failed, not a save: say so.
+  if (!result.ok && result.error === ACTION_MESSAGE.unexpected) {
+    return {ok: false, error: REMOVAL_CHECK_FAILED};
+  }
+  return {...result, approvedReportSnapshots};
+}
+
 /** [41] Replaces a person's name and email; they then read "Removed person" everywhere. */
 export async function removePersonalDataAction(id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().removePersonalData(id));
@@ -474,10 +589,42 @@ export async function removePersonalDataAction(id: string): Promise<ActionResult
 /** [42][53] Code-host tokens (Admin only): add, rotate, revoke. The token goes to the API once and is never shown again. */
 export async function addSourceCredentialAction(
   idempotencyKey: string,
-  input: {provider: SourceProvider; label: string; token: string},
+  input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string},
 ): Promise<ActionResult> {
   const result = await runAction(() => apiClient().addSourceCredential(idempotencyKey, input));
   revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.getStarted);
+  return result;
+}
+
+/** [84] "Find my applications": reads every connected source, then the review shows what they found. */
+export async function findApplicationsAction(): Promise<ActionResult & {outcomes?: DiscoveryOutcome[]}> {
+  let outcomes: DiscoveryOutcome[] | undefined;
+  const result = await runAction(async () => {
+    outcomes = await apiClient().findApplications();
+  });
+  revalidatePath(ROUTES.getStarted);
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, outcomes};
+}
+
+/** [84] "Add N applications": the ticked candidates in one go, each with the owner picked or guessed. */
+/** [84] "Add N applications": the counts, and the apps added without their repository (never silent: the review lists them). */
+export async function addCandidatesAction(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<AppImportResult & {withoutRepository?: AddedWithoutRepository[]}> {
+  let answer: {import: AppImportCounts; withoutRepository: AddedWithoutRepository[]} | undefined;
+  const result = await runAction(async () => {
+    answer = await apiClient().addCandidates(idempotencyKey, items);
+  });
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
+  return {...result, counts: answer?.import, withoutRepository: answer?.withoutRepository};
+}
+
+/** [84] "Link to ‹App›": a found repository or Azure group joins the application of its name already in the register. */
+export async function linkCandidateAction(candidateId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkCandidate(candidateId, appId));
+  refreshApps();
+  revalidatePath(ROUTES.getStartedReview);
   return result;
 }
 
@@ -493,11 +640,80 @@ export async function revokeSourceCredentialAction(idempotencyKey: string, id: s
   return result;
 }
 
+/** [87] Connect Microsoft Entra ID (or replace its credentials), disconnect it, or read it now (Admin only). */
+export async function connectEntraAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectEntra(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+/** [86] Connect Azure, or replace its service principal (Admin only); Azure is read once it is saved. */
+export async function connectAzureAction(idempotencyKey: string, input: {tenantId: string; clientId: string; clientSecret: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().connectAzure(idempotencyKey, input));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function disconnectEntraAction(idempotencyKey: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectEntra(idempotencyKey));
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function disconnectAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().disconnectAzure());
+  revalidatePath(ROUTES.settings);
+  return result;
+}
+
+export async function syncEntraAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncEntra());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
+/** [86] Link an Azure resource no app is linked to yet to an application (Admin only). */
+export async function linkAzureResourceAction(resourceId: string, appId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkAzureResource(resourceId, appId));
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
+/** [86] Read Azure now; a failure shows on the Azure card, not as an error. */
+export async function syncAzureAction(): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().syncAzure());
+  revalidatePath(ROUTES.settings);
+  revalidatePath(ROUTES.changes);
+  return result;
+}
+
 /** [42] Link an application to a repository (Admin only) and read it at once. */
 export async function linkRepositoryAction(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().linkRepository(appId, input));
   refreshApps();
   return result;
+}
+
+export type RepositoryChoicesResult = ActionResult & {choices?: RepositoryChoices};
+
+/** [113] The repositories a token can see, for the Repository field: read when the Admin asks, never stored or cached. */
+export async function listRepositoryChoicesAction(credentialId: string, scope: {organization?: string; project?: string}): Promise<RepositoryChoicesResult> {
+  let choices: RepositoryChoices | undefined;
+  const result = await runAction(async () => {
+    choices = await apiClient().listRepositoryChoices(credentialId, scope);
+  });
+  return {...result, choices};
+}
+
+/** [130] Every indirect package of an application, for "Show all N indirect packages"; read only, so nothing is refreshed. */
+export async function listIndirectPackagesAction(appId: string): Promise<ActionResult & {packages?: IndirectPackage[]}> {
+  let packages: IndirectPackage[] | undefined;
+  const result = await runAction(async () => {
+    packages = await apiClient().listIndirectPackages(appId);
+  });
+  return {...result, packages};
 }
 
 export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {
@@ -517,12 +733,6 @@ export async function refreshIconAction(appId: string): Promise<ActionResult> {
 /** [80] Show the app's initials instead of its fetched icon. */
 export async function chooseInitialsAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().chooseInitials(appId));
-  refreshApps();
-  return result;
-}
-
-export async function syncRepositoryAction(appId: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().syncRepository(appId));
   refreshApps();
   return result;
 }
@@ -558,5 +768,301 @@ export async function markAccessRemovedAction(idempotencyKey: string, appId: str
 export async function handOverAction(idempotencyKey: string, personId: string, input: HandOverInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().handOver(idempotencyKey, personId, input));
   refreshApps();
+  return result;
+}
+
+/** [93] Every Governance › CIMA page shows the entity and its roles. */
+function refreshCima() {
+  revalidatePath(ROUTES.governanceCima, 'layout');
+}
+
+/** [93] Admin: adds a CIMA legal entity, with its compliance owner when one is named. */
+export async function createLegalEntityAction(idempotencyKey: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createLegalEntity(idempotencyKey, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] The compliance owner or an Admin changes a legal entity's profile. */
+export async function updateLegalEntityAction(idempotencyKey: string, id: string, input: LegalEntityInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateLegalEntity(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: archives a legal entity; its records stay readable. */
+export async function archiveLegalEntityAction(idempotencyKey: string, id: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().archiveLegalEntity(idempotencyKey, id));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: gives a member of the workspace a role on a legal entity. */
+export async function grantEntityRoleAction(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().grantEntityRole(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [93] Admin: removes someone's role on a legal entity; it stops granting anything at once. */
+export async function removeEntityRoleAction(idempotencyKey: string, id: string, roleId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeEntityRole(idempotencyKey, id, roleId));
+  refreshCima();
+  return result;
+}
+
+/** [97] Records a provider for a legal entity, with the apps a person confirmed for it. */
+export async function createProviderAction(idempotencyKey: string, entityId: string, input: ProviderInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createProvider(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Changes a provider's legal name, services or affiliate flag. */
+export async function updateProviderAction(idempotencyKey: string, entityId: string, providerId: string, input: ProviderInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateProvider(idempotencyKey, entityId, providerId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] A person confirms apps from the register as relying on a provider. */
+export async function linkProviderAppsAction(idempotencyKey: string, entityId: string, providerId: string, appIds: string[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkProviderApps(idempotencyKey, entityId, providerId, appIds));
+  refreshCima();
+  return result;
+}
+
+/** [97] Records an outsourcing arrangement with a provider. */
+export async function createArrangementAction(idempotencyKey: string, entityId: string, providerId: string, input: ArrangementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createArrangement(idempotencyKey, entityId, providerId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Changes an outsourcing arrangement; a terminated one takes its exit and data-return evidence here. */
+export async function updateArrangementAction(idempotencyKey: string, entityId: string, arrangementId: string, input: Partial<ArrangementInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateArrangement(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Terminates an outsourcing arrangement: it and its history stay. */
+export async function terminateArrangementAction(
+  idempotencyKey: string,
+  entityId: string,
+  arrangementId: string,
+  input: {terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null},
+): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().terminateArrangement(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Records one area of an arrangement's due diligence. */
+export async function recordDueDiligenceCheckAction(idempotencyKey: string, entityId: string, arrangementId: string, input: DueDiligenceCheckInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().recordDueDiligenceCheck(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records a contract agreement with one of the entity's providers, with its first version of the terms. */
+export async function createAgreementAction(idempotencyKey: string, entityId: string, input: AgreementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createAgreement(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Marks an arrangement's due diligence reviewed, once every area is recorded; the next review follows the policy. */
+export async function reviewDueDiligenceAction(idempotencyKey: string, entityId: string, arrangementId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().reviewDueDiligence(idempotencyKey, entityId, arrangementId));
+  refreshCima();
+  return result;
+}
+
+/** [98] Changes an agreement's title, accountable owner or the arrangements it covers. */
+export async function updateAgreementAction(idempotencyKey: string, entityId: string, agreementId: string, input: AgreementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateAgreement(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Asks for an exception to an arrangement's due diligence, until a date. Someone else approves it. */
+export async function requestDueDiligenceExceptionAction(idempotencyKey: string, entityId: string, arrangementId: string, input: {reason: string; expiresOn: string | null}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().requestDueDiligenceException(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records a new version of an agreement's terms; the earlier version and its clause review stay as they were. */
+export async function addAgreementVersionAction(idempotencyKey: string, entityId: string, agreementId: string, input: Partial<AgreementTerms>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addAgreementVersion(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Approves someone else's exception to an arrangement's due diligence. */
+export async function approveDueDiligenceExceptionAction(idempotencyKey: string, entityId: string, arrangementId: string, exceptionId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveDueDiligenceException(idempotencyKey, entityId, arrangementId, exceptionId));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records whether a clause of the current version is present, with its page and evidence. */
+export async function recordClauseAction(idempotencyKey: string, entityId: string, clauseId: string, input: ClauseInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().recordClause(idempotencyKey, entityId, clauseId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Adds a risk to a legal entity's risk register. */
+export async function createRiskAction(idempotencyKey: string, entityId: string, input: RiskInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createRisk(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] A person approves a clause someone else recorded, such as an AI extraction. */
+export async function approveClauseAction(idempotencyKey: string, entityId: string, clauseId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveClause(idempotencyKey, entityId, clauseId));
+  refreshCima();
+  return result;
+}
+
+/** [99] Changes a risk; a changed assessment needs approving again. */
+export async function updateRiskAction(idempotencyKey: string, entityId: string, riskId: string, input: Partial<RiskInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateRisk(idempotencyKey, entityId, riskId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Adds an obligation under an agreement, with its owner and due date. */
+export async function addObligationAction(idempotencyKey: string, entityId: string, agreementId: string, input: ObligationInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addObligation(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Approves someone else's risk assessment. */
+export async function approveRiskAction(idempotencyKey: string, entityId: string, riskId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveRisk(idempotencyKey, entityId, riskId));
+  refreshCima();
+  return result;
+}
+
+/** [98] Changes an open obligation, or marks it met. */
+export async function updateObligationAction(idempotencyKey: string, entityId: string, obligationId: string, input: ObligationInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateObligation(idempotencyKey, entityId, obligationId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Records the entity's approved risk tolerance and its review intervals. */
+export async function updateRiskPolicyAction(idempotencyKey: string, entityId: string, input: Partial<RiskPolicyInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateRiskPolicy(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] The compliance owner sets how many days before each notice deadline the entity is reminded. */
+export async function setContractRemindersAction(idempotencyKey: string, entityId: string, offsetDays: number[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setContractReminders(idempotencyKey, entityId, offsetDays));
+  refreshCima();
+  return result;
+}
+
+/** [102] The compliance owner sets how many days before each calendar task's due day the entity is reminded. */
+export async function setCalendarRemindersAction(idempotencyKey: string, entityId: string, offsetDays: number[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setCalendarReminders(idempotencyKey, entityId, offsetDays));
+  refreshCima();
+  return result;
+}
+
+/** [102] The compliance owner puts a failed or interrupted calendar reminder back in the queue. */
+export async function retryCalendarDeliveryAction(idempotencyKey: string, entityId: string, deliveryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().retryCalendarDelivery(idempotencyKey, entityId, deliveryId));
+  refreshCima();
+  return result;
+}
+
+/** [96] Links an application of the register to a legal entity as its asset, with its CIMA facts. */
+export async function linkEntityAssetAction(idempotencyKey: string, id: string, input: Partial<AssetFactsInput> & {appId: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkEntityAsset(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] Changes an asset's CIMA facts. */
+export async function updateEntityAssetAction(idempotencyKey: string, id: string, assetId: string, input: Partial<AssetFactsInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateEntityAsset(idempotencyKey, id, assetId, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] The application stops being the entity's asset; it stays in the register. */
+export async function removeEntityAssetAction(idempotencyKey: string, id: string, assetId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeEntityAsset(idempotencyKey, id, assetId));
+  refreshCima();
+  return result;
+}
+
+/** [96] Adds a link to evidence about an asset. */
+export async function addAssetEvidenceAction(idempotencyKey: string, id: string, assetId: string, input: {url: string; label: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addAssetEvidence(idempotencyKey, id, assetId, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] The dry run of an asset CSV import: what each row would do. */
+export async function dryRunAssetImportAction(id: string, csv: string, onDuplicate: OnDuplicate): Promise<AppImportPlanResult> {
+  let plan: ImportPlan | undefined;
+  const result = await runAction(async () => {
+    plan = await apiClient().dryRunAssetImport(id, csv, onDuplicate);
+  });
+  return {...result, plan};
+}
+
+/** [96] Saves the accepted rows without an error, and links each to the entity. */
+export async function importAssetsAction(idempotencyKey: string, id: string, csv: string, options: {onDuplicate: OnDuplicate; planHash: string; acceptedLines: number[]}): Promise<AppImportResult> {
+  let counts: AppImportCounts | undefined;
+  const result = await runAction(async () => {
+    counts = await apiClient().importAssets(idempotencyKey, id, csv, options);
+  });
+  refreshApps();
+  refreshCima();
+  return {...result, counts};
+}
+
+/** [94] The compliance owner or an Admin loads the latest version of a control pack, unreviewed. */
+export async function loadControlPackAction(idempotencyKey: string, id: string, packKey: PackKey): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().loadControlPack(idempotencyKey, id, packKey));
+  refreshCima();
+  return result;
+}
+
+/** [94] The compliance owner or an Admin, signed in, reviews a pack version's source mapping with a note. */
+export async function reviewControlPackAction(idempotencyKey: string, id: string, packId: string, note: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().reviewControlPack(idempotencyKey, id, packId, note));
+  refreshCima();
+  return result;
+}
+
+/** [94] The compliance owner or an Admin, signed in, publishes a reviewed version: it becomes the active one. */
+export async function publishControlPackAction(idempotencyKey: string, id: string, packId: string, markObligationsApplicable: boolean): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().publishControlPack(idempotencyKey, id, packId, markObligationsApplicable));
+  refreshCima();
+  return result;
+}
+
+/** [94] A compliance owner or a contributor records a control's applicability or owner. */
+export async function updateEntityControlAction(idempotencyKey: string, id: string, controlId: string, input: EntityControlInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateEntityControl(idempotencyKey, id, controlId, input));
+  refreshCima();
+  return result;
+}
+
+/** [94] A compliance owner or an independent reviewer approves a not-applicable rationale someone else wrote. */
+export async function approveEntityControlAction(idempotencyKey: string, id: string, controlId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveEntityControl(idempotencyKey, id, controlId));
+  refreshCima();
   return result;
 }

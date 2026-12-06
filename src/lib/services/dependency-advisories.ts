@@ -1,8 +1,8 @@
-import {and, asc, eq, type SQL} from 'drizzle-orm';
+import {and, asc, desc, eq, isNull, type SQL} from 'drizzle-orm';
 import {ADVISORY_SEVERITY, ADVISORY_SOURCE, type AdvisorySource} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, dependencyAdvisories, dependencyAdvisoryAliases, type AppDependencyRow} from '@/lib/db/schema';
+import {appDependencies, dependencyAdvisories, dependencyAdvisoryAliases, dependencyNotAffected, type AppDependencyRow} from '@/lib/db/schema';
 import {advisoryUrl, type Advisory} from './advisories';
 
 /**
@@ -10,8 +10,31 @@ import {advisoryUrl, type Advisory} from './advisories';
  * `dependency_advisories`, its other ids in `dependency_advisory_aliases`.
  */
 
+/**
+ * [129] A person's record that an advisory does not affect one version of the package: why, who (their name as recorded,
+ * which personal-data removal replaces) and when. It applies while the package in use is still `packageName` at
+ * `version`; after a rename or a version change it has lapsed, and applies again only if that name and version come back.
+ */
+export type NotAffectedRecord = {
+  id: string;
+  advisoryId: string;
+  packageName: string;
+  version: string;
+  reason: string;
+  decidedBy: string;
+  decidedByUserId: string | null;
+  decidedAt: Date;
+  isApplying: boolean;
+};
+
+/**
+ * An advisory the OSV check found, with the Not affected record in force on it: the one that applies, else the latest
+ * lapsed one. Loaded advisories always carry it (null when there is none); facts built by hand may leave it out.
+ */
+export type FoundAdvisory = Advisory & {notAffected?: NotAffectedRecord | null};
+
 /** What is known against one dependency: ids recorded by hand, and what the OSV check found. */
-export type KnownAdvisories = {vulnerabilities: string[]; advisories: Advisory[]};
+export type KnownAdvisories = {vulnerabilities: string[]; advisories: FoundAdvisory[]};
 
 /** A dependency row with its advisories. */
 export type DependencyRecord = AppDependencyRow & KnownAdvisories;
@@ -26,11 +49,66 @@ export async function loadDependencies(db: AppDatabase, where: SQL | undefined):
     return [];
   }
   const known = await knownAdvisoriesByDependency(db, where);
-  return rows.map((row) => ({...row, ...(known.get(row.id) ?? {vulnerabilities: [], advisories: []})}));
+  const records = await notAffectedByDependency(db, where);
+  return rows.map((row) => {
+    const {vulnerabilities, advisories} = known.get(row.id) ?? {vulnerabilities: [], advisories: []};
+    const onRow = records.get(row.id) ?? [];
+    return {...row, vulnerabilities, advisories: advisories.map((advisory) => ({...advisory, notAffected: recordOn(advisory, onRow, row)}))};
+  });
+}
+
+/** [129] Whether a person's Not affected record in force stops this advisory counting. */
+export function isNotAffected(advisory: FoundAdvisory): boolean {
+  return advisory.notAffected?.isApplying === true;
+}
+
+/** [129] The found advisories that count: every one no Not affected record applies to. Status, score and notices read only these. */
+export function affectingAdvisories(dependency: KnownAdvisories): FoundAdvisory[] {
+  return dependency.advisories.filter((advisory) => !isNotAffected(advisory));
+}
+
+/** Every id the OSV check found for a dependency, its own and its aliases, upper-cased, counted or not: an id recorded by hand among them is the same advisory. */
+export function foundAdvisoryIds(dependency: KnownAdvisories): Set<string> {
+  return new Set(dependency.advisories.flatMap((advisory) => [advisory.id, ...advisory.aliases]).map((id) => id.toUpperCase()));
+}
+
+/** The found advisory a person means by `id` (its own id or one of its aliases, any case), or undefined. */
+export function findAdvisory(dependency: KnownAdvisories, id: string): FoundAdvisory | undefined {
+  const wanted = id.toUpperCase();
+  return dependency.advisories.find((advisory) => [advisory.id, ...advisory.aliases].some((known) => known.toUpperCase() === wanted));
+}
+
+type StoredRecord = Omit<NotAffectedRecord, 'isApplying'>;
+type StoredAdvisories = {vulnerabilities: string[]; advisories: Advisory[]};
+
+/** [129] The record on one advisory: the one for the package and version in use, else the latest lapsed one; null when there is none. */
+function recordOn(advisory: Advisory, records: StoredRecord[], inUse: Pick<AppDependencyRow, 'name' | 'currentVersion'>): NotAffectedRecord | null {
+  const ids = new Set([advisory.id, ...advisory.aliases].map((id) => id.toUpperCase()));
+  const onAdvisory = records.filter((record) => ids.has(record.advisoryId.toUpperCase()));
+  const applies = (record: StoredRecord) => record.packageName === inUse.name && record.version === inUse.currentVersion;
+  const record = onAdvisory.find(applies) ?? onAdvisory[0];
+  return record ? {...record, isApplying: applies(record)} : null;
+}
+
+/** [129] The Not affected records not withdrawn on the dependencies matching `where`, by dependency id, latest first. */
+async function notAffectedByDependency(db: AppDatabase, where: SQL | undefined): Promise<Map<string, StoredRecord[]>> {
+  const rows = await db
+    .select({record: dependencyNotAffected})
+    .from(dependencyNotAffected)
+    .innerJoin(appDependencies, eq(appDependencies.id, dependencyNotAffected.dependencyId))
+    .where(and(where, isNull(dependencyNotAffected.withdrawnAt)))
+    .orderBy(desc(dependencyNotAffected.decidedAt), desc(dependencyNotAffected.id));
+  const byDependency = new Map<string, StoredRecord[]>();
+  for (const {record} of rows) {
+    const {id, advisoryId, packageName, version, reason, decidedByName, decidedByUserId, decidedAt} = record;
+    const stored = {id, advisoryId, packageName, version, reason, decidedBy: decidedByName, decidedByUserId, decidedAt};
+    byDependency.set(record.dependencyId, [...(byDependency.get(record.dependencyId) ?? []), stored]);
+  }
+  return byDependency;
 }
 
 /** Advisories of the dependencies matching `where`, by dependency id, each list in the order it was stored. */
-async function knownAdvisoriesByDependency(db: AppDatabase, where: SQL | undefined): Promise<Map<string, KnownAdvisories>> {
+async function knownAdvisoriesByDependency(db: AppDatabase, where: SQL | undefined): Promise<Map<string, StoredAdvisories>> {
   const rows = await db
     .select({advisory: dependencyAdvisories, alias: dependencyAdvisoryAliases.alias})
     .from(dependencyAdvisories)
@@ -39,7 +117,7 @@ async function knownAdvisoriesByDependency(db: AppDatabase, where: SQL | undefin
     .where(where)
     .orderBy(asc(dependencyAdvisories.position), asc(dependencyAdvisoryAliases.position));
 
-  const byDependency = new Map<string, KnownAdvisories>();
+  const byDependency = new Map<string, StoredAdvisories>();
   const byRowId = new Map<string, Advisory>();
   for (const {advisory: row, alias} of rows) {
     const known = byDependency.get(row.dependencyId) ?? {vulnerabilities: [], advisories: []};

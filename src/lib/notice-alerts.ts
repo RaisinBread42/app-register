@@ -52,7 +52,7 @@ function parseIsoDateOnly(iso: string): Date | null {
 }
 
 function formatIsoDateOnly(date: Date): string {
-  const y = date.getUTCFullYear();
+  const y = String(date.getUTCFullYear()).padStart(4, '0');
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');
   const d = String(date.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;

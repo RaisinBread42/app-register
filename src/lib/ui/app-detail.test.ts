@@ -12,7 +12,10 @@ import {
   type MatchStatus,
   type NoticeCategory,
 } from '@/lib/constants';
-import type {AppDetail, Dependency, Repository} from './api-client';
+import type {AppDetail, Dependency, NotAffected, PackageFile, Repository} from './api-client';
+import {dependencyStatus} from '@/lib/services/dependency-health';
+import {LOCAL_PACKAGE_NOTE} from './copy';
+import {statusNote} from './register-view';
 import {
   attentionMeta,
   checkedAgo,
@@ -22,9 +25,12 @@ import {
   environmentsLine,
   firstToFix,
   isPackageAtRisk,
+  notAffectedNotes,
   packageFixRows,
   packageState,
+  packageFileWarnings,
   packagesLine,
+  reasonLength,
   repositoryLabel,
   riskiestPackagesFirst,
   runsOn,
@@ -138,7 +144,61 @@ describe('[77] the Dependencies tab', () => {
 
   it('the header says how many packages, from which file and when it was read, and when they were checked', () => {
     const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
-    expect(packagesLine([xlsx, next, react], repository, NOW)).toBe('3 packages from package-lock.json · read 2 days ago · checked 4 min ago');
-    expect(packagesLine([dependency('react', {checkedAt: null})], null, NOW)).toBe('1 package · not checked yet');
+    expect(packagesLine([xlsx, next, react], repository, null, NOW)).toBe('3 packages from package-lock.json · read 2 days ago · checked 4 min ago');
+    expect(packagesLine([dependency('react', {checkedAt: null})], null, null, NOW)).toBe('1 package · not checked yet');
+  });
+
+  it('[132] AC3: the header names the package file last read, imported or from the repository, and when', () => {
+    const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
+    const imported: PackageFile = {file: 'pnpm-lock.yaml', readAt: new Date(NOW.getTime() - 2 * 60_000).toISOString(), otherLockfiles: [], unreadImporters: []};
+    expect(packagesLine([xlsx, next, react], repository, imported, NOW)).toBe('3 packages from pnpm-lock.yaml · read 2 min ago · checked 4 min ago');
+    expect(packageFileWarnings(imported)).toEqual([]);
+  });
+
+  it('[132] AC2 and AC4: the tab warns that two lockfiles were found, naming the one read, and lists workspace projects not read', () => {
+    const read: PackageFile = {file: 'pnpm-lock.yaml', readAt: TWO_DAYS_AGO, otherLockfiles: ['package-lock.json'], unreadImporters: ['packages/api', 'packages/web']};
+    expect(packageFileWarnings(read).map((warning) => `${warning.title}: ${warning.description}`)).toEqual([
+      'Two lockfiles found: read pnpm-lock.yaml: package-lock.json was not read. Without "packageManager" in package.json, the lockfile changed most recently is read (package-lock.json when the dates cannot be told). Set "packageManager" to choose.',
+      'Only the root project of this pnpm workspace was read: Not read: packages/api and packages/web. Link each project\'s repository folder to its own application to track it.',
+    ]);
+  });
+
+  it('[132] edge: a local link: or file: package is shown as not checkable, never as a range or a pass', () => {
+    expect(statusNote(dependency('@harbor/shared', {currentVersion: 'link:../shared', status: HEALTH_STATUS.na, checkError: DEPENDENCY_CHECK_ERROR.invalidVersion}))).toBe(LOCAL_PACKAGE_NOTE);
+    // Its health: no deduction for a "range", and unknown (n/a) rather than ok, even once the check has run.
+    const local = {name: '@harbor/shared', currentVersion: 'file:../shared', latestVersion: null, isDev: false, checkedAt: NOW, checkError: DEPENDENCY_CHECK_ERROR.invalidVersion, vulnerabilities: [], advisories: []};
+    expect(dependencyStatus(local)).toBe(HEALTH_STATUS.na);
+  });
+});
+
+describe('[129] a Not affected mark on the Dependencies tab', () => {
+  const mark = (extra: Partial<NotAffected> = {}): NotAffected => ({
+    id: 'n1',
+    advisoryId: 'GHSA-4r6h',
+    packageName: 'xlsx',
+    version: '0.20.3',
+    reason: 'SheetJS ships the fix from its own site.',
+    decidedBy: 'Morgan Admin',
+    decidedByUserId: 'u1',
+    decidedAt: '2026-12-06T09:00:00Z',
+    isApplying: true,
+    ...extra,
+  });
+  const marked = (record: NotAffected, extra: Partial<Dependency> = {}) =>
+    dependency('xlsx', {currentVersion: '0.20.3', advisories: [{...advisory('GHSA-4r6h', ADVISORY_SEVERITY.high), notAffected: record}], ...extra});
+
+  it('the Status cell names who and when before the reason, so a clamped line never hides them', () => {
+    const long = 'x'.repeat(1000);
+    expect(notAffectedNotes(marked(mark({reason: long}))).map((note) => note.text)).toEqual([`GHSA-4r6h: Morgan Admin, 6 Dec 2026: ${long}`]);
+  });
+
+  it('a lapsed mark says whether the version or the package changed', () => {
+    expect(notAffectedNotes(marked(mark({isApplying: false}), {currentVersion: '0.20.4'}))[0].text).toBe('GHSA-4r6h: marked Not affected on xlsx 0.20.3, lapsed: version changed');
+    expect(notAffectedNotes(marked(mark({isApplying: false}), {name: '@vendor/xlsx'}))[0].text).toBe('GHSA-4r6h: marked Not affected on xlsx 0.20.3, lapsed: package changed');
+  });
+
+  it('the dialog counts the reason in whole characters, trimmed, as the server does', () => {
+    expect(reasonLength('  Fixed 👍👍  ')).toBe(8);
+    expect(reasonLength('🔒'.repeat(1000))).toBe(1000);
   });
 });

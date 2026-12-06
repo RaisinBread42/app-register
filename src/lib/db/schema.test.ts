@@ -7,6 +7,7 @@ import {drizzle} from 'drizzle-orm/pglite';
 import {migrate} from 'drizzle-orm/pglite/migrator';
 import {beforeEach, describe, expect, it} from 'vitest';
 import {
+  ACTOR_SYSTEM_NAME,
   ADVISORY_SEVERITY,
   AUDIT_ACTION,
   CONTRACT_COPIED_BY,
@@ -19,6 +20,7 @@ import {
   OWNERSHIP_CHANGE_REASON,
   OWNERSHIP_ROLE,
   PERSON_STATUS,
+  PROPOSAL_STATUS,
   RESOURCE_KIND,
 } from '@/lib/constants';
 import {MIGRATIONS_FOLDER} from './client';
@@ -55,30 +57,117 @@ const ALL_TABLES = [
   'app_environments',
   'app_hosting',
   'app_icons',
+  'app_indirect_package_vias',
+  'app_indirect_packages',
+  'app_indirect_reads',
   'app_notice_matches',
+  'app_package_file_skips',
+  'app_package_files',
   'app_relationships',
   'app_repositories',
   'apps',
   'attachments',
   'audit_events',
+  'azure_connections',
+  'azure_resources',
+  'change_log_entries',
+  'cima_agreement_arrangements',
+  'cima_agreement_clauses',
+  'cima_agreement_obligations',
+  'cima_agreement_versions',
+  'cima_agreements',
+  'cima_arrangement_locations',
+  'cima_arrangements',
+  'cima_assessment_attestations',
+  'cima_assessment_documents',
+  'cima_assessment_participants',
+  'cima_assessment_personnel',
+  'cima_assessment_schedules',
+  'cima_assessments',
+  'cima_board_actions',
+  'cima_board_decisions',
+  'cima_calendar_reminder_offsets',
+  'cima_calendar_reminders',
+  'cima_calendar_tasks',
+  'cima_contract_reminder_offsets',
+  'cima_due_diligence_checks',
+  'cima_due_diligence_exceptions',
+  'cima_exception_gaps',
+  'cima_incident_affected',
+  'cima_incident_chronology',
+  'cima_incident_corrections',
+  'cima_incident_notifications',
+  'cima_incidents',
+  'cima_provider_apps',
+  'cima_providers',
+  'cima_report_download_links',
+  'cima_report_snapshot_evidence',
+  'cima_report_snapshot_files',
+  'cima_report_snapshot_owners',
+  'cima_report_snapshots',
+  'cima_risk_assessors',
+  'cima_risk_policies',
+  'cima_risks',
+  'continuity_plan_assets',
+  'continuity_plan_providers',
+  'continuity_plans',
   'contract_decisions',
+  'control_packs',
   'dependency_advisories',
   'dependency_advisory_aliases',
+  'dependency_not_affected',
+  'deploy_reports',
   'digest_deliveries',
   'digest_recipients',
+  'discovered_repositories',
+  'entity_asset_evidence',
+  'entity_assets',
+  'entity_controls',
+  'entra_apps',
+  'entra_connections',
+  'evidence_assets',
+  'evidence_controls',
+  'evidence_download_links',
+  'evidence_items',
+  'evidence_measures',
+  'evidence_retention',
+  'evidence_versions',
+  'exit_tasks',
+  'finding_controls',
+  'finding_retests',
+  'findings',
   'hosting_incidents',
   'idempotency_keys',
+  'indirect_advisory_aliases',
+  'indirect_not_affected',
+  'indirect_package_advisories',
+  'legal_entities',
+  'legal_entity_contacts',
+  'legal_entity_roles',
   'memberships',
   'notice_alerts',
   'notices',
   'ownership_changes',
+  'pack_changes',
+  'pack_controls',
   'people',
+  'proposals',
+  'recovery_exercises',
   'review_cycles',
   'review_items',
   'score_snapshot_deductions',
   'score_snapshots',
+  'security_results',
+  'security_task_evidence',
+  'security_tasks',
+  'share_links',
   'source_checks',
   'source_credentials',
+  'stack_check_findings',
+  'stack_check_packages',
+  'stack_check_rate_limits',
+  'stack_check_salts',
+  'stack_checks',
   'user_sessions',
   'users',
   'workspace_invitations',
@@ -114,6 +203,49 @@ const TABLES_0027 = ['agent_connections'];
 const TABLES_0028 = ['app_access'];
 const TABLES_0029 = ['app_icons'];
 const TABLES_0030 = ['workspace_invitations'];
+const TABLES_0034 = ['share_links'];
+const TABLES_0036 = ['stack_check_findings', 'stack_check_packages', 'stack_check_rate_limits', 'stack_check_salts', 'stack_checks'];
+/** [85] Sync engine. */
+const TABLES_0037 = ['change_log_entries', 'deploy_reports', 'proposals'];
+/** [85] The deploy key's application. */
+const API_KEY_COLUMNS_0037 = ['app_id'];
+/** [86] Azure connector. */
+const TABLES_0038 = ['azure_connections', 'azure_resources'];
+/** [87] Microsoft Entra ID. */
+const TABLES_0039 = ['entra_apps', 'entra_connections'];
+/** [84] Connect sources and bulk review. */
+const TABLES_0040 = ['discovered_repositories'];
+/** [93] CIMA legal entities, their reporting contacts and entity roles. */
+const TABLES_0041 = ['legal_entities', 'legal_entity_contacts', 'legal_entity_roles'];
+const TABLES_0042 = ['entity_assets', 'entity_asset_evidence'];
+/** [94] CIMA control packs, their controls and change reports, and each entity's decisions on a control. */
+const TABLES_0043 = ['control_packs', 'entity_controls', 'pack_changes', 'pack_controls'];
+/** [100] CIMA incidents and regulator notifications. */
+const TABLES_0044 = ['cima_incident_affected', 'cima_incident_chronology', 'cima_incident_corrections', 'cima_incident_notifications', 'cima_incidents'];
+/** [97] CIMA providers, their linked apps, outsourcing arrangements and the arrangements' countries. */
+const TABLES_0045 = ['cima_arrangement_locations', 'cima_arrangements', 'cima_provider_apps', 'cima_providers'];
+/** [95] The CIMA evidence vault and findings. */
+const TABLES_0046 = ['evidence_assets', 'evidence_controls', 'evidence_download_links', 'evidence_items', 'evidence_measures', 'evidence_retention', 'evidence_versions', 'finding_controls', 'finding_retests', 'findings'];
+/** [98] CIMA contract agreements, their versions, clause checklists, linked arrangements and obligations, and each entity's reminder offsets. */
+const TABLES_0047 = ['cima_agreement_arrangements', 'cima_agreement_clauses', 'cima_agreement_obligations', 'cima_agreement_versions', 'cima_agreements', 'cima_contract_reminder_offsets'];
+/** [99] The CIMA risk register and due diligence. */
+const TABLES_0048 = ['cima_due_diligence_checks', 'cima_due_diligence_exceptions', 'cima_exception_gaps', 'cima_risk_assessors', 'cima_risk_policies', 'cima_risks'];
+/** [104] CIMA continuity plans with their apps and providers, recovery exercises and exit tasks. */
+const TABLES_0049 = ['continuity_plan_assets', 'continuity_plan_providers', 'continuity_plans', 'exit_tasks', 'recovery_exercises'];
+/** [103] CIMA technical security evidence: tasks, their linked vault evidence, and imported outside results. */
+const TABLES_0050 = ['security_results', 'security_task_evidence', 'security_tasks'];
+/** [101] CIMA annual self-assessment schedules, assessments, their attestations, documents and people, board decisions and actions. */
+const TABLES_0051 = ['cima_assessment_attestations', 'cima_assessment_documents', 'cima_assessment_participants', 'cima_assessment_personnel', 'cima_assessment_schedules', 'cima_assessments', 'cima_board_actions', 'cima_board_decisions'];
+/** [106] CIMA report snapshots, their owners and files, and the report download links. */
+const TABLES_0052 = ['cima_report_download_links', 'cima_report_snapshot_evidence', 'cima_report_snapshot_files', 'cima_report_snapshot_owners', 'cima_report_snapshots'];
+/** [102] CIMA calendar tasks pointing back to their source records, their reminder deliveries, and each entity's reminder offsets. */
+const TABLES_0053 = ['cima_calendar_reminder_offsets', 'cima_calendar_reminders', 'cima_calendar_tasks'];
+// [129] Not affected records on one advisory of one package version.
+const TABLES_0056 = ['dependency_not_affected'];
+/** [130] The indirect runtime packages, what brings each in, their advisories and when a lockfile last gave them. */
+/** [132] Which package file each app was last read from, and what that read left aside. */
+const TABLES_0058 = ['app_package_file_skips', 'app_package_files'];
+const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -131,7 +263,32 @@ const ROLLBACK_0030 = '0030_workspaces.down.sql';
 const ROLLBACK_0031 = '0031_workspace_review_fixes.down.sql';
 const ROLLBACK_0032 = '0032_cognito_sign_in.down.sql';
 const ROLLBACK_0033 = '0033_source_credential_idempotency.down.sql';
-const ROLLBACK_0034 = '0034_score_snapshot_seq.down.sql';
+const ROLLBACK_0037 = '0037_sync_engine.down.sql';
+const ROLLBACK_0038 = '0038_azure_connector.down.sql';
+const ROLLBACK_0039 = '0039_entra_connector.down.sql';
+const ROLLBACK_0040 = '0040_discovery.down.sql';
+const ROLLBACK_0041 = '0041_cima_entities.down.sql';
+const ROLLBACK_0042 = '0042_cima_assets.down.sql';
+const ROLLBACK_0043 = '0043_cima_controls.down.sql';
+const ROLLBACK_0044 = '0044_cima_incidents.down.sql';
+const ROLLBACK_0045 = '0045_cima_providers.down.sql';
+const ROLLBACK_0046 = '0046_cima_evidence.down.sql';
+const ROLLBACK_0047 = '0047_cima_contracts.down.sql';
+const ROLLBACK_0048 = '0048_cima_risks.down.sql';
+const ROLLBACK_0049 = '0049_cima_continuity.down.sql';
+const ROLLBACK_0050 = '0050_cima_security.down.sql';
+const ROLLBACK_0051 = '0051_cima_assessments.down.sql';
+const ROLLBACK_0052 = '0052_cima_reports.down.sql';
+const ROLLBACK_0053 = '0053_cima_calendar.down.sql';
+const ROLLBACK_0054 = '0054_cima_proposals.down.sql';
+const ROLLBACK_0055 = '0055_demo_entities.down.sql';
+const ROLLBACK_0056 = '0056_not_affected.down.sql';
+const ROLLBACK_0057 = '0057_indirect_packages.down.sql';
+const ROLLBACK_0058 = '0058_package_files.down.sql';
+const ROLLBACK_0059 = '0059_yarn_lockfile.down.sql';
+const ROLLBACK_0034 = '0034_share_links.down.sql';
+const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
+const ROLLBACK_0036 = '0036_stack_check.down.sql';
 const ROLLBACK_0024 = '0024_azure_devops_sync.down.sql';
 const ROLLBACK_0023 = '0023_source_sync.down.sql';
 const ROLLBACK_0022 = '0022_person_data_removed.down.sql';
@@ -173,7 +330,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -492,7 +649,7 @@ describe('database schema', () => {
     await rollBackThrough(t, ROLLBACK_0005);
     expect(await columns()).toEqual(before.filter((name) => ![...COLUMNS_0005, ...COLUMNS_0011].includes(name)));
     expect(await tables()).toEqual(
-      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030].includes(name)),
+      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057, ...TABLES_0058].includes(name)),
     );
     const kept = await t.client.query<{end_of_support_on: string}>(`select end_of_support_on::text from app_hosting`);
     expect(kept.rows).toEqual([{end_of_support_on: '2027-02-04'}]);
@@ -615,7 +772,7 @@ describe('database schema', () => {
       `select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(after.rows.map((r) => r.table_name)).toEqual(
-      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030].includes(n)),
+      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057, ...TABLES_0058].includes(n)),
     );
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
@@ -825,6 +982,724 @@ describe('database schema', () => {
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'workspace.notice_summaries_changed'`)).rows[0].n).toBe(1);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await columns()).toContain('notice_summaries_enabled');
+  });
+
+  it('[85] migration 0037 only adds the deploy report, change log and proposal tables, two nullable columns, and widens two checks; its rollback drops just those and keeps every app and key', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    const added = async () =>
+      (
+        await t.client.query<{column: string; is_nullable: string}>(
+          `select table_name || '.' || column_name as column, is_nullable from information_schema.columns where (table_name, column_name) in (('api_keys', 'app_id'), ('app_dependencies', 'deploy_component')) order by 1`,
+        )
+      ).rows;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0037));
+    expect(await added()).toEqual([
+      {column: 'api_keys.app_id', is_nullable: 'YES'},
+      {column: 'app_dependencies.deploy_component', is_nullable: 'YES'},
+    ]);
+    expect(await check('api_key_scopes_scope_allowed')).toContain("'deploys:write'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'proposal'");
+    const appsBefore = (await t.client.query<{n: number}>(`select count(*)::int as n from apps`)).rows[0].n;
+    await rollBackThrough(t, ROLLBACK_0037);
+    expect((await tables()).filter((name) => TABLES_0037.includes(name))).toEqual([]);
+    expect(await check('api_key_scopes_scope_allowed')).not.toContain("'deploys:write'");
+    expect(await added()).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from apps`)).rows[0].n).toBe(appsBefore);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0037));
+  });
+
+  it('[99] S04: migration 0048 only adds the CIMA risk and due diligence tables and widens the audit and idempotency checks; existing arrangements keep their due diligence, and its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0048));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_risk'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    const providerId = newId();
+    const arrangementId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into cima_providers (id, workspace_id, entity_id, legal_name) values ($1, $2, $3, 'Northwind Cloud Ltd')`, [providerId, workspaceId, entityId]);
+    // An arrangement whose due diligence was set by hand before [99]: it is kept as it was.
+    await t.client.query(`insert into cima_arrangements (id, workspace_id, entity_id, provider_id, service, due_diligence_status) values ($1, $2, $3, $4, 'Hosting', 'complete')`, [arrangementId, workspaceId, entityId, providerId]);
+    await t.client.query(`insert into cima_risks (id, workspace_id, entity_id, title, inherent_likelihood, inherent_impact) values ($1, $2, $3, 'Provider outage', 4, 5)`, [newId(), workspaceId, entityId]);
+    await t.client.query(`insert into cima_due_diligence_checks (id, workspace_id, entity_id, arrangement_id, area, result, checked_on) values ($1, $2, $3, $4, 'security', 'satisfactory', '2026-11-02')`, [newId(), workspaceId, entityId, arrangementId]);
+    // A check pinned to another entity's arrangement, or a rating outside 1 to 5, is refused by the database.
+    await expect(t.client.query(`insert into cima_due_diligence_checks (id, workspace_id, entity_id, arrangement_id, area, result, checked_on) values ($1, $2, $3, $4, 'exit', 'satisfactory', '2026-11-02')`, [newId(), workspaceId, newId(), arrangementId])).rejects.toThrow();
+    await expect(t.client.query(`insert into cima_risks (id, workspace_id, entity_id, title, inherent_likelihood) values ($1, $2, $3, 'Odd', 6)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    // An exception covers only the due diligence gaps, recorded one row each.
+    const exceptionId = newId();
+    await t.client.query(
+      `insert into cima_due_diligence_exceptions (id, workspace_id, entity_id, arrangement_id, reason, expires_on, requested_by_name, requested_at) values ($1, $2, $3, $4, 'Audit report due', '2027-01-31', 'Morgan Admin', now())`,
+      [exceptionId, workspaceId, entityId, arrangementId],
+    );
+    await t.client.query(`insert into cima_exception_gaps (id, workspace_id, entity_id, exception_id, gap) values ($1, $2, $3, $4, 'due_diligence_missing')`, [newId(), workspaceId, entityId, exceptionId]);
+    await expect(t.client.query(`insert into cima_exception_gaps (id, workspace_id, entity_id, exception_id, gap) values ($1, $2, $3, $4, 'contract_missing')`, [newId(), workspaceId, entityId, exceptionId])).rejects.toThrow();
+    await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.risk_added', 'cima_risk', $3)`, [newId(), workspaceId, entityId]);
+    await rollBackThrough(t, ROLLBACK_0048);
+    expect((await tables()).filter((name) => TABLES_0048.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.risk_added'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{due_diligence_status: string}>(`select due_diligence_status from cima_arrangements`)).rows).toEqual([{due_diligence_status: 'complete'}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0048));
+  });
+
+  it('[97] S04: migration 0045 only adds the CIMA provider tables and widens the audit and idempotency checks; existing apps and entities keep their ids, and its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_arrangement'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const appIds = (await t.client.query<{id: string}>(`select id from apps order by id`)).rows;
+    const entityId = newId();
+    const providerId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into cima_providers (id, workspace_id, entity_id, legal_name) values ($1, $2, $3, 'Northwind Cloud Ltd')`, [providerId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_arrangements (id, workspace_id, entity_id, provider_id, service) values ($1, $2, $3, $4, 'Hosting')`, [newId(), workspaceId, entityId, providerId]);
+    // Materiality left out is unknown (null), never "not material".
+    expect((await t.client.query<{materiality: string | null; status: string}>(`select materiality, status from cima_arrangements`)).rows).toEqual([{materiality: null, status: 'active'}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.provider_added', 'cima_provider', $3)`,
+      [newId(), workspaceId, providerId],
+    );
+    await rollBackThrough(t, ROLLBACK_0045);
+    expect((await tables()).filter((name) => TABLES_0045.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.provider_added'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{id: string}>(`select id from legal_entities`)).rows).toEqual([{id: entityId}]);
+    expect((await t.client.query<{id: string}>(`select id from apps order by id`)).rows).toEqual(appIds);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
+  });
+
+  it('[133] migration 0059 only widens the package file names to take yarn.lock, keeping every row; its rollback narrows them for new rows only', async () => {
+    const check = async () => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = 'app_package_files_file_name_allowed'`)).rows[0].definition;
+    for (const file of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json']) {
+      expect(await check()).toContain(`'${file}'`);
+    }
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    await t.client.query(`insert into app_package_files (workspace_id, app_id, file_name, read_at) values ($1, $2, 'yarn.lock', now())`, [t.workspaceId, appId]);
+    await rollBackThrough(t, ROLLBACK_0059);
+    expect(await check()).not.toContain("'yarn.lock'");
+    expect((await t.client.query(`select file_name from app_package_files`)).rows).toEqual([{file_name: 'yarn.lock'}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await check()).toContain("'yarn.lock'");
+  });
+
+  it('[132] migration 0058 only adds the package file tables: a file name and a kind of skip are one of the listed ones, and its rollback drops just those tables and keeps every app and package', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const count = async (sql: string) => (await t.client.query<{n: number}>(sql)).rows[0].n;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0058));
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    const file = `insert into app_package_files (workspace_id, app_id, file_name, read_at) values ($1, $2, $3, now())`;
+    await expect(databaseError(t.client.query(file, [t.workspaceId, appId, 'Gemfile.lock']))).rejects.toThrow(/app_package_files_file_name_allowed/);
+    await t.client.query(file, [t.workspaceId, appId, 'pnpm-lock.yaml']);
+    const skip = `insert into app_package_file_skips (workspace_id, app_id, kind, name, position) values ($1, $2, $3, $4, 0)`;
+    await t.client.query(skip, [t.workspaceId, appId, 'unread_importer', 'packages/api']);
+    await expect(databaseError(t.client.query(skip, [t.workspaceId, appId, 'note', 'anything']))).rejects.toThrow(/app_package_file_skips_kind_allowed/);
+    const before = {apps: await count(`select count(*)::int as n from apps`), packages: await count(`select count(*)::int as n from app_dependencies`)};
+    await rollBackThrough(t, ROLLBACK_0058);
+    expect((await tables()).filter((name) => TABLES_0058.includes(name))).toEqual([]);
+    expect({apps: await count(`select count(*)::int as n from apps`), packages: await count(`select count(*)::int as n from app_dependencies`)}).toEqual(before);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0058));
+  });
+
+  it('[130] migration 0057 only adds the indirect package tables and widens the change kind and source checks, keeping every kind and source main has; an app holds a package once per name and version, and one Not affected record in force on each; its rollback drops just those tables and keeps every app and fact', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    const count = async (sql: string) => (await t.client.query<{n: number}>(sql)).rows[0].n;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0057));
+    const kinds = await check('change_log_entries_kind_allowed');
+    for (const kind of ['package_added', 'package_removed', 'package_changed', 'notice_resolved', 'sign_in_people_changed', 'runtime_changed', 'indirect_packages_changed', 'advisory_found']) {
+      expect(kinds).toContain(`'${kind}'`);
+    }
+    for (const name of ['change_log_entries_source_allowed', 'proposals_source_allowed']) {
+      const sources = await check(name);
+      for (const source of ['deploy_report', 'github', 'azure_devops', 'azure', 'entra_id', 'file_import']) {
+        expect(sources).toContain(`'${source}'`);
+      }
+    }
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    const mark = `insert into indirect_not_affected (id, workspace_id, app_id, advisory_id, package_name, version, reason, decided_by_name, decided_at) values ($1, $2, $3, 'GHSA-dbug-1111-aaaa', 'debug', '2.6.9', $4, 'Marina Shore', now())`;
+    await t.client.query(mark, [newId(), t.workspaceId, appId, 'Only the patched build of debug ships here.']);
+    await expect(databaseError(t.client.query(mark, [newId(), t.workspaceId, appId, 'Marked again by someone else.']))).rejects.toThrow(/indirect_not_affected_active_unique/);
+    await expect(databaseError(t.client.query(mark.replace("'2.6.9'", "'4.3.7'"), [newId(), t.workspaceId, appId, 'Too short']))).rejects.toThrow(/indirect_not_affected_reason_length/);
+    const indirect = `insert into app_indirect_packages (id, workspace_id, app_id, name, version) values ($1, $2, $3, $4, $5)`;
+    await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '2.6.9']);
+    await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '4.3.7']);
+    await expect(databaseError(t.client.query(indirect, [newId(), t.workspaceId, appId, 'Debug', '2.6.9']))).rejects.toThrow(/app_indirect_packages_app_name_version_unique/);
+    await t.client.query(`insert into change_log_entries (id, workspace_id, app_id, source, kind, subject, from_value, to_value, occurred_at) values ($1, $2, $3, 'deploy_report', 'advisory_found', 'qs', null, 'GHSA-0000-1300-aaaa', now())`, [newId(), t.workspaceId, appId]);
+    const appsBefore = await count(`select count(*)::int as n from apps`);
+    await rollBackThrough(t, ROLLBACK_0057);
+    expect((await tables()).filter((name) => TABLES_0057.includes(name))).toEqual([]);
+    expect(await check('change_log_entries_kind_allowed')).not.toContain("'advisory_found'");
+    expect(await check('change_log_entries_kind_allowed')).toContain("'runtime_changed'");
+    expect(await check('change_log_entries_source_allowed')).not.toContain("'file_import'");
+    expect(await check('proposals_source_allowed')).toContain("'entra_id'");
+    expect(await count(`select count(*)::int as n from change_log_entries where kind = 'advisory_found'`)).toBe(1);
+    expect(await count(`select count(*)::int as n from apps`)).toBe(appsBefore);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0057));
+  });
+
+  it('[129] migration 0056 only adds the Not affected table and widens the audit check; one record applies per package, advisory and version, a reason says why, and its rollback drops just that table and keeps every package and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0056));
+    // The widened check keeps every action [106]'s 0052 added, with the two Not affected ones.
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.report_exported'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'dependency.not_affected_marked'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'dependency.not_affected_withdrawn'"));
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [personId, appId, dependencyId, firstId] = [newId(), newId(), newId(), newId()];
+    await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Marina Shore', 'marina@example.test')`, [personId, workspaceId]);
+    await t.client.query(`insert into apps (id, workspace_id, name, kind, owner_id) values ($1, $2, 'Contoso Reports', 'in_house', $3)`, [appId, workspaceId, personId]);
+    await t.client.query(`insert into app_dependencies (id, workspace_id, app_id, name, current_version) values ($1, $2, $3, 'xlsx', '0.20.3')`, [dependencyId, workspaceId, appId]);
+    const mark = `insert into dependency_not_affected (id, workspace_id, app_id, dependency_id, advisory_id, package_name, version, reason, decided_by_name, decided_at) values ($1, $2, $3, $4, 'GHSA-4r6h-8v6p-xvw6', 'xlsx', '0.20.3', $5, 'Marina Shore', now())`;
+    await t.client.query(mark, [firstId, workspaceId, appId, dependencyId, 'Installed from the vendor CDN build, which carries the fix.']);
+    await expect(t.client.query(mark, [newId(), workspaceId, appId, dependencyId, 'Installed from the vendor CDN build again.'])).rejects.toThrow(/dependency_not_affected_active_unique/);
+    await expect(t.client.query(mark, [newId(), workspaceId, appId, dependencyId, 'Too short'])).rejects.toThrow(/dependency_not_affected_reason_length/);
+    // A withdrawn record stays as history, and the advisory can be marked again.
+    await t.client.query(`update dependency_not_affected set withdrawn_at = now() where id = $1`, [firstId]);
+    await t.client.query(mark, [newId(), workspaceId, appId, dependencyId, 'Rebuilt from the patched vendor source.']);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'dependency.not_affected_marked', 'app', $3)`,
+      [newId(), workspaceId, appId],
+    );
+    await rollBackThrough(t, ROLLBACK_0056);
+    expect((await tables()).filter((name) => TABLES_0056.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'dependency.not_affected_marked'`)).rows[0].n).toBe(1);
+    expect((await t.client.query(`select id, current_version from app_dependencies`)).rows).toEqual([{id: dependencyId, current_version: '0.20.3'}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0056));
+  });
+
+  it('[107] migration 0055 only adds the demo marker to legal entities: an entity already there reads as real (not demo), every row kept; its rollback drops just that column', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'legal_entities'`)).rows.map((row) => row.column_name);
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    await rollBackThrough(t, ROLLBACK_0055);
+    expect(await columns()).not.toContain('is_demo');
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    // Every entity a person added before [107] is real: "Remove demo data" keeps it.
+    expect((await t.client.query(`select id, legal_name, is_demo from legal_entities`)).rows).toEqual([{id: entityId, legal_name: 'Harbour Trust Ltd', is_demo: false}]);
+    await rollBackThrough(t, ROLLBACK_0055);
+    expect(await columns()).not.toContain('is_demo');
+    expect((await t.client.query(`select id from legal_entities`)).rows).toEqual([{id: entityId}]);
+  });
+
+  it('[105] S04: migration 0054 only widens the pack keys for the preview packs and adds the migration columns to the change report, every row kept; its rollback drops just those columns and keeps the change rows', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'pack_changes'`)).rows.map((row) => row.column_name);
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, packId, previewId] = [newId(), newId(), newId()];
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    const pack = `insert into control_packs (id, workspace_id, entity_id, pack_key, version, title, is_preview) values ($1, $2, $3, $4, 1, 'Pack', $5)`;
+    await t.client.query(pack, [packId, workspaceId, entityId, 'cima_cyber_2023', false]);
+    await t.client.query(pack, [previewId, workspaceId, entityId, 'cima_cyber_2026_proposal', true]);
+    await expect(t.client.query(pack, [newId(), workspaceId, entityId, 'cima_cyber_2099', true])).rejects.toThrow(/control_packs_pack_key_allowed/);
+    const change = `insert into pack_changes (id, workspace_id, entity_id, pack_id, control_ref, change, applicability) values ($1, $2, $3, $4, $5, 'changed', $6)`;
+    await t.client.query(change, [newId(), workspaceId, entityId, packId, 'CIMA-R1-6.2.1', null]);
+    expect((await t.client.query(`select applicability, is_approval_cleared from pack_changes`)).rows).toEqual([{applicability: null, is_approval_cleared: false}]);
+    await expect(t.client.query(change, [newId(), workspaceId, entityId, packId, 'CIMA-R1-6.5.1', 'maybe'])).rejects.toThrow(/pack_changes_applicability_allowed/);
+    await rollBackThrough(t, ROLLBACK_0054);
+    expect(await columns()).not.toContain('applicability');
+    expect(await columns()).not.toContain('is_approval_cleared');
+    expect((await t.client.query(`select control_ref from pack_changes`)).rows).toEqual([{control_ref: 'CIMA-R1-6.2.1'}]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from control_packs`)).rows[0].n).toBe(2);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toEqual(expect.arrayContaining(['applicability', 'is_approval_cleared']));
+  });
+  it('[102] S04: migration 0053 only adds the CIMA calendar tables and widens the audit and idempotency checks; a reminder goes once per task, recipient and offset, and its rollback drops just those tables and keeps every entity and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0053));
+    // The widened checks keep every value [106]'s 0052, [101]'s 0051 and [103]'s 0050 added, with the calendar ones.
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.report_snapshot_approved'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_report_snapshot'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_report_snapshot'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.assessment_approved'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.security_results_imported'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.calendar_reminders_changed'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_assessments'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'calendar_delivery'"));
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, taskId] = [newId(), newId()];
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(
+      `insert into cima_calendar_tasks (id, workspace_id, entity_id, kind, source_kind, source_id, due_on, time_zone) values ($1, $2, $3, 'assessment', 'assessment_schedule', $3, '2027-03-31', 'America/Cayman')`,
+      [taskId, workspaceId, entityId],
+    );
+    const reminder = `insert into cima_calendar_reminders (id, workspace_id, entity_id, task_id, kind, offset_days) values ($1, $2, $3, $4, $5, $6)`;
+    await t.client.query(reminder, [newId(), workspaceId, entityId, taskId, 'reminder', 30]);
+    // A new reminder is queued, not sent; an escalation is the one kind with a negative offset.
+    expect((await t.client.query(`select status, attempts, sent_at from cima_calendar_reminders`)).rows).toEqual([{status: 'pending', attempts: 0, sent_at: null}]);
+    await expect(t.client.query(reminder, [newId(), workspaceId, entityId, taskId, 'reminder', -1])).rejects.toThrow(/cima_calendar_reminders_kind_offset/);
+    // The same due date of the same record is one task.
+    await expect(
+      t.client.query(
+        `insert into cima_calendar_tasks (id, workspace_id, entity_id, kind, source_kind, source_id, due_on, time_zone) values ($1, $2, $3, 'assessment', 'assessment_schedule', $3, '2027-03-31', 'America/Cayman')`,
+        [newId(), workspaceId, entityId],
+      ),
+    ).rejects.toThrow(/cima_calendar_tasks_source_due_unique/);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.calendar_reminders_changed', 'legal_entity', $3)`,
+      [newId(), workspaceId, entityId],
+    );
+    await rollBackThrough(t, ROLLBACK_0053);
+    expect((await tables()).filter((name) => TABLES_0053.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.calendar_reminders_changed'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{id: string}>(`select id from legal_entities`)).rows).toEqual([{id: entityId}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0053));
+  });
+  it('[106] S04: migration 0052 only adds the CIMA report snapshot, cited evidence and download link tables and widens the audit and idempotency checks; a draft may be deleted, an approved snapshot refuses every change, addition, delete and truncate, and its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0052));
+    // The widened checks keep every value [101]'s 0051 and the CIMA migrations before it added, with the report ones.
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.assessment_approved'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.exit_task_completed'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.report_snapshot_approved'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_board_action'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_report_snapshot'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_assessments'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_report_snapshot'"));
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, snapshotId] = [newId(), newId()];
+    const sha = 'a'.repeat(64);
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into cima_report_snapshots (id, workspace_id, entity_id, legal_name, as_of, generated_by_name, generated_at) values ($1, $2, $3, 'Harbour Trust Ltd', '2026-12-04', 'Casey Contributor', now())`, [snapshotId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 0, 'Olive Owner')`, [newId(), workspaceId, entityId, snapshotId]);
+    await t.client.query(`insert into cima_report_snapshot_files (id, workspace_id, entity_id, snapshot_id, report_kind, row_count, csv, csv_sha256) values ($1, $2, $3, $4, 'risks', 1, 'Record id', $5)`, [newId(), workspaceId, entityId, snapshotId, sha]);
+    // A draft may be deleted, with its files and owners.
+    const draftId = newId();
+    await t.client.query(`insert into cima_report_snapshots (id, workspace_id, entity_id, legal_name, as_of, generated_by_name, generated_at) values ($1, $2, $3, 'Harbour Trust Ltd', '2026-12-04', 'Casey Contributor', now())`, [draftId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 0, 'Olive Owner')`, [newId(), workspaceId, entityId, draftId]);
+    await t.client.query(`delete from cima_report_snapshots where id = $1`, [draftId]);
+    expect((await t.client.query(`select 1 from cima_report_snapshot_owners where snapshot_id = $1`, [draftId])).rows).toHaveLength(0);
+    // A draft's files take their PDF on approval, but never a new register.
+    await expect(t.client.query(`update cima_report_snapshot_files set csv = 'Changed'`)).rejects.toThrow(/never changed/);
+    await t.client.query(`update cima_report_snapshot_files set pdf = 'PDF', pdf_sha256 = $1`, [sha]);
+    await t.client.query(`update cima_report_snapshots set approved_by_name = 'Rhea Reviewer', approved_at = now()`);
+    // Approved: nothing of it changes, and nothing of it is deleted.
+    await expect(t.client.query(`update cima_report_snapshots set legal_name = 'Changed Ltd'`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`update cima_report_snapshot_files set pdf = 'Other'`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`update cima_report_snapshot_owners set name = 'Someone Else'`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`delete from cima_report_snapshots`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 1, 'Mallory Added')`, [newId(), workspaceId, entityId, snapshotId])).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`truncate cima_report_snapshot_owners`)).rejects.toThrow(/never changed/);
+    // A download link of a single report names it; the bundle is a ZIP.
+    await expect(
+      t.client.query(`insert into cima_report_download_links (id, workspace_id, entity_id, format, token_hash, key_id, expires_at) values ($1, $2, $3, 'pdf', 'hash', $4, now())`, [newId(), workspaceId, entityId, newId()]),
+    ).rejects.toThrow(/bundle_is_zip/);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.report_snapshot_approved', 'cima_report_snapshot', $3)`,
+      [newId(), workspaceId, snapshotId],
+    );
+    await rollBackThrough(t, ROLLBACK_0052);
+    expect((await tables()).filter((name) => TABLES_0052.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.report_snapshot_approved'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0052));
+  });
+
+  it('[101] S04: migration 0051 only adds the CIMA assessment and board tables, a key on control packs, and widens the audit and idempotency checks; packs keep their ids, and its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0051));
+    // The widened checks keep every value [103]'s 0050, [104]'s 0049, [99]'s 0048 and [98]'s 0047 added, with the assessment ones.
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'agreement_clause'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_risk'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_board_action'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'recovery_exercise'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.contract_reminders_changed'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.dd_exception_approved'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.assessment_approved'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.exercise_recorded'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'contract_reminders'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_risk_policy'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_assessments'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'exit_task'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_security_task'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.security_results_imported'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_security_import'"));
+    expect(await check('idempotency_keys_counts_only_for_import')).toContain("'cima_security_import'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, packId, assessmentId, decisionId] = [newId(), newId(), newId(), newId()];
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into control_packs (id, workspace_id, entity_id, pack_key, version, title) values ($1, $2, $3, 'cima_cyber_2023', 1, 'CIMA cybersecurity 2023')`, [packId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_assessments (id, workspace_id, entity_id, pack_id, due_on, requires_independence, started_by_name) values ($1, $2, $3, $4, '2027-03-31', true, 'Olive Owner')`, [assessmentId, workspaceId, entityId, packId]);
+    await t.client.query(`insert into cima_board_decisions (id, workspace_id, entity_id, assessment_id, decided_on, title, recorded_by_name) values ($1, $2, $3, $4, '2027-04-10', 'Fund the second backup site', 'Olive Owner')`, [decisionId, workspaceId, entityId, assessmentId]);
+    await t.client.query(`insert into cima_board_actions (id, workspace_id, entity_id, decision_id, title) values ($1, $2, $3, $4, 'Price two sites')`, [newId(), workspaceId, entityId, decisionId]);
+    // One open assessment per entity at a time: a hidden second draft cannot exist beside it.
+    await expect(
+      t.client.query(`insert into cima_assessments (id, workspace_id, entity_id, pack_id, due_on, requires_independence, started_by_name) values ($1, $2, $3, $4, '2028-03-31', true, 'Olive Owner')`, [newId(), workspaceId, entityId, packId]),
+    ).rejects.toThrow(/cima_assessments_one_open/);
+    // A new assessment is a draft and a new board action is open: neither is approved or verified until a person says so.
+    expect((await t.client.query(`select status, approved_at from cima_assessments`)).rows).toEqual([{status: 'draft', approved_at: null}]);
+    expect((await t.client.query(`select status, owner_user_id, due_on, verified_at from cima_board_actions`)).rows).toEqual([{status: 'open', owner_user_id: null, due_on: null, verified_at: null}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.assessment_started', 'cima_assessment', $3)`,
+      [newId(), workspaceId, assessmentId],
+    );
+    await rollBackThrough(t, ROLLBACK_0051);
+    expect((await tables()).filter((name) => TABLES_0051.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.assessment_started'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{id: string}>(`select id from control_packs`)).rows).toEqual([{id: packId}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0051));
+  });
+
+  it('[104] S04: migration 0049 only adds the CIMA continuity tables and widens the audit and idempotency checks; the providers a plan names and its exit tasks stay pinned to their own entity, and its rollback drops just those tables and keeps every provider, arrangement and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0049));
+    // The widened checks keep every value [95]'s 0046, [98]'s 0047 and [99]'s 0048 added, with the continuity ones.
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'recovery_exercise'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'agreement_clause'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_evidence'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_risk'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.exercise_recorded'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.risk_approved'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.clause_approved'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'exit_task'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'contract_reminders'"));
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, otherEntityId, providerId, otherProviderId, arrangementId, planId] = [newId(), newId(), newId(), newId(), newId(), newId()];
+    for (const [id, name] of [[entityId, 'Harbour Trust Ltd'], [otherEntityId, 'Reef Fund Admin Ltd']]) {
+      await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, $3, 'corporate_services')`, [id, workspaceId, name]);
+    }
+    await t.client.query(`insert into cima_providers (id, workspace_id, entity_id, legal_name) values ($1, $2, $3, 'Northwind Cloud Ltd'), ($4, $2, $5, 'Contoso Hosting Ltd')`, [providerId, workspaceId, entityId, otherProviderId, otherEntityId]);
+    await t.client.query(`insert into cima_arrangements (id, workspace_id, entity_id, provider_id, service) values ($1, $2, $3, $4, 'Hosting')`, [arrangementId, workspaceId, entityId, providerId]);
+    await t.client.query(`insert into continuity_plans (id, workspace_id, entity_id, title) values ($1, $2, $3, 'Client portal continuity')`, [planId, workspaceId, entityId]);
+    const link = `insert into continuity_plan_providers (id, workspace_id, entity_id, plan_id, provider_id) values ($1, $2, $3, $4, $5)`;
+    // A plan names only its own entity's providers: another entity's is refused, however the row is labelled.
+    await expect(t.client.query(link, [newId(), workspaceId, entityId, planId, otherProviderId])).rejects.toThrow();
+    await expect(t.client.query(link, [newId(), workspaceId, otherEntityId, planId, otherProviderId])).rejects.toThrow();
+    await t.client.query(link, [newId(), workspaceId, entityId, planId, providerId]);
+    // One data return or destruction task per arrangement, and it is done only with its method and evidence.
+    const task = `insert into exit_tasks (id, workspace_id, entity_id, arrangement_id, kind, title) values ($1, $2, $3, $4, 'data_disposal', 'Return or destroy the data')`;
+    const taskId = newId();
+    await t.client.query(task, [taskId, workspaceId, entityId, arrangementId]);
+    await expect(t.client.query(task, [newId(), workspaceId, entityId, arrangementId])).rejects.toThrow();
+    await expect(t.client.query(`update exit_tasks set status = 'done', done_on = '2026-11-30', done_by_name = 'System', done_at = now() where id = $1`, [taskId])).rejects.toThrow();
+    // A task nobody has done is open.
+    expect((await t.client.query(`select status from exit_tasks`)).rows).toEqual([{status: 'open'}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.continuity_plan_added', 'continuity_plan', $3)`,
+      [newId(), workspaceId, planId],
+    );
+    await rollBackThrough(t, ROLLBACK_0049);
+    expect((await tables()).filter((name) => TABLES_0049.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.continuity_plan_added'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{id: string}>(`select id from cima_arrangements`)).rows).toEqual([{id: arrangementId}]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from cima_providers`)).rows[0].n).toBe(2);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0049));
+  });
+
+  it('[98] S04: migration 0047 only adds the CIMA contract tables and widens the audit and idempotency checks; providers and arrangements keep their ids, and its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0047));
+    // The widened checks keep every value [95]'s 0046 added, with the contract ones.
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'agreement_clause'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_evidence'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.finding_closed'"));
+    expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.clause_approved'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_evidence_retention'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'contract_reminders'"));
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, providerId, arrangementId, agreementId, versionId] = [newId(), newId(), newId(), newId(), newId()];
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into cima_providers (id, workspace_id, entity_id, legal_name) values ($1, $2, $3, 'Northwind Cloud Ltd')`, [providerId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_arrangements (id, workspace_id, entity_id, provider_id, service) values ($1, $2, $3, $4, 'Hosting')`, [arrangementId, workspaceId, entityId, providerId]);
+    await t.client.query(`insert into cima_agreements (id, workspace_id, entity_id, provider_id, title) values ($1, $2, $3, $4, 'Northwind MSA')`, [agreementId, workspaceId, entityId, providerId]);
+    await t.client.query(`insert into cima_agreement_versions (id, workspace_id, entity_id, agreement_id, created_by) values ($1, $2, $3, $4, 'System')`, [versionId, workspaceId, entityId, agreementId]);
+    await t.client.query(`insert into cima_agreement_clauses (id, workspace_id, entity_id, version_id, clause) values ($1, $2, $3, $4, 'audit_and_regulator_access')`, [newId(), workspaceId, entityId, versionId]);
+    // A clause nobody has read yet is pending, never present; terms left out are unknown (null).
+    expect((await t.client.query(`select status, source from cima_agreement_clauses`)).rows).toEqual([{status: 'pending', source: null}]);
+    expect((await t.client.query(`select ends_on, renewal_type, notice_period_days from cima_agreement_versions`)).rows).toEqual([{ends_on: null, renewal_type: null, notice_period_days: null}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.agreement_added', 'cima_agreement', $3)`,
+      [newId(), workspaceId, agreementId],
+    );
+    await rollBackThrough(t, ROLLBACK_0047);
+    expect((await tables()).filter((name) => TABLES_0047.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.agreement_added'`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{id: string}>(`select id from cima_arrangements`)).rows).toEqual([{id: arrangementId}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0047));
+  });
+
+  it('[96] S04: migration 0042 only adds the CIMA asset tables and widens the app kind, audit action and idempotency checks; every app, relationship and audit event keeps its id; its rollback drops just those tables', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0042));
+    expect(await check('apps_kind_allowed')).toContain("'physical'");
+    expect(await check('audit_events_action_allowed')).toContain("'cima.asset_linked'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [personId, appId, otherId, entityId, assetId] = [newId(), newId(), newId(), newId(), newId()];
+    await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Marina Shore', 'marina@example.test')`, [personId, workspaceId]);
+    await t.client.query(`insert into apps (id, workspace_id, name, kind, owner_id) values ($1, $3, 'Tern Portal', 'in_house', $4), ($2, $3, 'Lagoon Badges', 'physical', $4)`, [appId, otherId, workspaceId, personId]);
+    await t.client.query(`insert into app_relationships (id, workspace_id, app_id, target_kind, target_app_id, verification, verified_by) values ($1, $2, $3, 'app', $4, 'person', 'Marina Shore')`, [newId(), workspaceId, appId, otherId]);
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Seagrape Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into entity_assets (id, workspace_id, entity_id, app_id, rto_hours) values ($1, $2, $3, $4, 4)`, [assetId, workspaceId, entityId, appId]);
+    await expect(t.client.query(`insert into entity_assets (id, workspace_id, entity_id, app_id, rto_hours) values ($1, $2, $3, $4, -1)`, [newId(), workspaceId, entityId, otherId])).rejects.toThrow();
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, to_value) values ($1, $2, now(), 'System', 'cima.asset_linked', 'legal_entity', $3, $4)`,
+      [newId(), workspaceId, entityId, assetId],
+    );
+    const kept = async () => (await t.client.query<{id: string}>(`select id from apps union all select id from app_relationships union all select id from legal_entities union all select id from audit_events order by 1`)).rows;
+    const before = await kept();
+    await rollBackThrough(t, ROLLBACK_0042);
+    expect((await tables()).filter((name) => TABLES_0042.includes(name))).toEqual([]);
+    expect(await kept()).toEqual(before);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0042));
+  });
+
+  it('[94] migration 0043 only adds the CIMA control pack tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every entity and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0043));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'control_pack'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'entity_control'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    const packId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into control_packs (id, workspace_id, entity_id, pack_key, version, title) values ($1, $2, $3, 'cima_cyber_2023', 1, 'Pack')`, [packId, workspaceId, entityId]);
+    expect((await t.client.query<{status: string}>(`select status from control_packs`)).rows).toEqual([{status: 'unreviewed'}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.pack_loaded', 'control_pack', $3)`,
+      [newId(), workspaceId, packId],
+    );
+    await rollBackThrough(t, ROLLBACK_0043);
+    expect((await tables()).filter((name) => TABLES_0043.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.pack_loaded'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0043));
+  });
+
+  it('[93] migration 0041 only adds the CIMA entity tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0041));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'legal_entity'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    expect((await t.client.query<{time_zone: string}>(`select time_zone from legal_entities`)).rows).toEqual([{time_zone: 'America/Cayman'}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.entity_created', 'legal_entity', $3)`,
+      [newId(), workspaceId, entityId],
+    );
+    await rollBackThrough(t, ROLLBACK_0041);
+    expect((await tables()).filter((name) => TABLES_0041.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.entity_created'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0041));
+  });
+
+  it('[100] migration 0044 only adds the CIMA incident tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every entity and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0044));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_incident'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    const incidentId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into cima_incidents (id, workspace_id, entity_id, title, discovered_at) values ($1, $2, $3, 'Phishing at the front desk', now())`, [incidentId, workspaceId, entityId]);
+    // A new incident is unknown, not classified as anything, and its recovery checks are unresolved.
+    expect((await t.client.query(`select severity, materiality, systems_recovery_check from cima_incidents`)).rows).toEqual([{severity: 'unknown', materiality: 'unknown', systems_recovery_check: 'unresolved'}]);
+    // A chronology row belongs to its incident's own entity: pointing it at another entity is refused.
+    const otherEntityId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Reef Fund Admin Ltd', 'corporate_services')`, [otherEntityId, workspaceId]);
+    const chronology = `insert into cima_incident_chronology (id, workspace_id, incident_id, entity_id, occurred_at, description, recorded_by) values ($1, $2, $3, $4, now(), 'Reported', 'System')`;
+    await expect(t.client.query(chronology, [newId(), workspaceId, incidentId, otherEntityId])).rejects.toThrow();
+    await t.client.query(chronology, [newId(), workspaceId, incidentId, entityId]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.incident_recorded', 'cima_incident', $3)`,
+      [newId(), workspaceId, incidentId],
+    );
+    await rollBackThrough(t, ROLLBACK_0044);
+    expect((await tables()).filter((name) => TABLES_0044.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(2);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.incident_recorded'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0044));
+  });
+
+  it('[103] migration 0050 only adds the CIMA security evidence tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every entity, finding and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0050));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_security_task'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'cima_security_import'");
+    expect(await check('idempotency_keys_counts_only_for_import')).toContain("'cima_security_import'");
+    // Every value [104], [99], [98], [95] and [100] widened the checks with is still allowed.
+    expect(await check('audit_events_action_allowed')).toContain("'cima.exercise_recorded'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'recovery_exercise'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'exit_task'");
+    expect(await check('audit_events_action_allowed')).toContain("'cima.risk_approved'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_risk'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'cima_risk_policy'");
+    expect(await check('idempotency_keys_counts_only_for_import')).toContain("'discovery_add'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_agreement'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_evidence'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'incident_notification'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'cima_evidence_retention'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, otherEntityId, taskId, findingId] = [newId(), newId(), newId(), newId()];
+    for (const [id, name] of [[entityId, 'Harbour Trust Ltd'], [otherEntityId, 'Reef Fund Admin Ltd']]) {
+      await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, $3, 'corporate_services')`, [id, workspaceId, name]);
+    }
+    await t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'penetration_test', 12, 'clause', 12)`, [taskId, workspaceId, entityId]);
+    // One task per area, a cadence of 1 to 60 months, and only the known areas.
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'penetration_test', 6, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'patching', 61, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'firewall_audit', 12, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await t.client.query(`insert into findings (id, workspace_id, entity_id, title, severity, source) values ($1, $2, $3, 'PT-1 (Pen Testers)', 'high', 'Outside result imported from CSV')`, [findingId, workspaceId, entityId]);
+    const result = `insert into security_results (id, workspace_id, entity_id, task_id, tool, reference, scope, performed_on, result, severity, finding_id, imported_by_name) values ($1, $2, $3, $4, 'Pen Testers', 'PT-1', 'VPN gateway', '2026-11-01', $5, $6, $7, 'System')`;
+    // A result belongs to its task's own entity, and a fail needs its severity.
+    await expect(t.client.query(result, [newId(), workspaceId, otherEntityId, taskId, 'fail', 'high', null])).rejects.toThrow();
+    await expect(t.client.query(result, [newId(), workspaceId, entityId, taskId, 'fail', null, null])).rejects.toThrow();
+    await t.client.query(result, [newId(), workspaceId, entityId, taskId, 'fail', 'high', findingId]);
+    // The same result again, whatever the case of its tool and reference, is refused.
+    await expect(t.client.query(result.replace("'Pen Testers', 'PT-1'", "'pen testers', 'pt-1'"), [newId(), workspaceId, entityId, taskId, 'fail', 'high', findingId])).rejects.toThrow();
+    await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.security_task_changed', 'cima_security_task', $3)`, [newId(), workspaceId, taskId]);
+    await rollBackThrough(t, ROLLBACK_0050);
+    expect((await tables()).filter((name) => TABLES_0050.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(2);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from findings`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.security_task_changed'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0050));
+  });
+
+  it('[95] migration 0046 only adds the CIMA evidence and findings tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every entity, asset and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0046));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_evidence'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'cima_evidence_retention'");
+    // Every value [100] and [97] widened the checks with is still allowed.
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'incident_notification'");
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'cima_arrangement'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, otherEntityId, evidenceId] = [newId(), newId(), newId()];
+    for (const [id, name] of [[entityId, 'Harbour Trust Ltd'], [otherEntityId, 'Reef Fund Admin Ltd']]) {
+      await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, $3, 'corporate_services')`, [id, workspaceId, name]);
+    }
+    await t.client.query(`insert into evidence_items (id, workspace_id, entity_id, title) values ($1, $2, $3, 'Backup restore test')`, [evidenceId, workspaceId, entityId]);
+    const version = `insert into evidence_versions (id, workspace_id, entity_id, evidence_id, version, kind, collected_on, expires_on, url, added_by_name) values ($1, $2, $3, $4, 1, 'link', '2026-11-01', '2027-11-01', 'https://evidence.example.test/restore', 'System')`;
+    // A version belongs to its record's own entity: pointing it at another entity is refused.
+    await expect(t.client.query(version, [newId(), workspaceId, otherEntityId, evidenceId])).rejects.toThrow();
+    await t.client.query(version, [newId(), workspaceId, entityId, evidenceId]);
+    // A file version needs its checksum, and a link version no file: a file without one is refused.
+    await expect(
+      t.client.query(`insert into evidence_versions (id, workspace_id, entity_id, evidence_id, version, kind, collected_on, expires_on, added_by_name) values ($1, $2, $3, $4, 2, 'file', '2026-11-01', '2027-11-01', 'System')`, [newId(), workspaceId, entityId, evidenceId]),
+    ).rejects.toThrow();
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.evidence_added', 'cima_evidence', $3)`,
+      [newId(), workspaceId, evidenceId],
+    );
+    await rollBackThrough(t, ROLLBACK_0046);
+    expect((await tables()).filter((name) => TABLES_0046.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(2);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.evidence_added'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0046));
+  });
+
+  it('[87] migration 0039 only adds the Entra ID tables, lets a proposal be about no application yet, and widens the checks; its rollback drops just those tables and keeps every proposal', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0039));
+    expect(await check('proposals_kind_allowed')).toContain("'saas_app'");
+    expect(await check('change_log_entries_source_allowed')).toContain("'entra_id'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    await t.client.query(
+      `insert into proposals (id, workspace_id, app_id, source, kind, subject_key, subject_name, evidence, proposed_at) values ($1, $2, null, 'entra_id', 'saas_app', 'figma-app-id', 'Figma', 'Enterprise application', now())`,
+      [newId(), workspaceId],
+    );
+    await rollBackThrough(t, ROLLBACK_0039);
+    expect((await tables()).filter((name) => TABLES_0039.includes(name))).toEqual([]);
+    expect(await check('proposals_kind_allowed')).not.toContain("'saas_app'");
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from proposals`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0039));
+  });
+
+  it('[84] migration 0040 only adds the discovered repositories table and nullable token columns, and widens the proposal, audit and Idempotency-Key checks; its rollback marks open candidates ignored, drops just those, and keeps every proposal and event', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'source_credentials'`)).rows.map((row) => row.column_name);
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0040));
+    expect(await check('proposals_kind_allowed')).toContain("'repository_app'");
+    expect(await check('audit_events_action_allowed')).toContain("'app.added_from_source'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    await t.client.query(
+      `insert into proposals (id, workspace_id, app_id, source, kind, subject_key, subject_name, evidence, proposed_at) values ($1, $2, null, 'github', 'repository_app', 'github:octo-org/portal', 'portal', 'repository octo-org/portal', now())`,
+      [newId(), workspaceId],
+    );
+    expect(await columns()).toEqual(expect.arrayContaining(['organization', 'project']));
+    await rollBackThrough(t, ROLLBACK_0040);
+    expect((await tables()).filter((name) => TABLES_0040.includes(name))).toEqual([]);
+    expect(await columns()).not.toContain('organization');
+    expect(await check('proposals_kind_allowed')).not.toContain("'repository_app'");
+    // The open candidate the old code cannot decide is kept, marked ignored by the system.
+    expect((await t.client.query<{status: string; decided_by: string}>(`select status, decided_by from proposals`)).rows).toEqual([{status: PROPOSAL_STATUS.ignored, decided_by: ACTOR_SYSTEM_NAME}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0040));
+  });
+
+  it('[86] migration 0038 only adds the Azure connection and resource tables and widens the source, kind and audit checks; its rollback drops just those tables and keeps every fact', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0038));
+    expect(await check('change_log_entries_kind_allowed')).toContain("'runtime_changed'");
+    expect(await check('proposals_kind_allowed')).toContain("'azure_environment'");
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    await t.client.query(`insert into change_log_entries (id, workspace_id, app_id, source, kind, subject, from_value, to_value, occurred_at) values ($1, $2, $3, 'azure', 'runtime_changed', 'quay-tracker-prod', 'Node.js 18', 'Node.js 20', now())`, [newId(), t.workspaceId, appId]);
+    await rollBackThrough(t, ROLLBACK_0038);
+    expect((await tables()).filter((name) => TABLES_0038.includes(name))).toEqual([]);
+    expect(await check('change_log_entries_kind_allowed')).not.toContain("'runtime_changed'");
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from change_log_entries where kind = 'runtime_changed'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0038));
+  });
+
+  it('[83] migration 0035 only adds a nullable plan (no row written: existing workspaces stay unlimited); its rollback drops just that and keeps the events', async () => {
+    const plans = async () => (await t.client.query<{plan: string | null}>(`select plan from workspaces`)).rows.map((row) => row.plan);
+    expect(await plans()).toEqual([null]);
+    await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, from_value, to_value) values ($1, $2, now(), 'Operator', 'workspace.plan_changed', 'workspace', $2, null, 'free')`, [newId(), t.workspaceId]);
+    await rollBackThrough(t, ROLLBACK_0035);
+    expect((await t.client.query(`select column_name from information_schema.columns where table_name = 'workspaces' and column_name = 'plan'`)).rows).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'workspace.plan_changed'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await plans()).toEqual([null]);
+  });
+
+  it('[90] migration 0034 only adds the share links table and widens the audit and idempotency checks; its rollback drops just that table and keeps users and events', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const userId = newId();
+    await t.client.query(`insert into users (id, name, email, password_hash) values ($1, 'Avery Quinn', 'avery@example.test', 'scrypt$x')`, [userId]);
+    await t.client.query(`insert into share_links (id, workspace_id, token_hash, created_by_user_id, expires_at) values ($1, $2, 'hash', $3, now() + interval '14 days')`, [newId(), t.workspaceId, userId]);
+    await expect(
+      t.client.query(`insert into share_links (id, workspace_id, token_hash, created_by_user_id, expires_at) values ($1, $2, 'other', $3, now() + interval '91 days')`, [newId(), t.workspaceId, userId]),
+    ).rejects.toThrow(/share_links_expiry_at_most_max_days/);
+    await rollBackThrough(t, ROLLBACK_0034);
+    expect((await tables()).filter((name) => TABLES_0034.includes(name))).toEqual([]);
+    expect((await t.client.query(`select id from users`)).rows).toEqual([{id: userId}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0034));
   });
 
   it('migration 0033 widens idempotency resource kinds for source credentials; its rollback narrows the check again', async () => {
@@ -1068,7 +1943,7 @@ describe('database schema', () => {
       ).rows.map((r) => r.table_name);
     const before = await tables();
     await rollBackThrough(t, ROLLBACK_0008);
-    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030].includes(name)));
+    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057, ...TABLES_0058].includes(name)));
     expect((await t.client.query<{id: string}>(`select id from apps`)).rows).toEqual([{id: w.appId}]);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(before);
@@ -1091,7 +1966,7 @@ describe('database schema', () => {
 
     await rollBackThrough(t, ROLLBACK_0007);
     expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0007, ...COLUMNS_0029].includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057, ...TABLES_0058].includes(name)));
     const kept = await t.client.query<{id: string}>(`select id from apps`);
     expect(kept.rows).toEqual([{id: w.appId}]);
 
@@ -1115,8 +1990,8 @@ describe('database schema', () => {
     const beforeTables = await tables();
 
     await rollBackThrough(t, ROLLBACK_0006);
-    expect(await columns()).toEqual(beforeColumns.filter((name) => !COLUMNS_0006.includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030].includes(name)));
+    expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0006, ...API_KEY_COLUMNS_0037].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057, ...TABLES_0058].includes(name)));
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await columns()).toEqual(beforeColumns);
@@ -1146,7 +2021,7 @@ describe('database schema', () => {
   });
 
   it('every rollback names the hash of the migration file it undoes, so migrating again re-applies it', () => {
-    for (const file of [ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
+    for (const file of [ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
       const migration = readFileSync(path.join(MIGRATIONS_FOLDER, file.replace('.down.sql', '.sql')));
       const down = readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
       expect(down, file).toContain(createHash('sha256').update(migration).digest('hex'));

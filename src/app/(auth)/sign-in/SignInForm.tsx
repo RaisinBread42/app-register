@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
+import {ENTRY_CONTROL_SIZE} from '@/lib/ui/forms';
 import {FormError} from '../../(register)/_components/FormError';
 import {useAction} from '../../(register)/_components/use-action';
 import {signInAction} from '../actions';
@@ -17,9 +18,9 @@ export function SignInForm({next}: {next: string | null}) {
   return (
     <VStack gap={3} hAlign="stretch">
       <FormError error={action.error} />
-      <TextInput label="Email" type="email" value={email} onChange={setEmail} onEnter={submit} autoComplete="username" isRequired size="lg" />
-      <TextInput label="Password" type="password" value={password} onChange={setPassword} onEnter={submit} autoComplete="current-password" isRequired size="lg" />
-      <Button label="Sign in" variant="primary" size="lg" isLoading={action.isPending} onClick={submit} />
+      <TextInput label="Email" type="email" value={email} onChange={setEmail} onEnter={submit} autoComplete="username" isRequired size={ENTRY_CONTROL_SIZE} />
+      <TextInput label="Password" type="password" value={password} onChange={setPassword} onEnter={submit} autoComplete="current-password" isRequired size={ENTRY_CONTROL_SIZE} />
+      <Button label="Sign in" variant="primary" size={ENTRY_CONTROL_SIZE} isLoading={action.isPending} onClick={submit} />
     </VStack>
   );
 }

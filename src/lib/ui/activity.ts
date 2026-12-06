@@ -23,6 +23,8 @@ const NOTE_IN_SUMMARY: readonly string[] = [
   AUDIT_ACTION.alertsDryRun,
   AUDIT_ACTION.alertAcknowledged,
   AUDIT_ACTION.alertRetried,
+  AUDIT_ACTION.notAffectedMarked,
+  AUDIT_ACTION.notAffectedWithdrawn,
 ];
 /** Actions on an app itself, not on one of its notices: the line names the app. */
 const APP_ACTIONS: readonly string[] = [
@@ -79,6 +81,11 @@ export function activitySummary(event: AuditEvent): string {
     // [50] "Ada changed the owner of Portal: Ben Backup → Cara New"
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${who(event.fromValue, event.fromName)} → ${who(event.toValue, event.toName)}`;
   }
+  if (event.action === AUDIT_ACTION.notAffectedMarked || event.action === AUDIT_ACTION.notAffectedWithdrawn) {
+    // [129] "Morgan Admin marked GHSA-4r6h-8v6p-xvw6 Not affected on xlsx 0.20.3 (reason recorded) in Contoso Reports"
+    const advisory = event.action === AUDIT_ACTION.notAffectedMarked ? `${event.toValue} Not affected on` : `${event.fromValue} for`;
+    return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${advisory} ${event.note ?? 'a package'} in ${event.appName ?? 'an application'}`;
+  }
   if (event.action === AUDIT_ACTION.contractDecided) {
     const deadline = event.fromValue ? ` at the ${formatDate(event.fromValue)} deadline` : '';
     return `${event.actor} ${AUDIT_ACTION_LABEL[event.action]} ${event.appName ?? 'an application'}: ${CONTRACT_DECISION_LABEL[event.toValue as ContractDecision]}${deadline}`;
@@ -100,7 +107,7 @@ export function activityDetail(event: AuditEvent): string {
   return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 
-/** [77] One history line for the Overview's Recently: the summary, then how long ago ("· 20 min ago"), from the page's `now`. */
-export function activityLine(event: AuditEvent, now: Date): string {
-  return `${activitySummary(event)} · ${timeAgo(event.occurredAt, now)}`;
+/** [77] One history row for the Overview's Recently: what happened, and how long ago ("20 min ago"), from the page's `now`. */
+export function activityLine(event: AuditEvent, now: Date): {summary: string; when: string} {
+  return {summary: activitySummary(event), when: timeAgo(event.occurredAt, now)};
 }

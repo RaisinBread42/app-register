@@ -29,9 +29,9 @@ Design: [docs/design/brand.md](docs/design/brand.md) (the rules for every UI cha
 1. New feature or change: use the `implement-feature` skill (plan, tests, services, UI last).
 2. Touching personal data, auth or permissions: run the `security-compliance-check` skill.
 3. Changing the UI: follow [docs/design/brand.md](docs/design/brand.md) and the screen's goal in [docs/design/screens.md](docs/design/screens.md): its answer comes first, colour means state, one primary action.
-4. Not done until `bash scripts/gate.sh` passes (lint, type check, tests). A hook enforces this.
+4. Not done until the gate passes (lint, type check, tests). One change on its own: `bash scripts/gate.sh` before its PR. Several changes in flight (product owner, 6 Dec 2026): each PR merges on green CI (the full unit and e2e suites) and a clean review, and after every 3–4 merges, or at the end of the wave, `bash scripts/gate.sh --full` runs on main; a failure there is fixed before the next merge. A hook runs the gate on uncommitted changes when a session stops.
 5. Open the PR with the PR template filled in. One PR per MVP issue; link and close the issue.
-6. Speed budget: local gate 3 min, CI 4 min, push to UAT 7 min (`build-speed` skill; record in [docs/quality/build-speed.md](docs/quality/build-speed.md)). Over budget: tell the product owner with the numbers and fix it before the next feature. Never buy speed by skipping or weakening a check. Open the PR as a draft as soon as the gate passes, so CI and any review run at the same time.
+6. Speed budget: local gate 3 min, CI 4 min, push to UAT 7 min (`build-speed` skill; record in [docs/quality/build-speed.md](docs/quality/build-speed.md)). Over budget: tell the product owner with the numbers and fix it before the next feature. Never buy speed by skipping or weakening a check. Open the PR as a draft as soon as the gate passes (in a batch: as soon as lint and type check pass), so CI and any review run at the same time.
 7. Before trusting a green suite on a **Medium or High** risk PR (the PR template's risk tier), run the `adversarial-tester` skill in a fresh agent. A **Low** risk PR (copy, styling, docs, internal tooling) skips it; say so in the PR's Adversarial review section.
 
 ## Tests

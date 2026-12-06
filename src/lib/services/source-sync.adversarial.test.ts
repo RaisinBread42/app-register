@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL} from '@/lib/constants';
+import {APP_KIND, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, MANIFEST_READ_ORDER} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -71,7 +71,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const outcome = await syncAllRepositories(t.db, t.workspaceId, github.send).catch((error: unknown) => ({threw: (error as Error).message.slice(0, 120)}));
 
     // Contract: "A failed read keeps what was read before and says why"; the daily job "syncs every linked repository".
-    expect(outcome).toEqual({synced: 1, failed: 1});
+    expect(outcome).toEqual({synced: 1, failed: 1, notRead: 0});
     const [portal] = await t.db.select().from(appRepositories).where(eq(appRepositories.appId, fine));
     expect(portal.syncedAt).not.toBeNull();
     const [oddRow] = await t.db.select().from(appRepositories).where(eq(appRepositories.appId, odd));
@@ -186,7 +186,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const github = fakeGitHub({'octo-org/portal': {files: {}, metadata: {default_branch: '../../../user/repos?x=1&ref=evil#frag'}}});
     await syncRepository(t.db, t.workspaceId, appId, github.send);
     expect(github.calls.slice(1)).toEqual(
-      ['package-lock.json', 'package.json'].map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
+      MANIFEST_READ_ORDER.map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
     );
   }, 60_000);
 
@@ -205,7 +205,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     await expect(rotateCredential(t.db, t.workspaceId, credentialId, {token: TOKEN}, ACTOR)).rejects.toThrow(/revoked/);
     await expect(linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId})).rejects.toThrow(/revoked/);
     const github = fakeGitHub({'octo-org/portal': {files: {'package-lock.json': LOCK}}});
-    expect(await syncAllRepositories(t.db, t.workspaceId, github.send)).toEqual({synced: 0, failed: 1});
+    expect(await syncAllRepositories(t.db, t.workspaceId, github.send)).toEqual({synced: 0, failed: 1, notRead: 0});
     expect(github.calls).toEqual([]);
   }, 60_000);
 

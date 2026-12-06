@@ -55,7 +55,7 @@ describe('ADV41 personal data, retention and export', () => {
     await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     // Decided after the review: a removed record cannot be edited, so the old name can never be typed back in.
     await expect(updatePerson(t.db, t.workspaceId, blake.id, {name: 'Blake Backup'})).rejects.toThrow(/personal data was removed/);
-    const again = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
+    const {person: again} = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     const listed = (await listPeopleWhoLeft(t.db, t.workspaceId)).map((person) => person.id);
     expect({name: again.name, isListedForRemoval: listed.includes(blake.id)}).toEqual({name: REMOVED_PERSON_NAME, isListedForRemoval: false});
   }, 60_000);
@@ -65,7 +65,7 @@ describe('ADV41 personal data, retention and export', () => {
     // Decided after the review: the reserved domain is refused for anyone, so no leaver can be given such an address.
     await expect(updatePerson(t.db, t.workspaceId, casey.id, {email: `removed-${casey.id}@removed.invalid`, status: PERSON_STATUS.left, leftOn: '2026-11-01'})).rejects.toThrow(/valid email/);
     await updatePerson(t.db, t.workspaceId, casey.id, {status: PERSON_STATUS.left, leftOn: '2026-11-01'});
-    const removed = await removePersonalData(t.db, t.workspaceId, casey.id, ACTOR, TODAY);
+    const {person: removed} = await removePersonalData(t.db, t.workspaceId, casey.id, ACTOR, TODAY);
     expect(removed.name).toBe(REMOVED_PERSON_NAME);
   }, 60_000);
 
@@ -76,11 +76,16 @@ describe('ADV41 personal data, retention and export', () => {
        where c.table_schema = 'public' and c.table_name in (select table_name from information_schema.columns where table_schema = 'public' and column_name = 'workspace_id')
        order by c.table_name, c.ordinal_position`,
     );
-    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections']);
+    // [95] evidence_download_links: single-use, five-minute download tokens, transient like sessions; each download is in audit_events.
+    // [106] cima_report_download_links: the same, for report downloads; each export is in audit_events.
+    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections', 'evidence_download_links', 'cima_report_download_links']);
     const secret = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
+    // [95] Evidence file bytes: a file may be unscanned or infected, and up to 4 MB each would sit in the in-memory ZIP; name, size and SHA-256 are exported.
+    // [106] A report snapshot's frozen CSV and PDF bytes: downloaded from the Reports tab; row counts and SHA-256 are exported.
+    const withheld = new Set(['evidence_versions.bytes', 'cima_report_snapshot_files.csv', 'cima_report_snapshot_files.pdf']);
     const missing: string[] = [];
     for (const {table_name, column_name} of catalogue.rows) {
-      if (documentedExclusions.has(table_name) || secret.has(column_name)) {
+      if (documentedExclusions.has(table_name) || secret.has(column_name) || withheld.has(`${table_name}.${column_name}`)) {
         continue;
       }
       const csv = files.get(`${table_name}.csv`);

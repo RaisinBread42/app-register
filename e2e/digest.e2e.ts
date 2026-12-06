@@ -28,6 +28,7 @@ test('an Admin puts people on the weekly digest, sees who the next run would ema
 
   await page.getByRole('button', {name: 'Turn digest on'}).click();
   await expect(page.getByText('On: the daily job sends the weekly digest.')).toBeVisible();
+  await page.getByRole('tab', {name: 'Weekly digests'}).click();
   await expect(page.getByRole('table', {name: 'Weekly digests'})).toBeVisible();
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'settings-weekly-digest');
