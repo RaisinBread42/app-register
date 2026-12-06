@@ -55,6 +55,8 @@ async function entityWithPack(page: Page): Promise<string> {
 }
 
 test('an Admin approves the schedule, starts the annual assessment and attests a control; a board action past due leads the Overview until it is completed, and only someone else may verify it', async ({page}) => {
+  // The whole journey (load and publish the pack, schedule, attest, board action, axe on each screen) runs past the default 30 s on CI.
+  test.setTimeout(120_000);
   const overview = await entityWithPack(page);
 
   // With a pack active and no schedule, the Overview says so, and the one primary step opens the schedule.
