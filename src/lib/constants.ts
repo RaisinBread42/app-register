@@ -996,6 +996,9 @@ export const COMING_UP_SOON_DAYS = 14;
 /** [68] How loudly a coming date reads on the Overview: passed with no decision, soon, or later. */
 export const COMING_UP_TONE = {passed: 'passed', soon: 'soon', later: 'later'} as const;
 export type ComingUpTone = (typeof COMING_UP_TONE)[keyof typeof COMING_UP_TONE];
+/** [117] The state colour of an Applications row's status dot and word (Astryx StatusDot variants), loudest first. */
+export const STATUS_TONE = {error: 'error', warning: 'warning', success: 'success', neutral: 'neutral'} as const;
+export type StatusTone = (typeof STATUS_TONE)[keyof typeof STATUS_TONE];
 export const OVERVIEW_ACTIVITY_LIMIT = 3;
 // [77] Overview, as the approved mockup
 /** "N handled this week" at the foot of the Overview's hero counts notices handled in the last this many days. */

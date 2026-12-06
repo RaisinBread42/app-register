@@ -43,13 +43,15 @@ const lowNotice = (post: (path: string, data: unknown) => Promise<unknown>, appI
   post('/api/notices', {category: 'pricing', severity: 'low', title, summary: 'The supplier wrote that a fee changes.', appIds: [appId]});
 
 const appRow = (page: Page, name: string) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link', {name, exact: true})});
-/** The list has rendered (not the streamed "Loading…" fallback): its "Showing N of M · …" line is on screen. */
-const listShown = (page: Page) => expect(page.getByRole('status').filter({hasText: /^Showing \d+ of \d+ · /})).toBeVisible();
+/** The list has rendered (not the streamed "Loading…" fallback): its "Showing N of M applications" line is on screen. */
+/** [117] The foot's live region: the count, then the order it is sorted in. */
+const listShown = (page: Page) => expect(page.getByRole('status').filter({hasText: /^Showing \d+ of \d+ applications? Sorted by /})).toBeVisible();
 const appRows = (page: Page) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link')});
 
 /** Visible, button-sized things filled with the accent, traced to their control (the AC2 test's method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
+    // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.
     const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
@@ -86,7 +88,7 @@ test('ADV69-E2 the Needs attention view with nothing needing attention says so i
 
   await page.goto('/applications');
   await expect(page.getByText(/^Looking good · 1$/), 'precondition: the one app is healthy').toBeVisible();
-  await page.getByRole('radio', {name: /^Needs attention/}).click();
+  await page.getByRole('tab', {name: /^Needs attention/}).click();
   await expect(page).toHaveURL(/attention=1/);
   await listShown(page);
   await expect(page.getByText('Nothing needs attention', {exact: true})).toBeVisible();
@@ -129,9 +131,9 @@ test('ADV69-E5 the Not monitored view shows every app nothing has scored yet, it
   expect(detail.health.score, 'precondition: no source checks Portal Zeta, so it has no score').toBeNull();
 
   await page.goto('/applications');
-  await page.getByRole('radio', {name: /^Not monitored/}).click();
+  await page.getByRole('tab', {name: /^Not monitored/}).click();
   await expect(page).toHaveURL(/health=not_monitored/);
-  const tabName = await page.getByRole('radio', {name: /^Not monitored/}).innerText();
+  const tabName = await page.getByRole('tab', {name: /^Not monitored/}).innerText();
   // Decided in [69]: the tab is the "nothing scored yet" filter (Governance links to it); the groups still say what to do.
   expect(tabName.replace(/\s+/g, ' ')).toMatch(/^Not monitored 2$/);
   await expect(appRows(page)).toHaveCount(2);
@@ -150,7 +152,7 @@ test('ADV69-E6 a group collapsed on All stays usable: picking the Needs attentio
   await page.goto('/applications');
   await page.getByRole('button', {name: /^Collapse group /}).first().click();
   await expect(appRow(page, 'Portal Zeta'), 'precondition: the Need attention group is collapsed').toHaveCount(0);
-  await page.getByRole('radio', {name: /^Needs attention/}).click();
+  await page.getByRole('tab', {name: /^Needs attention/}).click();
   await expect(page).toHaveURL(/attention=1/);
   await expect(appRow(page, 'Portal Zeta'), 'the Needs attention view shows the app that needs attention').toHaveCount(1);
   await page.context().close();
@@ -182,7 +184,7 @@ test('ADV69-E7 exactly one primary button in every state: empty workspace, all a
   await page.setViewportSize({width: 360, height: 780});
   for (const url of ['/applications', '/applications?attention=1', '/applications?state=archived', '/applications?health=not_monitored']) {
     await page.goto(url);
-    await expect(page.getByRole('radiogroup', {name: 'Applications view'})).toBeVisible();
+    await expect(page.getByRole('tablist', {name: 'Applications view'})).toBeVisible();
     await expect(page.getByRole('button', {name: 'Add application', exact: true})).toBeVisible();
     expect(await primaries(page), `360 px ${url}`).toEqual(['Add application']);
     await expectNoHorizontalScroll(page);
@@ -192,7 +194,7 @@ test('ADV69-E7 exactly one primary button in every state: empty workspace, all a
 });
 
 test('ADV69-E8 keyboard: the arrow keys and Enter pick a view (kept in the URL), and Enter on a group toggle collapses it with focus kept', async ({browser}) => {
-  // [77] The view switch is a segmented control (a radio group): the arrow keys move the selection with the focus.
+  // [117] The view switch is tabs (a tablist, All first as in the Figma frame): the arrow keys move the focus, Enter picks.
   const {page, post, addApp} = await workspace(browser);
   const priced = await addApp('Portal Zeta');
   await addCheckedDependency(priced.id, 'left-pad', '1.3.0', '1.3.0');
@@ -200,12 +202,12 @@ test('ADV69-E8 keyboard: the arrow keys and Enter pick a view (kept in the URL),
   await addApp('Rota Planner');
 
   await page.goto('/applications');
-  await page.getByRole('radio', {name: /^All/, checked: true}).focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.getByRole('radio', {name: /^Needs attention/})).toBeFocused();
+  await page.getByRole('tab', {name: /^All/, selected: true}).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', {name: /^Needs attention/})).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/attention=1/);
-  await expect(page.getByRole('radio', {name: /^Needs attention/, checked: true})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Needs attention/, selected: true})).toBeVisible();
   await expect(appRow(page, 'Rota Planner')).toHaveCount(0);
 
   const toggle = page.getByRole('button', {name: /^Collapse group /}).first();
@@ -226,19 +228,19 @@ test('ADV69-E9 Back from an app, and the detail page\'s breadcrumb "Applications
   await addApp('Rota Planner');
 
   await page.goto('/applications');
-  await page.getByRole('radio', {name: /^Needs attention/}).click();
+  await page.getByRole('tab', {name: /^Needs attention/}).click();
   await expect(page).toHaveURL(/attention=1/);
   await page.getByRole('link', {name: 'Portal Zeta', exact: true}).click();
   await expect(page.getByRole('heading', {level: 1, name: 'Portal Zeta'})).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('radio', {name: /^Needs attention/, checked: true})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Needs attention/, selected: true})).toBeVisible();
   await expect(appRow(page, 'Rota Planner')).toHaveCount(0);
 
   await page.getByRole('link', {name: 'Portal Zeta', exact: true}).click();
   // [77] The breadcrumb's "Applications" replaced the "All applications" link.
   await page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'}).click();
   await expect(page).toHaveURL(/attention=1/);
-  await expect(page.getByRole('radio', {name: /^Needs attention/, checked: true})).toBeVisible();
+  await expect(page.getByRole('tab', {name: /^Needs attention/, selected: true})).toBeVisible();
   await page.context().close();
 });
 
@@ -278,15 +280,14 @@ test('ADV69-E12 "Needs attention" means one set of apps on this page: the header
 });
 
 test('ADV69-E13 the view switch points at the list it controls, and that list is named for screen readers', async ({browser}) => {
-  // [77] The tabs became a segmented control (a radio group, as the mockup shows): each segment's aria-controls names
-  // the list, now a labelled region instead of a tab panel.
+  // [117] Tabs again, as the Figma frame shows: each tab's aria-controls names the list, a labelled tab panel.
   const {page, addApp} = await workspace(browser);
   await addApp('Rota Planner');
   await page.goto('/applications');
-  const controls = await page.getByRole('radio', {name: /^All/, checked: true}).getAttribute('aria-controls');
+  const controls = await page.getByRole('tab', {name: /^All/, selected: true}).getAttribute('aria-controls');
   const panel = page.locator(`[id="${controls}"]`);
-  await expect(panel, 'precondition: the segment points at the list').toHaveCount(1);
-  await expect(panel).toHaveAttribute('role', 'region');
+  await expect(panel, 'precondition: the tab points at the list').toHaveCount(1);
+  await expect(panel).toHaveAttribute('role', 'tabpanel');
   await expect(panel).toHaveAttribute('aria-label', 'Applications list');
   await page.context().close();
 });
