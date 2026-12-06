@@ -9,7 +9,7 @@ import {OPERATOR_ACTOR} from './actor';
 import {archiveApp, createApp} from './apps';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
-import {addCredential, linkRepository, listCredentials, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
+import {addCredential, linkCodeLinkAfterSave, linkRepository, listCredentials, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
 
 /** [42] Read-only GitHub sync against a fake GitHub API: what is read, encrypted tokens, rotation and revocation. Fictional data only. */
 
@@ -191,6 +191,24 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     expect(await links()).toEqual([{appId, owner: 'octo-org', name: 'portal', credentialId: portal.id}]);
     expect(await history()).toEqual([]);
     expect(host.metadataCalls()).toEqual([{path: '/repos/octo-org/portal', token: TOKEN}]);
+  }, 60_000);
+
+  it('a save tries the tokens only when it can change something: a Code link changed, or no repository linked yet; a save that leaves the Code link of a linked application as it was makes no call', async () => {
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    const portal = await token('Portal', TOKEN);
+    await linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
+
+    // An edit of its name only: the Code link is what it was.
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, HARBOUR_URL, host.send);
+    expect(host.calls).toEqual([]);
+
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, 'https://github.com/octo-org/portal', host.send);
+    expect(host.calls).toEqual([{path: '/repos/harbour-digital/harbour-bookings', token: TOKEN}]);
+
+    const wiki = 'https://github.com/harbour-digital/harbour-wiki';
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, await newApp('Harbour Wiki', wiki), wiki, host.send);
+    expect(host.calls.map((call) => call.path)).toEqual(['/repos/harbour-digital/harbour-bookings', '/repos/harbour-digital/harbour-wiki']);
   }, 60_000);
 
   it('security: only the workspace\'s own tokens are tried, and a Code link on another host or with a name that could steer the URL calls nothing', async () => {

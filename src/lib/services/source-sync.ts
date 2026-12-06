@@ -401,9 +401,32 @@ export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, se
   return linkedCount;
 }
 
-/** [143] After an application is saved: links its Code link's repository when a connected token can read it, for at most CODE_LINK_ON_SAVE_DEADLINE_MS. */
-export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch): Promise<void> {
-  await unlessOutOfTime(() => linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), appId));
+/** [143] An application's Code link as stored, read before a save so the save can tell whether it changed; null for none. */
+export async function codeLinkOf(db: AppDatabase, workspaceId: string, appId: string): Promise<string | null> {
+  const [app] = isUuid(appId) ? await db.select({codeUrl: apps.repositoryUrl}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId))) : [];
+  return app?.codeUrl ?? null;
+}
+
+/**
+ * [143] After an application is saved: links its Code link's repository when a connected token can read it, for at most
+ * CODE_LINK_ON_SAVE_DEADLINE_MS. Only when the save can change something: the Code link is not `codeLinkBefore` (what it
+ * was before the save; null for a new application), or no repository is linked yet. The routes start it without waiting,
+ * so a save answers as fast as before; it never fails, and an error is logged by name only.
+ */
+export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string, appId: string, codeLinkBefore: string | null, send: typeof fetch = fetch): Promise<void> {
+  try {
+    const [app] = await db
+      .select({codeUrl: apps.repositoryUrl, linkedAppId: appRepositories.appId})
+      .from(apps)
+      .leftJoin(appRepositories, and(eq(appRepositories.workspaceId, apps.workspaceId), eq(appRepositories.appId, apps.id)))
+      .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
+    if (!app?.codeUrl || (app.linkedAppId !== null && app.codeUrl === codeLinkBefore)) {
+      return;
+    }
+    await unlessOutOfTime(() => linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), appId));
+  } catch (error: unknown) {
+    console.error('Code link follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
+  }
 }
 
 /** Unlinks the repository; the dependencies it brought stay until the next import or edit. */
