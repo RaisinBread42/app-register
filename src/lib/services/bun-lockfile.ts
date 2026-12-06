@@ -170,13 +170,14 @@ function readPackageMap(packages: unknown, fail: (problem: string) => Validation
   }
   return new Map(
     Object.entries(packages).map(([path, value]) => {
-      if (!Array.isArray(value) || typeof value[0] !== 'string') {
+      // Where its info is depends on the kind: a registry package [resolution, registry, info, integrity], a git one
+      // [resolution, info, tag], a tarball or folder [resolution, info], a workspace or link [resolution] (no info).
+      const info = !Array.isArray(value) || value.length < 2 ? undefined : typeof value[1] === 'string' ? value[2] : value[1];
+      const isShaped = Array.isArray(value) && typeof value[0] === 'string' && (value.length === 1 || isPlainObject(info));
+      if (!isShaped) {
         throw fail(`describes ${path} in a shape it cannot read`);
       }
-      // Where its info is depends on the kind: a registry package [resolution, registry, info, integrity], a git one
-      // [resolution, info, tag], a tarball or folder [resolution, info], a workspace [resolution]: the one object after it.
-      const info = value.slice(1).find((item) => isPlainObject(item));
-      return [path, {resolution: value[0], info: (info ?? {}) as Record<string, unknown>}];
+      return [path, {resolution: value[0] as string, info: (info ?? {}) as Record<string, unknown>}];
     }),
   );
 }
