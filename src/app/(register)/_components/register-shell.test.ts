@@ -4,25 +4,31 @@
  */
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {describe, expect, it, vi} from 'vitest';
-import {MEMBER_ROLE, ROUTES} from '@/lib/constants';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {MEMBER_ROLE, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
 import {PageFrame} from './PageFrame';
 import {RegisterShell, type NavCounts} from './RegisterShell';
 
+const location = vi.hoisted(() => ({pathname: '/applications', search: ''}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), refresh: vi.fn()}),
-  usePathname: () => '/applications',
+  usePathname: () => location.pathname,
+  useSearchParams: () => new URLSearchParams(location.search),
 }));
 vi.mock('../actions', () => ({removeDemoDataAction: vi.fn(), switchWorkspaceAction: vi.fn(), joinInvitationAction: vi.fn(), changePasswordAction: vi.fn(), signOutAction: vi.fn()}));
 
 const WORKSPACE = {id: 'ws-1', name: 'Default workspace'};
 const USER = {id: 'user-1', name: 'Alex Morgan', email: 'alex@example.test', role: MEMBER_ROLE.admin};
 
-function renderShell({counts = {today: 3, apps: 8, notices: 7}, hasDemoData = false}: {counts?: NavCounts; hasDemoData?: boolean | null} = {}) {
+function renderShell({
+  counts = {today: 3, apps: 8, notices: 7},
+  hasDemoData = false,
+  user = USER,
+}: {counts?: NavCounts; hasDemoData?: boolean | null; user?: typeof USER} = {}) {
   const frame = {crumbs: [{label: 'Applications'}], children: createElement('p', null, 'Page body')};
   const shell = {
     counts,
-    user: USER,
+    user,
     workspaces: {current: WORKSPACE, mine: [{...WORKSPACE, role: MEMBER_ROLE.admin}], invitations: []},
     hasDemoData,
     hasPasswordSignIn: true,
@@ -96,5 +102,53 @@ describe('[115] the redesigned shell', () => {
     expect(linkText(html, ROUTES.home)).toBe('Overview');
     expect(linkText(html, ROUTES.applications)).toBe('Applications');
     expect(linkText(html, ROUTES.notices)).toBe('Notices');
+  });
+});
+
+describe('[121] the Settings navigation in the side nav', () => {
+  afterEach(() => {
+    location.pathname = '/applications';
+    location.search = '';
+  });
+  const openSettings = (section: string) => {
+    location.pathname = ROUTES.settings;
+    location.search = `section=${section}`;
+  };
+  /** The nav item linking to a Settings section, `&` escaped as in the markup. */
+  const sectionLink = (html: string, section: (typeof SETTINGS_SECTION)[keyof typeof SETTINGS_SECTION]) => navLink(html, settingsRoute(section).replace('?', '\\?').replace('&', '&amp;'));
+
+  it('AC1: on a Settings page the sections show under Settings in their groups, in the Figma order, with the open one marked', () => {
+    openSettings(SETTINGS_SECTION.notifications);
+    const html = renderShell();
+    const order = ['Monitoring', 'Monitoring sources', 'Health scoring', 'Notifications', 'People &amp; access', 'People', 'Users', 'API keys', 'AI agents', 'Administration', 'Workspace', 'Data', 'Sharing'];
+    const positions = order.map((label) => html.indexOf(`>${label}<`, html.indexOf('>Settings<')));
+    expect(positions.every((position) => position > 0), 'every group and section shows after Settings').toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(sectionLink(html, SETTINGS_SECTION.notifications)).toContain('aria-current="page"');
+    expect(sectionLink(html, SETTINGS_SECTION.sources)).not.toContain('aria-current');
+  });
+
+  it('AC1: off Settings the side nav shows Settings alone, with no sections under it', () => {
+    const html = renderShell();
+    expect(linkText(html, ROUTES.settings)).toBe('Settings');
+    expect(html).not.toContain('Health scoring');
+  });
+
+  it('[37] a Member sees only the sections they may open, and an Admin-only section asked for marks their first', () => {
+    openSettings(SETTINGS_SECTION.apiKeys);
+    const html = renderShell({user: {...USER, role: MEMBER_ROLE.member}});
+    expect(html).toContain('>Monitoring sources<');
+    expect(html).toContain('>People<');
+    expect(html).toContain('>AI agents<');
+    for (const hidden of ['API keys', 'Users', 'Health scoring', 'Notifications', 'Administration', 'Sharing']) {
+      expect(html, hidden).not.toContain(`>${hidden}<`);
+    }
+    expect(sectionLink(html, SETTINGS_SECTION.sources)).toContain('aria-current="page"');
+  });
+
+  it("edge: a person's own page keeps People marked", () => {
+    location.pathname = `${ROUTES.settings}/${SETTINGS_SECTION.people}/person-1`;
+    const html = renderShell();
+    expect(sectionLink(html, SETTINGS_SECTION.people)).toContain('aria-current="page"');
   });
 });

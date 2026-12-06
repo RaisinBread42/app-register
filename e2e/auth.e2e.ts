@@ -65,11 +65,11 @@ test('an Admin adds a Member in Settings › Users; the Member signs in and sees
   const member = await freshPage(browser);
   await member.goto('/settings');
   await signIn(member, email, password);
-  await expect(member.getByRole('tab', {name: 'People'})).toBeVisible();
-  await expect(member.getByRole('tab', {name: 'API keys'})).toHaveCount(0);
-  await expect(member.getByRole('tab', {name: 'Users'})).toHaveCount(0);
+  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'People', exact: true})).toBeVisible();
+  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'API keys', exact: true})).toHaveCount(0);
+  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Users', exact: true})).toHaveCount(0);
   await member.goto('/settings?section=api-keys');
-  await expect(member.getByRole('tab', {name: 'Monitoring sources', selected: true})).toBeVisible();
+  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Monitoring sources', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(member.getByText(`Riley Member ${tag} · Member`)).toBeVisible();
   await member.context().close();
 });

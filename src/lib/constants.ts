@@ -79,6 +79,10 @@ export const SETTINGS_SECTIONS = Object.values(SETTINGS_SECTION);
 export const MEMBER_SETTINGS_SECTIONS: readonly SettingsSection[] = [SETTINGS_SECTION.sources, SETTINGS_SECTION.people, SETTINGS_SECTION.agents];
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
+/** [121] Settings › Notifications › Delivery history: the reminder deliveries or the weekly digests. */
+export const DELIVERY_HISTORY_TAB = {reminders: 'reminders', digests: 'digests'} as const;
+export type DeliveryHistoryTab = (typeof DELIVERY_HISTORY_TAB)[keyof typeof DELIVERY_HISTORY_TAB];
+
 export function settingsRoute(section: SettingsSection): string {
   return `${ROUTES.settings}?${new URLSearchParams({[UI_QUERY.section]: section})}`;
 }

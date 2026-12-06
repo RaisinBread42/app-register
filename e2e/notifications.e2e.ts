@@ -12,7 +12,7 @@ test.afterEach(async ({request}) => {
 
 test('sending stays off until a dry run lists what would go to whom; the section passes axe at every width', async ({page}) => {
   await page.goto('/settings?section=notifications');
-  await expect(page.getByRole('tab', {name: 'Notifications', selected: true})).toBeVisible();
+  await expect(page.getByRole('navigation').first().getByRole('link', {name: 'Notifications', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(page.getByText(/Off: nothing is sent/)).toBeVisible();
   const turnOn = page.getByRole('button', {name: 'Turn sending on'});
   await expect(turnOn).toBeDisabled();

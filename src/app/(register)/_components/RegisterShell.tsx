@@ -12,6 +12,7 @@ import {AppsIcon, GovernanceIcon, NoticesIcon, OverviewIcon, SettingsIcon} from 
 import {ShellMark, WorkspaceCard} from './Brand';
 import {CurrentUserProvider, CurrentWorkspaceProvider, PasswordSignInProvider, type CurrentWorkspace} from './current-user';
 import {DemoState} from './DemoBanner';
+import {SettingsNav} from './SettingsNav';
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -81,7 +82,14 @@ export function RegisterShell({
           </SideNavSection>
           <Divider />
           <SideNavSection title="Admin" isHeaderHidden>
-            {item('Settings', ROUTES.settings, SettingsIcon)}
+            {/* [121] On a Settings page its sections open under Settings, and the open section is the one marked. */}
+            {isUnder(pathname, ROUTES.settings) ? (
+              <SideNavItem label="Settings" href={ROUTES.settings} icon={SettingsIcon}>
+                <SettingsNav role={user.role} />
+              </SideNavItem>
+            ) : (
+              item('Settings', ROUTES.settings, SettingsIcon)
+            )}
           </SideNavSection>
         </SideNav>
       }>
