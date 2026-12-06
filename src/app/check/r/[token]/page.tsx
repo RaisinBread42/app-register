@@ -1,6 +1,6 @@
 import type {Metadata} from 'next';
 import {headers} from 'next/headers';
-import {HTTP_STATUS, ROUTES} from '@/lib/constants';
+import {HTTP_STATUS, ROUTES, STACK_CHECK_RESULT_DAYS} from '@/lib/constants';
 import {publicOriginOfPage} from '@/lib/public-origin';
 import {ApiError, publicApiClient, type StackCheck} from '@/lib/ui/api-client';
 import {AuthCard} from '../../../(auth)/AuthCard';
@@ -18,7 +18,7 @@ export default async function SharedCheckPage({params}: {params: Promise<{token:
   const check = await readCheck(token);
   if (!check) {
     return (
-      <AuthCard title="This result is no longer available" subtitle="Shared results are kept for 30 days. Run the free check again to see where the stack stands today.">
+      <AuthCard title="This result is no longer available" subtitle={`Shared results are kept for ${STACK_CHECK_RESULT_DAYS} days. Run the free check again to see where the stack stands today.`}>
         <GoneLink href={ROUTES.check} />
       </AuthCard>
     );
