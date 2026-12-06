@@ -21,6 +21,7 @@ import {
   PERSON_STATUS,
   SESSION_TOKEN_PREFIX,
   mayOnEntity,
+  type EntityAction,
   type EntityRole,
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, ROUTES, type ApiCall} from '@/lib/api/test/client';
@@ -57,6 +58,24 @@ const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
+/**
+ * The entity action each CIMA write requires, fixed here so a route that declares the wrong one fails S02. null: no
+ * entity role may make it (a tenant admin's write). A new CIMA write route must be added to this table.
+ */
+const REQUIRED_ACTION: Record<string, EntityAction | null> = {
+  'POST /api/cima/entities': null,
+  'PATCH /api/cima/entities/{id}': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/archive': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/roles': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/roles/{roleId}/remove': ENTITY_ACTION.manage,
+  // [96] Assets: a contributor records them.
+  'POST /api/cima/entities/{id}/assets': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/import': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/import/dry-run': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/assets/{assetId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/{assetId}/remove': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/{assetId}/evidence': ENTITY_ACTION.record,
+};
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
 const HOLDERS: [Holder, EntityRole, string][] = [
@@ -215,11 +234,19 @@ describe('[93] CIMA legal entities and entity roles API', () => {
 
     const before = await snapshot();
     const answered: string[] = [];
+    const roleOf = Object.fromEntries(HOLDERS.map(([holder, role]) => [holder, role])) as Record<Holder, EntityRole>;
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
       for (const template of CIMA_TEMPLATES) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
+          const key = `${method} ${template}`;
+          if (!(key in REQUIRED_ACTION)) {
+            answered.push(`${key} is not in REQUIRED_ACTION`);
+            continue;
+          }
+          const action = REQUIRED_ACTION[key];
+          const isRefused = action === null || !mayOnEntity(action, roleOf[holder], false);
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
-          if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);
+          if (isRefused !== (call.status === 403)) answered.push(`${holder} ${method} ${template} → ${call.status}`);
         }
       }
     }

@@ -46,6 +46,9 @@ export const KIND_LABEL: Record<AppKind, string> = {
   in_house: "In-house",
   citizen_built: "Citizen-built",
   vendor_service: "Vendor service",
+  infrastructure: "Infrastructure",
+  physical: "Physical asset",
+  interface: "Interface",
 };
 
 export const KIND_OPTIONS = APP_KINDS.map((kind) => ({
@@ -192,6 +195,11 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.entityArchived]: "archived the legal entity",
   [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
   [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
+  [AUDIT_ACTION.entityAssetLinked]: "linked an asset to",
+  [AUDIT_ACTION.entityAssetChanged]: "changed an asset of",
+  [AUDIT_ACTION.entityAssetRemoved]: "removed an asset from",
+  [AUDIT_ACTION.entityAssetEvidenceAdded]: "added evidence to an asset of",
+  [AUDIT_ACTION.entityAssetsImported]: "imported assets into",
 };
 
 /** [34] What was decided at a cancellation deadline. */

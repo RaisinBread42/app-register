@@ -34,6 +34,7 @@ import {
   type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
+  type AssetFactsInput,
   type StatusChangeInput,
   type UndoTarget,
 } from '@/lib/ui/api-client';
@@ -743,4 +744,52 @@ export async function removeEntityRoleAction(idempotencyKey: string, id: string,
   const result = await runAction(() => apiClient().removeEntityRole(idempotencyKey, id, roleId));
   refreshCima();
   return result;
+}
+
+/** [96] Links an application of the register to a legal entity as its asset, with its CIMA facts. */
+export async function linkEntityAssetAction(idempotencyKey: string, id: string, input: Partial<AssetFactsInput> & {appId: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkEntityAsset(idempotencyKey, id, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] Changes an asset's CIMA facts. */
+export async function updateEntityAssetAction(idempotencyKey: string, id: string, assetId: string, input: Partial<AssetFactsInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateEntityAsset(idempotencyKey, id, assetId, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] The application stops being the entity's asset; it stays in the register. */
+export async function removeEntityAssetAction(idempotencyKey: string, id: string, assetId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().removeEntityAsset(idempotencyKey, id, assetId));
+  refreshCima();
+  return result;
+}
+
+/** [96] Adds a link to evidence about an asset. */
+export async function addAssetEvidenceAction(idempotencyKey: string, id: string, assetId: string, input: {url: string; label: string}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addAssetEvidence(idempotencyKey, id, assetId, input));
+  refreshCima();
+  return result;
+}
+
+/** [96] The dry run of an asset CSV import: what each row would do. */
+export async function dryRunAssetImportAction(id: string, csv: string, onDuplicate: OnDuplicate): Promise<AppImportPlanResult> {
+  let plan: ImportPlan | undefined;
+  const result = await runAction(async () => {
+    plan = await apiClient().dryRunAssetImport(id, csv, onDuplicate);
+  });
+  return {...result, plan};
+}
+
+/** [96] Saves the accepted rows without an error, and links each to the entity. */
+export async function importAssetsAction(idempotencyKey: string, id: string, csv: string, options: {onDuplicate: OnDuplicate; planHash: string; acceptedLines: number[]}): Promise<AppImportResult> {
+  let counts: AppImportCounts | undefined;
+  const result = await runAction(async () => {
+    counts = await apiClient().importAssets(idempotencyKey, id, csv, options);
+  });
+  refreshApps();
+  refreshCima();
+  return {...result, counts};
 }
