@@ -45,4 +45,10 @@ describe('notice deadline alert dates', () => {
       '2024-02-29',
     ]);
   });
+
+  it('keeps a year before 1000 in four digits, so the date it gives reads back as a date', () => {
+    expect(alertDatesBeforeNoticeDeadline('0999-11-01', [30])).toEqual([
+      '0999-10-02',
+    ]);
+  });
 });

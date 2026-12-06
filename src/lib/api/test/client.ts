@@ -134,6 +134,14 @@ import * as cimaRisksRoute from '@/app/api/cima/entities/[id]/risks/route';
 import * as cimaRiskRoute from '@/app/api/cima/entities/[id]/risks/[riskId]/route';
 import * as cimaRiskApproveRoute from '@/app/api/cima/entities/[id]/risks/[riskId]/approve/route';
 import * as cimaRiskPolicyRoute from '@/app/api/cima/entities/[id]/risk-policy/route';
+import * as cimaAgreementsRoute from '@/app/api/cima/entities/[id]/agreements/route';
+import * as cimaAgreementRoute from '@/app/api/cima/entities/[id]/agreements/[agreementId]/route';
+import * as cimaAgreementVersionsRoute from '@/app/api/cima/entities/[id]/agreements/[agreementId]/versions/route';
+import * as cimaAgreementObligationsRoute from '@/app/api/cima/entities/[id]/agreements/[agreementId]/obligations/route';
+import * as cimaClauseRoute from '@/app/api/cima/entities/[id]/clauses/[clauseId]/route';
+import * as cimaClauseApproveRoute from '@/app/api/cima/entities/[id]/clauses/[clauseId]/approve/route';
+import * as cimaObligationRoute from '@/app/api/cima/entities/[id]/obligations/[obligationId]/route';
+import * as cimaContractRemindersRoute from '@/app/api/cima/entities/[id]/contract-reminders/route';
 import * as cimaControlsRoute from '@/app/api/cima/entities/[id]/controls/route';
 import * as cimaControlRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/route';
 import * as cimaControlApproveRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/approve/route';
@@ -263,6 +271,15 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/risks/{riskId}': cimaRiskRoute,
   '/api/cima/entities/{id}/risks/{riskId}/approve': cimaRiskApproveRoute,
   '/api/cima/entities/{id}/risk-policy': cimaRiskPolicyRoute,
+  // [98] Contract agreements, their versions, clauses and obligations, and the entity's contract reminders.
+  '/api/cima/entities/{id}/agreements': cimaAgreementsRoute,
+  '/api/cima/entities/{id}/agreements/{agreementId}': cimaAgreementRoute,
+  '/api/cima/entities/{id}/agreements/{agreementId}/versions': cimaAgreementVersionsRoute,
+  '/api/cima/entities/{id}/agreements/{agreementId}/obligations': cimaAgreementObligationsRoute,
+  '/api/cima/entities/{id}/clauses/{clauseId}': cimaClauseRoute,
+  '/api/cima/entities/{id}/clauses/{clauseId}/approve': cimaClauseApproveRoute,
+  '/api/cima/entities/{id}/obligations/{obligationId}': cimaObligationRoute,
+  '/api/cima/entities/{id}/contract-reminders': cimaContractRemindersRoute,
   '/api/cima/entities/{id}/controls': cimaControlsRoute,
   '/api/cima/entities/{id}/controls/{controlId}': cimaControlRoute,
   '/api/cima/entities/{id}/controls/{controlId}/approve': cimaControlApproveRoute,

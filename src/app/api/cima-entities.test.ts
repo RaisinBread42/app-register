@@ -122,6 +122,15 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': ENTITY_ACTION.approve,
   'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': ENTITY_ACTION.approve,
+  // [98] Contracts: a contributor records agreements, clauses and obligations, a reviewer approves a clause, the compliance owner sets the reminders.
+  'POST /api/cima/entities/{id}/agreements': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/agreements/{agreementId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/agreements/{agreementId}/versions': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/agreements/{agreementId}/obligations': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/clauses/{clauseId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/clauses/{clauseId}/approve': ENTITY_ACTION.approve,
+  'PATCH /api/cima/entities/{id}/obligations/{obligationId}': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/contract-reminders': ENTITY_ACTION.manage,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
