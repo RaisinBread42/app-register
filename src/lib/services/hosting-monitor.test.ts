@@ -164,6 +164,7 @@ describe('hosting check', () => {
       apps: 1,
       hosting: 3,
       failedSources: expect.arrayContaining(['Cloudflare status could not be reached (HTTP 503)', 'endoflife.date sent an unexpected format']),
+      notRead: 0,
     });
   });
 
@@ -238,10 +239,24 @@ describe('hosting check', () => {
 
     const summary = await refreshWorkspaceHostingHealth(t.db, t.workspaceId, {fetchText});
 
-    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: []});
+    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: [], notRead: 0});
     expect((await listHosting(t.db, otherWorkspace, theirApp))[0].healthCheckedAt).toBeNull();
     expect((await listHosting(t.db, t.workspaceId, retired))[0].healthCheckedAt).toBeNull();
     await expect(refreshHostingHealth(t.db, t.workspaceId, theirApp, {fetchText})).rejects.toThrow('App not found');
+  });
+
+  it('[110] the workspace check asks first for the row checked least recently, never checked first, so a check the deadline cut short continues where it stopped', async () => {
+    const cloudflare = await add({provider: 'Cloudflare', service: 'Workers'});
+    const azure = await add({provider: 'Azure', service: 'Database for PostgreSQL'});
+    await add({provider: 'Vercel', service: 'Hosting'});
+    const bodies = {[FEED_URL.cloudflare]: ALL_CLEAR, [FEED_URL.azure]: NO_AZURE_INCIDENTS, [FEED_URL.vercel]: ALL_CLEAR};
+    await refreshHostingHealth(t.db, t.workspaceId, appId, {fetchText: fakeFeeds(bodies).fetchText, only: [azure.id], now: new Date('2026-12-04T08:00:00Z')});
+    await refreshHostingHealth(t.db, t.workspaceId, appId, {fetchText: fakeFeeds(bodies).fetchText, only: [cloudflare.id], now: new Date('2026-12-04T09:00:00Z')});
+    const feeds = fakeFeeds(bodies);
+
+    await refreshWorkspaceHostingHealth(t.db, t.workspaceId, {fetchText: feeds.fetchText});
+
+    expect(feeds.requested.filter((url) => Object.values(FEED_URL).includes(url))).toEqual([FEED_URL.vercel, FEED_URL.azure, FEED_URL.cloudflare]);
   });
 
   // The same rules as the dependency check.
@@ -322,7 +337,7 @@ describe('hosting check', () => {
 
     const summary = await refreshWorkspaceHostingHealth(t.db, t.workspaceId, {fetchText});
 
-    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: []});
+    expect(summary).toEqual({apps: 1, hosting: 1, failedSources: [], notRead: 0});
     expect((await listHosting(t.db, t.workspaceId, second))[0]).toMatchObject({healthCheckedAt: null, healthError: null});
     expect((await listHosting(t.db, t.workspaceId, appId))[0].healthCheckedAt).not.toBeNull();
   });

@@ -37,6 +37,7 @@ import {appDependencies, appHosting, appNoticeMatches, apps, notices, people, ty
 import {findRuntime, findService} from '@/lib/hosting-catalog';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {extractSummary} from '@/lib/notice-summary';
+import {timeLeft} from '@/lib/source-read';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
 import {areNoticeSummariesEnabled} from './notice-summary-settings';
@@ -429,14 +430,28 @@ export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string,
   return resolved;
 }
 
-/** Syncs every active app in the workspace (the daily job), one app at a time; one bad app never stops the rest. */
-export async function syncWorkspaceNotices(db: AppDatabase, workspaceId: string, now = new Date(), today = todayIso()): Promise<number> {
+/**
+ * Syncs every active app in the workspace (the daily job), one app at a time; one bad app never stops the rest. `apps`
+ * counts the apps synced. [110] No app is started after the daily job call's `deadline`: `notRead` counts those, and
+ * the next call syncs the workspace again.
+ */
+export async function syncWorkspaceNotices(
+  db: AppDatabase,
+  workspaceId: string,
+  now = new Date(),
+  today = todayIso(),
+  deadline?: Date,
+): Promise<{apps: number; notRead: number}> {
   const rows = await db.select({id: apps.id}).from(apps).where(activeAppsIn(workspaceId));
-  let synced = 0;
-  for (const row of rows) {
+  const synced = {apps: 0, notRead: 0};
+  for (const [index, row] of rows.entries()) {
+    if (timeLeft(deadline) === 0) {
+      synced.notRead = rows.length - index;
+      break;
+    }
     try {
       await syncAppNotices(db, workspaceId, row.id, now, today);
-      synced += 1;
+      synced.apps += 1;
     } catch (error) {
       console.error('Notice sync failed for an app', {name: (error as Error | undefined)?.name, code: errorCode(error)});
     }

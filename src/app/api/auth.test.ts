@@ -65,6 +65,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/settings/source-credentials'],
   ['POST', '/api/settings/source-credentials/{id}/rotate'],
   ['POST', '/api/settings/source-credentials/{id}/revoke'],
+  ['GET', '/api/settings/source-credentials/{id}/repositories'],
   ['POST', '/api/apps/{id}/repository'],
   ['DELETE', '/api/apps/{id}/repository'],
   ['POST', '/api/sources/sync'],

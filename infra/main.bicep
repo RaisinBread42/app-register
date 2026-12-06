@@ -19,7 +19,7 @@ param postgresPassword string
 param uiPassword string = ''
 
 @secure()
-@description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). Empty on the first deploy, before any key exists.')
+@description('Full-access bearer key for the daily refresh-and-send job. The UI acts with each user\'s session instead ([37]). [110] The app holds it too, so the job\'s five calls cover every workspace. Empty on the first deploy, before any key exists.')
 param uiApiKey string = ''
 
 @secure()
@@ -139,7 +139,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
       secrets: concat(
         [{name: 'database-url', value: databaseUrl}],
         empty(uiPassword) ? [] : [{name: 'ui-password', value: uiPassword}],
-        empty(credentialsKey) ? [] : [{name: 'credentials-key', value: credentialsKey}]
+        empty(credentialsKey) ? [] : [{name: 'credentials-key', value: credentialsKey}],
+        // [110] The daily job's key, the same secret the job sends.
+        empty(uiApiKey) ? [] : [{name: 'ui-api-key', value: uiApiKey}]
       )
     }
     template: {
@@ -163,6 +165,8 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
             ],
             // [37] The UI needs no API key: it acts with each user's session. UI_PASSWORD only until the first Admin exists.
             empty(uiPassword) ? [] : [{name: 'UI_PASSWORD', secretRef: 'ui-password'}],
+            // [110] Only to recognise the daily job's bearer: on its five calls the app then runs every workspace's work.
+            empty(uiApiKey) ? [] : [{name: 'APP_REGISTER_API_KEY', secretRef: 'ui-api-key'}],
             // [42] Encrypts source tokens at rest; without it the GitHub sync cannot be set up.
             empty(credentialsKey) ? [] : [{name: 'CREDENTIALS_KEY', secretRef: 'credentials-key'}],
             // [82] Sign-in: local until authProvider is cognito. The Cognito ids are public values, not secrets.
@@ -194,7 +198,9 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
 // zone (once per person and week), and does nothing while it is off in Settings › Notifications.
 // [41] Last, the retention policy: deliveries older than two years are removed (audit events are kept).
 // [42] First of all, the linked GitHub repositories are read, so the health refresh checks what they declare.
-var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.SYNC_URL,process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});console.log(r.status,await r.text());ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
+// [110] Each call covers every workspace, because the app holds the same key. An answer without "scope":"all" ran for
+// one workspace only (the app's APP_REGISTER_API_KEY unset, different or revoked): the job says so and fails.
+var refreshScript = '(async()=>{let ok=true;for(const u of [process.env.SYNC_URL,process.env.REFRESH_URL,process.env.SEND_URL,process.env.DIGEST_URL,process.env.RETENTION_URL]){try{const r=await fetch(u,{method:"POST",headers:{authorization:"Bearer "+process.env.APP_REGISTER_API_KEY},signal:AbortSignal.timeout(280000)});const t=await r.text();console.log(r.status,t);if(!t.includes(`"scope":"all"`)){console.error("Ran for one workspace only: APP_REGISTER_API_KEY on the app is unset, differs from the job key, or the key is revoked");ok=false}ok=ok&&r.ok}catch(e){console.error(e.name);ok=false}}process.exit(ok?0:1)})()'
 
 resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empty(uiApiKey)) {
   name: '${name}-refresh'
@@ -208,7 +214,7 @@ resource refreshJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(image) && !empt
     configuration: {
       triggerType: 'Schedule'
       scheduleTriggerConfig: {cronExpression: '17 5 * * *', parallelism: 1, replicaCompletionCount: 1} // 05:17 UTC daily
-      replicaTimeout: 1500 // [41][42] five calls of at most 280 s each
+      replicaTimeout: 1500 // [41][42] five calls; the job waits at most 280 s for each, and [110] the app starts no work after 240 s of one (DAILY_JOB_CALL_DEADLINE_MS)
       replicaRetryLimit: 1
       registries: [{server: registry.properties.loginServer, identity: identity.id}]
       secrets: [{name: 'ui-api-key', value: uiApiKey}]

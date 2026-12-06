@@ -9,6 +9,7 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  DISCOVERY_MAX_REPOSITORIES,
   MCP_ACCEPT,
   MCP_PATH,
   MCP_REQUEST_MAX_BYTES,
@@ -137,6 +138,9 @@ import {
   PROPOSAL_STATUSES,
   SYNC_SOURCES,
   BYTES_PER_KB,
+  DAILY_JOB_NOT_REACHED,
+  DAILY_JOB_SCOPE,
+  SOURCE_NOT_READ,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
   STACK_CHECK_FINDINGS,
   STACK_CHECK_INPUT_MAX_BYTES,
@@ -210,6 +214,46 @@ const planLimited = json(
   `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
 );
 const errorsAtPlanLimit = {...errors, 403: planLimited};
+
+/** [110] A source the daily job call's deadline stopped: it keeps what it had. */
+const notRead = {const: SOURCE_NOT_READ, description: 'The call\'s deadline stopped this read; it keeps what it had'};
+
+/**
+ * [110] A daily job call's 200 and 500: the route's own answer for the caller's workspace; or, for the operator's job
+ * credential (the bearer equal to the server's APP_REGISTER_API_KEY), `scope: all` and every workspace's answer by id
+ * only, and 500 when any workspace failed (the others still ran) or was not reached before the call's deadline.
+ */
+function dailyJob(answer: Schema, description: string) {
+  const everyWorkspace = strict({
+    scope: {const: DAILY_JOB_SCOPE.all, description: 'Ran for every workspace. An answer without scope ran for the caller\'s own workspace only'},
+    workspaceCount: {...count, description: 'How many workspaces it ran for'},
+    workspaces: {
+      type: 'array',
+      description:
+        'One entry per workspace, by id only, in the order the call took them: for the sources sync and the health refresh, least recently read or checked first (never first; nothing to read last in the sync, nothing to check first in the health refresh); oldest first otherwise',
+      items: {
+        oneOf: [
+          strict({workspaceId: id, isOk: {const: true}, answer}),
+          strict({
+            workspaceId: id,
+            isOk: {const: false},
+            status: {type: 'integer', description: 'The status this workspace\'s own call would have answered; 503 when it was not reached'},
+            error: {
+              ...text,
+              description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline came before this workspace's turn or stopped part of its work`,
+            },
+            message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one), or what the deadline stopped'},
+          }),
+        ],
+      },
+    },
+  });
+  return {
+    200: json({oneOf: [answer, everyWorkspace]}, `${description}; the operator's job credential gets every workspace's answer`),
+    500: json({oneOf: [ref('Error'), everyWorkspace]}, 'Unexpected error; for the operator\'s job credential, a workspace failed or was not reached, and the others still ran'),
+  };
+}
+
 const mcpMessage = ref('McpMessage');
 
 const pathId = (name: string, description: string) => ({
@@ -389,7 +433,7 @@ const dependencyMonitoring = {
 const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
-  unavailable: {...count, description: 'A source gave no usable answer; the previous result was kept'},
+  unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
   advisories: {...count, description: 'Advisories now known across the checked dependencies'},
 };
 
@@ -744,7 +788,11 @@ const schemas = {
     removed: {...count, description: 'Imported earlier and no longer in the file'},
   }),
   DependencyRefresh: strict(refreshCounts),
-  WorkspaceDependencyRefresh: strict({apps: {...count, description: 'Active apps with dependencies'}, ...refreshCounts}),
+  WorkspaceDependencyRefresh: strict({
+    apps: {...count, description: 'Active apps with dependencies'},
+    ...refreshCounts,
+    notRead: {...count, description: '[110] Apps the daily job call\'s deadline stopped before every package was asked: they keep what they had'},
+  }),
   PackageFile: {
     type: 'object',
     description:
@@ -775,6 +823,7 @@ const schemas = {
     apps: {...count, description: 'Active apps a hosting answer was stored for'},
     hosting: {...count, description: 'Hosting rows an answer was stored on'},
     failedSources: {type: 'array', items: text, description: 'Sources that could not be read, each named once'},
+    notRead: {...count, description: '[110] Hosting rows the daily job call\'s deadline left unchecked: they keep what they had'},
   }),
   HostingCatalog: strict({
     providers: {
@@ -1040,6 +1089,12 @@ const schemas = {
     verifiedBy: {...text, description: 'Who entered it, or the source it was imported from'},
     createdAt: timestamp,
   }),
+  RepositoryChoice: strict({
+    owner: {...text, description: 'GitHub: the organisation. Azure DevOps: the organization. What linking it sends as owner'},
+    project: {...nullable('string'), description: 'Azure DevOps: the project; null for GitHub'},
+    name: text,
+    isArchived: {type: 'boolean', description: 'Archived on GitHub (or disabled there), or disabled on Azure DevOps'},
+  }),
   RepositorySync: strict({appId: id, isOk: {type: 'boolean'}, manifestFile: nullable('string', {enum: [...MANIFEST_FILES, null]}), error: nullable('string')}),
   NotificationSettingsView: strict({
     settings: strict({
@@ -1257,7 +1312,8 @@ export const openApiSpec = {
       'Register of bought SaaS and in-house apps. Every request except this document needs ' +
       '`Authorization: Bearer <API key>`; the key decides the workspace. Keys created in Settings ' +
       'are scoped to the applications register (apps, dependencies, hosting); keys from ' +
-      '`npm run api-key:create` (including APP_REGISTER_API_KEY) have full access. Expired and ' +
+      '`npm run api-key:create` (including APP_REGISTER_API_KEY) have full access. [110] On the daily job\'s five calls, ' +
+      'the bearer equal to the server\'s own APP_REGISTER_API_KEY runs the work for every workspace. Expired and ' +
       'revoked keys get 401; a scoped key on an out-of-scope route gets 403. POST and PATCH need an ' +
       '`Idempotency-Key` header (except the refresh endpoints, which are safe to repeat). Dates are YYYY-MM-DD; timestamps are ISO 8601 UTC.',
   },
@@ -1809,9 +1865,16 @@ export const openApiSpec = {
         summary: 'Run both checks for every active app: dependencies, then hosting (the daily scheduled job calls this)',
         description: 'Safe to repeat, so it needs no Idempotency-Key.',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
-              refresh: strict({dependencies: ref('WorkspaceDependencyRefresh'), hosting: ref('WorkspaceHostingRefresh')}),
+              refresh: strict({
+                dependencies: ref('WorkspaceDependencyRefresh'),
+                hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check and there were hosting rows to check'},
+                notices: strict({
+                  apps: {...count, description: 'Active apps whose notices and daily score were brought up to date'},
+                  notRead: {...count, description: '[110] Active apps the daily job call\'s deadline came before: the next call syncs the workspace again'},
+                }),
+              }),
             }),
             'Checked',
           ),
@@ -1868,7 +1931,7 @@ export const openApiSpec = {
           'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
           'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key.',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               send: strict({
                 isSendingEnabled: {type: 'boolean'},
@@ -1963,7 +2026,7 @@ export const openApiSpec = {
         summary:
           '[40] The daily job sends each recipient the digest of the last complete week (Monday to Sunday in the digest time zone), once per person and week (Admin only). Does nothing while the digest is off or the workspace holds demo data; safe to repeat, no Idempotency-Key',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               digest: strict({
                 isSendingEnabled: {type: 'boolean'},
@@ -2018,6 +2081,36 @@ export const openApiSpec = {
           '[42][53] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. Needs an Idempotency-Key; a service-level repeat changes nothing',
         parameters: [pathId('id', 'Token id'), idempotencyKey],
         responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
+      },
+    },
+    '/api/settings/source-credentials/{id}/repositories': {
+      get: {
+        summary: '[113] The repositories this token can see, read from the code host now for the Repository field (Admin only). Nothing is stored and the token is never answered',
+        description:
+          `[84]'s list: a GitHub organisation's repositories, or an Azure DevOps project's, at most ${DISCOVERY_MAX_REPOSITORIES} (isCapped says more were left unread; total says how many in all when the code host does). ` +
+          'Only the list is read. organization (and project for Azure DevOps) names where to look for a token that names none, checked as when a token is added; a token that names none and no organization is 400, so is an organization or project for a token that names its own (it lists only that one), and so is a revoked token. ' +
+          '503 with the reason when the code host cannot be read (the token refused, the code host down): never an empty list on an error.',
+        parameters: [
+          pathId('id', 'Token id'),
+          {name: API_QUERY.organization, in: 'query', description: 'Only for a token that names no organisation (400 for one that does): the GitHub organisation, or the Azure DevOps organization', schema: text},
+          {name: API_QUERY.project, in: 'query', description: 'Azure DevOps, with organization: the project', schema: text},
+        ],
+        responses: {
+          200: json(
+            strict({
+              repositories: {type: 'array', maxItems: DISCOVERY_MAX_REPOSITORIES, items: ref('RepositoryChoice'), description: 'By name'},
+              isCapped: {type: 'boolean', description: `The code host has more than ${DISCOVERY_MAX_REPOSITORIES}: only the first are listed`},
+              total: {...nullable('integer'), description: 'How many in all, when the code host says (Azure DevOps does; GitHub only says that more follow)'},
+            }),
+            'Repositories',
+          ),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+          503: json(ref('Error'), 'The code host could not be read: the token refused, or the code host down or too slow'),
+        },
       },
     },
     '/api/apps/{id}/repository': {
@@ -2281,17 +2374,20 @@ export const openApiSpec = {
       post: {
         summary: '[42] The daily job reads every linked repository of an active application, then [86] Azure and [87] Microsoft Entra ID (Admin only). Safe to repeat',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
-              sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}),
-              azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
-              entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
+              sync: strict({
+                synced: {type: 'integer'},
+                failed: {type: 'integer'},
+                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had'},
+              }),
+              azure: {oneOf: [ref('AzureSync'), notRead, {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
+              entra: {oneOf: [ref('EntraSync'), notRead, {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
             }),
             'Synced',
           ),
           401: errors[401],
           403: errors[403],
-          500: errors[500],
         },
       },
     },
@@ -2556,7 +2652,7 @@ export const openApiSpec = {
       post: {
         summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               retention: strict({
                 before: timestamp,
@@ -2569,7 +2665,6 @@ export const openApiSpec = {
           ),
           401: errors[401],
           403: errors[403],
-          500: errors[500],
         },
       },
     },
