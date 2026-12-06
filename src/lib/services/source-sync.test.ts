@@ -138,7 +138,10 @@ function fakeCodeLinkHost(readers: Record<string, string[]>) {
   return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/'))};
 }
 
-/** [143] A daily call with room for this many calls to the code host (a read is two): the next one is past its deadline. */
+/** [143] Calls a read of the fake host takes: the metadata, package.json, then each lockfile ([132]). */
+const READ_CALLS = 4;
+
+/** [143] A daily call with room for this many calls to the code host: the next one is past its deadline. */
 function callWithRoomFor(calls: number, send: typeof fetch): typeof fetch {
   let room = calls;
   return (input, init) => (room-- > 0 ? send(input, init) : Promise.reject(new DeadlinePassedError()));
@@ -168,6 +171,19 @@ describe('[143] each Code link a connected token can read is linked and read, wi
   const links = () => t.db.select({appId: appRepositories.appId, owner: appRepositories.owner, name: appRepositories.name, credentialId: appRepositories.credentialId}).from(appRepositories);
   const history = () =>
     t.db.select({appId: auditEvents.appId, actor: auditEvents.actor, from: auditEvents.fromValue, to: auditEvents.toValue, note: auditEvents.note}).from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.repositoryLinked));
+  /** Another workspace, Fabrikam, with one repository read just now. */
+  const otherWorkspaceReadNow = async () => {
+    const other = newId();
+    await t.db.insert(workspaces).values({id: other, name: 'Fabrikam', slug: 'fabrikam'});
+    const otherToken = await addCredential(t.db, other, {label: 'Fabrikam', token: OTHER_TOKEN}, ACTOR);
+    const otherOwner = (await createPerson(t.db, other, {name: 'Quinn Owner', email: 'quinn@example.test'})).id;
+    const otherApp = (await createApp(t.db, other, {name: 'Fabrikam Drive', kind: APP_KIND.inHouse, ownerId: otherOwner, repositoryUrl: null})).id;
+    await linkRepository(t.db, other, otherApp, {owner: 'fabrikam', name: 'drive', credentialId: otherToken.id});
+    await syncAllRepositories(t.db, other, fakeCodeLinkHost({'fabrikam/drive': [OTHER_TOKEN]}).send);
+    return other;
+  };
+  /** The daily sources sync's order of this test's workspace and `other`. */
+  const dailyOrder = async (other: string) => (await listWorkspaceIdsBySourceStaleness(t.db)).filter((id) => id === t.workspaceId || id === other);
 
   it('AC1: the daily read links an application to the repository in its Code link with a token that can read it, its organisation\'s token first, records it in history like a link by hand, and reads it', async () => {
     const appId = await newApp('Harbour Bookings', HARBOUR_URL);
@@ -271,7 +287,7 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     // The link is read first and fails (its token revoked); then it is moved to the token that can read it, and read.
     expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 1, notRead: 0});
     expect(await links()).toEqual([{appId, owner: 'Harbour-Digital', name: 'Harbour-Bookings', credentialId: second.id}]);
-    expect((await history()).map((event) => event.note)).toEqual(['GitHub, in place of the repository linked before']);
+    expect((await history()).map((event) => event.note)).toEqual(['GitHub, linked again with another token']);
   }, 60_000);
 
   it('[143] review: a token stored before CREDENTIALS_KEY changed cannot be opened, so it is passed over: the daily read and Check now carry on, and a token that can read links and reads', async () => {
@@ -326,13 +342,17 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
 
     const runs = [];
-    for (const send of [callWithRoomFor(3, host.send), callWithRoomFor(3, host.send), callWithRoomFor(3, host.send)]) {
+    for (const send of [callWithRoomFor(READ_CALLS + 1, host.send), callWithRoomFor(READ_CALLS + 1, host.send), callWithRoomFor(READ_CALLS + 1, host.send)]) {
       runs.push(await syncAllRepositories(t.db, t.workspaceId, send));
     }
 
-    // Each call reads the linked repository, tries one Code link, and leaves two (the one it stopped, the one not reached).
-    expect(runs).toEqual(Array(3).fill({synced: 1, failed: 0, notRead: 2}));
-    expect(host.calls.map((call) => call.path).filter((path) => path.includes('legacy')).sort()).toEqual([1, 2, 3].map((n) => `/repos/harbour-digital/harbour-legacy-${n}`));
+    // Each call reads the linked repository and tries one Code link; those never tried that it leaves count as not read.
+    expect(runs).toEqual([
+      {synced: 1, failed: 0, notRead: 2},
+      {synced: 1, failed: 0, notRead: 1},
+      {synced: 1, failed: 0, notRead: 0},
+    ]);
+    expect(host.calls.map((call) => call.path).filter((path) => path.includes('legacy'))).toEqual([1, 2, 3].map((n) => `/repos/harbour-digital/harbour-legacy-${n}`));
   }, 60_000);
 
   it("[143] review: a link made meanwhile (by Check now) is kept: a save's follow-up still reading links nothing more, so history has one link and Check now's read stays", async () => {
@@ -358,31 +378,77 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     expect(await t.db.select({manifestFile: appRepositories.manifestFile, isRead: sql<boolean>`${appRepositories.syncedAt} is not null`}).from(appRepositories)).toEqual([{manifestFile: 'package-lock.json', isRead: true}]);
   }, 60_000);
 
-  it('[143] review: an attempt the deadline cut short goes to the back, so a slow Code link never keeps first place, and link work the deadline left undone counts as not read', async () => {
+  it('[143] review: an attempt the deadline cut short goes to the back, so a slow Code link never keeps first place, and a Code link never tried that the deadline left counts as not read', async () => {
     await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
     await token('Any repository', OTHER_TOKEN);
     await newApp('Harbour Monorepo', 'https://github.com/harbour-digital/harbour-monorepo');
     const bookings = await newApp('Harbour Bookings', HARBOUR_URL);
     const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]});
 
-    // Room for one call: the monorepo's first token is tried, and the deadline stops its second; Harbour Bookings is not reached.
-    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(1, host.send))).toEqual({synced: 0, failed: 0, notRead: 2});
-    // Room for two: Harbour Bookings goes first now and is linked; its read and the monorepo are left for the next call.
-    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(2, host.send))).toEqual({synced: 0, failed: 0, notRead: 2});
+    // Room for one call: the monorepo's first token is tried, and the deadline stops its second; Harbour Bookings, never
+    // tried, is not reached.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(1, host.send))).toEqual({synced: 0, failed: 0, notRead: 1});
+    // Room for a read: Harbour Bookings goes first now and is linked; its read is left for the next call, and the
+    // monorepo, tried already, has had its turn.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(READ_CALLS, host.send))).toEqual({synced: 0, failed: 0, notRead: 1});
     expect((await links()).map((link) => link.appId)).toEqual([bookings]);
   }, 60_000);
 
   it('[143] review: in the daily job, a workspace whose only work is a Code link never tried goes before one read just now', async () => {
-    const other = newId();
-    await t.db.insert(workspaces).values({id: other, name: 'Fabrikam', slug: 'fabrikam'});
-    const otherToken = await addCredential(t.db, other, {label: 'Fabrikam', token: OTHER_TOKEN}, ACTOR);
-    const otherOwner = (await createPerson(t.db, other, {name: 'Quinn Owner', email: 'quinn@example.test'})).id;
-    const otherApp = (await createApp(t.db, other, {name: 'Fabrikam Drive', kind: APP_KIND.inHouse, ownerId: otherOwner, repositoryUrl: null})).id;
-    await linkRepository(t.db, other, otherApp, {owner: 'fabrikam', name: 'drive', credentialId: otherToken.id});
-    await syncAllRepositories(t.db, other, fakeCodeLinkHost({'fabrikam/drive': [OTHER_TOKEN]}).send);
+    const other = await otherWorkspaceReadNow();
     await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
     await newApp('Harbour Bookings', HARBOUR_URL);
 
-    expect((await listWorkspaceIdsBySourceStaleness(t.db)).filter((id) => id === t.workspaceId || id === other)).toEqual([t.workspaceId, other]);
+    expect(await dailyOrder(other)).toEqual([t.workspaceId, other]);
+  }, 60_000);
+
+  it('[143] review: Code links already tried that no token can read neither count as not read nor keep their workspace first: a call that leaves them is done, and a workspace read since goes before', async () => {
+    await token('Any repository', OTHER_TOKEN);
+    for (const n of [1, 2, 3]) {
+      await newApp(`Harbour Legacy ${n}`, `https://github.com/harbour-digital/harbour-legacy-${n}`);
+    }
+    const host = fakeCodeLinkHost({});
+    // Each is tried once, with one call, and none can be linked.
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 0, failed: 0, notRead: 0});
+
+    // Room for one try: the two the deadline leaves were tried before, so nothing is left undone.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(1, host.send))).toEqual({synced: 0, failed: 0, notRead: 0});
+    const other = await otherWorkspaceReadNow();
+    expect(await dailyOrder(other)).toEqual([other, t.workspaceId]);
+  }, 60_000);
+
+  it('[143] review: a Code link the deadline stopped before its first call keeps its place: only a call sent counts as an attempt, so one never tried still goes first in the next call', async () => {
+    const portal = await token('Any repository', TOKEN);
+    const portalApp = await newApp('Northwind Portal', null);
+    await linkRepository(t.db, t.workspaceId, portalApp, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    const bookings = await newApp('Harbour Bookings', HARBOUR_URL);
+    await newApp('Harbour Legacy', 'https://github.com/harbour-digital/harbour-legacy');
+    const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN], 'harbour-digital/harbour-bookings': [TOKEN]});
+    const codeLinkCalls = () => host.calls.map((call) => call.path).filter((path) => path.startsWith('/repos/harbour-digital/'));
+
+    // The linked repository's read uses the whole call: the link step starts past the deadline and calls nothing.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(READ_CALLS, host.send))).toEqual({synced: 1, failed: 0, notRead: 2});
+    expect(codeLinkCalls()).toEqual([]);
+
+    // Room for the read and one Code link's: Harbour Bookings, never tried and added first, is still first, and is linked.
+    await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(2 * READ_CALLS, host.send));
+    expect(codeLinkCalls()[0]).toBe('/repos/harbour-digital/harbour-bookings');
+    expect((await links()).map((link) => link.appId)).toContain(bookings);
+  }, 60_000);
+
+  it('[143] review: history says what a link from a Code link replaced: the same repository linked again with another token (its token revoked), or another repository', async () => {
+    const revoked = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const bookings = await newApp('Harbour Bookings', HARBOUR_URL);
+    await linkRepository(t.db, t.workspaceId, bookings, {owner: 'harbour-digital', name: 'harbour-bookings', credentialId: revoked.id});
+    const wiki = await newApp('Harbour Wiki', 'https://github.com/harbour-digital/harbour-wiki');
+    await linkRepository(t.db, t.workspaceId, wiki, {owner: 'harbour-digital', name: 'harbour-legacy', credentialId: revoked.id});
+    await revokeCredential(t.db, t.workspaceId, revoked.id, ACTOR);
+    await token('Any repository', OTHER_TOKEN);
+
+    await syncAllRepositories(t.db, t.workspaceId, fakeCodeLinkHost({'harbour-digital/harbour-bookings': [OTHER_TOKEN], 'harbour-digital/harbour-wiki': [OTHER_TOKEN]}).send);
+    expect(Object.fromEntries((await history()).map((event) => [event.appId, event.note]))).toEqual({
+      [bookings]: 'GitHub, linked again with another token',
+      [wiki]: 'GitHub, in place of the repository linked before',
+    });
   }, 60_000);
 });

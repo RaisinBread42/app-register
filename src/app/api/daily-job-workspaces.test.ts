@@ -387,6 +387,32 @@ describe('[110] the nightly job reads every workspace', () => {
     }
   }, 60_000);
 
+  it('[143] review: linking Code links gets a share of the call, so a client with many no token can read never keeps the default workspace from being read each night', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The client is on the paid plan with 40 apps whose Code links its token cannot read, each try taking 20 s of the call's 240 s.
+    await setWorkspacePlan(t.db, client, PLAN.paid, SYSTEM_ACTOR);
+    const legacy = Array.from({length: 40}, (_, index) => `/repos/harbour-org/legacy-${index + 1}`);
+    for (const [index, path] of legacy.entries()) {
+      await createApp(t.db, client, {name: `Harbour Legacy ${index + 1}`, kind: APP_KIND.inHouse, ownerId: rileyId, repositoryUrl: `https://github.com${path.replace('/repos', '')}`});
+    }
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      if (legacy.includes(String(input).replace(GITHUB_API_URL, ''))) {
+        vi.setSystemTime(Date.now() + 20_000);
+      }
+      return github.send(input, init);
+    }) as typeof fetch);
+    const firstNight = Date.now();
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
+      github.asked.length = 0;
+      // The job's call, then its retry (replicaRetryLimit: 1).
+      await callApi(jobKey, 'POST', '/api/sources/sync');
+      await callApi(jobKey, 'POST', '/api/sources/sync');
+      expect(github.asked, `night ${night + 1}: the default workspace is read`).toContain('/repos/octo-org/portal');
+    }
+  }, 60_000);
+
   it('[110] a workspace with nothing to read goes last in the sources sync, and one with nothing to check goes first in the health refresh', async () => {
     const quiet = (await createWorkspace(t.db, morganId, 'Quiet Studio', null, new Date(), nextVisitor())).id;
     const order = (body: {workspaces: WorkspaceRun[]}) => body.workspaces.map((run) => run.workspaceId);

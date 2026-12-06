@@ -3866,7 +3866,7 @@ export const openApiSpec = {
               sync: strict({
                 synced: {type: 'integer'},
                 failed: {type: 'integer'},
-                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had. [143] Also the Code links it stopped before or during their link attempt: the next call tries them'},
+                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had. [143] Also the Code links never tried that it left: the next call tries them first'},
               }),
               azure: {oneOf: [ref('AzureSync'), notRead, {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
               entra: {oneOf: [ref('EntraSync'), notRead, {type: 'null'}], description: '[87] Null when Entra ID is not connected'},

@@ -1669,6 +1669,12 @@ export const DAILY_JOB_CALL_DEADLINE_MS = 240_000;
  * call moves on to that workspace's other work and the next workspace, so no workspace's packages use the whole call.
  */
 export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
+/**
+ * [143] How long one workspace's linking of Code links may take in a daily job call, never past the call's deadline:
+ * room for one Code link whose CODE_LINK_MAX_TOKENS tokens each take SOURCE_TIMEOUT_MS (75 s). Then the call reads what
+ * it linked and moves on, so Code links no token can read never use a call other workspaces need.
+ */
+export const DAILY_JOB_CODE_LINK_SHARE_MS = 90_000;
 /** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
 export const DAILY_JOB_NOT_REACHED = 'NotReached';
 /**

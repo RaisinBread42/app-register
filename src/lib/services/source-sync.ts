@@ -5,6 +5,7 @@ import {
   CHANGE_KIND,
   CODE_LINK_MAX_TOKENS,
   CODE_LINK_ON_SAVE_DEADLINE_MS,
+  DAILY_JOB_CODE_LINK_SHARE_MS,
   DELIVERY_ERROR_MAX_LENGTH,
   SOURCE_NAME_MAX_LENGTH,
   SOURCE_NOT_READ,
@@ -338,20 +339,29 @@ function openedSecret(token: CodeLinkToken): string | null {
 /**
  * [143] The first connected token that can read the repository: those of its code host whose organisation is its owner
  * first, then the others, at most CODE_LINK_MAX_TOKENS. A token that cannot read it (refused, not found, write scopes,
- * one that cannot be opened) is passed over; the deadline stops the search.
+ * one that cannot be opened) is passed over. The deadline stops the search: on the Code link's first call it throws
+ * DeadlinePassedError (no call was sent, so it was not tried); on a later one it ends with null, as it was tried.
  */
 async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, send: typeof fetch): Promise<CodeLinkToken | null> {
   const isOwners = (token: CodeLinkToken) => token.organization?.toLowerCase() === code.owner.toLowerCase();
   const ofHost = tokens.filter((token) => token.provider === code.provider);
+  let calls = 0;
+  const counted: typeof fetch = (input, init) => {
+    calls += 1;
+    return send(input, init);
+  };
   for (const token of [...ofHost.filter(isOwners), ...ofHost.filter((token) => !isOwners(token))].slice(0, CODE_LINK_MAX_TOKENS)) {
     const secret = openedSecret(token);
     if (secret === null) {
       continue;
     }
     try {
-      await readLinked(code, secret, send);
+      await readLinked(code, secret, counted);
       return token;
     } catch (error: unknown) {
+      if (error instanceof DeadlinePassedError && calls > 1) {
+        return null;
+      }
       if (!(error instanceof SourceReadError)) {
         throw error;
       }
@@ -364,13 +374,14 @@ async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, 
  * [143] Links each active application whose Code link names a GitHub or Azure DevOps repository to that repository, with
  * a connected token that can read it, unless it is linked to it already with a token not revoked: on the daily read, on
  * Check now and after applications are saved (`appIds`: those only). The Code link wins over an older, different link
- * once a token can read it; until then the old link stays. An application with no Code link keeps any link it has. Each
- * attempt is recorded when it starts, and the application tried longest ago goes first (never tried first), so with
- * little time each gets its turn, one the deadline cut short included. A Code link no token could be tried on (another
- * host, a name that could steer the URL) counts as tried, with no call. A link is made only while the Code link still
- * names the repository and is not linked meanwhile. Each link is in the application's history, by the System. It never
- * fails what follows it (the reads, Check now, Azure and Entra ID): any error but the deadline is logged by name and code
- * only. Returns the applications it linked, and how many the deadline left (cut short or not reached).
+ * once a token can read it; until then the old link stays. An application with no Code link keeps any link it has. An
+ * attempt is recorded once a call for it was sent, and the application tried longest ago goes first (never tried first),
+ * so with little time each gets its turn, one the deadline cut short included; one the deadline stopped before its first
+ * call keeps its place. A Code link no token could be tried on (another host, a name that could steer the URL) counts as
+ * tried, with no call. A link is made only while the Code link still names the repository and is not linked meanwhile.
+ * Each link is in the application's history, by the System. It never fails what follows it (the reads, Check now, Azure
+ * and Entra ID): any error but the deadline is logged by name and code only. Returns the applications it linked, and how
+ * many Code links never tried the deadline left: one tried before has had its turn and does not count.
  */
 export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch, appIds?: string[]): Promise<{linked: string[]; notReached: number}> {
   const linked: string[] = [];
@@ -379,29 +390,29 @@ export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, se
   try {
     toLink = await appsToLink(db, workspaceId, appIds);
     const tokens = toLink.length > 0 ? await linkTokens(db, workspaceId) : [];
-    for (const {appId, code, wasLinked} of toLink) {
+    for (const {appId, code} of toLink) {
+      const token = code ? await readableToken(tokens, code, send) : null;
       await db
         .update(apps)
         // Not an edit of the application: its updated_at stays.
         .set({codeLinkLastAttemptAt: new Date(), updatedAt: sql`${apps.updatedAt}`})
         .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
-      const token = code ? await readableToken(tokens, code, send) : null;
-      if (code && token && (await linkUnlessChanged(db, workspaceId, appId, code, token.id, wasLinked))) {
+      if (code && token && (await linkUnlessChanged(db, workspaceId, appId, code, token.id))) {
         linked.push(appId);
       }
       tried += 1;
     }
   } catch (error: unknown) {
     if (error instanceof DeadlinePassedError) {
-      return {linked, notReached: toLink.length - tried};
+      return {linked, notReached: toLink.slice(tried).filter((candidate) => candidate.isNeverTried).length};
     }
     console.error('Linking Code links failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
   return {linked, notReached: 0};
 }
 
-/** [143] An application whose Code link may be linked: the repository it names (null when no token can be tried on it), and whether another is linked now. */
-type CodeLinkCandidate = {appId: string; code: CodeLinkRepository | null; wasLinked: boolean};
+/** [143] An application whose Code link may be linked: the repository it names (null when no token can be tried on it), and whether it was ever tried. */
+type CodeLinkCandidate = {appId: string; code: CodeLinkRepository | null; isNeverTried: boolean};
 
 /** [143] The active applications with a Code link that are not linked to its repository with a token not revoked, the one tried longest ago first. */
 async function appsToLink(db: AppDatabase, workspaceId: string, appIds: string[] | undefined): Promise<CodeLinkCandidate[]> {
@@ -410,16 +421,16 @@ async function appsToLink(db: AppDatabase, workspaceId: string, appIds: string[]
     return [];
   }
   const rows = await db
-    .select({appId: apps.id, codeUrl: apps.repositoryUrl, linked: appRepositories, revokedAt: sourceCredentials.revokedAt})
+    .select({appId: apps.id, codeUrl: apps.repositoryUrl, lastAttemptAt: apps.codeLinkLastAttemptAt, linked: appRepositories, revokedAt: sourceCredentials.revokedAt})
     .from(apps)
     .leftJoin(appRepositories, and(eq(appRepositories.workspaceId, apps.workspaceId), eq(appRepositories.appId, apps.id)))
     .leftJoin(sourceCredentials, and(eq(sourceCredentials.workspaceId, apps.workspaceId), eq(sourceCredentials.id, appRepositories.credentialId)))
     .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), isNotNull(apps.repositoryUrl), ids ? inArray(apps.id, ids) : undefined))
     .orderBy(sql`${apps.codeLinkLastAttemptAt} asc nulls first`, asc(apps.createdAt), asc(apps.id));
-  return rows.flatMap(({appId, codeUrl, linked, revokedAt}) => {
+  return rows.flatMap(({appId, codeUrl, lastAttemptAt, linked, revokedAt}) => {
     const code = codeLinkRepository(codeUrl);
     const isLinked = linked !== null && revokedAt === null && code !== null && isCodeLinkRepository(code, linked);
-    return isLinked ? [] : [{appId, code: code && isLinkableName(code) ? code : null, wasLinked: linked !== null}];
+    return isLinked ? [] : [{appId, code: code && isLinkableName(code) ? code : null, isNeverTried: lastAttemptAt === null}];
   });
 }
 
@@ -437,9 +448,9 @@ function linkTokens(db: AppDatabase, workspaceId: string): Promise<CodeLinkToken
  * unless the Code link changed or was taken out while the code host was read (then it names another repository, or
  * none), or another link (Check now, a save's follow-up) linked it to that repository meanwhile with a token not revoked:
  * that link and what it read stay. Archived, or the token revoked, meanwhile: nothing is linked either, and the next read
- * tries again.
+ * tries again. History says what the link replaced: the same repository, whose token was revoked, or another one.
  */
-async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: string, code: CodeLinkRepository, credentialId: string, wasLinked: boolean): Promise<boolean> {
+async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: string, code: CodeLinkRepository, credentialId: string): Promise<boolean> {
   const host = SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[code.provider]];
   try {
     return await db.transaction(async (tx) => {
@@ -451,14 +462,16 @@ async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: st
       if (!named || !isCodeLinkRepository(named, code)) {
         return false;
       }
+      let note = current ? `${host}, in place of the repository linked before` : host;
       if (current && isCodeLinkRepository(code, current)) {
         const [token] = await tx.select({revokedAt: sourceCredentials.revokedAt}).from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), eq(sourceCredentials.id, current.credentialId)));
         if (token?.revokedAt === null) {
           return false;
         }
+        note = `${host}, linked again with another token`;
       }
       await linkRepository(tx, workspaceId, appId, {provider: code.provider, owner: code.owner, project: code.project, name: code.name, credentialId});
-      await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: code.provider, note: wasLinked ? `${host}, in place of the repository linked before` : host});
+      await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: code.provider, note});
       return true;
     });
   } catch (error: unknown) {
@@ -620,9 +633,10 @@ const repositoryLastRead = sql`case when ${appRepositories.syncedAt} is null and
 
 /**
  * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
- * repositories of active apps, the Azure connection and a connected Entra ID, and [143] the last link attempt of each
- * active app with a Code link and no linked repository (never tried counts as never read, so it goes first). A workspace
- * with none has nothing to do in this call, so it goes last.
+ * repositories of active apps, the Azure connection and a connected Entra ID, and [143] each active app with a Code
+ * link never tried and no linked repository, as never read (first). A Code link tried before does not count: no token
+ * may ever read it, and it is tried again in its turn. A workspace with none has nothing to do in this call, so it goes
+ * last.
  */
 export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
   return listWorkspaceIdsStalestFirst(
@@ -636,17 +650,18 @@ export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<stri
         union all
         select ${apps.workspaceId}, ${apps.codeLinkLastAttemptAt}
         from ${apps} left join ${appRepositories} on ${appRepositories.appId} = ${apps.id}
-        where ${apps.archivedAt} is null and ${apps.repositoryUrl} is not null and ${appRepositories.id} is null`,
+        where ${apps.archivedAt} is null and ${apps.repositoryUrl} is not null and ${appRepositories.id} is null and ${apps.codeLinkLastAttemptAt} is null`,
     {isEmptyFirst: false},
   );
 }
 
 /**
  * The daily job: syncs every linked repository of an active application, one after another; then [143] links each Code
- * link a connected token can read with the time left, and reads those it linked. [110] With a `send` bound to the call's
- * deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read, as does each Code
- * link it left before or during its attempt. Never read first, then least recently read, so a call the deadline cut short
- * continues where it stopped.
+ * link a connected token can read, for at most DAILY_JOB_CODE_LINK_SHARE_MS (so Code links no token can read never use a
+ * call other workspaces need), and reads those it linked. [110] With a `send` bound to the call's deadline
+ * (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read, as does each Code link
+ * never tried that it left. Never read first, then least recently read, so a call the deadline cut short continues
+ * where it stopped.
  */
 export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
   const linked = await db
@@ -667,7 +682,7 @@ export async function syncAllRepositories(db: AppDatabase, workspaceId: string, 
     }
   };
   await readEach(linked.map((row) => row.appId));
-  const codeLinks = await linkFromCodeLinks(db, workspaceId, send);
+  const codeLinks = await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + DAILY_JOB_CODE_LINK_SHARE_MS), send));
   result.notRead += codeLinks.notReached;
   await readEach(codeLinks.linked);
   return result;
