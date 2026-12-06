@@ -103,7 +103,8 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
         />
         <TextInput
           label="Repository"
-          description="Where the code lives, as an https:// address."
+          // [143] The page's Code link: the one place that says which repository a connected source reads.
+          description="The Code link: where the code lives, as an https:// address such as https://github.com/your-org/your-app. Needed for its packages to be read from a connected GitHub or Azure DevOps source."
           value={values.repositoryUrl}
           onChange={text('repositoryUrl')}
           placeholder="https://github.com/your-org/your-app"

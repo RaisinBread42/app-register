@@ -1,5 +1,18 @@
 import {and, asc, count, countDistinct, eq, gt, isNotNull, isNull, max} from 'drizzle-orm';
-import {CONNECTED_SOURCE_KIND, CONNECTED_SOURCE_KINDS, DAILY_JOB_UTC, MS_PER_DAY, SOURCE_SYNC_STATUS, type ConnectedSourceKind, type SourceProvider, type SourceSyncStatus} from '@/lib/constants';
+import {
+  BOUGHT_APP_KINDS,
+  CODE_LINK_APPS_NAMED,
+  CONNECTED_SOURCE_KIND,
+  CONNECTED_SOURCE_KINDS,
+  DAILY_JOB_UTC,
+  MS_PER_DAY,
+  NO_CODE_APP_KINDS,
+  SOURCE_SYNC_STATUS,
+  type ConnectedSourceKind,
+  type SourceProvider,
+  type SourceSyncStatus,
+} from '@/lib/constants';
+import {codeLinkRepository, isCodeLinkRepository} from '@/lib/code-link';
 import type {AppDatabase} from '@/lib/db/client';
 import {appRepositories, apps, azureConnections, azureResources, deployReports, entraApps, entraConnections, sourceCredentials, userSessions} from '@/lib/db/schema';
 import {activeAppsIn} from './app-scope';
@@ -41,9 +54,16 @@ export type ConnectedSourceView = {
   repositoriesNotRead: number | null;
   /** A revoked token that active applications still use: it is fixed on each application, not with a new secret. */
   isRevoked: boolean;
+  /** [143] A token's code host: active applications whose Code link there no connected token reads; null for every other source. */
+  codeLinksNotRead: AppsNamed | null;
+  /** [143] A token's code host: active applications with code but no Code link; null for every other source. */
+  codeLinksMissing: AppsNamed | null;
 };
 
-const NOT_A_TOKEN = {repositories: null, repositoriesNotRead: null, isRevoked: false};
+/** [143] How many active applications, and the first CODE_LINK_APPS_NAMED of their names, by name. */
+export type AppsNamed = {total: number; names: string[]};
+
+const NOT_A_TOKEN = {repositories: null, repositoriesNotRead: null, isRevoked: false, codeLinksNotRead: null, codeLinksMissing: null};
 const QUIET = {lastFailedAt: null, error: null, appsNotUpdated: 0, connectedNow: null, ...NOT_A_TOKEN};
 
 /** The daily job's next start after `now` (DAILY_JOB_UTC, the schedule in infra/main.bicep): from the minute it starts, the next day's. */
@@ -74,8 +94,8 @@ type Token = {id: string; provider: SourceProvider; label: string; revokedAt: Da
 /** A repository of an active application: its last write is its last read (linking it again clears what was read). */
 type LinkedRepository = {credentialId: string; syncedAt: Date | null; syncError: string | null; updatedAt: Date};
 
-/** What a revoked token's row says: nothing reads its repositories until each application is linked to another token. */
-const REVOKED_TOKEN = 'The token was revoked: link each application to another token on its Dependencies tab';
+/** What a revoked token's row says: nothing reads its repositories until [143] a token that can read each Code link is connected, which links it. */
+const REVOKED_TOKEN = 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it once it is connected';
 
 /**
  * One per code-host token not revoked, and one per revoked token that active applications still use (never fail open):
@@ -92,12 +112,54 @@ async function codeHostSources(db: AppDatabase, workspaceId: string, nextRunAt: 
     .from(appRepositories)
     .innerJoin(apps, eq(apps.id, appRepositories.appId))
     .where(and(eq(appRepositories.workspaceId, workspaceId), activeAppsIn(workspaceId)));
+  const gaps = await codeLinkGaps(db, workspaceId);
   return tokens.flatMap((token) => {
     const linked = repositories.filter((repository) => repository.credentialId === token.id);
     if (token.revokedAt) {
-      return linked.length > 0 ? [revokedTokenSource(token, token.revokedAt, linked)] : [];
+      return linked.length > 0 ? [revokedTokenSource(token, token.revokedAt, linked, gaps(token.provider))] : [];
     }
-    return [tokenSource(token, linked, nextRunAt)];
+    return [tokenSource(token, linked, nextRunAt, gaps(token.provider))];
+  });
+}
+
+type CodeLinkGaps = Pick<ConnectedSourceView, 'codeLinksNotRead' | 'codeLinksMissing'>;
+
+const appsNamed = (names: string[]): AppsNamed => ({total: names.length, names: names.slice(0, CODE_LINK_APPS_NAMED)});
+
+/**
+ * [143] What keeps a code host's tokens from reading active applications, in one query: the applications whose Code link
+ * on that host is not what they are linked to with a token not revoked (no token could read it yet), and the ones with
+ * code (not bought, not infrastructure or a physical asset) that have no Code link at all.
+ */
+async function codeLinkGaps(db: AppDatabase, workspaceId: string): Promise<(provider: SourceProvider) => CodeLinkGaps> {
+  const rows = await db
+    .select({
+      name: apps.name,
+      kind: apps.kind,
+      codeUrl: apps.repositoryUrl,
+      provider: appRepositories.provider,
+      owner: appRepositories.owner,
+      project: appRepositories.project,
+      repository: appRepositories.name,
+      revokedAt: sourceCredentials.revokedAt,
+    })
+    .from(apps)
+    .leftJoin(appRepositories, and(eq(appRepositories.workspaceId, apps.workspaceId), eq(appRepositories.appId, apps.id)))
+    .leftJoin(sourceCredentials, and(eq(sourceCredentials.workspaceId, apps.workspaceId), eq(sourceCredentials.id, appRepositories.credentialId)))
+    .where(activeAppsIn(workspaceId))
+    .orderBy(asc(apps.name), asc(apps.id));
+  const missing = rows.filter((row) => !row.codeUrl?.trim() && !BOUGHT_APP_KINDS.includes(row.kind) && !NO_CODE_APP_KINDS.includes(row.kind)).map((row) => row.name);
+  return (provider) => ({
+    codeLinksNotRead: appsNamed(
+      rows
+        .filter((row) => {
+          const code = codeLinkRepository(row.codeUrl);
+          const isRead = row.provider !== null && row.owner !== null && row.repository !== null && row.revokedAt === null && code !== null && isCodeLinkRepository(code, {provider: row.provider, owner: row.owner, project: row.project, name: row.repository});
+          return code?.provider === provider && !isRead;
+        })
+        .map((row) => row.name),
+    ),
+    codeLinksMissing: appsNamed(missing),
   });
 }
 
@@ -111,7 +173,7 @@ const lastAnswer = (repository: LinkedRepository) => (isReadFailure(repository.s
  * A token not revoked: failing when a read with its current secret failed; not read yet until every repository has been
  * read with it; up to date only then. A read from before its secret was replaced, failed or not, is not read yet.
  */
-function tokenSource(token: Token, linked: LinkedRepository[], nextRunAt: Date): ConnectedSourceView {
+function tokenSource(token: Token, linked: LinkedRepository[], nextRunAt: Date, gaps: CodeLinkGaps): ConnectedSourceView {
   // Replacing the secret is the only change to a token not revoked, so a later updatedAt is when it was replaced.
   const replacedAt = token.updatedAt > token.createdAt ? token.updatedAt : null;
   const isCurrent = (repository: LinkedRepository) => replacedAt === null || repository.updatedAt > replacedAt;
@@ -135,11 +197,12 @@ function tokenSource(token: Token, linked: LinkedRepository[], nextRunAt: Date):
     repositories: linked.length,
     repositoriesNotRead: notRead.length,
     isRevoked: false,
+    ...gaps,
   };
 }
 
 /** A revoked token that active applications still use: failing from when it was revoked, and no daily run can fix it. */
-function revokedTokenSource(token: Token, revokedAt: Date, linked: LinkedRepository[]): ConnectedSourceView {
+function revokedTokenSource(token: Token, revokedAt: Date, linked: LinkedRepository[], gaps: CodeLinkGaps): ConnectedSourceView {
   return {
     id: token.id,
     kind: token.provider,
@@ -155,6 +218,7 @@ function revokedTokenSource(token: Token, revokedAt: Date, linked: LinkedReposit
     repositories: linked.length,
     repositoriesNotRead: linked.length,
     isRevoked: true,
+    ...gaps,
   };
 }
 

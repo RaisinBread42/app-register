@@ -88,7 +88,7 @@ function UnlinkedNotice({rows}: {rows: AddedWithoutRepository[]}) {
     <Banner
       status="warning"
       title={`Added without ${rows.length === 1 ? 'its repository' : 'their repositories'}`}
-      description={`${rows.map((row) => `${row.app} (${row.repository})`).join(' · ')}. Link each from the app's Dependencies tab.`}
+      description={`${rows.map((row) => `${row.app} (${row.repository})`).join(' · ')}. Add each one's repository address as its Code link in Edit details: saving it links it.`}
       collapsible={false}
     />
   );

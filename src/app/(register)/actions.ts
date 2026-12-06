@@ -34,7 +34,6 @@ import {
   type DependencyCheck,
   type DependencyImport,
   type IndirectPackage,
-  type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
   type ArrangementInput,
@@ -689,24 +688,6 @@ export async function syncAzureAction(): Promise<ActionResult> {
   return result;
 }
 
-/** [42] Link an application to a repository (Admin only) and read it at once. */
-export async function linkRepositoryAction(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().linkRepository(appId, input));
-  refreshApps();
-  return result;
-}
-
-export type RepositoryChoicesResult = ActionResult & {choices?: RepositoryChoices};
-
-/** [113] The repositories a token can see, for the Repository field: read when the Admin asks, never stored or cached. */
-export async function listRepositoryChoicesAction(credentialId: string, scope: {organization?: string; project?: string}): Promise<RepositoryChoicesResult> {
-  let choices: RepositoryChoices | undefined;
-  const result = await runAction(async () => {
-    choices = await apiClient().listRepositoryChoices(credentialId, scope);
-  });
-  return {...result, choices};
-}
-
 /** [130] Every indirect package of an application, for "Show all N indirect packages"; read only, so nothing is refreshed. */
 export async function listIndirectPackagesAction(appId: string): Promise<ActionResult & {packages?: IndirectPackage[]}> {
   let packages: IndirectPackage[] | undefined;
@@ -716,13 +697,6 @@ export async function listIndirectPackagesAction(appId: string): Promise<ActionR
   return {...result, packages};
 }
 
-export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {
-  const result = await runAction(() => apiClient().unlinkRepository(appId));
-  refreshApps();
-  return result;
-}
-
-/** [42] Read the linked repository now; a failure is shown on the panel, not as an error. */
 /** [80] Fetch the app's icon from its website again; how it went shows on the page. */
 export async function refreshIconAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().refreshIcon(appId));

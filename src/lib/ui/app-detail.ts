@@ -2,7 +2,6 @@ import {
   ADVISORY_SEVERITIES,
   ADVISORY_SEVERITY,
   APP_KIND,
-  DISCOVERY_MAX_REPOSITORIES,
   HEALTH_ATTENTION_BELOW,
   HEALTH_CRITICAL_BELOW,
   HEALTH_MAX_SCORE,
@@ -11,16 +10,21 @@ import {
   NOTICE_CATEGORY,
   OPEN_MATCH_STATUSES,
   PACKAGE_STATE,
-  SOURCE_PROVIDER,
+  SETTINGS_SECTION,
+  SYNC_SOURCE_LABEL,
+  SYNC_SOURCE_OF_PROVIDER,
+  editAppRoute,
+  settingsRoute,
   type HealthStatus,
   type PackageState,
   type SourceProvider,
 } from '@/lib/constants';
-import type {Advisory, AppDetail, Dependency, NotAffected, PackageFile, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
+import {codeLinkRepository, isCodeLinkRepository, repositoryPath} from '@/lib/code-link';
+import type {Advisory, AppDetail, Dependency, NotAffected, PackageFile, Repository, SourceCredential} from './api-client';
 import {BUN_BINARY_ADVICE, ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
 import {isCodeFixable} from './fix-instructions';
 import type {InboxRow} from './notice-inbox';
-import {checkTimes, checkTimesLine, countingAdvisories, formatDate, handRecordedAdvisories, statusNote, timeAgo, worstAdvisoriesFirst} from './register-view';
+import {checkTimes, checkTimesLine, countingAdvisories, formatDate, formatDateTime, handRecordedAdvisories, statusNote, timeAgo, worstAdvisoriesFirst} from './register-view';
 
 /**
  * [77] The application page's display rules, as the approved mockup shows them: what the hero says first, how fresh the
@@ -86,57 +90,70 @@ export function repositoryLabel(url: string): string {
   return url.replace(/^https?:\/\//, '');
 }
 
-/** [113] One option of the Repository field, as the Typeahead takes it; `auxiliaryData` is what linking it sends. */
-export type RepositoryChoiceItem = {id: string; label: string; auxiliaryData: RepositoryChoice};
+/** A repository's code host by name: "GitHub" or "Azure DevOps". */
+const hostLabel = (provider: SourceProvider) => SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[provider]];
 
-/** [113] The Repository field's options: `owner/repository` on GitHub, `project/repository` on Azure DevOps. */
-export function repositoryChoiceItems(choices: RepositoryChoice[]): RepositoryChoiceItem[] {
-  return choices.map((choice) => {
-    const label = `${choice.project ?? choice.owner}/${choice.name}`;
-    return {id: label, label, auxiliaryData: choice};
-  });
-}
+/** [143] Where to fix what keeps the repository from being read: the application's Code link, or the connected sources. */
+export type RepositoryFix = {label: string; href: string};
+
+/** [143] What the Source repository status reads of the application. */
+export type RepositoryStatusApp = Pick<AppDetail, 'id' | 'repositoryUrl' | 'archivedAt'>;
 
 /**
- * [42][113] What "Link and read" links: the repository picked from the list, else the name as typed (GitHub
- * `owner/repository`, Azure DevOps `organization/project/repository`); null until a typed name is complete.
+ * [143] The Dependencies tab's Source repository: one status, never a form. Which repository is read (the one the Code
+ * link names), with which source and when it was last read; or why none is: no Code link (or one on another host), or no
+ * connected source can read it. A Code link that names another repository than the one linked is read once a token can
+ * read it; until then the old link is read and this says why. An application linked before Code links were read keeps
+ * its link ([143] AC7) and is read while it can be; with no Code link, this says to add it, and why when the link is not
+ * read (its token revoked, or its last read failed). A link whose token was revoked is not read, and this says so. A read that failed is the `syncError` the
+ * panel shows. An archived application is not read and offers no fix.
  */
-export function repositoryToLink(provider: SourceProvider, picked: RepositoryChoice | null, typed: string): {owner: string; project?: string; name: string} | null {
-  if (picked) {
-    return {owner: picked.owner, project: picked.project ?? undefined, name: picked.name};
+export function repositoryStatus(
+  app: RepositoryStatusApp,
+  repository: Repository | null,
+  credentials: Pick<SourceCredential, 'id' | 'label' | 'isRevoked'>[],
+): {title: string; lines: string[]; fix: RepositoryFix | null} {
+  const code = codeLinkRepository(app.repositoryUrl);
+  const codeLabel = app.repositoryUrl ? repositoryLabel(app.repositoryUrl) : null;
+  const editDetails = {label: 'Edit details', href: editAppRoute(app.id)};
+  const sources = {label: 'Sources and syncing', href: settingsRoute(SETTINGS_SECTION.sources)};
+  const connect = (provider: SourceProvider) => `Connect ${hostLabel(provider)} with a read-only token that can read it: connecting it links it.`;
+  const noCodeLink = codeLabel
+    ? `The Code link ${codeLabel} is not on GitHub or Azure DevOps, so its packages cannot be read.`
+    : 'Add the Code link to read its packages from a connected GitHub or Azure DevOps source.';
+  const unreadableCodeLink = (provider: SourceProvider) => `No connected source can read the Code link ${codeLabel}. ${connect(provider)}`;
+  if (app.archivedAt) {
+    const lastRead = repository?.syncedAt ? [`Last read ${formatDateTime(repository.syncedAt)}`] : [];
+    return {title: repository ? `${hostLabel(repository.provider)} repository: ${repositoryPath(repository)}` : 'Source repository', lines: ['Archived: no repository is read.', ...lastRead], fix: null};
   }
-  const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
-  const parts = typed.split('/').map((part) => part.trim());
-  const [owner, project, name] = isAzure ? parts : [parts[0], undefined, parts[1]];
-  const isComplete = Boolean(owner && name && (!isAzure || project)) && parts.length === (isAzure ? 3 : 2);
-  return isComplete ? {owner, project, name} : null;
-}
-
-const REPOSITORY_NAME_FORMAT: Record<SourceProvider, string> = {
-  [SOURCE_PROVIDER.github]: 'owner/repository',
-  [SOURCE_PROVIDER.azureDevOps]: 'organization/project/repository',
-};
-
-/**
- * [113] What the Repository field says about a typed name: the format to type it in (under the label, with a list or
- * without), and, when nothing listed matches, whether Link and read uses the name as typed or how to type it instead.
- */
-export function repositoryNameHints(provider: SourceProvider, typed: string, isListed: boolean): {description: string; emptyText: string} {
-  const format = REPOSITORY_NAME_FORMAT[provider];
-  const asTyped = isListed ? 'No listed repository matches: Link and read uses the name as typed' : 'Link and read uses the name as typed';
-  return {
-    description: isListed ? `Pick one from the list, or type ${format}` : `Type ${format}`,
-    emptyText: repositoryToLink(provider, null, typed) ? asTyped : `Type ${format}`,
-  };
-}
-
-/** [113] What the Repository field says about a list that stopped at [84]'s cap; null when it holds every repository. */
-export function repositoryListNote(choices: RepositoryChoices): string | null {
-  if (!choices.isCapped) {
-    return null;
+  if (!repository) {
+    return code ? {title: 'Source repository', lines: [unreadableCodeLink(code.provider)], fix: sources} : {title: 'Source repository', lines: [noCodeLink], fix: editDetails};
   }
-  const all = choices.total === null ? `more than ${DISCOVERY_MAX_REPOSITORIES}` : String(choices.total);
-  return `Only the first ${DISCOVERY_MAX_REPOSITORIES} of ${all} repositories are listed: type the name if yours is not among them.`;
+  const host = hostLabel(repository.provider);
+  const title = `${host} repository: ${repositoryPath(repository)}`;
+  const token = credentials.find((credential) => credential.id === repository.credentialId);
+  const source = token ? `the ${host} token ${token.label}` : `a connected ${host} token`;
+  const isRevoked = token?.isRevoked === true;
+  const isCodeLinks = code !== null && isCodeLinkRepository(code, repository);
+  const read = repository.syncedAt ? `Last read ${formatDateTime(repository.syncedAt)}${repository.manifestFile ? `, from ${repository.manifestFile}` : ''}` : 'Not read yet';
+  if (!code) {
+    if (isRevoked || repository.syncError) {
+      const why = isRevoked ? `Linked before the Code link was read, with ${source}, which was revoked: it is not read.` : `Linked before the Code link was read, with ${source}; its last read failed.`;
+      return {title, lines: [why, noCodeLink, read], fix: editDetails};
+    }
+    const stillRead = `Linked before the Code link was read, with ${source}; it is still read.`;
+    // The Code link is the one place that says where the code is: with none, the tab says to add it.
+    return codeLabel ? {title, lines: [stillRead, read], fix: null} : {title, lines: [stillRead, noCodeLink, read], fix: editDetails};
+  }
+  if (isRevoked) {
+    return isCodeLinks
+      ? {title, lines: [`The Code link's repository is not read: ${source} was revoked.`, connect(code.provider), read], fix: sources}
+      : {title, lines: [`The repository linked before is not read: ${source} was revoked.`, unreadableCodeLink(code.provider), read], fix: sources};
+  }
+  if (isCodeLinks) {
+    return {title, lines: [`The Code link's repository, read with ${source}.`, read], fix: null};
+  }
+  return {title, lines: [`Read with ${source} until a connected source can read the Code link ${codeLabel}, which names another repository.`, read], fix: sources};
 }
 
 /** The About card's Contract: its renewal and notice deadline, "None: built in-house" for an in-house app with neither, or null. */

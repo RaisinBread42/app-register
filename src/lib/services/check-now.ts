@@ -28,10 +28,11 @@ import {NotFoundError} from './errors';
 import {indirectNotAnsweredSince, indirectVersionsOf, isIndirectMatch} from './indirect-packages';
 import {effectiveStatus} from './notice-actions';
 import type {ResolvedMatch} from './notices';
-import {getRepository, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
+import type {Actor} from './actor';
+import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
 
 /**
- * [131] Check now on an application's Dependencies tab: it reads the linked repository's package file first (as the
+ * [131] Check now on an application's Dependencies tab: it links the Code link's repository when it can ([143]), and reads the linked repository's package file first (as the
  * repository sync does), then checks the packages against the npm registry and OSV, and answers what came of it: what
  * was read, what this read changed, the notices this check closed and the packages still at risk, and what it could not
  * find out. With no repository, or a read that failed, it checks the versions stored and says where they came from. Safe
@@ -105,11 +106,11 @@ const NO_CHECK: RefreshSummary = {checked: 0, notFound: 0, unavailable: 0, inval
 /** The change log's sources of a repository read's package facts. */
 const REPOSITORY_SOURCES = Object.values(SYNC_SOURCE_OF_PROVIDER);
 
-export async function checkNow(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch): Promise<CheckNowResult> {
+export async function checkNow(db: AppDatabase, workspaceId: string, appId: string, actor: Actor, send: typeof fetch = fetch): Promise<CheckNowResult> {
   const deadline = new Date(Date.now() + CHECK_NOW_DEADLINE_MS);
   await assertActiveApp(db, workspaceId, appId);
   const indirectBefore = await indirectNamesOf(db, workspaceId, appId);
-  const {read, sync} = await readRepository(db, workspaceId, appId, sendBefore(deadline, send));
+  const {read, sync} = await readRepository(db, workspaceId, appId, actor, sendBefore(deadline, send));
   const checkStartedAt = new Date();
   const check = await checkBefore(db, workspaceId, appId, deadline);
   const packages = await packagesOf(db, workspaceId, appId);
@@ -151,7 +152,9 @@ function failedRead(repository: RepositoryView, error: string | null): CheckRead
 }
 
 /** Reads the linked repository now (`send` stops at the deadline); a read that brought no package file counts as failed. */
-async function readRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch): Promise<{read: CheckRead; sync: SyncReport | null}> {
+async function readRepository(db: AppDatabase, workspaceId: string, appId: string, actor: Actor, send: typeof fetch): Promise<{read: CheckRead; sync: SyncReport | null}> {
+  // [143] The Code link's repository is linked first when a connected token can read it, so it is read straight away; by who asked.
+  await linkFromCodeLinks(db, workspaceId, send, {appIds: [appId]}, actor);
   // Only to know whether one is linked, and to name it if the read cannot start; the read names the row it read.
   const before = await getRepository(db, workspaceId, appId);
   if (!before) {
