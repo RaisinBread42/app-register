@@ -42,6 +42,12 @@ param cognitoClientId string = ''
 @description('[82] The managed-login host name, e.g. name.auth.eu-west-2.amazoncognito.com (the Domain output). Not a secret.')
 param cognitoDomain string = ''
 
+@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. Off by default: it needs 1.5 vCPU and 3 GiB more (ClamAV documents 3 GiB as its minimum; the replica becomes 1.75 vCPU and 3.5 GiB), which raises the UAT bill, so turning it on is a product-owner decision. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
+param clamavEnabled bool = false
+
+@description('[95] The ClamAV image, pinned to a version. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
+param clamavImage string = 'docker.io/clamav/clamav:1.4.3'
+
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
 var suffix = uniqueString(resourceGroup().id)
@@ -145,7 +151,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
       )
     }
     template: {
-      containers: [
+      containers: concat([
         {
           name: 'app'
           image: image
@@ -174,10 +180,20 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
             empty(cognitoRegion) ? [] : [{name: 'COGNITO_REGION', value: cognitoRegion}],
             empty(cognitoUserPoolId) ? [] : [{name: 'COGNITO_USER_POOL_ID', value: cognitoUserPoolId}],
             empty(cognitoClientId) ? [] : [{name: 'COGNITO_CLIENT_ID', value: cognitoClientId}],
-            empty(cognitoDomain) ? [] : [{name: 'COGNITO_DOMAIN', value: cognitoDomain}]
+            empty(cognitoDomain) ? [] : [{name: 'COGNITO_DOMAIN', value: cognitoDomain}],
+            // [95] C5: the malware scanner beside the app, when it runs. Unset: uploaded evidence waits for its scan.
+            clamavEnabled ? [{name: 'CLAMAV_ADDRESS', value: 'localhost:3310'}] : []
           )
         }
-      ]
+      ], clamavEnabled ? [
+        // [95] C5: clamd in the same replica, reached over localhost only (no ingress). It never sees anything but the
+        // bytes the app streams to it, and answers clean or found.
+        {
+          name: 'clamav'
+          image: clamavImage
+          resources: {cpu: json('1.5'), memory: '3Gi'}
+        }
+      ] : [])
       // Exactly one replica: always on so the first page load is fast (no cold start),
       // and never more than one because migrations run at start-up.
       scale: {minReplicas: 1, maxReplicas: 1}

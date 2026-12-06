@@ -230,6 +230,20 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.notificationExported]: "exported a CIMA notification for",
   [AUDIT_ACTION.notificationApproved]: "approved a CIMA notification for",
   [AUDIT_ACTION.notificationSent]: "recorded a CIMA notification as sent for",
+  [AUDIT_ACTION.evidenceAdded]: "added evidence",
+  [AUDIT_ACTION.evidenceChanged]: "changed evidence",
+  [AUDIT_ACTION.evidenceReplaced]: "added a new version of evidence",
+  [AUDIT_ACTION.evidenceReviewed]: "reviewed evidence",
+  [AUDIT_ACTION.evidenceArchived]: "archived evidence",
+  [AUDIT_ACTION.evidenceHoldChanged]: "changed the legal hold on evidence",
+  [AUDIT_ACTION.evidenceFilesDeleted]: "deleted the stored files of evidence",
+  [AUDIT_ACTION.evidenceScanned]: "recorded the malware scan of evidence",
+  [AUDIT_ACTION.evidenceDownloaded]: "downloaded evidence",
+  [AUDIT_ACTION.evidenceRetentionChanged]: "changed how long evidence is kept for",
+  [AUDIT_ACTION.findingOpened]: "opened a finding",
+  [AUDIT_ACTION.findingChanged]: "changed a finding",
+  [AUDIT_ACTION.findingRetested]: "recorded a retest of a finding",
+  [AUDIT_ACTION.findingClosed]: "closed a finding",
 };
 
 /** [34] What was decided at a cancellation deadline. */

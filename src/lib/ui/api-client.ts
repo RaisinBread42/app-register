@@ -20,6 +20,16 @@ import {
   PERSON_STATUS,
   JSON_CONTENT_TYPE,
   CIMA_INCIDENT_SUB_ROUTE,
+  type EvidenceGap,
+  type EvidenceKind,
+  type EvidenceState,
+  type FindingClosure,
+  type FindingGap,
+  type FindingSeverity,
+  type FindingStatus,
+  type RetentionMeasure,
+  type RetestResult,
+  type ScanStatus,
   type IncidentAffectedKind,
   type IncidentCheck,
   type IncidentCheckStatus,
@@ -840,8 +850,11 @@ export type EntityControl = {
   decidedByName: string | null;
   approvedByName: string | null;
   owner: PersonRef | null;
-  evidence: string;
+  evidence: EvidenceState;
   status: ControlStatus;
+  /** [95] The evidence linked to this control (its current version) and the open findings about it. */
+  linkedEvidence: {id: string; title: string; version: number; expiresOn: string; state: EvidenceState; isReviewed: boolean}[];
+  openFindings: {id: string; title: string}[];
 };
 
 /** [94] The readiness of an entity's active, in-force controls: percent is null (N/A) with none applicable. */
@@ -1051,6 +1064,91 @@ export type CimaIncidentInput = {
   affected?: ({kind: IncidentAffectedKind; name: string} | {kind: IncidentAffectedKind; appId: string})[];
   checks?: Partial<Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>>;
 };
+/** [95] One version of an evidence record (`EvidenceVersion` in the OpenAPI spec): a stored file or a link. */
+export type EvidenceVersion = {
+  id: string;
+  version: number;
+  kind: EvidenceKind;
+  collectedOn: string;
+  expiresOn: string;
+  url: string | null;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  scanStatus: ScanStatus | null;
+  scannedAt: string | null;
+  addedByUserId: string | null;
+  addedByName: string;
+  reviewedByUserId: string | null;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  filesDeletedAt: string | null;
+  isDownloadable: boolean;
+  state: EvidenceState;
+  createdAt: string;
+};
+/** [95] An evidence record with its versions, newest first (`Evidence`). A null owner is a gap: nobody is accountable. */
+export type Evidence = {
+  id: string;
+  entityId: string;
+  title: string;
+  source: string | null;
+  scope: string | null;
+  owner: PersonRef | null;
+  classification: DataClassification | null;
+  isOnLegalHold: boolean;
+  legalHoldReason: string | null;
+  legalHoldByName: string | null;
+  legalHoldAt: string | null;
+  archivedAt: string | null;
+  current: EvidenceVersion;
+  versions: EvidenceVersion[];
+  controlRefs: string[];
+  assets: {id: string; name: string}[];
+  /** AC7: every measure its controls have ever come from (kept when a link is removed), those with no period, and until when. */
+  retention: {measures: RetentionMeasure[]; unset: RetentionMeasure[]; keptUntil: string | null};
+  gaps: EvidenceGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+/** [95] How long an entity keeps evidence for one measure, in months; null until someone sets it (`RetentionPeriod`). */
+export type RetentionPeriod = {measure: RetentionMeasure; retentionMonths: number | null; setByName: string | null; updatedAt: string | null};
+/** [95] The Evidence & Findings tab's evidence, the retention periods, and whether a malware scanner is set up. */
+export type EvidenceVault = {evidence: Evidence[]; retention: RetentionPeriod[]; isScannerSetUp: boolean};
+/** [95] What the evidence forms send about the record; a field left out keeps its value. */
+export type EvidenceInput = {title?: string; source?: string | null; scope?: string | null; ownerUserId?: string | null; classification?: DataClassification | null; controlIds?: string[]; assetIds?: string[]};
+/** [95] A version: its dates and either a link or a file as base64. */
+export type EvidenceVersionInput = {collectedOn: string; expiresOn: string; url?: string; file?: {name: string; contentBase64: string}};
+/** [95] A finding's retest (`Finding.retests`). */
+export type FindingRetest = {id: string; result: RetestResult; testedOn: string; note: string | null; evidenceId: string | null; recordedByUserId: string | null; recordedByName: string; createdAt: string};
+/** [95] A finding of a legal entity (`Finding`). A null owner is a gap. */
+export type Finding = {
+  id: string;
+  entityId: string;
+  title: string;
+  severity: FindingSeverity;
+  source: string;
+  action: string | null;
+  owner: PersonRef | null;
+  dueOn: string | null;
+  status: FindingStatus;
+  controlRefs: string[];
+  retests: FindingRetest[];
+  closureRationale: string | null;
+  rationaleByUserId: string | null;
+  rationaleByName: string | null;
+  rationaleAt: string | null;
+  closedAt: string | null;
+  closedByName: string | null;
+  closureBasis: FindingClosure | null;
+  gaps: FindingGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+/** [95] What the finding forms send; a field left out keeps its value. */
+export type FindingInput = {title?: string; severity?: FindingSeverity; source?: string; action?: string | null; ownerUserId?: string | null; dueOn?: string | null; controlIds?: string[]; closureRationale?: string | null};
+export type RetestInput = {result: RetestResult; testedOn: string; note?: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -1058,6 +1156,10 @@ export type FirstAdminInput = {setupPassword: string; name: string; email: strin
 
 /** Ids are UUIDs. Anything else (a slash, `..`) could step into another API path, so it is a 404 here. */
 const ID_SEGMENT = /^[A-Za-z0-9-]+$/;
+/** [95] `/api/cima/entities/:id/:sub`, for the evidence vault and findings. */
+function cimaEntityPath(entityId: string, ...parts: string[]): string {
+  return [`${API_ROUTES.cimaEntities}/${segment(entityId)}`, ...parts].join('/');
+}
 /** [100] `/api/cima/entities/:id/incidents`. */
 function cimaIncidentsPath(entityId: string): string {
   return `${API_ROUTES.cimaEntities}/${segment(entityId)}/${CIMA_INCIDENT_SUB_ROUTE.incidents}`;
@@ -1365,6 +1467,52 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async exportCimaNotification(entityId: string, incidentId: string, notificationId: string): Promise<string> {
       const path = `${cimaIncidentsPath(entityId)}/${segment(incidentId)}/${CIMA_INCIDENT_SUB_ROUTE.notifications}/${segment(notificationId)}/${CIMA_INCIDENT_SUB_ROUTE.export}`;
       return request<string>(HTTP_METHOD.get, path, {isTextAnswer: true});
+    },
+    /** [95] A legal entity's evidence vault: the evidence, its retention periods, and whether a scanner is set up. */
+    async listEvidence(entityId: string): Promise<EvidenceVault> {
+      return get<EvidenceVault>(cimaEntityPath(entityId, API_SUB_ROUTE.evidence));
+    },
+    async addEvidence(idempotencyKey: string, entityId: string, input: EvidenceInput & EvidenceVersionInput): Promise<Evidence> {
+      return (await post<{evidence: Evidence}>(cimaEntityPath(entityId, API_SUB_ROUTE.evidence), idempotencyKey, input)).evidence;
+    },
+    async updateEvidence(idempotencyKey: string, entityId: string, evidenceId: string, input: EvidenceInput): Promise<Evidence> {
+      return (await patch<{evidence: Evidence}>(cimaEntityPath(entityId, API_SUB_ROUTE.evidence, segment(evidenceId)), idempotencyKey, input)).evidence;
+    },
+    /** [95] A step on one evidence record: `versions`, `review`, `archive`, `legal-hold` or `delete-files`, with its body. */
+    async evidenceStep(idempotencyKey: string, entityId: string, evidenceId: string, step: string, body?: unknown): Promise<Evidence> {
+      return (await post<{evidence: Evidence}>(cimaEntityPath(entityId, API_SUB_ROUTE.evidence, segment(evidenceId), step), idempotencyKey, body)).evidence;
+    },
+    /** [95] A single-use link, for the signed-in person, to download one version's file (the current one without `version`). */
+    async createEvidenceDownloadLink(entityId: string, evidenceId: string, version?: number): Promise<{url: string; expiresAt: string; version: number}> {
+      const path = cimaEntityPath(entityId, API_SUB_ROUTE.evidence, segment(evidenceId), API_SUB_ROUTE.downloadLinks);
+      return (await post<{link: {url: string; expiresAt: string; version: number}}>(path, crypto.randomUUID(), {version})).link;
+    },
+    /** [95] The file behind a download link, passed on as it was answered, headers included. */
+    async downloadEvidence(url: string): Promise<Response> {
+      if (!url.startsWith(`${API_ROUTES.cimaEntities}/`)) {
+        throw new ApiError(HTTP_STATUS.notFound, 'Not found');
+      }
+      return request<Response>(HTTP_METHOD.get, url, {isRawAnswer: true});
+    },
+    /** [95] Scans the entity's files still waiting for their malware scan, when a scanner is set up. */
+    async scanEvidence(entityId: string): Promise<{isScannerSetUp: boolean; scanned: number; clean: number; infected: number; failed: number; waiting: number}> {
+      return (await post<{scan: {isScannerSetUp: boolean; scanned: number; clean: number; infected: number; failed: number; waiting: number}}>(cimaEntityPath(entityId, API_SUB_ROUTE.evidenceScans), crypto.randomUUID())).scan;
+    },
+    async setEvidenceRetention(idempotencyKey: string, entityId: string, input: {measure: RetentionMeasure; retentionMonths: number}): Promise<RetentionPeriod[]> {
+      return (await post<{retention: RetentionPeriod[]}>(cimaEntityPath(entityId, API_SUB_ROUTE.evidenceRetention), idempotencyKey, input)).retention;
+    },
+    async listFindings(entityId: string): Promise<Finding[]> {
+      return (await get<{findings: Finding[]}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings))).findings;
+    },
+    async openFinding(idempotencyKey: string, entityId: string, input: FindingInput): Promise<Finding> {
+      return (await post<{finding: Finding}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings), idempotencyKey, input)).finding;
+    },
+    async updateFinding(idempotencyKey: string, entityId: string, findingId: string, input: FindingInput): Promise<Finding> {
+      return (await patch<{finding: Finding}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings, segment(findingId)), idempotencyKey, input)).finding;
+    },
+    /** [95] A step on one finding: `retests` (with the retest) or `close`. */
+    async findingStep(idempotencyKey: string, entityId: string, findingId: string, step: string, body?: unknown): Promise<Finding> {
+      return (await post<{finding: Finding}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings, segment(findingId), step), idempotencyKey, body)).finding;
     },
     /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
     async listLegalEntities(): Promise<LegalEntity[]> {
