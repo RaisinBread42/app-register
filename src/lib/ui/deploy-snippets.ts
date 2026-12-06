@@ -31,6 +31,8 @@ export function deployScriptUrl(): string {
  * production and changes the application's packages.
  */
 const ENVIRONMENT_HINT = '# set to the environment this pipeline deploys to: production, uat, staging…';
+/** [153] The key line's comment: a job reads an environment's secrets only when it names that environment. */
+const KEY_HINT = "# a repository secret; an environment secret needs the job's environment: <name>";
 
 export function githubActionsStep({url, appId}: SnippetValues): string {
   return [
@@ -39,7 +41,7 @@ export function githubActionsStep({url, appId}: SnippetValues): string {
     '  continue-on-error: true # a register outage never fails a deploy',
     '  with:',
     `    url: ${url}`,
-    `    api-key: \${{ secrets.${DEPLOY_KEY_SECRET} }}`,
+    `    api-key: \${{ secrets.${DEPLOY_KEY_SECRET} }} ${KEY_HINT}`,
     `    app-id: ${appId}`,
     `    environment: production ${ENVIRONMENT_HINT}`,
     '    component: main # one name per pipeline when several deploy this application',

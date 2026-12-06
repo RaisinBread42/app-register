@@ -40,4 +40,11 @@ describe('[88] the deploy steps on Sources and syncing', () => {
     expect(environmentLine(githubActionsStep(DOCS_EXAMPLE), 'environment')).toBe(`    environment: production ${hint}`);
     expect(environmentLine(azurePipelinesStep(DOCS_EXAMPLE), 'DEPLOY_ENVIRONMENT')).toBe(`    DEPLOY_ENVIRONMENT: production ${hint}`);
   });
+
+  it("[153] AC3: the GitHub Actions step's key line says an environment secret needs the job to name its environment", () => {
+    const keyLine = githubActionsStep(DOCS_EXAMPLE)
+      .split('\n')
+      .find((line) => line.trimStart().startsWith('api-key: '));
+    expect(keyLine).toBe("    api-key: ${{ secrets.APP_REGISTER_DEPLOY_KEY }} # a repository secret; an environment secret needs the job's environment: <name>");
+  });
 });

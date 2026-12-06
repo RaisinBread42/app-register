@@ -348,17 +348,17 @@ App Register **tracks** who has access to an application; it never grants or rev
 
 ### The CI step
 
-GitHub Actions, with the composite action in this repository (no runtime to install: it runs the runner's Node). Pin it to a full commit SHA, never a branch: the step holds your deploy key. The SHA below is the commit that last changed the action (`DEPLOY_ACTION` in `src/lib/constants.ts`); Settings › Sources and syncing ([88]) shows these same two steps with this App Register's own address, and `src/lib/ui/deploy-snippets.test.ts` keeps them equal to this page.
+GitHub Actions, with the composite action in this repository (no runtime to install: it runs the runner's Node). [153] Keep the deploy key as a repository secret, or, as an environment secret, name that environment on the job (`environment: Production`): a job reads only the secrets of the environment it names, and with no key the step fails. A failed report is an error annotation on the run's summary, though `continue-on-error` keeps the run green. Pin it to a full commit SHA, never a branch: the step holds your deploy key. The SHA below is the commit that last changed the action (`DEPLOY_ACTION` in `src/lib/constants.ts`); Settings › Sources and syncing ([88]) shows these same two steps with this App Register's own address, and `src/lib/ui/deploy-snippets.test.ts` keeps them equal to this page.
 
 ```yaml
 - uses: actions/checkout@v4
 # … build and deploy …
 - name: Tell App Register what was deployed
-  uses: RaisinBread42/app-register/.github/actions/deploy-report@fa391f7b06497414e6d27e7681cebe75fb7b899f # a full commit SHA, never a branch
+  uses: RaisinBread42/app-register/.github/actions/deploy-report@620b829285d0791a9971f8423ce928bd6d8b3079 # a full commit SHA, never a branch
   continue-on-error: true # a register outage never fails a deploy
   with:
     url: https://register.example.com
-    api-key: ${{ secrets.APP_REGISTER_DEPLOY_KEY }}
+    api-key: ${{ secrets.APP_REGISTER_DEPLOY_KEY }} # a repository secret; an environment secret needs the job's environment: <name>
     app-id: 3f6c2a1e-0000-4000-8000-000000000000
     environment: production # set to the environment this pipeline deploys to: production, uat, staging…
     component: main # one name per pipeline when several deploy this application

@@ -41,7 +41,7 @@ export function SyncOnDeployCard({origin, reportingApps}: {origin: string; repor
           />
         ))}
         <Text size="sm" color="secondary">
-          Keep a deploy key as the secret <Code>{DEPLOY_KEY_SECRET}</Code>: it can only report deploys for its one application and cannot read the register. Put that application&apos;s id in place of {APP_ID_PLACEHOLDER}: it is the last part of the application&apos;s page address. Azure Pipelines runs{' '}
+          Keep a deploy key as the secret <Code>{DEPLOY_KEY_SECRET}</Code>: it can only report deploys for its one application and cannot read the register. Make it a repository secret, or, as an environment secret, give the job that environment (<Code>environment: Production</Code>): a job reads only the secrets of the environment it names. A report that fails shows as an error on the run&apos;s summary, though the run stays green. Put that application&apos;s id in place of {APP_ID_PLACEHOLDER}: it is the last part of the application&apos;s page address. Azure Pipelines runs{' '}
           <Link href={deployScriptUrl()} target="_blank" rel="noopener noreferrer">
             {DEPLOY_ACTION.script}
           </Link>{' '}
