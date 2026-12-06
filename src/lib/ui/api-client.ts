@@ -1055,8 +1055,8 @@ export type AgreementHistoryEvent = {id: string; occurredAt: string; actor: stri
 export type CimaAgreementDetail = CimaAgreement & {versions: AgreementVersion[]; history: AgreementHistoryEvent[]};
 export type ContractReminders = {offsetDays: number[]; isDefault: boolean};
 export type ContractRegister = {agreements: CimaAgreement[]; reminders: ContractReminders};
-/** [104] Evidence of the entity by its title; null where none is linked, or it was archived: a gap. */
-export type EvidenceRef = {id: string; title: string};
+/** [104] Evidence of the entity by its title; null where none is linked: a gap. A recorded exercise or a done exit task keeps an archived link, marked. */
+export type EvidenceRef = {id: string; title: string; isArchived: boolean};
 /** [104] A critical app a plan covers, with its objectives from the asset (null is a gap) and its latest recorded test. */
 export type PlanAsset = {assetId: string; appId: string; name: string; criticality: AppCriticality | null; rtoHours: number | null; rpoHours: number | null; latestResult: ExerciseResult | null; latestPerformedOn: string | null};
 export type PlanProvider = {providerId: string; name: string; alternative: string | null; recoveryEvidence: EvidenceRef | null; exitPlanEvidence: EvidenceRef | null};
@@ -1119,9 +1119,12 @@ export type ExitTask = {
   evidence: EvidenceRef | null;
   doneOn: string | null;
   doneByName: string | null;
+  gaps: ContinuityGap[];
   createdAt: string;
 };
-export type ContinuityRegister = {plans: ContinuityPlan[]; exitTasks: ExitTask[]; uncoveredApps: PersonRef[]; uncoveredProviders: PersonRef[]};
+/** [104] An app or provider no plan covers; `isUnknown`: its criticality or materiality was never recorded. */
+export type UncoveredRef = PersonRef & {isUnknown: boolean};
+export type ContinuityRegister = {plans: ContinuityPlan[]; exitTasks: ExitTask[]; uncoveredApps: UncoveredRef[]; uncoveredProviders: UncoveredRef[]};
 /** [104] What adding or changing a plan sends; a field left out keeps its value. The id lists replace the plan's. */
 export type ContinuityPlanInput = {title?: string; scope?: string | null; ownerUserId?: string | null; planEvidenceId?: string | null; backups?: string | null; backupEvidenceId?: string | null; assetIds?: string[]; providerIds?: string[]};
 export type PlanProviderInput = {alternative?: string | null; recoveryEvidenceId?: string | null; exitPlanEvidenceId?: string | null};

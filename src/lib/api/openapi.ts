@@ -508,8 +508,13 @@ const continuityPlanInput = {
   assetIds: {type: 'array', items: id, maxItems: CONTINUITY_LINKS_MAX, description: 'Assets of this entity (critical apps); replaces the list'},
   providerIds: {type: 'array', items: id, maxItems: CONTINUITY_LINKS_MAX, description: 'Providers of this entity; replaces the list'},
 };
-/** [104] A link to evidence of the entity, by its title; null when none (or it was archived): a gap. */
-const evidenceRef = {oneOf: [strict({id, title: text}), {type: 'null'}]};
+/**
+ * [104] A link to evidence of the entity, by its title; null when none: a gap. A recorded exercise or a done exit task
+ * keeps its link once the evidence is archived (`isArchived`); a plan's own fields are null once it is.
+ */
+const evidenceRef = {oneOf: [strict({id, title: text, isArchived: {type: 'boolean'}}), {type: 'null'}]};
+/** [104] What no plan covers: unknown criticality or materiality is listed too, marked so. */
+const uncoveredRef = strict({id, name: text, isUnknown: {type: 'boolean', description: 'Its criticality or materiality was never recorded: a gap, never a pass'}});
 const minutes = {...nullable('integer'), minimum: 0, maximum: RECOVERY_MINUTES_MAX};
 const exerciseResult = {type: ['string', 'null'], enum: [...EXERCISE_RESULTS, null]};
 
@@ -1344,7 +1349,7 @@ const schemas = {
     isRecovered: nullable('boolean'),
     recoveryMinutes: {...minutes, description: 'Null: not measured (unknown)'},
     dataLossMinutes: {...minutes, description: 'Null: not measured (unknown, never a pass)'},
-    targetRtoHours: {...nullable('integer'), description: "The app's RTO when the result was recorded"},
+    targetRtoHours: {...nullable('integer'), description: "The app's RTO it is judged against: as it was when the result was recorded, the asset's current one until then"},
     targetRpoHours: nullable('integer'),
     rtoOutcome: exerciseResult,
     rpoOutcome: exerciseResult,
@@ -1372,6 +1377,7 @@ const schemas = {
     evidence: evidenceRef,
     doneOn: nullable('string', {format: 'date'}),
     doneByName: nullable('string'),
+    gaps: {type: 'array', items: {type: 'string', enum: [...CONTINUITY_GAPS]}, description: 'Data returned or destroyed whose evidence was archived since'},
     createdAt: timestamp,
   }),
   AssetOrphan: strict({
@@ -3890,8 +3896,8 @@ export const openApiSpec = {
             strict({
               plans: {type: 'array', items: ref('ContinuityPlan')},
               exitTasks: {type: 'array', items: ref('ExitTask'), description: 'Open first, the earliest due first'},
-              uncoveredApps: {type: 'array', items: personRef, description: 'Critical apps of the entity in no plan: a gap'},
-              uncoveredProviders: {type: 'array', items: personRef, description: 'Providers of open material arrangements in no plan: a gap'},
+              uncoveredApps: {type: 'array', items: uncoveredRef, description: 'Critical apps of the entity, or apps of unknown criticality, in no plan: a gap'},
+              uncoveredProviders: {type: 'array', items: uncoveredRef, description: 'Providers of open material arrangements, or of unknown materiality, in no plan: a gap'},
             }),
             'Continuity',
           ),

@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, inArray, isNull} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull, or} from 'drizzle-orm';
 import {
   APP_CRITICALITY,
   ARRANGEMENT_OPEN_STATUSES,
@@ -16,7 +16,6 @@ import {
   EXIT_TASK_PROMPT,
   EXIT_TASK_STATUS,
   MATERIALITY,
-  MINUTES_PER_HOUR,
   RECOVERY_MINUTES_MAX,
   type AppCriticality,
   type ArrangementStatus,
@@ -47,6 +46,7 @@ import {
   users,
 } from '@/lib/db/schema';
 import {isIsoDateOnly} from '@/lib/notice-alerts';
+import {exerciseOutcome} from '@/lib/recovery-outcome';
 import {actorColumns, type Actor} from './actor';
 import {memberId} from './cima-evidence';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
@@ -65,7 +65,11 @@ import {atMost, optionalLine, optionalText} from './validation';
  * inside its own transaction, and an archived entity is read only.
  */
 
-export type EvidenceRef = {id: string; title: string};
+/**
+ * Evidence in the vault ([95]), by id and title. A recorded exercise or a done exit task keeps its link once the evidence
+ * is archived, marked so; a plan's own evidence fields hold live evidence only, so archived evidence there is a gap.
+ */
+export type EvidenceRef = {id: string; title: string; isArchived: boolean};
 
 export type PlanAssetView = {
   assetId: string;
@@ -95,6 +99,7 @@ export type ExerciseView = {
   isRecovered: boolean | null;
   recoveryMinutes: number | null;
   dataLossMinutes: number | null;
+  /** The app's objectives, in hours, it is judged against: kept as they were when the result was recorded, its asset's current ones until then. */
   targetRtoHours: number | null;
   targetRpoHours: number | null;
   /** Against each objective, and overall; null until recorded. */
@@ -144,6 +149,8 @@ export type ExitTaskView = {
   evidence: EvidenceRef | null;
   doneOn: string | null;
   doneByName: string | null;
+  /** Data returned or destroyed whose evidence was archived since: a gap, never a pass. */
+  gaps: ContinuityGap[];
   createdAt: Date;
 };
 
@@ -151,10 +158,16 @@ export type ContinuityRegister = {
   plans: ContinuityPlanView[];
   /** Open tasks first, the earliest due first. */
   exitTasks: ExitTaskView[];
-  /** AC1: the entity's critical apps no plan covers, and the providers of open material arrangements no plan names. */
-  uncoveredApps: NamedRef[];
-  uncoveredProviders: NamedRef[];
+  /**
+   * AC1: the entity's critical apps no plan covers, and the providers of open material arrangements no plan names. An app
+   * whose criticality, or a provider whose open arrangements' materiality, nobody recorded is listed too, marked unknown:
+   * unknown is a gap, never a pass.
+   */
+  uncoveredApps: UncoveredRef[];
+  uncoveredProviders: UncoveredRef[];
 };
+
+export type UncoveredRef = NamedRef & {isUnknown: boolean};
 
 export type PlanInput = {
   title?: unknown;
@@ -356,29 +369,6 @@ async function providerIdsOf(db: AppDatabase, workspaceId: string, entityId: str
   return ids;
 }
 
-/**
- * T08: how a recorded exercise went. Not recovered fails its RTO. A recovery longer than the RTO, or a data loss beyond
- * the RPO, fails; exactly on the objective passes. A measure or an objective nobody recorded is unknown, and the exercise
- * then passes on neither: any failure fails it, else any unknown leaves it unknown.
- */
-export function exerciseOutcome(exercise: {isRecovered: boolean; recoveryMinutes: number | null; dataLossMinutes: number | null; targetRtoHours: number | null; targetRpoHours: number | null}): {
-  rto: ExerciseResult;
-  rpo: ExerciseResult;
-  result: ExerciseResult;
-} {
-  const against = (minutes: number | null, hours: number | null): ExerciseResult => {
-    if (minutes === null || hours === null) {
-      return EXERCISE_RESULT.unknown;
-    }
-    return minutes > hours * MINUTES_PER_HOUR ? EXERCISE_RESULT.fail : EXERCISE_RESULT.pass;
-  };
-  const rto = exercise.isRecovered ? against(exercise.recoveryMinutes, exercise.targetRtoHours) : EXERCISE_RESULT.fail;
-  const rpo = against(exercise.dataLossMinutes, exercise.targetRpoHours);
-  const outcomes = [rto, rpo];
-  const result = outcomes.includes(EXERCISE_RESULT.fail) ? EXERCISE_RESULT.fail : outcomes.includes(EXERCISE_RESULT.unknown) ? EXERCISE_RESULT.unknown : EXERCISE_RESULT.pass;
-  return {rto, rpo, result};
-}
-
 /** What a plan still lacks (AC1, T08). A gap is shown, never filled with a default; a missing test or exit plan is one. */
 export function continuityGaps(plan: Pick<ContinuityPlanView, 'owner' | 'planEvidence' | 'backups' | 'backupEvidence' | 'assets' | 'providers' | 'exercises'>): ContinuityGap[] {
   const gaps: [boolean, ContinuityGap][] = [
@@ -399,25 +389,33 @@ export function continuityGaps(plan: Pick<ContinuityPlanView, 'owner' | 'planEvi
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }
 
-/** The evidence named, by id, with its title; archived evidence no longer counts (null). */
+/** The evidence named, by id, with its title and whether it has been archived. */
 async function evidenceRefs(db: AppDatabase, workspaceId: string, ids: (string | null)[]): Promise<Map<string, EvidenceRef>> {
   const known = [...new Set(ids.filter((id): id is string => id !== null))];
   const rows = known.length
     ? await db
-        .select({id: evidenceItems.id, title: evidenceItems.title})
+        .select({id: evidenceItems.id, title: evidenceItems.title, archivedAt: evidenceItems.archivedAt})
         .from(evidenceItems)
-        .where(and(eq(evidenceItems.workspaceId, workspaceId), inArray(evidenceItems.id, known), isNull(evidenceItems.archivedAt)))
+        .where(and(eq(evidenceItems.workspaceId, workspaceId), inArray(evidenceItems.id, known)))
     : [];
-  return new Map(rows.map((row) => [row.id, row]));
+  return new Map(rows.map((row) => [row.id, {id: row.id, title: row.title, isArchived: row.archivedAt !== null}]));
 }
 
-function exerciseView(row: ExerciseRow, assetName: string, evidence: Map<string, EvidenceRef>, today: string): ExerciseView {
+/** A link a record keeps, archived or not. */
+const keptRef = (evidence: Map<string, EvidenceRef>, id: string | null) => (id ? (evidence.get(id) ?? null) : null);
+/** A plan's own evidence: archived evidence no longer counts, so it is a gap until other evidence is linked. */
+const liveRef = (evidence: Map<string, EvidenceRef>, id: string | null) => {
+  const ref = keptRef(evidence, id);
+  return ref && !ref.isArchived ? ref : null;
+};
+
+function exerciseView(row: ExerciseRow, asset: {name: string; rtoHours: number | null; rpoHours: number | null}, evidence: Map<string, EvidenceRef>, today: string): ExerciseView {
   const isRecorded = row.recordedAt !== null;
   const outcome = isRecorded && row.isRecovered !== null ? exerciseOutcome({...row, isRecovered: row.isRecovered}) : null;
   return {
     id: row.id,
     planId: row.planId,
-    asset: {id: row.assetId, name: assetName},
+    asset: {id: row.assetId, name: asset.name},
     title: row.title,
     scheduledOn: row.scheduledOn,
     isOverdue: !isRecorded && row.scheduledOn < today,
@@ -426,14 +424,14 @@ function exerciseView(row: ExerciseRow, assetName: string, evidence: Map<string,
     isRecovered: row.isRecovered,
     recoveryMinutes: row.recoveryMinutes,
     dataLossMinutes: row.dataLossMinutes,
-    targetRtoHours: row.targetRtoHours,
-    targetRpoHours: row.targetRpoHours,
+    targetRtoHours: isRecorded ? row.targetRtoHours : asset.rtoHours,
+    targetRpoHours: isRecorded ? row.targetRpoHours : asset.rpoHours,
     rtoOutcome: outcome?.rto ?? null,
     rpoOutcome: outcome?.rpo ?? null,
     result: row.result,
     exceptions: row.exceptions,
     followUp: row.followUp,
-    evidence: row.evidenceId ? (evidence.get(row.evidenceId) ?? null) : null,
+    evidence: keptRef(evidence, row.evidenceId),
     recordedByName: row.recordedByName,
     recordedAt: row.recordedAt,
     createdAt: row.createdAt,
@@ -484,7 +482,7 @@ async function planViews(db: AppDatabase, workspaceId: string, entityId: string,
       .where(and(eq(continuityPlanProviders.workspaceId, workspaceId), inArray(continuityPlanProviders.planId, planIds)))
       .orderBy(asc(cimaProviders.legalName), asc(cimaProviders.id)),
     db
-      .select({exercise: recoveryExercises, appName: apps.name})
+      .select({exercise: recoveryExercises, asset: {name: apps.name, rtoHours: entityAssets.rtoHours, rpoHours: entityAssets.rpoHours}})
       .from(recoveryExercises)
       .innerJoin(entityAssets, eq(entityAssets.id, recoveryExercises.assetId))
       .innerJoin(apps, eq(apps.id, entityAssets.appId))
@@ -496,9 +494,9 @@ async function planViews(db: AppDatabase, workspaceId: string, entityId: string,
     ...providerLinks.flatMap(({link}) => [link.recoveryEvidenceId, link.exitPlanEvidenceId]),
     ...exercises.map(({exercise}) => exercise.evidenceId),
   ]);
-  const refOf = (id: string | null) => (id ? (evidence.get(id) ?? null) : null);
+  const refOf = (id: string | null) => liveRef(evidence, id);
   return rows.map(({plan, ownerName, ownerIsMember}) => {
-    const planExercises = exercises.filter(({exercise}) => exercise.planId === plan.id).map(({exercise, appName}) => exerciseView(exercise, appName, evidence, today));
+    const planExercises = exercises.filter(({exercise}) => exercise.planId === plan.id).map(({exercise, asset}) => exerciseView(exercise, asset, evidence, today));
     const latest = latestByAsset(planExercises);
     const view = {
       id: plan.id,
@@ -532,6 +530,10 @@ async function planViews(db: AppDatabase, workspaceId: string, entityId: string,
   });
 }
 
+/** Done, by a person (completing one needs one), with evidence that is not archived. */
+const isDoneWithEvidence = (task: Pick<TaskRow, 'status' | 'evidenceId'>, evidence: Map<string, EvidenceRef>) =>
+  task.status === EXIT_TASK_STATUS.done && liveRef(evidence, task.evidenceId) !== null;
+
 /** The exit tasks of the entity's arrangements (or the ones named), open first, the earliest due first. */
 async function taskViews(db: AppDatabase, workspaceId: string, entityId: string, now: Date, ids?: string[]): Promise<ExitTaskView[]> {
   const today = todayIn(await entityTimeZone(db, workspaceId, entityId), now);
@@ -558,32 +560,94 @@ async function taskViews(db: AppDatabase, workspaceId: string, entityId: string,
     status: task.status,
     isOverdue: task.status === EXIT_TASK_STATUS.open && task.dueOn !== null && task.dueOn < today,
     disposalMethod: task.disposalMethod,
-    evidence: task.evidenceId ? (evidence.get(task.evidenceId) ?? null) : null,
+    evidence: keptRef(evidence, task.evidenceId),
     doneOn: task.doneOn,
     doneByName: task.doneByName,
+    gaps: task.kind === EXIT_TASK_KIND.dataDisposal && task.status === EXIT_TASK_STATUS.done && !isDoneWithEvidence(task, evidence) ? [CONTINUITY_GAP.disposalEvidence] : [],
     createdAt: task.createdAt,
   }));
 }
 
-/** AC1: the entity's active critical apps in no plan, and the providers of its open material arrangements in no plan. */
-async function uncovered(db: AppDatabase, workspaceId: string, entityId: string, plans: ContinuityPlanView[]): Promise<{uncoveredApps: NamedRef[]; uncoveredProviders: NamedRef[]}> {
+/**
+ * AC1: the entity's active critical apps in no plan, and the providers of its open material arrangements in no plan.
+ * An app of unknown criticality, or a provider whose open arrangements are of unknown materiality (and none material),
+ * is listed too, marked unknown: it may need a plan, so unknown is never left out.
+ */
+async function uncovered(db: AppDatabase, workspaceId: string, entityId: string, plans: ContinuityPlanView[]): Promise<{uncoveredApps: UncoveredRef[]; uncoveredProviders: UncoveredRef[]}> {
   const coveredAssets = new Set(plans.flatMap((plan) => plan.assets.map((asset) => asset.assetId)));
   const coveredProviders = new Set(plans.flatMap((plan) => plan.providers.map((provider) => provider.providerId)));
-  const [critical, material] = await Promise.all([
+  const [assets, arrangements] = await Promise.all([
     db
-      .select({id: entityAssets.id, name: apps.name})
+      .select({id: entityAssets.id, name: apps.name, criticality: apps.criticality})
       .from(entityAssets)
       .innerJoin(apps, eq(apps.id, entityAssets.appId))
-      .where(and(eq(entityAssets.workspaceId, workspaceId), eq(entityAssets.entityId, entityId), isNull(entityAssets.removedAt), isNull(apps.archivedAt), eq(apps.criticality, APP_CRITICALITY.critical)))
-      .orderBy(asc(apps.name)),
+      .where(
+        and(
+          eq(entityAssets.workspaceId, workspaceId),
+          eq(entityAssets.entityId, entityId),
+          isNull(entityAssets.removedAt),
+          isNull(apps.archivedAt),
+          or(eq(apps.criticality, APP_CRITICALITY.critical), isNull(apps.criticality)),
+        ),
+      )
+      .orderBy(asc(apps.name), asc(entityAssets.id)),
     db
-      .selectDistinct({id: cimaProviders.id, name: cimaProviders.legalName})
+      .select({id: cimaProviders.id, name: cimaProviders.legalName, materiality: cimaArrangements.materiality})
       .from(cimaArrangements)
       .innerJoin(cimaProviders, eq(cimaProviders.id, cimaArrangements.providerId))
-      .where(and(eq(cimaArrangements.workspaceId, workspaceId), eq(cimaArrangements.entityId, entityId), eq(cimaArrangements.materiality, MATERIALITY.material), inArray(cimaArrangements.status, [...ARRANGEMENT_OPEN_STATUSES])))
-      .orderBy(asc(cimaProviders.legalName)),
+      .where(
+        and(
+          eq(cimaArrangements.workspaceId, workspaceId),
+          eq(cimaArrangements.entityId, entityId),
+          or(eq(cimaArrangements.materiality, MATERIALITY.material), isNull(cimaArrangements.materiality)),
+          inArray(cimaArrangements.status, [...ARRANGEMENT_OPEN_STATUSES]),
+        ),
+      )
+      .orderBy(asc(cimaProviders.legalName), asc(cimaProviders.id)),
   ]);
-  return {uncoveredApps: critical.filter((asset) => !coveredAssets.has(asset.id)), uncoveredProviders: material.filter((provider) => !coveredProviders.has(provider.id))};
+  const providerIds = [...new Set(arrangements.map((row) => row.id))];
+  const uncoveredProviders = providerIds
+    .filter((id) => !coveredProviders.has(id))
+    .map((id) => {
+      const rows = arrangements.filter((row) => row.id === id);
+      return {id, name: rows[0].name, isUnknown: rows.every((row) => row.materiality === null)};
+    });
+  return {
+    uncoveredApps: assets.filter((asset) => !coveredAssets.has(asset.id)).map(({id, name, criticality}) => ({id, name, isUnknown: criticality === null})),
+    uncoveredProviders,
+  };
+}
+
+/**
+ * [104] Two records of one exit ([97] T03): once an arrangement has exit tasks of a kind, they decide its matching
+ * evidence. The exit is evidenced when every exit step is done and at least one carries evidence (an exit sign-off can
+ * be added as a step); the data, when its return or destruction is done with evidence. Done takes a person signed in,
+ * and archived evidence no longer counts, so free text an API key writes on the arrangement cannot close either.
+ * Arrangements with no task of a kind keep [97]'s free text for it.
+ */
+export type ExitRecord = {hasExitSteps: boolean; isExitEvidenced: boolean; hasDataDisposal: boolean; isDataEvidenced: boolean};
+
+export async function exitRecords(db: AppDatabase, workspaceId: string, arrangementIds: string[]): Promise<Map<string, ExitRecord>> {
+  const tasks = arrangementIds.length
+    ? await db
+        .select({arrangementId: exitTasks.arrangementId, kind: exitTasks.kind, status: exitTasks.status, evidenceId: exitTasks.evidenceId})
+        .from(exitTasks)
+        .where(and(eq(exitTasks.workspaceId, workspaceId), inArray(exitTasks.arrangementId, arrangementIds)))
+    : [];
+  const evidence = await evidenceRefs(db, workspaceId, tasks.map((task) => task.evidenceId));
+  const records = new Map<string, ExitRecord>();
+  for (const arrangementId of new Set(tasks.map((task) => task.arrangementId))) {
+    const ofKind = (kind: ExitTaskKind) => tasks.filter((task) => task.arrangementId === arrangementId && task.kind === kind);
+    const steps = ofKind(EXIT_TASK_KIND.exitStep);
+    const disposal = ofKind(EXIT_TASK_KIND.dataDisposal);
+    records.set(arrangementId, {
+      hasExitSteps: steps.length > 0,
+      isExitEvidenced: steps.length > 0 && steps.every((task) => task.status === EXIT_TASK_STATUS.done) && steps.some((task) => isDoneWithEvidence(task, evidence)),
+      hasDataDisposal: disposal.length > 0,
+      isDataEvidenced: disposal.some((task) => isDoneWithEvidence(task, evidence)),
+    });
+  }
+  return records;
 }
 
 /** The Continuity tab: every plan, every exit task and what no plan covers yet. Callers check read access first. */
@@ -788,13 +852,19 @@ export async function updatePlanProvider(
   return getContinuityPlan(db, workspaceId, entityId, planId, now);
 }
 
-/** AC2: an exercise of one app the plan covers, scheduled for a day. */
+/**
+ * AC2: an exercise of one app the plan covers, scheduled for today or a later day in the entity's time zone. An exercise
+ * cannot be cancelled, so one for a past day, overdue at once, is refused.
+ */
 export async function scheduleExercise(db: AppDatabase, workspaceId: string, entityId: string, planId: string, input: ExerciseInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<ExerciseView> {
   const title = requiredTitle(input.title);
   const scheduledOn = strictDate(input.scheduledOn, 'scheduledOn');
   const id = newId();
   await db.transaction(async (tx) => {
-    await openEntity(tx, workspaceId, entityId, caller);
+    const entity = await openEntity(tx, workspaceId, entityId, caller);
+    if (scheduledOn < todayIn(entity.timeZone, now)) {
+      throw new ValidationError('scheduledOn cannot be in the past: an exercise cannot be cancelled, so schedule it for today or later');
+    }
     await lockedPlan(tx, workspaceId, entityId, planId);
     const [link] =
       typeof input.assetId === 'string' && isUuid(input.assetId)

@@ -37,9 +37,12 @@ import {
   continuityHeadline,
   hoursLabel,
   minutesLabel,
+  objectiveHint,
+  objectivePreview,
   type ContinuityKeys,
   type PlanKeys,
 } from '@/lib/ui/cima-continuity';
+import {exerciseOutcome} from '@/lib/recovery-outcome';
 import {formatDate} from '@/lib/ui/register-view';
 import {PanelCard} from '../../../../_components/Cards';
 import {EditDialog} from '../../../../_components/EditDialog';
@@ -55,7 +58,7 @@ type PlanForm = {title: string; scope: string; ownerUserId: string | null; planE
 
 const textOrNull = (value: string) => (value.trim() === '' ? null : value.trim());
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((value) => b.includes(value));
-const evidenceName = (ref: EvidenceRef | null, gap: string) => ref?.title ?? gap;
+const evidenceName = (ref: EvidenceRef | null, gap: string) => (ref ? `${ref.title}${ref.isArchived ? ' (archived)' : ''}` : gap);
 const emptyPlan = (): PlanForm => ({title: '', scope: '', ownerUserId: null, planEvidenceId: null, backups: '', backupEvidenceId: null, assetIds: [], providerIds: []});
 
 function formOf(plan: ContinuityPlan): PlanForm {
@@ -150,7 +153,7 @@ function exerciseState(exercise: RecoveryExercise) {
 
 function taskState(task: ExitTask) {
   if (task.status === EXIT_TASK_STATUS.done) {
-    return <StateLine tone="success" label={`Done ${formatDate(task.doneOn ?? '')}`} />;
+    return <StateLine tone={task.gaps.length > 0 ? 'warning' : 'success'} label={`Done ${formatDate(task.doneOn ?? '')}`} />;
   }
   return task.isOverdue ? <StateLine tone="error" label="Overdue" /> : <StateLine tone="warning" label="Open" />;
 }
@@ -166,8 +169,10 @@ export function ContinuityView({entity, register, mayRecord, today, choices, key
   const [doneTask, setDoneTask] = useState<ExitTask | null>(null);
   const save = useAction();
   const {plans, exitTasks, uncoveredApps, uncoveredProviders} = register;
-  const openTasks = exitTasks.filter((row) => row.status === EXIT_TASK_STATUS.open);
-  const uncovered = [...uncoveredApps.map((app) => ({id: app.id, name: app.name, kind: 'Critical app'})), ...uncoveredProviders.map((provider) => ({id: provider.id, name: provider.name, kind: 'Material provider'}))];
+  const uncovered = [
+    ...uncoveredApps.map((app) => ({id: app.id, name: app.name, kind: app.isUnknown ? 'App of unknown criticality' : 'Critical app'})),
+    ...uncoveredProviders.map((provider) => ({id: provider.id, name: provider.name, kind: provider.isUnknown ? 'Provider of unknown materiality' : 'Material provider'})),
+  ];
   const openPlan = plans.find((plan) => plan.id === openPlanId);
   const isEmpty = plans.length === 0 && exitTasks.length === 0 && uncovered.length === 0;
   const closeAdd = () => {
@@ -183,7 +188,7 @@ export function ContinuityView({entity, register, mayRecord, today, choices, key
   return (
     <VStack gap={6}>
       <PanelCard
-        title={isEmpty ? 'Continuity plans' : continuityHeadline(plans, uncoveredApps.length, openTasks)}
+        title={isEmpty ? 'Continuity plans' : continuityHeadline(register)}
         subtitle="Each plan links critical apps and providers, with their recovery objectives, backups, recovery tests and exit plans. Anything missing or untested is a gap."
         action={mayRecord && <Button label="Add a plan" variant="primary" onClick={() => setAdding(true)} />}
         isFlush>
@@ -252,11 +257,14 @@ export function ContinuityView({entity, register, mayRecord, today, choices, key
               renderCell: (row: ExitTask) => (
                 <VStack gap={0.5}>
                   {taskState(row)}
-                  {row.kind === EXIT_TASK_KIND.dataDisposal && row.status === EXIT_TASK_STATUS.done && (
+                  {row.status === EXIT_TASK_STATUS.done && (
                     <Text type="supporting" color="secondary">
-                      {`${DISPOSAL_METHOD_LABEL[row.disposalMethod as DisposalMethod]} · ${evidenceName(row.evidence, 'Evidence archived')}`}
+                      {[row.disposalMethod && DISPOSAL_METHOD_LABEL[row.disposalMethod as DisposalMethod], evidenceName(row.evidence, 'No evidence')].filter(Boolean).join(' · ')}
                     </Text>
                   )}
+                  {row.gaps.map((gap) => (
+                    <StateLine key={gap} tone={continuityGapTone(gap)} label={CONTINUITY_GAP_LABEL[gap]} />
+                  ))}
                 </VStack>
               ),
             },
@@ -330,7 +338,7 @@ function CompleteTaskDialog({entity, task, today, evidence, idempotencyKey, onCl
       {isDisposal && <Selector label="What happened to the data" options={DISPOSAL_METHOD_OPTIONS} value={method ?? ''} onChange={(value) => setMethod((value || null) as DisposalMethod | null)} placeholder="Choose" isRequired />}
       <Selector
         label="Evidence"
-        description={isDisposal ? 'The provider’s certificate or confirmation, from the evidence vault.' : 'From the evidence vault.'}
+        description={isDisposal ? 'The provider’s certificate or confirmation, from the evidence vault.' : 'From the evidence vault. The exit counts as evidenced once every exit step is done and one has evidence.'}
         options={evidence}
         value={evidenceId}
         onChange={setEvidenceId}
@@ -511,6 +519,19 @@ function ProviderDialog({entity, plan, provider, evidence, idempotencyKey, onClo
   );
 }
 
+/** What the result will be, worked out as the server will: shown before saving, because a recorded result never changes. */
+function ResultPreview({exercise, isRecovered, recoveryMinutes, dataLossMinutes}: {exercise: RecoveryExercise; isRecovered: boolean; recoveryMinutes: number | null; dataLossMinutes: number | null}) {
+  const {result} = exerciseOutcome({isRecovered, recoveryMinutes, dataLossMinutes, targetRtoHours: exercise.targetRtoHours, targetRpoHours: exercise.targetRpoHours});
+  return (
+    <VStack gap={1}>
+      <Heading level={3}>It will be recorded as</Heading>
+      <StateLine tone={EXERCISE_RESULT_TONE[result]} label={EXERCISE_RESULT_LABEL[result]} />
+      <Text>{isRecovered ? objectivePreview(recoveryMinutes, exercise.targetRtoHours, 'RTO') : 'Not recovered: it fails the RTO'}</Text>
+      <Text>{objectivePreview(dataLossMinutes, exercise.targetRpoHours, 'RPO')}</Text>
+    </VStack>
+  );
+}
+
 function ResultDialog({entity, exercise, today, evidence, idempotencyKey, onClose}: {entity: LegalEntity; exercise: RecoveryExercise; today: string; evidence: Option[]; idempotencyKey: string; onClose: () => void}) {
   const [values, setValues] = useState({performedOn: today, recovered: null as string | null, recoveryMinutes: null as number | null, dataLossMinutes: null as number | null, exceptions: '', followUp: '', evidenceId: null as string | null});
   const step = useAction();
@@ -542,8 +563,25 @@ function ResultDialog({entity, exercise, today, evidence, idempotencyKey, onClos
       isSaveDisabled={values.performedOn === '' || values.recovered === null}>
       <DateInput label="Ran on" description={entity.timeZone} value={isoDate(values.performedOn)} onChange={(value) => setValues({...values, performedOn: value ?? ''})} isRequired />
       <Selector label="Was the app recovered?" options={RECOVERED_OPTIONS} value={values.recovered ?? ''} onChange={(recovered) => setValues({...values, recovered: recovered || null})} placeholder="Choose" isRequired />
-      <NumberInput label="Time to recover (minutes)" description="Left blank, the RTO result is unknown." value={values.recoveryMinutes ?? undefined} onChange={(value) => setValues({...values, recoveryMinutes: minutes(value)})} min={0} step={1} hasClear />
-      <NumberInput label="Data lost (minutes)" description="How far back the restored data reached. Left blank, the RPO result is unknown." value={values.dataLossMinutes ?? undefined} onChange={(value) => setValues({...values, dataLossMinutes: minutes(value)})} min={0} step={1} hasClear />
+      <NumberInput
+        label="Time to recover, in minutes"
+        description={`${objectiveHint(exercise.targetRtoHours, 'RTO')} Left blank, the RTO result is unknown.`}
+        value={values.recoveryMinutes ?? undefined}
+        onChange={(value) => setValues({...values, recoveryMinutes: minutes(value)})}
+        min={0}
+        step={1}
+        hasClear
+      />
+      <NumberInput
+        label="Data lost, in minutes"
+        description={`How far back the restored data reached. ${objectiveHint(exercise.targetRpoHours, 'RPO')} Left blank, the RPO result is unknown.`}
+        value={values.dataLossMinutes ?? undefined}
+        onChange={(value) => setValues({...values, dataLossMinutes: minutes(value)})}
+        min={0}
+        step={1}
+        hasClear
+      />
+      {values.recovered !== null && <ResultPreview exercise={exercise} isRecovered={values.recovered === RECOVERED.yes} recoveryMinutes={values.recoveryMinutes} dataLossMinutes={values.dataLossMinutes} />}
       <TextArea label="Exceptions" description="What did not go to plan." value={values.exceptions} onChange={(exceptions) => setValues({...values, exceptions})} isOptional />
       <TextArea label="Follow-up" description="Needed unless it passed: what will be done, by whom." value={values.followUp} onChange={(followUp) => setValues({...values, followUp})} isOptional />
       <Selector label="Evidence" description="The test report or log, from the evidence vault." options={evidence} value={values.evidenceId} onChange={(evidenceId) => setValues({...values, evidenceId})} placeholder="None" hasClear hasSearch isOptional />

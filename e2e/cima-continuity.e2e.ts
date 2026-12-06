@@ -79,4 +79,22 @@ test('terminating an arrangement prompts its exit tasks; a new plan shows its ga
   await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'cima-continuity');
+
+  // The plan drawer at phone width: it fits and passes axe.
+  await page.getByRole('link', {name: PLAN}).click();
+  await expect(drawer).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectNoAxeViolations(page);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+
+  // [115] The app follows the system's dark setting: the tab and the plan drawer pass axe in dark too.
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.reload();
+  await expectNoAxeViolations(page);
+  await page.getByRole('link', {name: PLAN}).click();
+  await expect(drawer).toBeVisible();
+  await expectNoAxeViolations(page);
+  await page.keyboard.press('Escape');
+  await page.emulateMedia({colorScheme: 'light'});
 });

@@ -3069,6 +3069,8 @@ export const CONTINUITY_GAP = {
   testUnknown: 'test_unknown',
   /** A scheduled exercise whose day has passed without a result. */
   exerciseOverdue: 'exercise_overdue',
+  /** Data returned or destroyed, whose evidence was archived since: no longer evidenced. */
+  disposalEvidence: 'disposal_evidence',
 } as const;
 export const CONTINUITY_GAPS = Object.values(CONTINUITY_GAP);
 export type ContinuityGap = (typeof CONTINUITY_GAPS)[number];

@@ -5,6 +5,7 @@ import CimaContinuityPage from '@/app/(register)/governance/cima/[entityId]/cont
 import {
   APP_CRITICALITY,
   APP_KIND,
+  ARRANGEMENT_GAP,
   ARRANGEMENT_STATUS,
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -24,12 +25,14 @@ import {
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
 import {todayIn} from '@/lib/contract-dates';
-import {auditEvents} from '@/lib/db/schema';
+import {newId} from '@/lib/db/ids';
+import {auditEvents, continuityPlanAssets, exitTasks, recoveryExercises} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
-import {exerciseOutcome} from '@/lib/services/cima-continuity';
+import {exerciseOutcome} from '@/lib/recovery-outcome';
+import {continuityHeadline, objectiveHint, objectivePreview} from '@/lib/ui/cima-continuity';
 import {createPerson} from '@/lib/services/people';
 import {removePersonalData} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
@@ -62,6 +65,7 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
   let assets: Record<'crm' | 'payroll' | 'intranet', string>;
   let northwind: string;
   let hosting: string;
+  let ownerId: string;
 
   const base = () => `/api/cima/entities/${entity}`;
   const as = (who: keyof typeof tokens, method: string, url: string, body?: unknown) => callApi(tokens[who], method, url, {body});
@@ -103,7 +107,7 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     for (const [userId, role] of [[contributorId, ENTITY_ROLE.contributor], [auditorId, ENTITY_ROLE.readOnlyAuditor]] as const) {
       expect((await as('admin', 'POST', `${base()}/roles`, {userId, role})).status).toBe(201);
     }
-    const ownerId = (await createPerson(t.db, workspaceA, {name: 'Priya Natarajan', email: 'priya@example.test'})).id;
+    ownerId = (await createPerson(t.db, workspaceA, {name: 'Priya Natarajan', email: 'priya@example.test'})).id;
     const link = async (name: string, criticality: string, objectives: Record<string, number | null>) => {
       const appId = (await as('admin', 'POST', '/api/apps', {name, kind: APP_KIND.saas, ownerId, criticality})).body.app.id;
       const call = await as('contributor', 'POST', `${base()}/assets`, {appId, ...objectives});
@@ -129,10 +133,10 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     expect(await register()).toMatchObject({
       plans: [],
       uncoveredApps: [
-        {id: assets.crm, name: 'Harbour CRM'},
-        {id: assets.payroll, name: 'Payroll Portal'},
+        {id: assets.crm, name: 'Harbour CRM', isUnknown: false},
+        {id: assets.payroll, name: 'Payroll Portal', isUnknown: false},
       ],
-      uncoveredProviders: [{id: northwind, name: 'Northwind Cloud Ltd'}],
+      uncoveredProviders: [{id: northwind, name: 'Northwind Cloud Ltd', isUnknown: false}],
     });
     const bare = await addPlan({});
     expect(bare.gaps).toEqual([CONTINUITY_GAP.owner, CONTINUITY_GAP.planDocument, CONTINUITY_GAP.noApps, CONTINUITY_GAP.backups, CONTINUITY_GAP.backupEvidence]);
@@ -161,7 +165,13 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     expect(linked.gaps).toEqual([CONTINUITY_GAP.objectives, CONTINUITY_GAP.providerRecovery, CONTINUITY_GAP.alternative, CONTINUITY_GAP.exitPlan, CONTINUITY_GAP.untested]);
     const provider = (await as('contributor', 'PATCH', `${base()}/continuity-plans/${bare.id}/providers/${northwind}`, {alternative: 'Contoso Hosting Ltd', recoveryEvidenceId: drCommitments, exitPlanEvidenceId: exitPlan})).body.plan;
     expect(provider.providers).toEqual([
-      {providerId: northwind, name: 'Northwind Cloud Ltd', alternative: 'Contoso Hosting Ltd', recoveryEvidence: {id: drCommitments, title: 'Northwind recovery commitments'}, exitPlanEvidence: {id: exitPlan, title: 'Northwind exit plan'}},
+      {
+        providerId: northwind,
+        name: 'Northwind Cloud Ltd',
+        alternative: 'Contoso Hosting Ltd',
+        recoveryEvidence: {id: drCommitments, title: 'Northwind recovery commitments', isArchived: false},
+        exitPlanEvidence: {id: exitPlan, title: 'Northwind exit plan', isArchived: false},
+      },
     ]);
     expect(provider.gaps).toEqual([CONTINUITY_GAP.objectives, CONTINUITY_GAP.untested]);
     // Exit steps and the data disposal of the arrangement, with evidence of destruction.
@@ -207,8 +217,10 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     expect((await as('contributor', 'POST', `${base()}/continuity-plans/${plan.id}/exercises`, {title: 'Restore', assetId: assets.intranet, scheduledOn: today})).status).toBe(400);
     const scheduled = await schedule(plan.id, assets.crm);
     expect(scheduled).toMatchObject({asset: {id: assets.crm, name: 'Harbour CRM'}, isRecorded: false, isOverdue: false, result: null, performedOn: null});
-    const overdue = await schedule(plan.id, assets.payroll, addDaysIso(today, -3));
-    expect(overdue.isOverdue).toBe(true);
+    // Scheduled for today, then three days pass without a result: overdue.
+    const overdue = await schedule(plan.id, assets.payroll, today);
+    await t.db.update(recoveryExercises).set({scheduledOn: addDaysIso(today, -3)}).where(eq(recoveryExercises.id, overdue.id));
+    expect((await register()).plans[0].exercises.find((row: {id: string}) => row.id === overdue.id).isOverdue).toBe(true);
     expect((await register()).plans[0].gaps).toEqual(expect.arrayContaining([CONTINUITY_GAP.untested, CONTINUITY_GAP.exerciseOverdue]));
 
     const evidenceId = await addEvidence('CRM restore log');
@@ -308,10 +320,22 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     const again = await record(exercise.id, {recoveryMinutes: 60, dataLossMinutes: 0});
     expect(again.status).toBe(400);
     expect(again.body.error).toMatch(/cannot be changed/);
-    // Nor does a later change to the app's RTO re-judge it: the objective it was judged against is kept with it.
+    // Nor does a replay of its key with a better body, a later change to the app's RTO, taking the app off the plan or
+    // removing the asset from the entity: the objective it was judged against is kept with it.
+    const key = 'b0f0c1a2-1111-4222-8333-944455556666';
+    const keyed = await schedule(plan.id, assets.crm, today);
+    const first = await callApi(tokens.contributor, 'POST', `${base()}/exercises/${keyed.id}/result`, {body: {performedOn: today, isRecovered: true, recoveryMinutes: 300, dataLossMinutes: 30, followUp: 'Warm standby'}, idempotencyKey: key});
+    expect(first.status).toBe(200);
+    const replay = await callApi(tokens.contributor, 'POST', `${base()}/exercises/${keyed.id}/result`, {body: {performedOn: today, isRecovered: true, recoveryMinutes: 10, dataLossMinutes: 0}, idempotencyKey: key});
+    expect(replay.status).not.toBe(200);
     expect((await as('contributor', 'PATCH', `${base()}/assets/${assets.crm}`, {rtoHours: 6})).status).toBe(200);
-    const [kept] = (await register()).plans[0].exercises;
-    expect(kept).toMatchObject({recoveryMinutes: 300, targetRtoHours: 4, result: EXERCISE_RESULT.fail});
+    expect((await as('contributor', 'PATCH', `${base()}/continuity-plans/${plan.id}`, {assetIds: []})).status).toBe(200);
+    expect((await as('contributor', 'POST', `${base()}/assets/${assets.crm}/remove`, {})).status).toBe(200);
+    const kept = (await register()).plans[0].exercises;
+    expect(kept).toHaveLength(2);
+    for (const row of kept) {
+      expect(row).toMatchObject({isRecorded: true, recoveryMinutes: 300, dataLossMinutes: 30, targetRtoHours: 4, result: EXERCISE_RESULT.fail});
+    }
     // No route changes or removes an exercise.
     expect(Object.keys(ROUTES).filter((template) => template.includes('/exercises/')).flatMap((template) => ['PATCH', 'PUT', 'DELETE'].filter((method) => ROUTES[template][method]))).toEqual([]);
   });
@@ -324,6 +348,19 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     expect(exerciseOutcome({...on, dataLossMinutes: 61, recoveryMinutes: null}).result).toBe(EXERCISE_RESULT.fail);
     expect(exerciseOutcome({...on, isRecovered: false, recoveryMinutes: 10}).rto).toBe(EXERCISE_RESULT.fail);
     expect(exerciseOutcome({...on, targetRtoHours: null}).result).toBe(EXERCISE_RESULT.unknown);
+    // From the review: a minute over fails, zero objectives, a whole year, not recovered with nothing measured.
+    expect(exerciseOutcome({...on, recoveryMinutes: 300}).result).toBe(EXERCISE_RESULT.fail);
+    expect(exerciseOutcome({...on, targetRtoHours: 0, recoveryMinutes: 0, targetRpoHours: 0, dataLossMinutes: 0}).result).toBe(EXERCISE_RESULT.pass);
+    expect(exerciseOutcome({...on, targetRtoHours: 0, recoveryMinutes: 1}).result).toBe(EXERCISE_RESULT.fail);
+    expect(exerciseOutcome({...on, targetRtoHours: 8760, recoveryMinutes: 525600}).result).toBe(EXERCISE_RESULT.pass);
+    expect(exerciseOutcome({...on, isRecovered: false, recoveryMinutes: null, dataLossMinutes: null}).result).toBe(EXERCISE_RESULT.fail);
+    // The result form shows each objective in hours and in the minutes it asks for, and previews the same judgement.
+    expect(objectiveHint(4, 'RTO')).toBe('The RTO is 4 h, which is 240 minutes.');
+    expect(objectiveHint(null, 'RPO')).toBe('This app has no RPO: its RPO result will be unknown.');
+    expect(objectivePreview(300, 4, 'RTO')).toBe('5 h 0 min: over the RTO of 4 h by 1 h 0 min');
+    expect(objectivePreview(240, 4, 'RTO')).toBe('4 h 0 min: within the RTO of 4 h');
+    expect(objectivePreview(5, 4, 'RTO')).toBe('5 min: within the RTO of 4 h');
+    expect(objectivePreview(null, 1, 'RPO')).toBe('RPO result: unknown, not measured');
   });
 
   it('edge: recording a result or completing an exit task needs a person signed in; completing one again, or a second data disposal, is a 400', async () => {
@@ -414,5 +451,148 @@ describe('[104] CIMA continuity, recovery and exit API', () => {
     // The events name the exercise, never the person.
     const events = await t.db.select().from(auditEvents).where(eq(auditEvents.subjectKind, AUDIT_SUBJECT.recoveryExercise));
     expect(JSON.stringify(events)).not.toContain('casey@example.test');
+  });
+
+  it('review S01, S04: every [104] route refuses the ids of another entity in the same workspace, even to a contributor of both, and the composite keys refuse them in the database', async () => {
+    const other = (await as('admin', 'POST', '/api/cima/entities', {legalName: 'Reef Fund Admin Ltd', licenceType: LICENCE_TYPE.corporateServices})).body.entity.id;
+    const elsewhere = `/api/cima/entities/${other}`;
+    expect((await as('admin', 'POST', `${elsewhere}/roles`, {userId: contributorId, role: ENTITY_ROLE.contributor})).status).toBe(201);
+    const appId = (await as('admin', 'POST', '/api/apps', {name: 'Reef Ledger', kind: APP_KIND.saas, ownerId, criticality: APP_CRITICALITY.critical})).body.app.id;
+    const otherAsset = (await as('contributor', 'POST', `${elsewhere}/assets`, {appId, rtoHours: 2, rpoHours: 1})).body.asset.id;
+    const otherProvider = (await as('contributor', 'POST', `${elsewhere}/providers`, {legalName: 'Reef Hosting Ltd'})).body.provider.id;
+    const otherArrangement = (await as('contributor', 'POST', `${elsewhere}/providers/${otherProvider}/arrangements`, {service: 'Reef hosting'})).body.arrangement.id;
+    const otherEvidence = (await as('contributor', 'POST', `${elsewhere}/evidence`, {title: 'Reef DR report', collectedOn: today, expiresOn: addDaysIso(today, 365), url: 'https://evidence.example.test/reef'})).body.evidence.id;
+    const plan = await addPlan({assetIds: [assets.crm], providerIds: [northwind]});
+    const exercise = await schedule(plan.id, assets.crm, today);
+    const task = (await as('contributor', 'POST', `${base()}/arrangements/${hosting}/exit-tasks`, {kind: EXIT_TASK_KIND.dataDisposal})).body.exitTask;
+    const statuses = {
+      getPlan: (await as('contributor', 'GET', `${elsewhere}/continuity-plans/${plan.id}`)).status,
+      patchPlan: (await as('contributor', 'PATCH', `${elsewhere}/continuity-plans/${plan.id}`, {title: 'Hijacked'})).status,
+      patchProvider: (await as('contributor', 'PATCH', `${elsewhere}/continuity-plans/${plan.id}/providers/${northwind}`, {alternative: 'Hijacked'})).status,
+      schedule: (await as('contributor', 'POST', `${elsewhere}/continuity-plans/${plan.id}/exercises`, {title: 'X', assetId: assets.crm, scheduledOn: today})).status,
+      record: (await as('contributor', 'POST', `${elsewhere}/exercises/${exercise.id}/result`, {performedOn: today, isRecovered: true, recoveryMinutes: 1, dataLossMinutes: 0})).status,
+      addTask: (await as('contributor', 'POST', `${elsewhere}/arrangements/${hosting}/exit-tasks`, {title: 'X'})).status,
+      complete: (await as('contributor', 'POST', `${elsewhere}/exit-tasks/${task.id}/complete`, {doneOn: today, disposalMethod: DISPOSAL_METHOD.destroyed, evidenceId: otherEvidence})).status,
+      foreignAsset: (await as('contributor', 'POST', `${base()}/continuity-plans`, {title: 'P', assetIds: [otherAsset]})).status,
+      foreignProvider: (await as('contributor', 'POST', `${base()}/continuity-plans`, {title: 'P', providerIds: [otherProvider]})).status,
+      foreignArrangement: (await as('contributor', 'POST', `${base()}/arrangements/${otherArrangement}/exit-tasks`, {title: 'X'})).status,
+      foreignProviderEvidence: (await as('contributor', 'PATCH', `${base()}/continuity-plans/${plan.id}/providers/${northwind}`, {recoveryEvidenceId: otherEvidence})).status,
+      foreignResultEvidence: (await record(exercise.id, {recoveryMinutes: 1, dataLossMinutes: 0, evidenceId: otherEvidence})).status,
+      foreignTaskEvidence: (await complete(task.id, {disposalMethod: DISPOSAL_METHOD.destroyed, evidenceId: otherEvidence})).status,
+    };
+    expect(statuses).toEqual({
+      getPlan: 404,
+      patchPlan: 404,
+      patchProvider: 404,
+      schedule: 404,
+      record: 404,
+      addTask: 404,
+      complete: 404,
+      foreignAsset: 400,
+      foreignProvider: 400,
+      foreignArrangement: 404,
+      foreignProviderEvidence: 400,
+      foreignResultEvidence: 400,
+      foreignTaskEvidence: 400,
+    });
+    expect((await register()).plans[0]).toMatchObject({title: 'Client services continuity plan', exercises: [{isRecorded: false}]});
+    // The database refuses them too, however the row is labelled.
+    await expect(t.db.insert(continuityPlanAssets).values({id: newId(), workspaceId: workspaceA, entityId: entity, planId: plan.id, assetId: otherAsset})).rejects.toThrow();
+    await expect(t.db.insert(recoveryExercises).values({id: newId(), workspaceId: workspaceA, entityId: entity, planId: plan.id, assetId: otherAsset, title: 'X', scheduledOn: today})).rejects.toThrow();
+    await expect(t.db.insert(exitTasks).values({id: newId(), workspaceId: workspaceA, entityId: entity, arrangementId: otherArrangement, kind: EXIT_TASK_KIND.exitStep, title: 'X'})).rejects.toThrow();
+  });
+
+  it('review: an exercise cannot be scheduled for a day already past in the entity’s time zone, since it could never be cancelled and would be overdue for good', async () => {
+    const plan = await addPlan({assetIds: [assets.crm]});
+    for (const scheduledOn of [addDaysIso(today, -400), addDaysIso(today, -1)]) {
+      const call = await as('contributor', 'POST', `${base()}/continuity-plans/${plan.id}/exercises`, {title: 'Restore', assetId: assets.crm, scheduledOn});
+      expect(call.status).toBe(400);
+      expect(call.body.error).toMatch(/past/);
+    }
+    expect((await register()).plans[0].exercises).toEqual([]);
+    expect((await schedule(plan.id, assets.crm, today)).isOverdue).toBe(false);
+  });
+
+  it('review: unknown is never a pass: an app of unknown criticality and a provider whose open arrangement is of unknown materiality are listed as in no plan, marked unknown, and the headline counts them', async () => {
+    const appId = (await as('admin', 'POST', '/api/apps', {name: 'Client Portal', kind: APP_KIND.saas, ownerId})).body.app.id;
+    const portal = (await as('contributor', 'POST', `${base()}/assets`, {appId})).body.asset.id;
+    const contoso = (await as('contributor', 'POST', `${base()}/providers`, {legalName: 'Contoso Payroll Services Ltd'})).body.provider.id;
+    const payrollRun = await as('contributor', 'POST', `${base()}/providers/${contoso}/arrangements`, {service: 'Payroll processing', ownerId});
+    expect(payrollRun.body.arrangement.materiality).toBeNull();
+    const before = await register();
+    expect(before.uncoveredApps).toEqual([
+      {id: portal, name: 'Client Portal', isUnknown: true},
+      {id: assets.crm, name: 'Harbour CRM', isUnknown: false},
+      {id: assets.payroll, name: 'Payroll Portal', isUnknown: false},
+    ]);
+    expect(before.uncoveredProviders).toEqual([
+      {id: contoso, name: 'Contoso Payroll Services Ltd', isUnknown: true},
+      {id: northwind, name: 'Northwind Cloud Ltd', isUnknown: false},
+    ]);
+    expect(continuityHeadline(before)).toBe('2 critical apps are in no plan · 1 app of unknown criticality is in no plan · 1 material provider is in no plan · 1 provider of unknown materiality is in no plan');
+    await addPlan({assetIds: [portal, assets.crm, assets.payroll], providerIds: [contoso, northwind]});
+    expect(await register()).toMatchObject({uncoveredApps: [], uncoveredProviders: []});
+  });
+
+  it('review: the headline never reads as all clear while a material provider is in no plan', async () => {
+    const lone = (await as('admin', 'POST', '/api/cima/entities', {legalName: 'Lagoon Services Ltd', licenceType: LICENCE_TYPE.corporateServices})).body.entity.id;
+    const provider = (await as('admin', 'POST', `/api/cima/entities/${lone}/providers`, {legalName: 'Fabrikam Hosting Ltd'})).body.provider.id;
+    const arrangement = {service: 'Hosting of client records', materiality: MATERIALITY.material, materialityRationale: 'Client data', ownerId};
+    expect((await as('admin', 'POST', `/api/cima/entities/${lone}/providers/${provider}/arrangements`, arrangement)).status).toBe(201);
+    vi.stubEnv(ENV.appUrl, 'http://register.test');
+    vi.stubGlobal('fetch', fetchFromRoutes);
+    cookieToken = tokens.admin;
+    const html = renderToStaticMarkup(await CimaContinuityPage({params: Promise.resolve({entityId: lone})}));
+    expect(html).toContain('1 material provider is in no plan');
+    expect(html).toContain('Fabrikam Hosting Ltd');
+    expect(html).not.toContain('No gaps recorded in its plans');
+  });
+
+  it('review: archived evidence stays linked to a recorded exercise and a done exit task, marked archived; a done data disposal whose evidence was archived is a gap again, here and on the Providers tab', async () => {
+    const plan = await addPlan({assetIds: [assets.crm]});
+    const exercise = await schedule(plan.id, assets.crm, today);
+    const report = await addEvidence('Restore test report');
+    const certificate = await addEvidence('Northwind destruction certificate');
+    expect((await record(exercise.id, {recoveryMinutes: 60, dataLossMinutes: 0, evidenceId: report})).status).toBe(200);
+    expect((await terminate(hosting)).status).toBe(200);
+    const disposal = (await register()).exitTasks.find((task: {kind: string}) => task.kind === EXIT_TASK_KIND.dataDisposal);
+    expect((await complete(disposal.id, {disposalMethod: DISPOSAL_METHOD.destroyed, evidenceId: certificate})).status).toBe(200);
+    const providerGaps = async () => (await as('admin', 'GET', `${base()}/providers/${northwind}`)).body.provider.arrangements.find((row: {id: string}) => row.id === hosting).gaps;
+    expect(await providerGaps()).not.toContain(ARRANGEMENT_GAP.dataReturnEvidenceMissing);
+    for (const id of [report, certificate]) {
+      expect((await as('contributor', 'POST', `${base()}/evidence/${id}/archive`, {})).status).toBe(200);
+    }
+    const after = await register();
+    expect(after.plans[0].exercises[0].evidence).toEqual({id: report, title: 'Restore test report', isArchived: true});
+    expect(after.exitTasks.find((task: {id: string}) => task.id === disposal.id)).toMatchObject({
+      status: EXIT_TASK_STATUS.done,
+      evidence: {id: certificate, title: 'Northwind destruction certificate', isArchived: true},
+      gaps: [CONTINUITY_GAP.disposalEvidence],
+    });
+    expect(continuityHeadline(after)).toContain('1 done exit task has archived evidence');
+    expect(await providerGaps()).toContain(ARRANGEMENT_GAP.dataReturnEvidenceMissing);
+  });
+
+  it('review: two records of one exit: once an arrangement has exit tasks, they decide its exit and data-return evidence on the Providers tab; done by a person with evidence closes each, and free text an API key writes closes neither', async () => {
+    expect((await terminate(hosting)).status).toBe(200);
+    const providerGaps = async () => (await as('admin', 'GET', `${base()}/providers/${northwind}`)).body.provider.arrangements.find((row: {id: string}) => row.id === hosting).gaps;
+    const both = [ARRANGEMENT_GAP.exitEvidenceMissing, ARRANGEMENT_GAP.dataReturnEvidenceMissing];
+    expect(await providerGaps()).toEqual(expect.arrayContaining(both));
+    // An API key writes [97]'s free text, and is refused the tasks: both gaps stay.
+    expect((await callApi(keyA, 'PATCH', `${base()}/arrangements/${hosting}`, {body: {dataReturnEvidence: 'Destroyed, certificate on file', exitEvidence: 'Exit done'}})).status).toBe(200);
+    const tasks = (await register()).exitTasks as {id: string; kind: string}[];
+    const disposal = tasks.find((task) => task.kind === EXIT_TASK_KIND.dataDisposal)!;
+    const step = tasks.find((task) => task.kind === EXIT_TASK_KIND.exitStep)!;
+    expect((await callApi(keyA, 'POST', `${base()}/exit-tasks/${disposal.id}/complete`, {body: {doneOn: today}})).status).toBe(403);
+    expect(await providerGaps()).toEqual(expect.arrayContaining(both));
+    // A person returns the data with evidence: that gap closes. The exit step done without evidence leaves the exit unevidenced.
+    expect((await complete(disposal.id, {disposalMethod: DISPOSAL_METHOD.destroyed, evidenceId: await addEvidence('Northwind destruction certificate')})).status).toBe(200);
+    expect((await complete(step.id, {})).status).toBe(200);
+    expect(await providerGaps()).toContain(ARRANGEMENT_GAP.exitEvidenceMissing);
+    expect(await providerGaps()).not.toContain(ARRANGEMENT_GAP.dataReturnEvidenceMissing);
+    // An exit sign-off with evidence, added as one more step and done, evidences the exit.
+    const signOff = (await as('contributor', 'POST', `${base()}/arrangements/${hosting}/exit-tasks`, {title: 'Exit signed off'})).body.exitTask;
+    expect((await complete(signOff.id, {evidenceId: await addEvidence('Northwind exit sign-off')})).status).toBe(200);
+    expect(await providerGaps()).not.toContain(ARRANGEMENT_GAP.exitEvidenceMissing);
   });
 });
