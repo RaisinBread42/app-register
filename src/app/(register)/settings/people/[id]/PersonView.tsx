@@ -88,7 +88,6 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
   const remove = useAction();
   const markLeft = useAction();
   const roles: RoleRow[] = [...owns.map((app) => ({...app, kind: HAND_OVER_ITEM.owner})), ...backs.map((app) => ({...app, kind: HAND_OVER_ITEM.backupOwner}))];
-  const open = roles.length + access.length + notices.length;
 
   function openHandOver(item: HandingOver['item']) {
     handOver.clearError();
@@ -129,7 +128,12 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
       />
 
       {hasLeft && (
-        <ChecklistHero progress={progress} open={open} canAct={canAct && roles.length + notices.length > 0} onHandOverAll={() => openHandOver(null)} />
+        <ChecklistHero
+          progress={progress}
+          open={{owns: owns.length, backs: backs.length, access: access.length, notices: notices.length}}
+          canAct={canAct && roles.length + notices.length > 0}
+          onHandOverAll={() => openHandOver(null)}
+        />
       )}
       <FormError error={remove.error} />
 
@@ -289,9 +293,27 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
   );
 }
 
-/** The checklist's answer first: how much is done, in words and as a bar, and when it is complete, says so. */
-function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footprint['progress']; open: number; canAct: boolean; onHandOverAll: () => void}) {
-  if (open === 0) {
+type OpenCounts = {owns: number; backs: number; access: number; notices: number};
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** What is still theirs, in words ("2 applications owned · 1 backup role"), leaving out what is zero. */
+function openBreakdown({owns, backs, access, notices}: OpenCounts): string[] {
+  return [
+    owns > 0 && plural(owns, 'application owned', 'applications owned'),
+    backs > 0 && plural(backs, 'backup role', 'backup roles'),
+    access > 0 && `${access} access to remove`,
+    notices > 0 && plural(notices, 'assigned notice', 'assigned notices'),
+  ].filter((part): part is string => Boolean(part));
+}
+
+/**
+ * The checklist's answer first (Figma 30:5352): how many items are still theirs as the display line, in the warning
+ * colour, the bar, then what they are and how much is done; when it is complete, says so.
+ */
+function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footprint['progress']; open: OpenCounts; canAct: boolean; onHandOverAll: () => void}) {
+  const openCount = open.owns + open.backs + open.access + open.notices;
+  if (openCount === 0) {
     return (
       <Banner
         status="success"
@@ -301,15 +323,20 @@ function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footp
       />
     );
   }
+  const hasHandOver = open.owns + open.backs + open.notices > 0;
+  const verb = open.access === 0 ? 'to hand over' : hasHandOver ? 'to hand over or remove' : 'to remove';
   return (
-    <Card elevation="med">
+    <Card padding={4}>
       <HStack gap={6} vAlign="center" hAlign="between" wrap="wrap">
         <VStack gap={2} style={{flex: '1 1 20rem'}}>
-          <Text type="display-1" display="block" hasTabularNumbers>
-            {`${progress.done} of ${progress.total} done`}
+          <Text type="display-2" display="block" hasTabularNumbers style={{color: 'var(--color-text-warning)'}}>
+            {`${plural(openCount, 'item', 'items')} ${verb}`}
           </Text>
           <ProgressBar label="Leaver checklist" value={progress.done} max={progress.total} isLabelHidden />
-          <Text color="secondary">{`${open} still to hand over or mark removed.`}</Text>
+          <Text color="secondary">
+            {[...openBreakdown(open), ''].join(' · ')}
+            <Text color="secondary">{`${progress.done} of ${progress.total} done`}</Text>
+          </Text>
         </VStack>
         {canAct && <Button label="Hand all over to one person" variant="primary" onClick={onHandOverAll} />}
       </HStack>

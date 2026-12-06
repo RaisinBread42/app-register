@@ -97,10 +97,6 @@ export function SourcesAndSyncing({connected, credentials, isKeySet, azure, entr
       ))}
       <AzureSection azure={azure} isKeySet={isKeySet} isFull={fullSources !== null} connectKey={keys.connect.azure} apps={apps} />
       <EntraSection connection={entra.connection} isKeySet={entra.isKeySet} isFull={fullSources !== null} keys={{connect: keys.connect.entra, disconnect: keys.disconnectEntra}} isCheckPrimary={isCheckFirst} />
-      <VStack gap={1}>
-        <Heading level={2}>Public sources</Heading>
-        <Text color="secondary">The public feeds every workspace is checked against. Nothing to connect: they need no token.</Text>
-      </VStack>
       <MonitoringSourcesSection sources={publicSources} />
     </VStack>
   );
