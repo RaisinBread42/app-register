@@ -32,10 +32,11 @@ test('an Admin records an agreement expiring 31 Dec 2027 with 60 days’ notice,
   // Add an agreement (the one primary action): 31 Dec 2027 with 60 days' notice.
   await page.getByRole('button', {name: 'Add agreement'}).click();
   dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', {name: 'Provider'}).click();
+  // A searchable Selector is a button that opens a list (as the Owner picker in add-archive.e2e.ts).
+  await dialog.getByRole('button', {name: /^Provider/}).click();
   await page.getByRole('option', {name: 'Northwind Cloud Ltd'}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).fill('Northwind master services agreement');
-  await dialog.getByLabel('Ends or renews').click();
+  await dialog.getByRole('combobox', {name: /^Ends or renews/}).click();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('2027-12-31');
   await page.keyboard.press('Tab');
