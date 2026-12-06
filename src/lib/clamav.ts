@@ -5,20 +5,23 @@ import {CLAMAV_CHUNK_BYTES, CLAMAV_REPLY_MAX_BYTES, CLAMAV_TIMEOUT_MS, ENV} from
  * [95] C5: the malware scan of an evidence file, by clamd (ClamAV) beside the app, over TCP with its INSTREAM command:
  * `zINSTREAM\0`, then the file in chunks, each after its length as 4 bytes (big-endian), then a zero length. clamd
  * answers `stream: OK` or `stream: <signature> FOUND`. Anything else (an error, a cut connection, no answer in time) is a
- * failed scan: the file stays waiting for its scan, never clean. The only module that talks to clamd.
+ * failed scan: the file stays waiting for its scan, never clean. The only module that talks to clamd. [139] It also asks
+ * clamd for its VERSION, for the scanner check.
  */
 
 export type ScanResult = {isClean: true} | {isClean: false; signature: string};
 export type Scanner = (bytes: Uint8Array) => Promise<ScanResult>;
+export type ClamdAddress = {host: string; port: number};
 
 const INSTREAM = 'zINSTREAM\0';
+const VERSION = 'zVERSION\0';
 const CLEAN_REPLY = /^stream: OK$/;
 const FOUND_REPLY = /^stream: (.+) FOUND$/;
 const LENGTH_BYTES = 4;
 const PORT_MAX = 65_535;
 
 /** `host:port` (the host may be a name or an IPv4 address), or null when it is not one. */
-export function parseClamdAddress(value: string | undefined): {host: string; port: number} | null {
+export function parseClamdAddress(value: string | undefined): ClamdAddress | null {
   const match = /^([A-Za-z0-9.-]+):(\d{1,5})$/.exec(value?.trim() ?? '');
   const port = Number(match?.[2]);
   return match && port > 0 && port <= PORT_MAX ? {host: match[1], port} : null;
@@ -50,42 +53,57 @@ export function readVerdict(reply: string): ScanResult {
   throw new Error('The malware scanner did not give a verdict');
 }
 
-/** A scanner that sends each file to clamd at `address`, within `timeoutMs`. */
-export function clamdScanner(address: {host: string; port: number}, timeoutMs = CLAMAV_TIMEOUT_MS): Scanner {
-  return (bytes) =>
-    new Promise<ScanResult>((resolve, reject) => {
-      const socket = createConnection(address);
-      const chunks: Buffer[] = [];
-      let received = 0;
-      const fail = (error: Error) => {
-        socket.destroy();
-        reject(error);
-      };
-      socket.setTimeout(timeoutMs, () => fail(new Error('The malware scanner did not answer in time')));
-      socket.on('error', (error) => fail(error));
-      socket.on('connect', () => {
-        for (const part of frames(bytes)) {
-          socket.write(part);
-        }
-      });
-      socket.on('data', (data: Buffer) => {
-        received += data.length;
-        if (received > CLAMAV_REPLY_MAX_BYTES) {
-          fail(new Error('The malware scanner answered too much'));
-          return;
-        }
-        chunks.push(data);
-      });
-      socket.on('end', () => {
-        try {
-          resolve(readVerdict(Buffer.concat(chunks).toString('utf8')));
-        } catch (error) {
-          reject(error as Error);
-        } finally {
-          socket.destroy();
-        }
-      });
+/** clamd did not answer within the time limit (it took the connection, so it is there but busy or stuck). */
+export class ClamdTimeoutError extends Error {
+  constructor() {
+    super('The malware scanner did not answer in time');
+    this.name = 'ClamdTimeoutError';
+  }
+}
+
+/** Sends `parts` to clamd at `address` and resolves with its whole answer, once clamd closes the connection. */
+function askClamd(address: ClamdAddress, parts: Buffer[], timeoutMs: number): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const socket = createConnection(address);
+    const chunks: Buffer[] = [];
+    let received = 0;
+    const fail = (error: Error) => {
+      socket.destroy();
+      reject(error);
+    };
+    socket.setTimeout(timeoutMs, () => fail(new ClamdTimeoutError()));
+    socket.on('error', (error) => fail(error));
+    socket.on('connect', () => {
+      for (const part of parts) {
+        socket.write(part);
+      }
     });
+    socket.on('data', (data: Buffer) => {
+      received += data.length;
+      if (received > CLAMAV_REPLY_MAX_BYTES) {
+        fail(new Error('The malware scanner answered too much'));
+        return;
+      }
+      chunks.push(data);
+    });
+    socket.on('end', () => {
+      resolve(Buffer.concat(chunks).toString('utf8'));
+      socket.destroy();
+    });
+  });
+}
+
+/** A scanner that sends each file to clamd at `address`, within `timeoutMs`. */
+export function clamdScanner(address: ClamdAddress, timeoutMs = CLAMAV_TIMEOUT_MS): Scanner {
+  return async (bytes) => readVerdict(await askClamd(address, frames(bytes), timeoutMs));
+}
+
+/**
+ * [139] What clamd says about itself (VERSION): `ClamAV <engine>/<signature version>/<signature date>`, or only
+ * `ClamAV <engine>` when it has no signature database loaded.
+ */
+export async function clamdVersion(address: ClamdAddress, timeoutMs = CLAMAV_TIMEOUT_MS): Promise<string> {
+  return (await askClamd(address, [Buffer.from(VERSION, 'latin1')], timeoutMs)).replace(/\0/g, '').trim();
 }
 
 /** The scanner CLAMAV_ADDRESS points at, or null while none is set up (every upload then waits for its scan). */
