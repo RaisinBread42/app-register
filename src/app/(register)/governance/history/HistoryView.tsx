@@ -29,6 +29,7 @@ import {
 import {isoDate} from '../../_components/iso-date';
 import {PageFrame} from '../../_components/PageFrame';
 import {PageHeader} from '../../_components/PageHeader';
+import {GovernanceTabs} from '../GovernanceTabs';
 
 type Option = {value: string; label: string};
 type Props = {view: View; history: HistoryPage | null; error: string | null; apps: Option[]; owners: Option[]};
@@ -37,7 +38,8 @@ const PERIOD_OPTIONS = HISTORY_PERIODS.map((period) => ({value: period, label: H
 const CHANGE_OPTIONS = [{value: FILTER_ALL, label: 'All changes'}, ...HISTORY_CHANGES.map((change) => ({value: change, label: HISTORY_CHANGE_LABEL[change]}))];
 
 /**
- * Governance › History ([50]): the period's summary, then every change in it, newest first, a page at a time.
+ * Governance › History ([50]; [120] Figma 30:3536 / 30:3616): the Governance tabs, the period's summary, then every
+ * change in it, newest first, a page at a time.
  * Each filter is part of the URL, so Back and a shared link show the same list. Read-only.
  */
 export function HistoryView({view, history, error, apps, owners}: Props) {
@@ -50,11 +52,12 @@ export function HistoryView({view, history, error, apps, owners}: Props) {
 
   return (
     <PageFrame crumbs={[{label: 'Governance', href: ROUTES.governance}, {label: 'History'}]}>
-      <PageHeader title="History" description="What changed across the portfolio, and who did it. This history is never rewritten." />
+      <PageHeader title="Governance history" description="What changed across the portfolio, and who did it. This history is never rewritten." />
+      <GovernanceTabs current={ROUTES.governanceHistory} />
       {history && (
         <Card padding={5}>
           <VStack gap={1}>
-            <Heading level={2}>Summary</Heading>
+            <Heading level={2}>Period summary</Heading>
             <Text>{historySummaryText(history)}</Text>
           </VStack>
         </Card>
