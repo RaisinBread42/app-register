@@ -166,7 +166,8 @@ export type AssessmentRegister = {
   cycle: {state: AssessmentCycleState; dueOn: string | null};
   /**
    * AC4: when the monthly board pack (a product default) is due: the oldest month still owed, else the next; null when it
-   * is switched off. The calendar's rule ([102] `boardPacksDue`): before `today` means overdue.
+   * is switched off and no month is owed (switching it off never hides an owed month). The calendar's rule ([102]
+   * `boardPacksDue`): before `today` means overdue.
    */
   monthlyBoardPackDueOn: string | null;
   /** [102] How many months' packs are overdue: owed with no board decision in their month, and their month end passed. */

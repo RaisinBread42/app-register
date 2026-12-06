@@ -206,15 +206,16 @@ const item = (kind: CalendarKind, source: CalendarSource, sourceId: string, dueO
 });
 
 /**
- * [101] The annual self-assessment's cycle in hand (a gap without a schedule), and while the schedule has the monthly
- * board pack on, one item per pack due (`boardPacksDue`): each owed month, then the next. Each month's pack is its own
- * task (the task is keyed on its month end), so each turns overdue and escalates on its own.
+ * [101] The annual self-assessment's cycle in hand (a gap without a schedule), and once there is a schedule one item per
+ * board pack due (`boardPacksDue`): each owed month, then the next while the pack is on. Switching the pack off drops only
+ * the next one: owed months stay listed, overdue. Each month's pack is its own task (the task is keyed on its month end),
+ * so each turns overdue and escalates on its own.
  */
 async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, today: string): Promise<Dated[]> {
   const cycle = await assessmentCycle(db, workspaceId, entityId, today);
   const assessment = item(CALENDAR_KIND.assessment, CALENDAR_SOURCE.assessmentSchedule, cycle.schedule?.id ?? entityId, cycle.dueOn, {recurrence: CALENDAR_RECURRENCE.annual});
-  // The board pack is switched on and off with the schedule; without one, nothing is set up yet.
-  if (!cycle.schedule?.hasMonthlyBoardPack) {
+  // Without a schedule, nothing is set up yet.
+  if (!cycle.schedule) {
     return [assessment];
   }
   const packs = await boardPacksDue(db, workspaceId, entityId, cycle.schedule, timeZone, today);

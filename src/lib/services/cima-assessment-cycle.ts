@@ -88,14 +88,12 @@ function monthsOn(switches: BoardPackSwitch[], timeZone: string, today: string):
  * [101] AC4, [102] T11: the monthly board packs due on `today`, as their month ends, oldest first: one rule for the
  * Assessment tab and the calendar, so they never disagree. A month is owed when the pack was on at any time during it and
  * no board decision is recorded in it: an unreported month stays owed (overdue once its month end has passed), a month
- * the pack was switched off for the whole of is not, and switching it off and on again never clears an owed month. After
- * the owed months comes the next pack not yet due (this month's, or next month's once this month is reported). Empty
- * while the schedule has the pack off; with no schedule yet the product default is on from this month.
+ * the pack was switched off for the whole of is not, and switching it off and on again never clears an owed month. While
+ * the pack is on, the next pack not yet due follows the owed months (this month's, or next month's once this month is
+ * reported); switching it off drops only that one, so the owed months stay listed, overdue. With no schedule yet the
+ * product default is on from this month.
  */
 export async function boardPacksDue(db: AppDatabase, workspaceId: string, entityId: string, schedule: ScheduleRow | null, timeZone: string, today: string): Promise<string[]> {
-  if (schedule && !schedule.hasMonthlyBoardPack) {
-    return [];
-  }
   const months = schedule ? monthsOn(await boardPackSwitches(db, workspaceId, entityId, schedule), timeZone, today) : [monthOf(today)];
   const rows = await db
     .select({decidedOn: cimaBoardDecisions.decidedOn})
@@ -103,6 +101,9 @@ export async function boardPacksDue(db: AppDatabase, workspaceId: string, entity
     .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${months[0] ?? monthOf(today)}-01`)));
   const reported = new Set(rows.map((row) => monthOf(row.decidedOn)));
   const owed = months.filter((month) => month < monthOf(today) && !reported.has(month)).map((month) => monthEndOf(`${month}-01`));
+  if (schedule && !schedule.hasMonthlyBoardPack) {
+    return owed;
+  }
   let upcoming = monthEndOf(today);
   while (reported.has(monthOf(upcoming))) {
     upcoming = nextMonthEnd(upcoming);

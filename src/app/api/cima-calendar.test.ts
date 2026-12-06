@@ -58,12 +58,14 @@ import {createSinkEmail, type EmailPort, type EmailSink} from '@/lib/email';
 import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
-import {setAssessmentSchedule} from '@/lib/services/cima-assessments';
+import {getAssessmentRegister, setAssessmentSchedule} from '@/lib/services/cima-assessments';
 import {getCalendar, sendDueCalendarReminders} from '@/lib/services/cima-calendar';
 import {applyRetention} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
 import {createWorkspace} from '@/lib/services/workspaces';
+import {ATTENTION_REASON, attentionItems, boardPackLine} from '@/lib/ui/cima-assessments';
+import {formatDate} from '@/lib/ui/register-view';
 
 let t: TestDb;
 
@@ -461,7 +463,11 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     // On from 5 January, off from 10 February, on again from 15 April; the board records nothing. March was wholly off.
     await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
     await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-02-10'));
-    expect(await boardPacksOn('2027-03-10')).toEqual([]);
+    // While it is off, the months it was on in stay listed, overdue: February too, on until the 10th.
+    expect((await boardPacksOn('2027-03-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([
+      ['2027-01-31', CALENDAR_STATE.overdue],
+      ['2027-02-28', CALENDAR_STATE.overdue],
+    ]);
     await scheduleAt({hasMonthlyBoardPack: true}, noonOn('2027-04-15'));
     // The schedule's history records each switch with its new value and when: the calendar reads it from there.
     const switches = await t.db.select({toValue: auditEvents.toValue}).from(auditEvents).where(and(eq(auditEvents.subjectId, harbour), eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD))).orderBy(auditEvents.seq);
@@ -483,6 +489,26 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-03-10'));
     await scheduleAt({hasMonthlyBoardPack: true}, new Date(noonOn('2027-03-10').getTime() + 60_000));
     expect((await boardPacksOn('2027-03-10'))[0]).toMatchObject({dueOn: '2027-01-31', state: CALENDAR_STATE.overdue});
+  });
+
+  it('T11: switching the pack off keeps owed months overdue', async () => {
+    // On from 5 January; the board records nothing; the owner switches the pack off on 3 April.
+    await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
+    await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-04-03'));
+    // The calendar keeps every owed month, overdue; only April, not yet due, goes.
+    const owed = ['2027-01-31', '2027-02-28', '2027-03-31'];
+    expect((await boardPacksOn('2027-04-05')).map((entry) => [entry.dueOn, entry.state])).toEqual(owed.map((dueOn) => [dueOn, CALENDAR_STATE.overdue]));
+    // The Assessment tab reads Off, then the overdue line, from the same rule (as the API sends it).
+    const register = JSON.parse(JSON.stringify(await getAssessmentRegister(t.db, workspaceA, harbour, noonOn('2027-04-05'))));
+    expect(register).toMatchObject({schedule: {hasMonthlyBoardPack: false}, monthlyBoardPackDueOn: '2027-01-31', monthlyBoardPacksOverdue: 3});
+    const line = `Off. Overdue: 3 monthly packs have no board decision recorded in their month, the earliest due ${formatDate('2027-01-31')}`;
+    expect(boardPackLine(register)).toEqual({label: line, isOverdue: true});
+    // The entity's Overview lists it as needing attention.
+    const {readiness} = (await callApi(tokens.auditor, 'GET', `${base()}/controls`)).body;
+    expect(attentionItems(harbour, register, readiness, false)).toEqual([expect.objectContaining({reason: ATTENTION_REASON.boardPackOverdue, title: 'Monthly board pack overdue', detail: line})]);
+    // Escalation keeps its 7-day window: only March escalates, so switching off floods nobody.
+    await run('2027-04-05');
+    expect(await escalatedPackDays()).toEqual(['2027-03-31']);
   });
 
   it('T11: each missed month\'s board pack is its own task: a second missed month is overdue and escalates too', async () => {
