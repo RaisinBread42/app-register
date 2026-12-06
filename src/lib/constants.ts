@@ -514,6 +514,12 @@ export const API_SUB_ROUTE = {
   initials: 'initials',
   /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
   roles: 'roles',
+  /** [94] `/api/cima/entities/:id/controls` (and `/:controlId`, `/:controlId/approve`), `/packs` (and `/:packId/review`, `/:packId/publish`). */
+  controls: 'controls',
+  packs: 'packs',
+  review: 'review',
+  publish: 'publish',
+  approve: 'approve',
   /** [96] `/api/cima/entities/:id/assets` (`/:assetId`, `/:assetId/remove`, `/:assetId/evidence`, `/import`, `/import/dry-run`). */
   assets: 'assets',
   evidence: 'evidence',
@@ -850,6 +856,13 @@ export const AUDIT_ACTION = {
   /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
   entityRoleGranted: 'cima.role_granted',
   entityRoleRemoved: 'cima.role_removed',
+  /** [94] A control pack version was loaded for an entity (to: its version), its source mapping reviewed (note: the reviewer's note), or published (note: the change summary). */
+  packLoaded: 'cima.pack_loaded',
+  packReviewed: 'cima.pack_reviewed',
+  packPublished: 'cima.pack_published',
+  /** [94] A control's applicability or owner changed (to: the applicability; the note names the fields), or its not-applicable rationale was approved. */
+  controlChanged: 'cima.control_changed',
+  controlApproved: 'cima.control_approved',
   /**
    * [96] A legal entity's asset register changed. The subject is the entity; `to` (or `from` when removed) is the asset's
    * id. A change's note names the facts changed, an import's note its counts; never a name, an email or a value typed.
@@ -877,6 +890,9 @@ export const AUDIT_SUBJECT = {
   /** [93] A CIMA legal entity, and someone's role on one. */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [94] A control pack version of a legal entity, and the entity's own decisions on one control. */
+  controlPack: 'control_pack',
+  entityControl: 'entity_control',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1567,6 +1583,9 @@ export const RESOURCE_KIND = {
   /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [94] A control pack version (loaded, reviewed or published), and one control of an entity (applicability changed or approved). */
+  controlPack: 'control_pack',
+  entityControl: 'entity_control',
   /** [96] A legal entity's asset: an application of the register linked to it, with its CIMA facts. */
   entityAsset: 'entity_asset',
 } as const;
@@ -2192,7 +2211,7 @@ export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTen
  * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
  * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
  */
-export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole, AUDIT_SUBJECT.controlPack, AUDIT_SUBJECT.entityControl];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
 export const CIMA_TAB = {
@@ -2216,6 +2235,68 @@ export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): s
   return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
 }
 
+// [94] CIMA control packs, applicability, review and readiness (spec F01, §4, §6, F13; decisions C3, C4 and C9)
+/** The packs App Register can load for a legal entity. Each is versioned in `src/lib/cima/packs.ts`. */
+export const PACK_KEY = {cimaCyber2023: 'cima_cyber_2023'} as const;
+export const PACK_KEYS = Object.values(PACK_KEY);
+export type PackKey = (typeof PACK_KEYS)[number];
+/**
+ * C4: a loaded pack version starts unreviewed; a compliance owner or an Admin reviews its source mapping, then publishes
+ * it, which makes it the entity's active version and supersedes the one before. Superseded versions are kept.
+ */
+export const PACK_STATUS = {unreviewed: 'unreviewed', reviewed: 'reviewed', active: 'active', superseded: 'superseded'} as const;
+export const PACK_STATUSES = Object.values(PACK_STATUS);
+export type PackStatus = (typeof PACK_STATUSES)[number];
+/** What a source clause is: a rule, guidance, a proposal (preview only) or a product default. */
+export const SOURCE_CLASSIFICATION = {rule: 'rule', guidance: 'guidance', proposal: 'proposal', productDefault: 'product_default'} as const;
+export const SOURCE_CLASSIFICATIONS = Object.values(SOURCE_CLASSIFICATION);
+export type SourceClassification = (typeof SOURCE_CLASSIFICATIONS)[number];
+/** The catalog's first reading of a clause (docs/research/cima/sources.md). Definitions, administration and scope set no obligation of their own. */
+export const OBLIGATION_TYPE = {administrative: 'administrative', scope: 'scope', definition: 'definition', obligation: 'obligation', guidance: 'guidance'} as const;
+export const OBLIGATION_TYPES = Object.values(OBLIGATION_TYPE);
+export type ObligationType = (typeof OBLIGATION_TYPES)[number];
+/** How a clause is covered (spec §6): by a workflow in App Register, by evidence from outside, not at all (no obligation), or not mapped yet. */
+export const CONTROL_COVERAGE = {nativeWorkflow: 'native_workflow', externalEvidence: 'external_evidence', notApplicable: 'not_applicable', pending: 'pending'} as const;
+export const CONTROL_COVERAGES = Object.values(CONTROL_COVERAGE);
+export type ControlCoverage = (typeof CONTROL_COVERAGES)[number];
+/** C9: how often a control is checked. Each cadence cites a verified clause or is labelled policy (`cadence_basis`). */
+export const CONTROL_CADENCE = {annual: 'annual', perEvent: 'per_event', none: 'none'} as const;
+export const CONTROL_CADENCES = Object.values(CONTROL_CADENCE);
+export type ControlCadence = (typeof CONTROL_CADENCES)[number];
+/** The basis of a cadence no clause sets. */
+export const CADENCE_POLICY = 'policy';
+/** The catalog source ids each CIMA control comes from: the Rule (R1; R1v2 is its current file) and the Statement of Guidance (R2). */
+export const CIMA_SOURCE = {rule: 'R1', guidance: 'R2'} as const;
+export type CimaSource = (typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE];
+/** AC3: a control applies, does not apply (only once its rationale is approved), or nobody has decided yet. */
+export const APPLICABILITY = {applicable: 'applicable', notApplicable: 'not_applicable', pending: 'pending'} as const;
+export const APPLICABILITIES = Object.values(APPLICABILITY);
+export type Applicability = (typeof APPLICABILITIES)[number];
+/** Whether a control's evidence is missing, out of date, or current. Stale is never healthy. */
+export const EVIDENCE_STATE = {missing: 'missing', stale: 'stale', current: 'current'} as const;
+export type EvidenceState = (typeof EVIDENCE_STATE)[keyof typeof EVIDENCE_STATE];
+/** AC4, spec §4: a control's status, in order of precedence (the first that holds wins). */
+export const CONTROL_STATUS = {
+  notApplicable: 'not_applicable',
+  pendingApplicability: 'pending_applicability',
+  failed: 'failed',
+  overdue: 'overdue',
+  missingEvidence: 'missing_evidence',
+  staleEvidence: 'stale_evidence',
+  pendingReview: 'pending_review',
+  verified: 'verified',
+} as const;
+export const CONTROL_STATUSES = Object.values(CONTROL_STATUS);
+export type ControlStatus = (typeof CONTROL_STATUSES)[number];
+/** What a new pack version did to one control, against the version it replaces. */
+export const PACK_CHANGE = {added: 'added', changed: 'changed', removed: 'removed'} as const;
+export const PACK_CHANGES = Object.values(PACK_CHANGE);
+export type PackChange = (typeof PACK_CHANGES)[number];
+/** The handoff's features (F01–F13) and acceptance tests (T01–T13, S01–S07), as the traceability matrix cites them. */
+export const SPEC_FEATURE_IDS = Array.from({length: 13}, (_, index) => `F${String(index + 1).padStart(2, '0')}`);
+export const SPEC_TEST_IDS = [...Array.from({length: 13}, (_, index) => `T${String(index + 1).padStart(2, '0')}`), ...Array.from({length: 7}, (_, index) => `S0${index + 1}`)];
+export const CONTROL_RATIONALE_MAX_LENGTH = 1000;
+export const PACK_REVIEW_NOTE_MAX_LENGTH = 1000;
 // [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts
 /** Where an asset is in its life. Null until someone records it, and then it shows as a gap. */
 export const ASSET_LIFECYCLE = {planned: 'planned', inUse: 'in_use', retiring: 'retiring', retired: 'retired'} as const;

@@ -3,7 +3,7 @@
 import {revalidatePath} from 'next/cache';
 import {cookies, headers} from 'next/headers';
 import {redirect} from 'next/navigation';
-import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
+import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type PackKey, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {visitorAddress} from '@/lib/rate-limit';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
@@ -35,6 +35,7 @@ import {
   type PersonInput,
   type LegalEntityInput,
   type AssetFactsInput,
+  type EntityControlInput,
   type StatusChangeInput,
   type UndoTarget,
 } from '@/lib/ui/api-client';
@@ -792,4 +793,39 @@ export async function importAssetsAction(idempotencyKey: string, id: string, csv
   refreshApps();
   refreshCima();
   return {...result, counts};
+}
+
+/** [94] The compliance owner or an Admin loads the latest version of a control pack, unreviewed. */
+export async function loadControlPackAction(idempotencyKey: string, id: string, packKey: PackKey): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().loadControlPack(idempotencyKey, id, packKey));
+  refreshCima();
+  return result;
+}
+
+/** [94] The compliance owner or an Admin, signed in, reviews a pack version's source mapping with a note. */
+export async function reviewControlPackAction(idempotencyKey: string, id: string, packId: string, note: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().reviewControlPack(idempotencyKey, id, packId, note));
+  refreshCima();
+  return result;
+}
+
+/** [94] The compliance owner or an Admin, signed in, publishes a reviewed version: it becomes the active one. */
+export async function publishControlPackAction(idempotencyKey: string, id: string, packId: string, markObligationsApplicable: boolean): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().publishControlPack(idempotencyKey, id, packId, markObligationsApplicable));
+  refreshCima();
+  return result;
+}
+
+/** [94] A compliance owner or a contributor records a control's applicability or owner. */
+export async function updateEntityControlAction(idempotencyKey: string, id: string, controlId: string, input: EntityControlInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateEntityControl(idempotencyKey, id, controlId, input));
+  refreshCima();
+  return result;
+}
+
+/** [94] A compliance owner or an independent reviewer approves a not-applicable rationale someone else wrote. */
+export async function approveEntityControlAction(idempotencyKey: string, id: string, controlId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveEntityControl(idempotencyKey, id, controlId));
+  refreshCima();
+  return result;
 }

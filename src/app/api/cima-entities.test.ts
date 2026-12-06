@@ -75,6 +75,12 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'PATCH /api/cima/entities/{id}/assets/{assetId}': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/assets/{assetId}/remove': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/assets/{assetId}/evidence': ENTITY_ACTION.record,
+  // [94] Controls: a contributor records applicability, a reviewer approves a rationale, the compliance owner manages packs.
+  'POST /api/cima/entities/{id}/packs': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/packs/{packId}/review': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/packs/{packId}/publish': ENTITY_ACTION.manage,
+  'PATCH /api/cima/entities/{id}/controls/{controlId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/controls/{controlId}/approve': ENTITY_ACTION.approve,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';

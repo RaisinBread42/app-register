@@ -42,6 +42,23 @@ import {
   ASSET_LIFECYCLES,
   DATA_CLASSIFICATIONS,
   RECOVERY_HOURS_MAX,
+  APPLICABILITIES,
+  CONTROL_CADENCES,
+  CONTROL_COVERAGES,
+  OBLIGATION_TYPES,
+  PACK_CHANGES,
+  PACK_KEYS,
+  PACK_STATUS,
+  PACK_STATUSES,
+  SOURCE_CLASSIFICATIONS,
+  type Applicability,
+  type ControlCadence,
+  type ControlCoverage,
+  type ObligationType,
+  type PackChange,
+  type PackKey,
+  type PackStatus,
+  type SourceClassification,
   LICENCE_TYPES,
   REGULATED_STATUSES,
   DEFAULT_SCORING_VERSION,
@@ -1978,3 +1995,137 @@ export type AppDependencyRow = typeof appDependencies.$inferSelect;
 export type AppHostingRow = typeof appHosting.$inferSelect;
 export type NoticeRow = typeof notices.$inferSelect;
 export type AppNoticeMatchRow = typeof appNoticeMatches.$inferSelect;
+
+/**
+ * [94] One version of a control pack loaded for a legal entity (spec F01, F13; C4). It starts unreviewed; a compliance
+ * owner or an Admin reviews its source mapping (who and when kept here), then publishes it, which makes it the active
+ * version and supersedes the one before. Nothing is deleted: superseded versions and their controls stay as history.
+ */
+export const controlPacks = pgTable(
+  'control_packs',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    packKey: text('pack_key').$type<PackKey>().notNull(),
+    version: integer('version').notNull(),
+    title: text('title').notNull(),
+    /** T13: a proposal not in force, shown with a draft watermark and never counted in readiness. */
+    isPreview: boolean('is_preview').notNull().default(false),
+    status: text('status').$type<PackStatus>().notNull().default(PACK_STATUS.unreviewed),
+    reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    reviewedByName: text('reviewed_by_name'),
+    reviewedAt: timestamp('reviewed_at', {withTimezone: true}),
+    reviewNote: text('review_note'),
+    publishedByUserId: uuid('published_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    publishedByName: text('published_by_name'),
+    publishedAt: timestamp('published_at', {withTimezone: true}),
+    supersededAt: timestamp('superseded_at', {withTimezone: true}),
+    /** What publishing changed against the version it replaced, in words; its rows are pack_changes. */
+    changeSummary: text('change_summary'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('control_packs_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'control_packs_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('control_packs_entity_pack_version_unique').on(t.entityId, t.packKey, t.version),
+    uniqueIndex('control_packs_one_active').on(t.entityId, t.packKey).where(sql`${t.status} = 'active'`),
+    check('control_packs_pack_key_allowed', oneOf(t.packKey, PACK_KEYS)),
+    check('control_packs_status_allowed', oneOf(t.status, PACK_STATUSES)),
+    check('control_packs_version_positive', sql`${t.version} > 0`),
+  ],
+);
+
+/**
+ * [94] One control of a pack version: one source clause, with its source metadata (title, version, URL, retrieval and
+ * effective dates), the exact clause and its classification, and the mapping to a feature, cadence, evidence and coverage.
+ * Copied from the pack definition when the version is loaded, so a version stays as it was reviewed.
+ */
+export const packControls = pgTable(
+  'pack_controls',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    packId: uuid('pack_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    sourceId: text('source_id').notNull(),
+    docTitle: text('doc_title').notNull(),
+    docVersion: text('doc_version').notNull(),
+    sourceUrl: text('source_url').notNull(),
+    retrievedOn: date('retrieved_on', {mode: 'string'}),
+    effectiveDate: date('effective_date', {mode: 'string'}),
+    clauseRef: text('clause_ref').notNull(),
+    clauseHeading: text('clause_heading').notNull(),
+    clauseText: text('clause_text').notNull(),
+    classification: text('classification').$type<SourceClassification>().notNull(),
+    obligationType: text('obligation_type').$type<ObligationType>().notNull(),
+    featureId: text('feature_id').notNull(),
+    cadence: text('cadence').$type<ControlCadence>().notNull(),
+    cadenceBasis: text('cadence_basis').notNull(),
+    requiredEvidence: text('required_evidence').notNull(),
+    coverage: text('coverage').$type<ControlCoverage>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('pack_controls_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'pack_controls_pack_fk', columns: [t.packId, t.workspaceId], foreignColumns: [controlPacks.id, controlPacks.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'pack_controls_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('pack_controls_pack_ref_unique').on(t.packId, t.controlRef),
+    check('pack_controls_classification_allowed', oneOf(t.classification, SOURCE_CLASSIFICATIONS)),
+    check('pack_controls_obligation_type_allowed', oneOf(t.obligationType, OBLIGATION_TYPES)),
+    check('pack_controls_cadence_allowed', oneOf(t.cadence, CONTROL_CADENCES)),
+    check('pack_controls_coverage_allowed', oneOf(t.coverage, CONTROL_COVERAGES)),
+  ],
+);
+
+/** [94] T01, T13: the change report of a published version, one row per control added, changed or removed against the version it replaced. */
+export const packChanges = pgTable(
+  'pack_changes',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    packId: uuid('pack_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    change: text('change').$type<PackChange>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'pack_changes_pack_fk', columns: [t.packId, t.workspaceId], foreignColumns: [controlPacks.id, controlPacks.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'pack_changes_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('pack_changes_pack_ref_unique').on(t.packId, t.controlRef),
+    check('pack_changes_change_allowed', oneOf(t.change, PACK_CHANGES)),
+  ],
+);
+
+/**
+ * [94] AC3: an entity's own decisions on one control, by its control reference, so they carry over to a new pack
+ * version: whether it applies (not applicable only with a rationale another person approved), and who owns it.
+ */
+export const entityControls = pgTable(
+  'entity_controls',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    applicability: text('applicability').$type<Applicability>().notNull(),
+    rationale: text('rationale'),
+    decidedByUserId: uuid('decided_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    decidedByName: text('decided_by_name'),
+    decidedAt: timestamp('decided_at', {withTimezone: true}),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('entity_controls_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'entity_controls_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('entity_controls_entity_ref_unique').on(t.entityId, t.controlRef),
+    check('entity_controls_applicability_allowed', oneOf(t.applicability, APPLICABILITIES)),
+  ],
+);
