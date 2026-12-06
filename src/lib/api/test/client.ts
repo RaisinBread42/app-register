@@ -142,6 +142,9 @@ import * as cimaClauseRoute from '@/app/api/cima/entities/[id]/clauses/[clauseId
 import * as cimaClauseApproveRoute from '@/app/api/cima/entities/[id]/clauses/[clauseId]/approve/route';
 import * as cimaObligationRoute from '@/app/api/cima/entities/[id]/obligations/[obligationId]/route';
 import * as cimaContractRemindersRoute from '@/app/api/cima/entities/[id]/contract-reminders/route';
+import * as cimaCalendarRoute from '@/app/api/cima/entities/[id]/calendar/route';
+import * as cimaCalendarRemindersRoute from '@/app/api/cima/entities/[id]/calendar/reminders/route';
+import * as cimaCalendarRetryRoute from '@/app/api/cima/entities/[id]/calendar/deliveries/[deliveryId]/retry/route';
 import * as cimaControlsRoute from '@/app/api/cima/entities/[id]/controls/route';
 import * as cimaControlRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/route';
 import * as cimaControlApproveRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/approve/route';
@@ -310,6 +313,9 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/clauses/{clauseId}/approve': cimaClauseApproveRoute,
   '/api/cima/entities/{id}/obligations/{obligationId}': cimaObligationRoute,
   '/api/cima/entities/{id}/contract-reminders': cimaContractRemindersRoute,
+  '/api/cima/entities/{id}/calendar': cimaCalendarRoute,
+  '/api/cima/entities/{id}/calendar/reminders': cimaCalendarRemindersRoute,
+  '/api/cima/entities/{id}/calendar/deliveries/{deliveryId}/retry': cimaCalendarRetryRoute,
   '/api/cima/entities/{id}/controls': cimaControlsRoute,
   '/api/cima/entities/{id}/controls/{controlId}': cimaControlRoute,
   '/api/cima/entities/{id}/controls/{controlId}/approve': cimaControlApproveRoute,

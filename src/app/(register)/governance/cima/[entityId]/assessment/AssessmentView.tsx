@@ -40,6 +40,7 @@ import {
   BOARD_ACTION_GAP_LABEL,
   BOARD_ACTION_STATUS_LABEL,
   DOCUMENT_PURPOSE_LABEL,
+  boardPackLine,
   cycleLine,
   type AssessmentKeys,
   type BoardActionKeys,
@@ -154,6 +155,7 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
   };
   const isOverdue = register.cycle.state === ASSESSMENT_CYCLE_STATE.overdue;
   const isDue = isOverdue || register.cycle.state === ASSESSMENT_CYCLE_STATE.dueSoon;
+  const boardPack = boardPackLine(register);
   const mayStart = mayRecord && canStart && schedule !== null && register.cycle.dueOn !== null;
   return (
     <PanelCard
@@ -172,9 +174,7 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
               {register.cycle.dueOn ? <Dot tone={isOverdue ? 'error' : register.cycle.state === ASSESSMENT_CYCLE_STATE.dueSoon ? 'warning' : 'neutral'} label={formatDate(register.cycle.dueOn)} /> : 'Not set'}
             </MetadataListItem>
             <MetadataListItem label="Approval">{schedule.requiresIndependence ? APPROVAL_LINE.independent : APPROVAL_LINE.standard}</MetadataListItem>
-            <MetadataListItem label="Monthly board pack">
-              {register.monthlyBoardPackDueOn ? `On (a product default, not a CIMA filing): next due ${formatDate(register.monthlyBoardPackDueOn)}` : 'Off'}
-            </MetadataListItem>
+            <MetadataListItem label="Monthly board pack">{boardPack.isOverdue ? <Dot tone="error" label={boardPack.label} /> : boardPack.label}</MetadataListItem>
             <MetadataListItem label="Schedule approved by">{`${schedule.approvedByName}, ${formatDate(schedule.approvedAt)}`}</MetadataListItem>
           </MetadataList>
         ) : (

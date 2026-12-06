@@ -361,9 +361,14 @@ async function queueDueAlerts(db: AppDatabase, workspaceId: string, settings: No
   return queued;
 }
 
+/** A `sending` claim made before this is a run that stopped mid-send. [102] reuses it. */
+export function staleClaimBefore(now: Date): Date {
+  return new Date(now.getTime() - DELIVERY_STALE_MINUTES * MINUTE_MS);
+}
+
 /** Claims marked `sending` that no run finished: they may have gone out, so they wait for a person. */
 async function markInterrupted(db: AppDatabase, workspaceId: string, now: Date): Promise<number> {
-  const stale = new Date(now.getTime() - DELIVERY_STALE_MINUTES * MINUTE_MS);
+  const stale = staleClaimBefore(now);
   const rows = await db
     .update(alertDeliveries)
     .set({status: DELIVERY_STATUS.interrupted, lastError: INTERRUPTED})
@@ -397,6 +402,16 @@ export async function sendDueNoticeAlerts(db: AppDatabase, workspaceId: string, 
     result.skipped += outcome === DELIVERY_STATUS.skipped ? 1 : 0;
   }
   return result;
+}
+
+/** The error's name only, cut to fit: a message may quote the recipient's address. */
+export function deliveryErrorName(error: unknown): string {
+  return (error instanceof Error ? error.name : 'Error').slice(0, DELIVERY_ERROR_MAX_LENGTH);
+}
+
+/** When a failed send is tried again: 1, 2, 4, 8 hours after its 1st, 2nd, 3rd, 4th attempt; never after the last. [102] reuses it. */
+export function nextAttemptAfter(attempts: number, now: Date): Date | null {
+  return attempts < DELIVERY_MAX_ATTEMPTS ? new Date(now.getTime() + DELIVERY_RETRY_BASE_MINUTES * 2 ** (attempts - 1) * MINUTE_MS) : null;
 }
 
 type Claimed = typeof alertDeliveries.$inferSelect;
@@ -472,13 +487,10 @@ async function sendOne(db: AppDatabase, workspaceId: string, id: string, from: s
   try {
     await options.email.send(buildMessage({...row, deadline: claimed.deadline}, from, today, options.appUrl));
   } catch (error: unknown) {
-    // The error's name only: a message may quote the recipient's address.
-    const name = (error instanceof Error ? error.name : 'Error').slice(0, DELIVERY_ERROR_MAX_LENGTH);
-    const hasTriesLeft = claimed.attempts < DELIVERY_MAX_ATTEMPTS;
-    const wait = DELIVERY_RETRY_BASE_MINUTES * 2 ** (claimed.attempts - 1);
+    const name = deliveryErrorName(error);
     await db
       .update(alertDeliveries)
-      .set({status: DELIVERY_STATUS.failed, lastError: name, nextAttemptAt: hasTriesLeft ? new Date(now.getTime() + wait * MINUTE_MS) : null})
+      .set({status: DELIVERY_STATUS.failed, lastError: name, nextAttemptAt: nextAttemptAfter(claimed.attempts, now)})
       .where(stillMine(id, claimedAt));
     console.error('notice alert send failed', {deliveryId: id, name});
     return DELIVERY_STATUS.failed;

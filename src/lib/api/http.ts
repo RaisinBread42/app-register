@@ -5,6 +5,8 @@ import {
   BYTES_PER_MB,
   DAILY_JOB_CALL_DEADLINE_MS,
   DAILY_JOB_NOT_REACHED,
+  DAILY_JOB_PART_ERRORS,
+  DAILY_JOB_PART_FAILED,
   DAILY_JOB_SCOPE,
   ENV,
   SOURCE_NOT_READ,
@@ -357,7 +359,7 @@ function sameSecret(a: string, b: string): boolean {
  */
 type WorkspaceRun =
   | {workspaceId: string; isOk: true; answer: unknown}
-  | {workspaceId: string; isOk: false; status: number; error: string; message: string};
+  | {workspaceId: string; isOk: false; status: number; error: string; message: string; answer?: unknown};
 
 /** [110] What a workspace's entry says when the call's deadline passed before its turn. */
 const NOT_REACHED_MESSAGE = 'Not started: the call reached its deadline first';
@@ -381,11 +383,24 @@ function notReadIn(value: unknown, path: string): string[] {
   });
 }
 
+/** [102] Where an answer counts parts of its work that failed (`errors` above 0): each by its parent's path with the count. */
+function failedPartsIn(value: unknown, path: string): string[] {
+  if (typeof value !== 'object' || value === null) {
+    return [];
+  }
+  return Object.entries(value).flatMap(([key, inner]) => {
+    if (key === DAILY_JOB_PART_ERRORS && typeof inner === 'number') {
+      return inner > 0 ? [`${path} (${inner})`] : [];
+    }
+    return failedPartsIn(inner, path === '' ? key : `${path}.${key}`);
+  });
+}
+
 /**
  * [110] Runs a daily job call's work for each workspace in `workspaceIds`, one after another. An error in one is logged
  * by workspace id, name and code only, and the others still run. Once `deadline` has passed no further workspace is
  * started, and a workspace whose answer says the deadline left work undone is not done either: both read `NotReached`
- * (503). The answer is 500 when any workspace failed or was not reached, so the job fails visibly. It says
+ * (503). [102] A workspace whose answer counts parts that failed reads `PartFailed` (500), with its answer. The answer is 500 when any workspace failed or was not reached, so the job fails visibly. It says
  * `scope: all` and how many workspaces it covered, so the job's log shows the operator path.
  */
 async function forEveryWorkspace(workspaceIds: string[], deadline: Date, work: (workspaceId: string) => Promise<ApiResult>): Promise<ApiResult> {
@@ -398,6 +413,11 @@ async function forEveryWorkspace(workspaceIds: string[], deadline: Date, work: (
     try {
       const answer = (await work(workspaceId)).body;
       const notRead = notReadIn(answer, '');
+      const failedParts = failedPartsIn(answer, '');
+      if (failedParts.length > 0) {
+        runs.push({workspaceId, isOk: false, status: HTTP_STATUS.serverError, error: DAILY_JOB_PART_FAILED, message: `Part of its work failed: ${failedParts.join(', ')}`, answer});
+        continue;
+      }
       runs.push(
         notRead.length === 0
           ? {workspaceId, isOk: true, answer}

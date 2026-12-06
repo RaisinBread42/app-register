@@ -186,6 +186,8 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.exerciseRecorded]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.exitTaskAdded]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.exitTaskCompleted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.calendarRemindersChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.calendarReminderRetried]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.securityTasksSetUp]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.securityTaskChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.securityCadenceApproved]: HISTORY_CHANGE.workspace,

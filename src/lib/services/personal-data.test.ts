@@ -106,7 +106,7 @@ describe('[41] export, personal data and retention', () => {
     ]);
     const eventsBefore = (await t.db.select({n: count()}).from(schema.auditEvents))[0].n;
     const result = await applyRetention(t.db, t.workspaceId, new Date('2026-11-29T05:00:00Z'));
-    expect(result).toEqual({before: '2024-11-29T05:00:00.000Z', alertDeliveries: 1, digestDeliveries: 1});
+    expect(result).toEqual({before: '2024-11-29T05:00:00.000Z', alertDeliveries: 1, digestDeliveries: 1, calendarReminders: 0});
     expect((await t.db.select({key: schema.alertDeliveries.deliveryKey}).from(schema.alertDeliveries)).map((row) => row.key)).toEqual(['young']);
     expect(await t.db.select().from(schema.digestDeliveries).where(and(eq(schema.digestDeliveries.workspaceId, t.workspaceId), eq(schema.digestDeliveries.weekStart, '2026-11-16')))).toHaveLength(1);
     expect((await t.db.select({n: count()}).from(schema.auditEvents))[0].n).toBe(eventsBefore);

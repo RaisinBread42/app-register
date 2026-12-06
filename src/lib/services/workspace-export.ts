@@ -135,6 +135,10 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.securityTasks,
   schema.securityTaskEvidence,
   schema.securityResults,
+  // [102] The calendar: each task (the record its date is read from), its reminders and their delivery log, and the offsets.
+  schema.cimaCalendarTasks,
+  schema.cimaCalendarReminders,
+  schema.cimaCalendarReminderOffsets,
   // [106] Report snapshots: who generated and approved each, the compliance owners it names, each report's row count
   // and SHA-256 checksums (the frozen CSV and PDF bytes are withheld: WITHHELD_COLUMNS), and the evidence versions it cites.
   schema.cimaReportSnapshots,

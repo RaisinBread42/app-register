@@ -915,6 +915,20 @@ export async function setContractRemindersAction(idempotencyKey: string, entityI
   return result;
 }
 
+/** [102] The compliance owner sets how many days before each calendar task's due day the entity is reminded. */
+export async function setCalendarRemindersAction(idempotencyKey: string, entityId: string, offsetDays: number[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setCalendarReminders(idempotencyKey, entityId, offsetDays));
+  refreshCima();
+  return result;
+}
+
+/** [102] The compliance owner puts a failed or interrupted calendar reminder back in the queue. */
+export async function retryCalendarDeliveryAction(idempotencyKey: string, entityId: string, deliveryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().retryCalendarDelivery(idempotencyKey, entityId, deliveryId));
+  refreshCima();
+  return result;
+}
+
 /** [96] Links an application of the register to a legal entity as its asset, with its CIMA facts. */
 export async function linkEntityAssetAction(idempotencyKey: string, id: string, input: Partial<AssetFactsInput> & {appId: string}): Promise<ActionResult> {
   const result = await runAction(() => apiClient().linkEntityAsset(idempotencyKey, id, input));

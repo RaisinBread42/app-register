@@ -105,6 +105,26 @@ export function cycleLine(register: AssessmentRegister): string {
   return `The next annual assessment is due on ${formatDate(dueOn)}${state === ASSESSMENT_CYCLE_STATE.dueSoon ? `, in ${plural(daysBetween(register.today, dueOn), 'day', 'days')}` : ''}.`;
 }
 
+/** The board packs overdue (a month end passed with no board decision in that month): how many, from the earliest; null when none is. */
+function packsOverdueLine({monthlyBoardPackDueOn: dueOn, monthlyBoardPacksOverdue: overdue}: AssessmentRegister): string | null {
+  if (dueOn === null || overdue === 0) {
+    return null;
+  }
+  return overdue > 1
+    ? `Overdue: ${overdue} monthly packs have no board decision recorded in their month, the earliest due ${formatDate(dueOn)}`
+    : `Overdue: the pack due ${formatDate(dueOn)} has no board decision recorded in its month`;
+}
+
+/** The monthly board pack on the schedule: off or on, and any overdue (switching it off never hides one), else when the next is due. */
+export function boardPackLine(register: AssessmentRegister): {label: string; isOverdue: boolean} {
+  const dueOn = register.monthlyBoardPackDueOn;
+  const overdue = packsOverdueLine(register);
+  if (register.schedule?.hasMonthlyBoardPack === false || dueOn === null) {
+    return overdue ? {label: `Off. ${overdue}`, isOverdue: true} : {label: 'Off', isOverdue: false};
+  }
+  return overdue ? {label: overdue, isOverdue: true} : {label: `On (a product default, not a CIMA filing): next due ${formatDate(dueOn)}`, isOverdue: false};
+}
+
 /** Every board action still open (completed ones wait to be verified), the overdue first. */
 export function openBoardActions(register: AssessmentRegister): (BoardAction & {decisionTitle: string})[] {
   const actions = register.decisions.flatMap((decision) => decision.actions.filter((action) => action.isOpen).map((action) => ({...action, decisionTitle: decision.title})));
@@ -135,10 +155,17 @@ export function nextAssessmentStep(entityId: string, register: AssessmentRegiste
   return isDue ? {label: 'Start the assessment', href} : null;
 }
 
-export const ATTENTION_REASON = {assessmentOverdue: 'assessment_overdue', actionOverdue: 'action_overdue', missingEvidence: 'missing_evidence', noSchedule: 'no_schedule'} as const;
+export const ATTENTION_REASON = {
+  assessmentOverdue: 'assessment_overdue',
+  boardPackOverdue: 'board_pack_overdue',
+  actionOverdue: 'action_overdue',
+  missingEvidence: 'missing_evidence',
+  noSchedule: 'no_schedule',
+} as const;
 export type AttentionReason = (typeof ATTENTION_REASON)[keyof typeof ATTENTION_REASON];
 export const ATTENTION_REASON_LABEL: Record<AttentionReason, {label: string; tone: 'error' | 'warning'}> = {
   [ATTENTION_REASON.assessmentOverdue]: {label: 'Overdue', tone: 'error'},
+  [ATTENTION_REASON.boardPackOverdue]: {label: 'Overdue', tone: 'error'},
   [ATTENTION_REASON.actionOverdue]: {label: 'Overdue', tone: 'error'},
   [ATTENTION_REASON.missingEvidence]: {label: 'Missing', tone: 'warning'},
   [ATTENTION_REASON.noSchedule]: {label: 'Not set', tone: 'warning'},
@@ -147,7 +174,7 @@ export type AttentionItem = {key: string; reason: AttentionReason; title: string
 
 /**
  * AC3: what needs attention on the Overview after any urgent incident, loudest first: an overdue assessment, overdue
- * board actions, controls missing evidence, then a missing schedule once a control pack is active. Each names the one
+ * monthly board packs ([102], on or switched off), overdue board actions, controls missing evidence, then a missing schedule once a control pack is active. Each names the one
  * step that deals with it.
  */
 export function attentionItems(entityId: string, register: AssessmentRegister, readiness: ControlReadiness, hasActivePack: boolean): AttentionItem[] {
@@ -155,6 +182,10 @@ export function attentionItems(entityId: string, register: AssessmentRegister, r
   const items: AttentionItem[] = [];
   if (register.cycle.state === ASSESSMENT_CYCLE_STATE.overdue) {
     items.push({key: 'assessment', reason: ATTENTION_REASON.assessmentOverdue, title: 'Annual assessment overdue', detail: cycleLine(register), step: 'Open the assessment', href: assessmentTab});
+  }
+  const boardPack = boardPackLine(register);
+  if (boardPack.isOverdue) {
+    items.push({key: 'board-pack', reason: ATTENTION_REASON.boardPackOverdue, title: 'Monthly board pack overdue', detail: boardPack.label, step: 'Review board decisions', href: assessmentTab});
   }
   for (const action of openBoardActions(register).filter((row) => row.gaps.includes(BOARD_ACTION_GAP.overdue))) {
     items.push({
@@ -185,13 +216,13 @@ export function attentionItems(entityId: string, register: AssessmentRegister, r
 
 export type ComingUpItem = {key: string; date: string; title: string; detail: string};
 
-/** AC3, AC4: the dates coming up, soonest first: the annual assessment, the monthly board pack (when on) and open board actions not yet late. */
+/** AC3, AC4: the dates coming up, soonest first: the annual assessment, the monthly board pack (when on) and open board actions, none yet late. */
 export function comingUp(register: AssessmentRegister): ComingUpItem[] {
   const items: ComingUpItem[] = [];
   if (register.cycle.dueOn && register.cycle.state !== ASSESSMENT_CYCLE_STATE.overdue) {
     items.push({key: 'assessment', date: register.cycle.dueOn, title: 'Annual cybersecurity assessment', detail: 'On the approved schedule'});
   }
-  if (register.monthlyBoardPackDueOn) {
+  if (register.monthlyBoardPackDueOn && register.monthlyBoardPackDueOn >= register.today) {
     items.push({key: 'board-pack', date: register.monthlyBoardPackDueOn, title: 'Monthly board pack', detail: 'A product default, not a CIMA filing'});
   }
   for (const action of openBoardActions(register).filter((row) => row.dueOn && !row.gaps.includes(BOARD_ACTION_GAP.overdue))) {

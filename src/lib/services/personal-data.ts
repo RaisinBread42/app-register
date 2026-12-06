@@ -1,4 +1,4 @@
-import {and, count, eq, isNull, lt, or} from 'drizzle-orm';
+import {and, count, eq, inArray, isNotNull, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -15,6 +15,8 @@ import {
   cimaAssessments,
   cimaBoardActions,
   cimaBoardDecisions,
+  cimaCalendarReminders,
+  cimaCalendarTasks,
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
@@ -60,8 +62,9 @@ import {getPerson, type PersonView} from './people';
  * schedules, assessments, attestations, board decisions and board actions (who approved, started, submitted, attested,
  * recorded, completed and verified them).
  *
- * Retention: audit events and score history are kept for good; alert and digest deliveries older than
- * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
+ * Retention: audit events and score history are kept for good; alert and digest deliveries, and calendar reminders
+ * of closed or escalated tasks, older than DELIVERY_RETENTION_YEARS are removed by the daily job. Archived
+ * applications are kept (they hold the history).
  */
 
 /** The address a removed person gets: unique per person, on a domain reserved never to resolve (RFC 2606). */
@@ -188,9 +191,13 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
 }
 
-export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};
+export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number; calendarReminders: number};
 
-/** Removes alert and digest deliveries created before the retention period; nothing else. Safe to repeat. */
+/**
+ * Removes alert and digest deliveries, and [102] CIMA calendar reminders, created before the retention period; nothing
+ * else. Safe to repeat. A calendar reminder goes only once its task is closed or already escalated, so an open task's
+ * log is never emptied and an overdue task is never escalated a second time.
+ */
 export async function applyRetention(db: AppDatabase, workspaceId: string, now = new Date()): Promise<RetentionResult> {
   // The same calendar day that many years back, or the month's last day when it has no such day (29 Feb to 28 Feb).
   const year = now.getUTCFullYear() - DELIVERY_RETENTION_YEARS;
@@ -205,5 +212,13 @@ export async function applyRetention(db: AppDatabase, workspaceId: string, now =
     .delete(digestDeliveries)
     .where(and(eq(digestDeliveries.workspaceId, workspaceId), lt(digestDeliveries.createdAt, before)))
     .returning({id: digestDeliveries.id});
-  return {before: before.toISOString(), alertDeliveries: alerts.length, digestDeliveries: digests.length};
+  const finishedTasks = db
+    .select({id: cimaCalendarTasks.id})
+    .from(cimaCalendarTasks)
+    .where(and(eq(cimaCalendarTasks.workspaceId, workspaceId), or(isNotNull(cimaCalendarTasks.closedAt), isNotNull(cimaCalendarTasks.escalatedAt))));
+  const reminders = await db
+    .delete(cimaCalendarReminders)
+    .where(and(eq(cimaCalendarReminders.workspaceId, workspaceId), lt(cimaCalendarReminders.createdAt, before), inArray(cimaCalendarReminders.taskId, finishedTasks)))
+    .returning({id: cimaCalendarReminders.id});
+  return {before: before.toISOString(), alertDeliveries: alerts.length, digestDeliveries: digests.length, calendarReminders: reminders.length};
 }

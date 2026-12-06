@@ -36,7 +36,6 @@ import {
   type EntityAction,
   type EvidenceState,
 } from '@/lib/constants';
-import {monthEndOf} from '@/lib/cima/assessment-cycle';
 import {todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -58,7 +57,7 @@ import {
 } from '@/lib/db/schema';
 import {addDaysIso, isIsoDateOnly} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
-import {assessmentCycle} from './cima-assessment-cycle';
+import {assessmentCycle, boardPacksDue} from './cima-assessment-cycle';
 import {memberId} from './cima-evidence';
 import {listEntityControls, type ControlView} from './control-packs';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
@@ -165,8 +164,14 @@ export type AssessmentRegister = {
   today: string;
   schedule: ScheduleView | null;
   cycle: {state: AssessmentCycleState; dueOn: string | null};
-  /** AC4: when the monthly board pack (a product default) is next due; null when it is switched off. */
+  /**
+   * AC4: when the monthly board pack (a product default) is due: the oldest month still owed, else the next; null when it
+   * is switched off and no month is owed (switching it off never hides an owed month). The calendar's rule ([102]
+   * `boardPacksDue`): before `today` means overdue.
+   */
   monthlyBoardPackDueOn: string | null;
+  /** [102] How many months' packs are overdue: owed with no board decision in their month, and their month end passed. */
+  monthlyBoardPacksOverdue: number;
   /** Newest first. */
   assessments: AssessmentView[];
   latestApproved: {id: string; dueOn: string; approvedAt: Date; approvedByName: string} | null;
@@ -441,13 +446,15 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
   });
   const latest = rows.find((row) => row.assessment.status === ASSESSMENT_STATUS.approved)?.assessment;
   const schedule = cycle.schedule;
+  const boardPacks = await boardPacksDue(db, workspaceId, entityId, schedule, entity.timeZone, today);
   return {
     entityId,
     today,
     schedule: schedule && {firstDueOn: schedule.firstDueOn, requiresIndependence: schedule.requiresIndependence, hasMonthlyBoardPack: schedule.hasMonthlyBoardPack, approvedByName: schedule.approvedByName, approvedAt: schedule.approvedAt},
     cycle: {state: cycle.state, dueOn: cycle.dueOn},
-    // The product default is on until someone switches it off.
-    monthlyBoardPackDueOn: (schedule?.hasMonthlyBoardPack ?? true) ? monthEndOf(today) : null,
+    // The product default is on until someone switches it off; its dates follow the calendar's rule ([102]).
+    monthlyBoardPackDueOn: boardPacks[0] ?? null,
+    monthlyBoardPacksOverdue: boardPacks.filter((dueOn) => dueOn < today).length,
     assessments,
     latestApproved: latest && latest.approvedAt && latest.approvedByName ? {id: latest.id, dueOn: latest.dueOn, approvedAt: latest.approvedAt, approvedByName: latest.approvedByName} : null,
     decisions: decisions.map((decision) => ({

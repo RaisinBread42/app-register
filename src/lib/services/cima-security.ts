@@ -223,7 +223,7 @@ function stateOf(openFindings: number, dueOn: string | null, hasExpiredEvidence:
   return dueOn < today ? SECURITY_TASK_STATE.stale : SECURITY_TASK_STATE.current;
 }
 
-async function taskViews(db: AppDatabase, workspaceId: string, entityId: string, today: string, ids?: string[]): Promise<{tasks: SecurityTaskView[]; results: SecurityResultView[]}> {
+export async function taskViews(db: AppDatabase, workspaceId: string, entityId: string, today: string, ids?: string[]): Promise<{tasks: SecurityTaskView[]; results: SecurityResultView[]}> {
   const rows = await db
     .select({task: securityTasks, ownerName: users.name, ownerIsMember: memberships.userId})
     .from(securityTasks)
