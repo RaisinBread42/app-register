@@ -40,7 +40,7 @@ export function groupHeadline(group: FactGroup): string {
 }
 
 /** One fact in a few words, for its inline code chip: "added twilio 5.3.0" is said as the verb, then the chip. */
-export function factWords(fact: ChangeFact): {verb: string | null; code: string} {
+export function factWords(fact: Pick<ChangeFact, 'kind' | 'subject' | 'fromValue' | 'toValue'>): {verb: string | null; code: string} {
   switch (fact.kind) {
     case CHANGE_KIND.packageAdded:
       return {verb: 'added', code: `${fact.subject} ${fact.toValue}`};

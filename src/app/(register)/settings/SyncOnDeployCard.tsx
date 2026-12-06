@@ -47,6 +47,9 @@ export function SyncOnDeployCard({origin, reportingApps}: {origin: string; repor
           </Link>{' '}
           from the same commit: keep a copy of it in your repository.
         </Text>
+        <Text size="sm" color="secondary">
+          Set the environment to the one that pipeline deploys to: only a production deploy changes the application&apos;s packages, and a uat or staging deploy is listed on its Deploys tab without changing them.
+        </Text>
         {!isHttpsOrigin(origin) && (
           <Text size="sm" color="secondary">
             This App Register is not served over https, so the steps show an example address: the step refuses plain http.

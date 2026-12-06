@@ -269,7 +269,7 @@ describe('[77] the tabs', () => {
     const html = await render({notices: []});
     // Each tab draws its label twice (once hidden, to hold the width of the bold selected label).
     const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
-    expect(tabs).toEqual(['Dependencies · 1 at risk Dependencies · 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Activity Activity']);
+    expect(tabs).toEqual(['Dependencies · 1 at risk Dependencies · 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Deploys Deploys', 'Activity Activity']);
   });
 });
 
