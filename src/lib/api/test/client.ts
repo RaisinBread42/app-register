@@ -147,7 +147,22 @@ import * as cimaIncidentNotificationsRoute from '@/app/api/cima/entities/[id]/in
 import * as cimaNotificationApproveRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/approve/route';
 import * as cimaNotificationSentRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/sent/route';
 import * as cimaNotificationExportRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/export/route';
-import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
+import * as cimaEvidenceListRoute from '@/app/api/cima/entities/[id]/evidence/route';
+import * as cimaEvidenceRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/route';
+import * as cimaEvidenceVersionsRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/versions/route';
+import * as cimaEvidenceReviewRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/review/route';
+import * as cimaEvidenceArchiveRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/archive/route';
+import * as cimaEvidenceLegalHoldRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/legal-hold/route';
+import * as cimaEvidenceDeleteFilesRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/delete-files/route';
+import * as cimaEvidenceDownloadLinksRoute from '@/app/api/cima/entities/[id]/evidence/[evidenceId]/download-links/route';
+import * as cimaEvidenceDownloadRoute from '@/app/api/cima/entities/[id]/evidence-downloads/[token]/route';
+import * as cimaEvidenceScansRoute from '@/app/api/cima/entities/[id]/evidence-scans/route';
+import * as cimaEvidenceRetentionRoute from '@/app/api/cima/entities/[id]/evidence-retention/route';
+import * as cimaFindingsRoute from '@/app/api/cima/entities/[id]/findings/route';
+import * as cimaFindingRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/route';
+import * as cimaFindingRetestsRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/retests/route';
+import * as cimaFindingCloseRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/close/route';
+import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, OCTET_STREAM, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
 /** Test-only: sends requests straight to the route handlers, as Next.js would. */
@@ -253,6 +268,22 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': cimaNotificationApproveRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': cimaNotificationSentRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/export': cimaNotificationExportRoute,
+  // [95] The static evidence paths are distinct names, so their order against /evidence/{evidenceId} does not matter.
+  '/api/cima/entities/{id}/evidence': cimaEvidenceListRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}': cimaEvidenceRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/versions': cimaEvidenceVersionsRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/review': cimaEvidenceReviewRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/archive': cimaEvidenceArchiveRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/legal-hold': cimaEvidenceLegalHoldRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/delete-files': cimaEvidenceDeleteFilesRoute,
+  '/api/cima/entities/{id}/evidence/{evidenceId}/download-links': cimaEvidenceDownloadLinksRoute,
+  '/api/cima/entities/{id}/evidence-downloads/{token}': cimaEvidenceDownloadRoute,
+  '/api/cima/entities/{id}/evidence-scans': cimaEvidenceScansRoute,
+  '/api/cima/entities/{id}/evidence-retention': cimaEvidenceRetentionRoute,
+  '/api/cima/entities/{id}/findings': cimaFindingsRoute,
+  '/api/cima/entities/{id}/findings/{findingId}': cimaFindingRoute,
+  '/api/cima/entities/{id}/findings/{findingId}/retests': cimaFindingRetestsRoute,
+  '/api/cima/entities/{id}/findings/{findingId}/close': cimaFindingCloseRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,
@@ -362,9 +393,9 @@ export async function callApi(
   const response = await handler(new Request(`http://localhost${url}`, {method, headers, body}), {
     params: Promise.resolve(params),
   });
-  // [41] A ZIP answer is bytes; [39] a CSV export answers text; everything else answers JSON.
+  // [41] A ZIP answer is bytes, as is [95] a downloaded evidence file; [39] a CSV export answers text; everything else answers JSON.
   const contentType = response.headers.get(API_HEADER.contentType) ?? '';
-  if (contentType === ZIP_CONTENT_TYPE || contentType.startsWith('image/')) {
+  if (contentType === ZIP_CONTENT_TYPE || contentType === OCTET_STREAM || contentType.startsWith('image/')) {
     const call = {status: response.status, body: Buffer.from(await response.arrayBuffer()), headers: response.headers};
     expectMatchesSpec(template, method, call);
     return call;

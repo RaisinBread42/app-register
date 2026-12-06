@@ -76,11 +76,14 @@ describe('ADV41 personal data, retention and export', () => {
        where c.table_schema = 'public' and c.table_name in (select table_name from information_schema.columns where table_schema = 'public' and column_name = 'workspace_id')
        order by c.table_name, c.ordinal_position`,
     );
-    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections']);
+    // [95] evidence_download_links: single-use, five-minute download tokens, transient like sessions; each download is in audit_events.
+    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections', 'evidence_download_links']);
     const secret = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
+    // [95] Evidence file bytes: a file may be unscanned or infected, and up to 4 MB each would sit in the in-memory ZIP; name, size and SHA-256 are exported.
+    const withheld = new Set(['evidence_versions.bytes']);
     const missing: string[] = [];
     for (const {table_name, column_name} of catalogue.rows) {
-      if (documentedExclusions.has(table_name) || secret.has(column_name)) {
+      if (documentedExclusions.has(table_name) || secret.has(column_name) || withheld.has(`${table_name}.${column_name}`)) {
         continue;
       }
       const csv = files.get(`${table_name}.csv`);
