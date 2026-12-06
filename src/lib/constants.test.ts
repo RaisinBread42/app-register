@@ -7,12 +7,15 @@ describe('product skeleton constants', () => {
     expect(ROUTES.home).toBe('/');
   });
 
-  it('lists the four MVP app kinds without duplicates', () => {
+  it('lists the seven app kinds (the four MVP software kinds, then [96] infrastructure, physical and interface) without duplicates', () => {
     expect(APP_KINDS).toEqual([
       'saas',
       'in_house',
       'citizen_built',
       'vendor_service',
+      'infrastructure',
+      'physical',
+      'interface',
     ]);
     expect(new Set(APP_KINDS).size).toBe(APP_KINDS.length);
   });

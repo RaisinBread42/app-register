@@ -12,7 +12,6 @@ import {
   AUDIT_ACTION,
   BEARER_PREFIX,
   ENTITY_ACTION,
-  ENTITY_ACTIONS,
   ENV,
   ENTITY_ROLE,
   ENTITY_ROLES,
@@ -22,6 +21,7 @@ import {
   PERSON_STATUS,
   SESSION_TOKEN_PREFIX,
   mayOnEntity,
+  type EntityAction,
   type EntityRole,
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, ROUTES, type ApiCall} from '@/lib/api/test/client';
@@ -58,10 +58,31 @@ const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
-/** [97] A route whose writes `role` may make: it declares an entity action other than read that the role allows. */
-const routeSource = (template: string) => readFileSync(path.join(process.cwd(), 'src/app', template.replace(/\{(\w+)\}/g, '[$1]'), 'route.ts'), 'utf8');
-const mayWriteOn = (role: EntityRole, template: string) =>
-  ENTITY_ACTIONS.some((action) => action !== ENTITY_ACTION.read && routeSource(template).includes(`ENTITY_ACTION.${action}`) && mayOnEntity(action, role, false));
+/**
+ * The entity action each CIMA write requires, fixed here so a route that declares the wrong one fails S02. null: no
+ * entity role may make it (a tenant admin's write). A new CIMA write route must be added to this table.
+ */
+const REQUIRED_ACTION: Record<string, EntityAction | null> = {
+  'POST /api/cima/entities': null,
+  'PATCH /api/cima/entities/{id}': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/archive': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/roles': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/roles/{roleId}/remove': ENTITY_ACTION.manage,
+  // [96] Assets: a contributor records them.
+  'POST /api/cima/entities/{id}/assets': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/import': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/import/dry-run': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/assets/{assetId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/{assetId}/remove': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assets/{assetId}/evidence': ENTITY_ACTION.record,
+  // [97] Providers and outsourcing arrangements: a contributor records them.
+  'POST /api/cima/entities/{id}/providers': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/providers/{providerId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/providers/{providerId}/apps': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/providers/{providerId}/arrangements': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/arrangements/{arrangementId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/terminate': ENTITY_ACTION.record,
+};
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
 const HOLDERS: [Holder, EntityRole, string][] = [
@@ -220,12 +241,19 @@ describe('[93] CIMA legal entities and entity roles API', () => {
 
     const before = await snapshot();
     const answered: string[] = [];
+    const roleOf = Object.fromEntries(HOLDERS.map(([holder, role]) => [holder, role])) as Record<Holder, EntityRole>;
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
-      // A route the holder's role may write on ([97] a contributor records providers) is tested in its own file.
-      for (const template of CIMA_TEMPLATES.filter((route) => !mayWriteOn(HOLDERS.find(([name]) => name === holder)![1], route))) {
+      for (const template of CIMA_TEMPLATES) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
+          const key = `${method} ${template}`;
+          if (!(key in REQUIRED_ACTION)) {
+            answered.push(`${key} is not in REQUIRED_ACTION`);
+            continue;
+          }
+          const action = REQUIRED_ACTION[key];
+          const isRefused = action === null || !mayOnEntity(action, roleOf[holder], false);
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
-          if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);
+          if (isRefused !== (call.status === 403)) answered.push(`${holder} ${method} ${template} → ${call.status}`);
         }
       }
     }
