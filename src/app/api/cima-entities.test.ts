@@ -97,6 +97,15 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': ENTITY_ACTION.approve,
   'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': ENTITY_ACTION.record,
+  // [99] Risks and due diligence: a contributor records them; approving and marking reviewed are approvals; the compliance owner sets the policy.
+  'POST /api/cima/entities/{id}/risks': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/risks/{riskId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/risks/{riskId}/approve': ENTITY_ACTION.approve,
+  'PATCH /api/cima/entities/{id}/risk-policy': ENTITY_ACTION.manage,
+  'PATCH /api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': ENTITY_ACTION.approve,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';

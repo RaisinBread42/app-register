@@ -532,6 +532,14 @@ export const API_SUB_ROUTE = {
   /** [96] `/api/cima/entities/:id/assets` (`/:assetId`, `/:assetId/remove`, `/:assetId/evidence`, `/import`, `/import/dry-run`). */
   assets: 'assets',
   evidence: 'evidence',
+  /**
+   * [99] `/api/cima/entities/:id/risks` (and `/:riskId`, `/:riskId/approve`), `/risk-policy`, and on an arrangement
+   * `/due-diligence` (and `/review`) and `/exceptions` (and `/:exceptionId/approve`).
+   */
+  risks: 'risks',
+  riskPolicy: 'risk-policy',
+  dueDiligence: 'due-diligence',
+  exceptions: 'exceptions',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -904,6 +912,18 @@ export const AUDIT_ACTION = {
   notificationExported: 'cima.notification_exported',
   notificationApproved: 'cima.notification_approved',
   notificationSent: 'cima.notification_sent',
+  /** [99] A risk was added, changed (one event per field: from/to, or the free-text field's name only) or its assessment approved by a person. */
+  riskAdded: 'cima.risk_added',
+  riskChanged: 'cima.risk_changed',
+  riskApproved: 'cima.risk_approved',
+  /** [99] The entity's risk policy changed: the tolerance its governing body approved, or the review intervals (from/to per field). */
+  riskPolicyChanged: 'cima.risk_policy_changed',
+  /** [99] One due diligence area of an arrangement was recorded (note: the area and field; from/to its result or date), or the whole was reviewed by a person. */
+  dueDiligenceRecorded: 'cima.due_diligence_recorded',
+  dueDiligenceReviewed: 'cima.due_diligence_reviewed',
+  /** [99] An exception to the due diligence review was requested (to: its expiry) or approved by another person (to: its expiry). */
+  dueDiligenceExceptionRequested: 'cima.dd_exception_requested',
+  dueDiligenceExceptionApproved: 'cima.dd_exception_approved',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -931,6 +951,8 @@ export const AUDIT_SUBJECT = {
   /** [100] A CIMA incident, and a regulator notification drafted for one. */
   cimaIncident: 'cima_incident',
   incidentNotification: 'incident_notification',
+  /** [99] A risk in a legal entity's risk register. Its policy is recorded on the entity; due diligence on the arrangement. */
+  cimaRisk: 'cima_risk',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1631,6 +1653,9 @@ export const RESOURCE_KIND = {
   entityAsset: 'entity_asset',
   /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
   cimaIncident: 'cima_incident',
+  /** [99] A risk (added, changed or approved), and an entity's risk policy (its id is the entity's). */
+  cimaRisk: 'cima_risk',
+  cimaRiskPolicy: 'cima_risk_policy',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2264,6 +2289,8 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   // [97]
   AUDIT_SUBJECT.cimaProvider,
   AUDIT_SUBJECT.cimaArrangement,
+  // [99]
+  AUDIT_SUBJECT.cimaRisk,
 ];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
@@ -2349,6 +2376,8 @@ export const ARRANGEMENT_GAP = {
   serviceCountriesUnknown: 'service_countries_unknown',
   dataLocationsUnknown: 'data_locations_unknown',
   exitPlanMissing: 'exit_plan_missing',
+  /** [99] The due diligence review is past its next review date (the reassessment policy). */
+  dueDiligenceOverdue: 'due_diligence_overdue',
 } as const;
 export const ARRANGEMENT_GAPS = Object.values(ARRANGEMENT_GAP);
 export type ArrangementGap = (typeof ARRANGEMENT_GAPS)[number];
@@ -2392,6 +2421,78 @@ export function cimaProviderRoute(entityId: string, providerId: string): string 
 export function cimaProvidersExportRoute(entityId: string): string {
   return `${cimaEntityRoute(entityId, CIMA_TAB.providers)}/${API_SUB_ROUTE.export}`;
 }
+
+// [99] CIMA risk register and due diligence (spec F05; R1 §6.1, R2 §6.5, §7.2, §10.2 and §13.3)
+export const RISK_TITLE_MAX_LENGTH = 200;
+export const RISK_TEXT_MAX_LENGTH = 2000;
+/** Likelihood and impact are each scored 1 (lowest) to 5 (highest); null is not assessed yet, a gap. */
+export const RISK_RATING_MIN = 1;
+export const RISK_RATING_MAX = 5;
+/** The product default score: likelihood × impact, so 1 to 25. The tolerance is a score on the same scale. */
+export const RISK_SCORE_MAX = RISK_RATING_MAX * RISK_RATING_MAX;
+/** How the entity treats a risk. Null until someone decides, a gap. */
+export const RISK_TREATMENT = {mitigate: 'mitigate', accept: 'accept', transfer: 'transfer', avoid: 'avoid'} as const;
+export const RISK_TREATMENTS = Object.values(RISK_TREATMENT);
+export type RiskTreatment = (typeof RISK_TREATMENTS)[number];
+/** What a risk is missing. Each shows as a gap, never as a pass. */
+export const RISK_GAP = {
+  inherentUnknown: 'inherent_unknown',
+  residualUnknown: 'residual_unknown',
+  treatmentMissing: 'treatment_missing',
+  ownerMissing: 'owner_missing',
+  reviewDateMissing: 'review_date_missing',
+  reviewOverdue: 'review_overdue',
+  notApproved: 'not_approved',
+} as const;
+export const RISK_GAPS = Object.values(RISK_GAP);
+export type RiskGap = (typeof RISK_GAPS)[number];
+/**
+ * AC4, C9: the reassessment interval is a product policy (labelled "policy", not a CIMA rule), configurable per entity:
+ * annual by default, and shorter for high-risk providers (arrangements whose criticality is critical or high).
+ */
+export const DEFAULT_REVIEW_MONTHS = 12;
+export const REVIEW_MONTHS_MIN = 1;
+export const REVIEW_MONTHS_MAX = 36;
+export const HIGH_RISK_CRITICALITIES: readonly ArrangementCriticality[] = [ARRANGEMENT_CRITICALITY.critical, ARRANGEMENT_CRITICALITY.high];
+export const TOLERANCE_APPROVAL_MAX_LENGTH = 200;
+/** F05: what due diligence on a provider covers (R2 §13.3), one area each. */
+export const DUE_DILIGENCE_AREA = {
+  capability: 'capability',
+  financialViability: 'financial_viability',
+  security: 'security',
+  independentAssurance: 'independent_assurance',
+  jurisdictions: 'jurisdictions',
+  subcontractors: 'subcontractors',
+  dataIsolation: 'data_isolation',
+  recovery: 'recovery',
+  exit: 'exit',
+} as const;
+export const DUE_DILIGENCE_AREAS = Object.values(DUE_DILIGENCE_AREA);
+export type DueDiligenceArea = (typeof DUE_DILIGENCE_AREAS)[number];
+/** What was found for one area. An area not recorded yet is unknown: the review cannot be marked done. */
+export const DUE_DILIGENCE_RESULT = {satisfactory: 'satisfactory', concern: 'concern', notApplicable: 'not_applicable'} as const;
+export const DUE_DILIGENCE_RESULTS = Object.values(DUE_DILIGENCE_RESULT);
+export type DueDiligenceResult = (typeof DUE_DILIGENCE_RESULTS)[number];
+/** Results that need a note saying why. */
+export const DUE_DILIGENCE_RESULTS_WITH_NOTE: readonly DueDiligenceResult[] = [DUE_DILIGENCE_RESULT.concern, DUE_DILIGENCE_RESULT.notApplicable];
+/** An exception to the review: requested, approved by another person, or past its expiry (the gap is open again). */
+export const EXCEPTION_STATUS = {pending: 'pending', inForce: 'in_force', expired: 'expired'} as const;
+export const EXCEPTION_STATUSES = Object.values(EXCEPTION_STATUS);
+export type ExceptionStatus = (typeof EXCEPTION_STATUSES)[number];
+/** The furthest an exception may run: it covers a gap for a while, never for good. */
+export const EXCEPTION_MAX_MONTHS = 12;
+/** The arrangement gaps an exception in force covers. They stay listed: an exception never erases a gap. */
+export const EXCEPTION_COVERED_GAPS: readonly ArrangementGap[] = [ARRANGEMENT_GAP.dueDiligenceMissing, ARRANGEMENT_GAP.dueDiligenceOverdue];
+/** The history note when a changed assessment withdraws a risk's approval (from the approver's id to none). */
+export const RISK_APPROVAL_NOTE = 'approval';
+/** The history notes of an exception: its expiry when asked for, its status when approved (from/to). */
+export const DUE_DILIGENCE_NOTE = {expiresOn: 'expiresOn', exceptionStatus: 'exceptionStatus'} as const;
+/** The fields of an area the history names: `security.result` from/to, `security.notes` by name only. */
+export const DUE_DILIGENCE_AREA_FIELD = {result: 'result', checkedOn: 'checkedOn', notes: 'notes'} as const;
+export type DueDiligenceAreaField = (typeof DUE_DILIGENCE_AREA_FIELD)[keyof typeof DUE_DILIGENCE_AREA_FIELD];
+export const dueDiligenceAreaNote = (area: DueDiligenceArea, field: DueDiligenceAreaField) => `${area}.${field}`;
+/** The arrangement fields only the due diligence review writes: one source of truth for its status and dates. */
+export const DUE_DILIGENCE_REVIEW_FIELDS = ['dueDiligenceStatus', 'dueDiligenceOn', 'nextReviewOn'] as const;
 
 // [94] CIMA control packs, applicability, review and readiness (spec F01, §4, §6, F13; decisions C3, C4 and C9)
 /** The packs App Register can load for a legal entity. Each is versioned in `src/lib/cima/packs.ts`. */

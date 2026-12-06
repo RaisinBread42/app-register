@@ -8,9 +8,13 @@ import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
   CSV_UNKNOWN,
+  DUE_DILIGENCE_AREAS,
+  DUE_DILIGENCE_REVIEW_FIELDS,
   DUE_DILIGENCE_STATUS,
   DUE_DILIGENCE_STATUSES,
   ENTITY_ACTION,
+  EXCEPTION_COVERED_GAPS,
+  EXCEPTION_STATUS,
   ISO_COUNTRY_CODES,
   LOCATION_KIND,
   MATERIALITIES,
@@ -27,14 +31,30 @@ import {
   type ArrangementGap,
   type ArrangementStatus,
   type AuditAction,
+  type DueDiligenceArea,
+  type DueDiligenceResult,
   type DueDiligenceStatus,
+  type EntityAction,
+  type ExceptionStatus,
   type Materiality,
   type ProviderSuggestionSource,
 } from '@/lib/constants';
 import {toCsv} from '@/lib/csv';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appHosting, apps, auditEvents, cimaArrangementLocations, cimaArrangements, cimaProviderApps, cimaProviders, legalEntities, people} from '@/lib/db/schema';
+import {
+  appHosting,
+  apps,
+  auditEvents,
+  cimaArrangementLocations,
+  cimaArrangements,
+  cimaDueDiligenceChecks,
+  cimaDueDiligenceExceptions,
+  cimaProviderApps,
+  cimaProviders,
+  legalEntities,
+  people,
+} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError, isUniqueViolation} from './errors';
@@ -79,8 +99,30 @@ export type ArrangementView = {
   exitEvidence: string | null;
   dataReturnEvidence: string | null;
   gaps: ArrangementGap[];
+  /** [99] The gaps an approved, unexpired exception covers. They stay in `gaps`: an exception never erases a gap. */
+  exceptedGaps: ArrangementGap[];
+  /** [99] What due diligence found, one entry per area recorded; an area not listed is unknown. */
+  dueDiligenceChecks: DueDiligenceCheckView[];
+  /** [99] Exceptions to the due diligence review, newest first. */
+  dueDiligenceExceptions: DueDiligenceExceptionView[];
   createdAt: Date;
   updatedAt: Date;
+};
+
+/** [99] One due diligence area of an arrangement, as recorded. */
+export type DueDiligenceCheckView = {area: DueDiligenceArea; result: DueDiligenceResult; notes: string | null; checkedOn: string};
+
+/** [99] An exception to the due diligence review: who asked, who else approved it, and until when it covers the gap. */
+export type DueDiligenceExceptionView = {
+  id: string;
+  reason: string;
+  expiresOn: string;
+  status: ExceptionStatus;
+  requestedByUserId: string | null;
+  requestedByName: string;
+  requestedAt: Date;
+  approvedByName: string | null;
+  approvedAt: Date | null;
 };
 
 export type ProviderView = {
@@ -122,6 +164,8 @@ export type ProviderRegister = {providers: ProviderView[]; concentration: Provid
 
 const PROVIDER_NOT_FOUND = 'Provider not found';
 const ARRANGEMENT_NOT_FOUND = 'Arrangement not found';
+/** [99] One source of truth: the due diligence status, its date and the next review come only from the checklist and its review. */
+const REVIEW_FIELDS_REFUSED = 'Due diligence, its date and the next review are recorded through the due diligence checklist and its review, not changed here';
 const IN_WRITE = {isLocked: true};
 const YES = 'yes';
 const NO = 'no';
@@ -313,14 +357,17 @@ function arrangementColumns({serviceCountries, dataLocations, ...columns}: Arran
  * personal data was removed counts as none). A terminated one needs exit and data-return evidence. A gap is shown,
  * never filled with a default.
  */
-export function arrangementGaps(arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>, isOwnerRemoved = false): ArrangementGap[] {
+export function arrangementGaps(arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>, isOwnerRemoved = false, today = todayIso()): ArrangementGap[] {
   const isTerminated = arrangement.status === ARRANGEMENT_STATUS.terminated;
   const isOpenMaterial = !isTerminated && arrangement.materiality === MATERIALITY.material;
+  const isReviewed = arrangement.dueDiligenceStatus === DUE_DILIGENCE_STATUS.complete;
   const gaps: [boolean, ArrangementGap][] = [
     [arrangement.materiality === null, ARRANGEMENT_GAP.materialityUnknown],
     [arrangement.materiality !== null && !arrangement.materialityRationale, ARRANGEMENT_GAP.rationaleMissing],
     [isOpenMaterial && !arrangement.contractUrl, ARRANGEMENT_GAP.contractMissing],
-    [isOpenMaterial && arrangement.dueDiligenceStatus !== DUE_DILIGENCE_STATUS.complete, ARRANGEMENT_GAP.dueDiligenceMissing],
+    [isOpenMaterial && !isReviewed, ARRANGEMENT_GAP.dueDiligenceMissing],
+    // [99] AC4: the reassessment the review policy asks for is due.
+    [isOpenMaterial && isReviewed && arrangement.nextReviewOn !== null && arrangement.nextReviewOn < today, ARRANGEMENT_GAP.dueDiligenceOverdue],
     [isOpenMaterial && arrangement.criticality === null, ARRANGEMENT_GAP.criticalityUnknown],
     [isOpenMaterial && arrangement.serviceCountries.length === 0, ARRANGEMENT_GAP.serviceCountriesUnknown],
     [isOpenMaterial && arrangement.dataLocations.length === 0, ARRANGEMENT_GAP.dataLocationsUnknown],
@@ -381,9 +428,9 @@ async function recordEvent(
   });
 }
 
-/** The caller may record on the entity (checked again, locked, in this transaction), and the entity is not archived. */
-async function assertMayRecord(tx: AppDatabase, workspaceId: string, entityId: string, caller: EntityCaller): Promise<void> {
-  await assertEntityAccess(tx, workspaceId, entityId, caller, ENTITY_ACTION.record, IN_WRITE);
+/** The caller may record (or do `action`) on the entity, checked again and locked in this transaction, and the entity is not archived. */
+export async function assertMayRecord(tx: AppDatabase, workspaceId: string, entityId: string, caller: EntityCaller, action: EntityAction = ENTITY_ACTION.record): Promise<void> {
+  await assertEntityAccess(tx, workspaceId, entityId, caller, action, IN_WRITE);
   const [entity] = await tx.select({archivedAt: legalEntities.archivedAt}).from(legalEntities).where(eq(legalEntities.id, entityId)).for('share');
   if (entity?.archivedAt) {
     throw new ValidationError('This legal entity is archived: its records can no longer be changed');
@@ -451,6 +498,22 @@ function withNameTaken<T>(write: () => Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * [99] An exception's standing on `today`: pending until another person approves it, in force from then until its
+ * expiry day (included), expired after it, approved or not. Expired, it covers nothing: the gap is open again.
+ */
+export function exceptionStatus(exception: {expiresOn: string; approvedAt: Date | null}, today: string): ExceptionStatus {
+  if (exception.expiresOn < today) {
+    return EXCEPTION_STATUS.expired;
+  }
+  return exception.approvedAt ? EXCEPTION_STATUS.inForce : EXCEPTION_STATUS.pending;
+}
+
+function exceptionView(row: typeof cimaDueDiligenceExceptions.$inferSelect, today: string): DueDiligenceExceptionView {
+  const {id, reason, expiresOn, requestedByUserId, requestedByName, requestedAt, approvedByName, approvedAt} = row;
+  return {id, reason, expiresOn, status: exceptionStatus(row, today), requestedByUserId, requestedByName, requestedAt, approvedByName, approvedAt};
+}
+
 /** The providers of an entity (or the ones named), with their linked apps and arrangements, by name. */
 async function providerViews(db: AppDatabase, workspaceId: string, entityId: string, providerId?: string): Promise<ProviderView[]> {
   const scope = and(eq(cimaProviders.workspaceId, workspaceId), eq(cimaProviders.entityId, entityId), providerId ? eq(cimaProviders.id, providerId) : undefined);
@@ -478,11 +541,21 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     ? await db.select().from(cimaArrangementLocations).where(inArray(cimaArrangementLocations.arrangementId, arrangementIds)).orderBy(asc(cimaArrangementLocations.countryCode))
     : [];
   const countriesOf = (arrangementId: string, kind: string) => locations.filter((row) => row.arrangementId === arrangementId && row.kind === kind).map((row) => row.countryCode);
+  const [checks, exceptions] = arrangementIds.length
+    ? await Promise.all([
+        db.select().from(cimaDueDiligenceChecks).where(inArray(cimaDueDiligenceChecks.arrangementId, arrangementIds)),
+        db.select().from(cimaDueDiligenceExceptions).where(inArray(cimaDueDiligenceExceptions.arrangementId, arrangementIds)).orderBy(desc(cimaDueDiligenceExceptions.requestedAt), desc(cimaDueDiligenceExceptions.id)),
+      ])
+    : [[], []];
+  const today = todayIso();
   const nameOf = new Map(providers.map((provider) => [provider.id, provider.legalName]));
   const views: ArrangementView[] = arrangements.map(({arrangement: row, ownerName, ownerEmail}) => {
     const serviceCountries = countriesOf(row.id, LOCATION_KIND.service);
     const dataLocations = countriesOf(row.id, LOCATION_KIND.data);
     const isOwnerRemoved = ownerEmail?.endsWith(`@${REMOVED_EMAIL_DOMAIN}`) ?? false;
+    const gaps = arrangementGaps({...row, serviceCountries, dataLocations}, isOwnerRemoved, today);
+    const dueDiligenceExceptions = exceptions.filter((exception) => exception.arrangementId === row.id).map((exception) => exceptionView(exception, today));
+    const isExcepted = dueDiligenceExceptions.some((exception) => exception.status === EXCEPTION_STATUS.inForce);
     return {
     id: row.id,
     providerId: row.providerId,
@@ -509,7 +582,13 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     terminatedOn: row.terminatedOn,
     exitEvidence: row.exitEvidence,
     dataReturnEvidence: row.dataReturnEvidence,
-    gaps: arrangementGaps({...row, serviceCountries, dataLocations}, isOwnerRemoved),
+    gaps,
+    exceptedGaps: isExcepted ? gaps.filter((gap) => EXCEPTION_COVERED_GAPS.includes(gap)) : [],
+    dueDiligenceChecks: checks
+      .filter((check) => check.arrangementId === row.id)
+      .sort((a, b) => DUE_DILIGENCE_AREAS.indexOf(a.area) - DUE_DILIGENCE_AREAS.indexOf(b.area))
+      .map(({area, result, notes, checkedOn}) => ({area, result, notes, checkedOn})),
+    dueDiligenceExceptions,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     };
@@ -717,6 +796,9 @@ export async function linkProviderApps(db: AppDatabase, workspaceId: string, ent
 /** AC1: an outsourcing arrangement with the provider. Materiality left out is unknown, a gap. */
 export async function createArrangement(db: AppDatabase, workspaceId: string, entityId: string, providerId: string, input: ArrangementInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<ArrangementView> {
   const arrangement = newArrangement(input);
+  if (DUE_DILIGENCE_REVIEW_FIELDS.some((field) => arrangement[field] !== null)) {
+    throw new ValidationError(REVIEW_FIELDS_REFUSED);
+  }
   await providerEntity(db, workspaceId, providerId, entityId);
   const id = newId();
   await db.transaction(async (tx) => {
@@ -760,6 +842,9 @@ export async function updateArrangement(db: AppDatabase, workspaceId: string, en
     const changed = ARRANGEMENT_FIELDS.filter((field) => !sameValue(before[field], after[field]));
     if (changed.length === 0) {
       return;
+    }
+    if (changed.some((field) => (DUE_DILIGENCE_REVIEW_FIELDS as readonly string[]).includes(field))) {
+      throw new ValidationError(REVIEW_FIELDS_REFUSED);
     }
     if (after.ownerId !== before.ownerId) {
       await assertOwner(tx, workspaceId, after.ownerId);

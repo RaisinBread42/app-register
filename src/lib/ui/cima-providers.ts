@@ -5,7 +5,6 @@ import {
   ARRANGEMENT_OPEN_STATUSES,
   ARRANGEMENT_STATUS,
   DUE_DILIGENCE_STATUS,
-  DUE_DILIGENCE_STATUSES,
   ISO_COUNTRY_CODES,
   MATERIALITIES,
   MATERIALITY,
@@ -18,6 +17,7 @@ import {
   type ProviderSuggestionSource,
 } from '@/lib/constants';
 import type {Arrangement, ArrangementInput, CimaProvider, ProviderHistoryEvent, ProviderSuggestion} from './api-client';
+import {DUE_DILIGENCE_CHOICE_LABEL, DUE_DILIGENCE_DATE_FIELDS, DUE_DILIGENCE_HISTORY_LABEL} from './cima-risks';
 import {formatDate} from './register-view';
 
 /** [97] Words for the Providers tab. They describe the records kept; they never judge the entity or a provider. */
@@ -61,6 +61,7 @@ export const ARRANGEMENT_GAP_LABEL: Record<ArrangementGap, string> = {
   [ARRANGEMENT_GAP.serviceCountriesUnknown]: 'Service countries unknown',
   [ARRANGEMENT_GAP.dataLocationsUnknown]: 'Data locations unknown',
   [ARRANGEMENT_GAP.exitPlanMissing]: 'No exit plan',
+  [ARRANGEMENT_GAP.dueDiligenceOverdue]: 'Due diligence review overdue (policy)',
 };
 
 export const SUGGESTION_SOURCE_LABEL: Record<ProviderSuggestionSource, string> = {
@@ -71,7 +72,6 @@ export const SUGGESTION_SOURCE_LABEL: Record<ProviderSuggestionSource, string> =
 export const MATERIALITY_OPTIONS = MATERIALITIES.map((value) => ({value, label: MATERIALITY_LABEL[value]}));
 export const ARRANGEMENT_CRITICALITY_OPTIONS = ARRANGEMENT_CRITICALITIES.map((value) => ({value, label: ARRANGEMENT_CRITICALITY_LABEL[value]}));
 export const ARRANGEMENT_STATUS_OPTIONS = ARRANGEMENT_OPEN_STATUSES.map((value) => ({value, label: ARRANGEMENT_STATUS_LABEL[value]}));
-export const DUE_DILIGENCE_OPTIONS = DUE_DILIGENCE_STATUSES.map((value) => ({value, label: DUE_DILIGENCE_LABEL[value]}));
 
 /** Cyber exposure as a choice: yes, no, or cleared for unknown. */
 const EXPOSURE_CHOICE = {yes: 'yes', no: 'no'} as const;
@@ -116,9 +116,6 @@ export const EMPTY_ARRANGEMENT: ArrangementInput = {
   subcontractors: null,
   startOn: null,
   endOn: null,
-  dueDiligenceStatus: null,
-  dueDiligenceOn: null,
-  nextReviewOn: null,
   exitPlan: null,
   recoveryCommitments: null,
   contractUrl: null,
@@ -144,9 +141,6 @@ export function arrangementForm(arrangement: Arrangement): ArrangementInput {
     subcontractors: fields.subcontractors,
     startOn: fields.startOn,
     endOn: fields.endOn,
-    dueDiligenceStatus: fields.dueDiligenceStatus,
-    dueDiligenceOn: fields.dueDiligenceOn,
-    nextReviewOn: fields.nextReviewOn,
     exitPlan: fields.exitPlan,
     recoveryCommitments: fields.recoveryCommitments,
     contractUrl: fields.contractUrl,
@@ -182,8 +176,9 @@ const HISTORY_FIELD_LABEL: Record<string, string> = {
   contractUrl: 'contract link',
   exitEvidence: 'exit evidence',
   dataReturnEvidence: 'data-return evidence',
+  ...DUE_DILIGENCE_HISTORY_LABEL,
 };
-const DATE_FIELDS = new Set(['startOn', 'endOn', 'dueDiligenceOn', 'nextReviewOn']);
+const DATE_FIELDS = new Set(['startOn', 'endOn', 'dueDiligenceOn', 'nextReviewOn', ...DUE_DILIGENCE_DATE_FIELDS]);
 const COUNTRY_FIELDS = new Set(['serviceCountries', 'dataLocations']);
 const BOOLEAN_TRUE = String(true);
 const CHOICE_LABEL: Record<string, Record<string, string>> = {
@@ -191,6 +186,7 @@ const CHOICE_LABEL: Record<string, Record<string, string>> = {
   criticality: ARRANGEMENT_CRITICALITY_LABEL,
   status: ARRANGEMENT_STATUS_LABEL,
   dueDiligenceStatus: DUE_DILIGENCE_LABEL,
+  ...DUE_DILIGENCE_CHOICE_LABEL,
 };
 
 /** A value as the history kept it, in words: a person by name (from `nameOf`), a country by name, a date, yes or no. */

@@ -21,7 +21,6 @@ import {
   cimaEntityRoute,
   type ArrangementCriticality,
   type ArrangementStatus,
-  type DueDiligenceStatus,
   type Materiality,
 } from '@/lib/constants';
 import type {AppRef, Arrangement, ArrangementInput, CimaProviderDetail, LegalEntity, PersonRef, ProviderHistoryEvent} from '@/lib/ui/api-client';
@@ -34,7 +33,6 @@ import {
   COUNTRY_OPTIONS,
   CYBER_EXPOSURE_OPTIONS,
   DUE_DILIGENCE_LABEL,
-  DUE_DILIGENCE_OPTIONS,
   EMPTY_ARRANGEMENT,
   MATERIALITY_OPTIONS,
   UNKNOWN,
@@ -54,14 +52,18 @@ import {isoDate} from '../../../../../_components/iso-date';
 import {useAction} from '../../../../../_components/use-action';
 import {MaterialityBadge} from '../MaterialityBadge';
 import {ProviderFields} from '../ProvidersView';
+import {DueDiligencePanel, type DueDiligenceKeys} from './DueDiligencePanel';
 
 type Props = {
   entity: LegalEntity;
   provider: CimaProviderDetail;
   mayRecord: boolean;
+  /** [99] May mark due diligence reviewed and approve someone else's exception: signed in, with the approve action. */
+  mayApprove: boolean;
+  userId: string | null;
   people: PersonRef[];
   apps: AppRef[];
-  keys: {provider: string; arrangement: string; link: string; change: Record<string, string>; terminate: Record<string, string>};
+  keys: {provider: string; arrangement: string; link: string; change: Record<string, string>; terminate: Record<string, string>; dueDiligence: Record<string, DueDiligenceKeys>};
 };
 
 type Terminating = {arrangement: Arrangement; terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null};
@@ -73,7 +75,7 @@ const dateOrGap = (value: string | null) => (value ? formatDate(value) : NOT_SET
  * history. Adding an arrangement is the one primary action; changing and terminating are per row. Terminating keeps the
  * arrangement and asks for exit and data-return evidence.
  */
-export function ProviderView({entity, provider, mayRecord, people, apps, keys}: Props) {
+export function ProviderView({entity, provider, mayRecord, mayApprove, userId, people, apps, keys}: Props) {
   const [isEditingProvider, setEditingProvider] = useState(false);
   const [providerValues, setProviderValues] = useState({legalName: provider.legalName, services: provider.services, isAffiliate: provider.isAffiliate});
   const [isLinking, setLinking] = useState(false);
@@ -153,7 +155,7 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
                   <VStack gap={0.5}>
                     <Badge label={gapCountText(row.gaps.length)} variant="warning" />
                     <Text type="supporting" color="secondary">
-                      {row.gaps.map((gap) => ARRANGEMENT_GAP_LABEL[gap]).join(', ')}
+                      {row.gaps.map((gap) => (row.exceptedGaps.includes(gap) ? `${ARRANGEMENT_GAP_LABEL[gap]} (exception in force)` : ARRANGEMENT_GAP_LABEL[gap])).join(', ')}
                     </Text>
                   </VStack>
                 ),
@@ -182,6 +184,10 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
           ]}
         />
       </PanelCard>
+
+      {provider.arrangements.map((arrangement) => (
+        <DueDiligencePanel key={arrangement.id} entityId={entity.id} arrangement={arrangement} mayRecord={mayRecord} mayApprove={mayApprove} userId={userId} keys={keys.dueDiligence[arrangement.id]} />
+      ))}
 
       <PanelCard title="Provider" subtitle="Each change is kept in the history below." action={mayRecord && <Button label="Change provider" variant="secondary" onClick={() => setEditingProvider(true)} />}>
         <KeyValueRows
@@ -307,11 +313,14 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
   );
 }
 
-/** [97] An arrangement's fields. Every decision left empty stays unknown, and shows as a gap where it matters. */
+/**
+ * [97] An arrangement's fields. Every decision left empty stays unknown, and shows as a gap where it matters. [99] Due
+ * diligence is recorded in its own panel, area by area, not here.
+ */
 function ArrangementFields({values, onChange, people, isTerminated}: {values: ArrangementInput; onChange: (values: ArrangementInput) => void; people: PersonRef[]; isTerminated: boolean}) {
   const set = <K extends keyof ArrangementInput>(key: K) => (value: ArrangementInput[K]) => onChange({...values, [key]: value});
   const note = (key: 'materialityRationale' | 'subcontractors' | 'exitPlan' | 'recoveryCommitments' | 'exitEvidence' | 'dataReturnEvidence') => (value: string) => set(key)(value || null);
-  const day = (key: 'startOn' | 'endOn' | 'dueDiligenceOn' | 'nextReviewOn') => (value: string | undefined) => set(key)(value ?? null);
+  const day = (key: 'startOn' | 'endOn') => (value: string | undefined) => set(key)(value ?? null);
   return (
     <>
       <TextInput label="Service" description="What is outsourced, such as hosting of the client portal." value={values.service} onChange={set('service')} isRequired />
@@ -347,9 +356,6 @@ function ArrangementFields({values, onChange, people, isTerminated}: {values: Ar
       {!isTerminated && (
         <Selector label="Status" options={ARRANGEMENT_STATUS_OPTIONS} value={values.status ?? ARRANGEMENT_STATUS.active} onChange={(value) => set('status')((value as ArrangementStatus | null) ?? ARRANGEMENT_STATUS.active)} />
       )}
-      <Selector label="Due diligence" options={DUE_DILIGENCE_OPTIONS} value={values.dueDiligenceStatus} onChange={(value) => set('dueDiligenceStatus')(value as DueDiligenceStatus | null)} placeholder={UNKNOWN} hasClear isOptional />
-      <DateInput label="Due diligence done on" value={isoDate(values.dueDiligenceOn ?? '')} onChange={day('dueDiligenceOn')} hasClear isOptional />
-      <DateInput label="Next review" value={isoDate(values.nextReviewOn ?? '')} onChange={day('nextReviewOn')} hasClear isOptional />
       <TextArea label="Exit plan" value={values.exitPlan ?? ''} onChange={note('exitPlan')} isOptional />
       <TextArea label="Recovery commitments" description="Such as the provider's recovery time and data loss commitments." value={values.recoveryCommitments ?? ''} onChange={note('recoveryCommitments')} isOptional />
       <TextInput label="Contract link" description="Where the contract is kept (https://…)." value={values.contractUrl ?? ''} onChange={(value) => set('contractUrl')(value || null)} isOptional />

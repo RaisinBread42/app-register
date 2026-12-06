@@ -74,6 +74,11 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaProviderApps,
   schema.cimaArrangements,
   schema.cimaArrangementLocations,
+  // [99] Their risk registers and policies, and due diligence on arrangements with its exceptions.
+  schema.cimaRiskPolicies,
+  schema.cimaRisks,
+  schema.cimaDueDiligenceChecks,
+  schema.cimaDueDiligenceExceptions,
   // [94] Their control pack versions, controls, change reports and each entity's decisions on a control.
   schema.controlPacks,
   schema.packControls,

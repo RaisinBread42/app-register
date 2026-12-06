@@ -11,6 +11,8 @@ import {
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
+  cimaDueDiligenceExceptions,
+  cimaRisks,
   controlPacks,
   digestDeliveries,
   digestRecipients,
@@ -117,6 +119,12 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(cimaIncidentNotifications).set({draftedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.draftedByUserId, user.id)));
   await tx.update(cimaIncidentNotifications).set({approvedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.approvedByUserId, user.id)));
   await tx.update(cimaIncidentNotifications).set({sentRecordedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.sentRecordedByUserId, user.id)));
+  // [99] Risk approvals and due diligence exceptions.
+  const risks = eq(cimaRisks.workspaceId, workspaceId);
+  const exceptions = eq(cimaDueDiligenceExceptions.workspaceId, workspaceId);
+  await tx.update(cimaRisks).set({approvedByName: REMOVED_PERSON_NAME}).where(and(risks, eq(cimaRisks.approvedByUserId, user.id)));
+  await tx.update(cimaDueDiligenceExceptions).set({requestedByName: REMOVED_PERSON_NAME}).where(and(exceptions, eq(cimaDueDiligenceExceptions.requestedByUserId, user.id)));
+  await tx.update(cimaDueDiligenceExceptions).set({approvedByName: REMOVED_PERSON_NAME}).where(and(exceptions, eq(cimaDueDiligenceExceptions.approvedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

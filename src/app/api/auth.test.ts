@@ -103,7 +103,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; risk: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -141,6 +141,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [100] An incident on it, with a drafted notification.
     const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
     const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
+    // [99] A risk in its register.
+    const risk = (await api('POST', `/api/cima/entities/${entity.id}/risks`, {title: 'Loss of the hosting provider'})).body.risk;
     a = {
       app: app.id,
       person: person.id,
@@ -160,6 +162,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       notification: notification.id,
       provider: provider.id,
       arrangement: arrangement.id,
+      risk: risk.id,
     };
   });
 
@@ -187,6 +190,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{assetId}', a.asset)
       .replace('{incidentId}', a.incident)
       .replace('{notificationId}', a.notification)
+      .replace('{riskId}', a.risk)
+      .replace('{exceptionId}', newId())
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

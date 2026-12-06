@@ -7,7 +7,8 @@ import {
   ARRANGEMENT_GAP,
   ARRANGEMENT_STATUS,
   AUDIT_ACTION,
-  DUE_DILIGENCE_STATUS,
+  DUE_DILIGENCE_AREAS,
+  DUE_DILIGENCE_RESULT,
   ENTITY_ROLE,
   ENV,
   LICENCE_TYPE,
@@ -79,7 +80,15 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     dataLocations: ['KY'],
     exitPlan: 'Move to the standby region within 30 days',
     contractUrl: 'https://contracts.example.test/hosting',
-    dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete,
+  };
+  /** [99] Due diligence is recorded area by area, then reviewed by someone who may approve: the arrangement's status follows. */
+  const completeDueDiligence = async (arrangementId: string) => {
+    for (const area of DUE_DILIGENCE_AREAS) {
+      expect((await as('contributor', 'PATCH', `${base()}/arrangements/${arrangementId}/due-diligence`, {area, result: DUE_DILIGENCE_RESULT.satisfactory})).status).toBe(200);
+    }
+    const reviewed = await as('reviewer', 'POST', `${base()}/arrangements/${arrangementId}/due-diligence/review`);
+    expect(reviewed.status, JSON.stringify(reviewed.body)).toBe(200);
+    return reviewed.body.arrangement;
   };
   const historyOf = async (providerId: string) =>
     (await as('auditor', 'GET', `${base()}/providers/${providerId}`)).body.provider.history.map((event: {action: string; note: string | null; fromValue: string | null; toValue: string | null}) => [
@@ -143,16 +152,14 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
       startOn: '2026-01-01',
       endOn: '2028-12-31',
       status: ARRANGEMENT_STATUS.active,
-      dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete,
-      dueDiligenceOn: '2025-11-20',
-      nextReviewOn: '2027-11-20',
       exitPlan: 'Move to the standby region within 30 days',
       recoveryCommitments: 'RTO 4 hours, RPO 1 hour',
       contractUrl: 'https://contracts.example.test/northwind',
     };
     const arrangement = await addArrangement(provider.id, fields);
     const {ownerId: owner, ...recorded} = fields;
-    expect(arrangement).toMatchObject({...recorded, owner: {id: owner, name: 'Priya Natarajan'}, serviceCountries: ['KY', 'US'], gaps: []});
+    // [99] Due diligence is recorded through its checklist and review, not with the arrangement: until then it is a gap.
+    expect(arrangement).toMatchObject({...recorded, owner: {id: owner, name: 'Priya Natarajan'}, serviceCountries: ['KY', 'US'], dueDiligenceStatus: null, gaps: [ARRANGEMENT_GAP.dueDiligenceMissing]});
     const nonIt = await addArrangement(affiliate.id, {service: 'Payroll bureau', isNonIt: true, hasCyberExposure: true});
     expect(nonIt).toMatchObject({isNonIt: true, hasCyberExposure: true, materiality: null});
 
@@ -203,12 +210,14 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
     const unknown = await addArrangement(provider.id, {service: 'Backups'});
     expect(unknown.gaps).toEqual([ARRANGEMENT_GAP.materialityUnknown]);
-    const material = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', contractUrl: null, dueDiligenceStatus: DUE_DILIGENCE_STATUS.inProgress});
+    const material = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', contractUrl: null});
     expect(material.gaps).toEqual([ARRANGEMENT_GAP.contractMissing, ARRANGEMENT_GAP.dueDiligenceMissing]);
-    const filled = await as('contributor', 'PATCH', `${base()}/arrangements/${material.id}`, {contractUrl: 'https://contracts.example.test/hosting', dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete});
-    expect(filled.body.arrangement.gaps).toEqual([]);
+    expect((await as('contributor', 'PATCH', `${base()}/arrangements/${material.id}`, {contractUrl: 'https://contracts.example.test/hosting'})).status).toBe(200);
+    expect((await completeDueDiligence(material.id)).gaps).toEqual([]);
     // On a material one, what is not known yet is a gap too: criticality, countries, data locations, an exit plan, an owner.
-    const unknowns = await addArrangement(provider.id, {service: 'Email', materiality: MATERIALITY.material, materialityRationale: 'Client mail', contractUrl: 'https://contracts.example.test/email', dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete, ownerId: null});
+    const unknowns = await completeDueDiligence(
+      (await addArrangement(provider.id, {service: 'Email', materiality: MATERIALITY.material, materialityRationale: 'Client mail', contractUrl: 'https://contracts.example.test/email', ownerId: null})).id,
+    );
     expect(unknowns.gaps).toEqual([
       ARRANGEMENT_GAP.criticalityUnknown,
       ARRANGEMENT_GAP.serviceCountriesUnknown,
@@ -352,9 +361,11 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
     const arrangement = await addArrangement(provider.id, {service: 'Hosting'});
     const pathFor = (template: string) => template.replace('{id}', entity).replace('{providerId}', provider.id).replace('{arrangementId}', arrangement.id);
+    // [99] An independent reviewer may approve: marking due diligence reviewed and approving an exception (cima-risks.test.ts).
+    const isApproval = (template: string) => template.endsWith('/review') || template.endsWith('/approve');
     const answered: string[] = [];
     for (const who of ['auditor', 'reviewer'] as const) {
-      for (const template of PROVIDER_TEMPLATES) {
+      for (const template of PROVIDER_TEMPLATES.filter((template) => who === 'auditor' || !isApproval(template))) {
         for (const method of methodsOf(template)) {
           const call = await as(who, method, pathFor(template), method === 'GET' ? undefined : {service: 'Changed', appIds: [crm]});
           if ((method === 'GET') !== (call.status === 200) || (method !== 'GET' && call.status !== 403)) answered.push(`${who} ${method} ${template} → ${call.status}`);
@@ -392,7 +403,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
   it("personal data: an accountable owner is named only by name; once their personal data is removed no arrangement, export or history holds it, and the arrangement has no accountable owner", async () => {
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
     const leaverId = (await createPerson(t.db, workspaceA, {name: 'Dana Whitfield', email: 'dana@example.test'})).id;
-    const arrangement = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: leaverId});
+    const arrangement = await completeDueDiligence((await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: leaverId})).id);
     expect(arrangement.gaps).toEqual([]);
     await removePersonalData(t.db, workspaceA, leaverId, SYSTEM_ACTOR);
     // Someone whose personal data was removed is no accountable owner ([41]).
@@ -412,7 +423,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     await loadDemoData(t.db, workspaceA, '2026-11-29');
     const [demoPerson] = await t.db.select({id: people.id}).from(people).where(eq(people.workspaceId, workspaceA)).limit(1);
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
-    const arrangement = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id});
+    const arrangement = await completeDueDiligence((await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id})).id);
     expect(arrangement.gaps).toEqual([]);
 
     const {removed} = await removeDemoData(t.db, workspaceA);
