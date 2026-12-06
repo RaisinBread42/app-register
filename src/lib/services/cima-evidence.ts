@@ -147,7 +147,8 @@ const allowDownload = createRateLimiter(EVIDENCE_DOWNLOAD_RATE_LIMIT, EVIDENCE_R
 const UPLOADS = 'uploads';
 const DOWNLOADS = 'downloads';
 
-function assertWithinRate(allow: RateLimiter, actor: Actor, what: string): void {
+/** A 429 once this person (or API key) is past the limit. [103] The CSV import of outside results counts the same way. */
+export function assertWithinRate(allow: RateLimiter, actor: Actor, what: string): void {
   const {isAllowed, retryAfterSeconds} = allow(actor.userId ?? actor.keyId ?? actor.name);
   if (!isAllowed) {
     throw new RateLimitedError(`Too many ${what} in a short time: try again in ${retryAfterSeconds} seconds`, retryAfterSeconds);

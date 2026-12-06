@@ -32,6 +32,8 @@ import {
   findings,
   people,
   recoveryExercises,
+  securityResults,
+  securityTasks,
   users,
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
@@ -172,6 +174,11 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   // [104] Who recorded a recovery exercise's result or completed an exit task.
   await tx.update(recoveryExercises).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.recordedByUserId, user.id)));
   await tx.update(exitTasks).set({doneByName: REMOVED_PERSON_NAME}).where(and(eq(exitTasks.workspaceId, workspaceId), eq(exitTasks.doneByUserId, user.id)));
+  // [103] Who set or approved a task's policy cadence, and who imported an outside result.
+  const tasks = eq(securityTasks.workspaceId, workspaceId);
+  await tx.update(securityTasks).set({cadenceSetByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceSetByUserId, user.id)));
+  await tx.update(securityTasks).set({cadenceApprovedByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceApprovedByUserId, user.id)));
+  await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

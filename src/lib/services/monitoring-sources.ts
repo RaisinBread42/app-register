@@ -1,4 +1,4 @@
-import {and, eq, isNull} from 'drizzle-orm';
+import {and, eq, inArray, isNull, sql} from 'drizzle-orm';
 import {
   DEPENDENCY_CHECK_ERROR,
   END_OF_SUPPORT_SOURCE,
@@ -35,12 +35,14 @@ export type MonitoringSource = {
  * - reachable: evidence of a successful answer from that source
  * - unavailable: checks that involve it have only failed
  * - configured: wired and keyless, but nothing has been checked yet
- * Nothing unimplemented is listed.
+ * Nothing unimplemented is listed. [103] Given `appIds`, only those applications count (a legal entity's).
  */
 export async function listMonitoringSources(
   db: AppDatabase,
   workspaceId: string,
+  appIds?: string[],
 ): Promise<MonitoringSource[]> {
+  const onlyThese = appIds === undefined ? [] : [appIds.length > 0 ? inArray(apps.id, appIds) : sql`false`];
   const deps = await db
     .select({
       appName: apps.name,
@@ -50,7 +52,7 @@ export async function listMonitoringSources(
     })
     .from(appDependencies)
     .innerJoin(apps, eq(apps.id, appDependencies.appId))
-    .where(and(eq(appDependencies.workspaceId, workspaceId), isNull(apps.archivedAt)));
+    .where(and(eq(appDependencies.workspaceId, workspaceId), isNull(apps.archivedAt), ...onlyThese));
 
   const hosting = await db
     .select({
@@ -66,7 +68,7 @@ export async function listMonitoringSources(
     })
     .from(appHosting)
     .innerJoin(apps, eq(apps.id, appHosting.appId))
-    .where(and(eq(appHosting.workspaceId, workspaceId), isNull(apps.archivedAt)));
+    .where(and(eq(appHosting.workspaceId, workspaceId), isNull(apps.archivedAt), ...onlyThese));
   const checks = await listSourceChecks(db, workspaceId);
   const names = (rows: {appName: string}[]) => [...new Set(rows.map((row) => row.appName))].sort();
 

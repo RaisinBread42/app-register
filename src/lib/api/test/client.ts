@@ -189,6 +189,12 @@ import * as cimaBoardDecisionsRoute from '@/app/api/cima/entities/[id]/board-dec
 import * as cimaBoardDecisionActionsRoute from '@/app/api/cima/entities/[id]/board-decisions/[decisionId]/actions/route';
 import * as cimaBoardActionCompleteRoute from '@/app/api/cima/entities/[id]/board-actions/[actionId]/complete/route';
 import * as cimaBoardActionVerifyRoute from '@/app/api/cima/entities/[id]/board-actions/[actionId]/verify/route';
+import * as cimaSecurityRoute from '@/app/api/cima/entities/[id]/security/route';
+import * as cimaSecurityTasksRoute from '@/app/api/cima/entities/[id]/security/tasks/route';
+import * as cimaSecurityTaskRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/route';
+import * as cimaSecurityTaskApproveRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/approve/route';
+import * as cimaSecurityImportRoute from '@/app/api/cima/entities/[id]/security/results/import/route';
+import * as cimaSecurityImportDryRunRoute from '@/app/api/cima/entities/[id]/security/results/import/dry-run/route';
 import * as cimaContinuityPlansRoute from '@/app/api/cima/entities/[id]/continuity-plans/route';
 import * as cimaContinuityPlanRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/route';
 import * as cimaContinuityPlanProviderRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/providers/[providerId]/route';
@@ -348,6 +354,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/board-decisions/{decisionId}/actions': cimaBoardDecisionActionsRoute,
   '/api/cima/entities/{id}/board-actions/{actionId}/complete': cimaBoardActionCompleteRoute,
   '/api/cima/entities/{id}/board-actions/{actionId}/verify': cimaBoardActionVerifyRoute,
+  '/api/cima/entities/{id}/security': cimaSecurityRoute,
+  '/api/cima/entities/{id}/security/tasks': cimaSecurityTasksRoute,
+  '/api/cima/entities/{id}/security/tasks/{taskId}': cimaSecurityTaskRoute,
+  '/api/cima/entities/{id}/security/tasks/{taskId}/approve': cimaSecurityTaskApproveRoute,
+  '/api/cima/entities/{id}/security/results/import': cimaSecurityImportRoute,
+  '/api/cima/entities/{id}/security/results/import/dry-run': cimaSecurityImportDryRunRoute,
   // [104] Continuity plans, recovery exercises and exit tasks.
   '/api/cima/entities/{id}/continuity-plans': cimaContinuityPlansRoute,
   '/api/cima/entities/{id}/continuity-plans/{planId}': cimaContinuityPlanRoute,

@@ -144,6 +144,12 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/board-decisions/{decisionId}/actions': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/board-actions/{actionId}/complete': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/board-actions/{actionId}/verify': ENTITY_ACTION.approve,
+  // [103] Technical security evidence: a contributor sets up tasks and imports outside results; approving a policy cadence is an approval.
+  'POST /api/cima/entities/{id}/security/tasks': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/security/tasks/{taskId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/security/tasks/{taskId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/security/results/import/dry-run': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/security/results/import': ENTITY_ACTION.record,
   // [104] Continuity: a contributor records plans, exercises and their results, and exit tasks.
   'POST /api/cima/entities/{id}/continuity-plans': ENTITY_ACTION.record,
   'PATCH /api/cima/entities/{id}/continuity-plans/{planId}': ENTITY_ACTION.record,
@@ -309,6 +315,8 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     expect(ENTITY_ROLES.filter((role) => mayOnEntity(ENTITY_ACTION.manage, role, false))).toEqual([ENTITY_ROLE.complianceOwner]);
     expect(Object.values(ENTITY_ACTION).filter((action) => mayOnEntity(action, ENTITY_ROLE.readOnlyAuditor, false))).toEqual([ENTITY_ACTION.read]);
 
+    // [103] The entity's security tasks exist already, so a contributor's allowed set-up is a 400 that changes nothing.
+    expect((await callApi(tokens.owner, 'POST', `/api/cima/entities/${harbour.id}/security/tasks`)).status).toBe(201);
     const before = await snapshot();
     const answered: string[] = [];
     const roleOf = Object.fromEntries(HOLDERS.map(([holder, role]) => [holder, role])) as Record<Holder, EntityRole>;

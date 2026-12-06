@@ -17,7 +17,8 @@ import {PageHeader} from '../../../_components/PageHeader';
 export function CimaEntityFrame({entity, children}: {entity: LegalEntity; children: React.ReactNode}) {
   const pathname = usePathname();
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
-  const tab = CIMA_TABS.find((value) => cimaEntityRoute(entity.id, value) === pathname) ?? CIMA_TAB.overview;
+  // A page under a tab (such as Evidence › technical security) keeps its tab selected.
+  const tab = CIMA_TABS.find((value) => value !== CIMA_TAB.overview && (pathname === cimaEntityRoute(entity.id, value) || pathname.startsWith(`${cimaEntityRoute(entity.id, value)}/`))) ?? CIMA_TAB.overview;
   const standing = myStandingLabel(entity, isAdmin);
   return (
     <PageFrame crumbs={[{label: 'Governance', href: ROUTES.governance}, {label: 'CIMA', href: ROUTES.governanceCima}, {label: entity.legalName}]}>

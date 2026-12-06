@@ -144,6 +144,14 @@ import {
   RETENTION_MONTHS_MAX,
   RETEST_RESULTS,
   SCAN_STATUSES,
+  CADENCE_BASES,
+  SECURITY_AREAS,
+  SECURITY_CADENCE_MONTHS_MAX,
+  SECURITY_RESULT,
+  SECURITY_RESULTS,
+  type CadenceBasis,
+  type SecurityArea,
+  type SecurityResult,
   type EvidenceKind,
   type FindingClosure,
   type FindingSeverity,
@@ -3396,6 +3404,108 @@ export const cimaBoardActions = pgTable(
     check('cima_board_actions_status_allowed', oneOf(t.status, BOARD_ACTION_STATUSES)),
     check('cima_board_actions_verified_has_verifier', sql`(${t.status} = ${sql.raw(`'${BOARD_ACTION_STATUS.verified}'`)}) = (${t.verifiedAt} is not null)`),
     index('cima_board_actions_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [103] A legal entity's evidence task for one technical security area (access reviews, patching, penetration tests...):
+ * how often it is evidenced, on what basis (a verified clause, or the entity's policy, which counts once a second person
+ * approves it) and who is accountable. One per area. Its results and linked evidence say when it was last evidenced.
+ */
+export const securityTasks = pgTable(
+  'security_tasks',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    area: text('area').$type<SecurityArea>().notNull(),
+    cadenceMonths: integer('cadence_months').notNull(),
+    cadenceBasis: text('cadence_basis').$type<CadenceBasis>().notNull(),
+    /**
+     * The cadence staleness is judged by: the clause's, or the last policy a second person approved, else the product
+     * default. A new policy waiting for approval never changes it, so proposing a longer one cannot make a task current.
+     */
+    cadenceInForceMonths: integer('cadence_in_force_months').notNull(),
+    /** Who set a policy cadence: someone else approves it. */
+    cadenceSetByUserId: uuid('cadence_set_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    cadenceSetByName: text('cadence_set_by_name'),
+    cadenceApprovedByUserId: uuid('cadence_approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    cadenceApprovedByName: text('cadence_approved_by_name'),
+    cadenceApprovedAt: timestamp('cadence_approved_at', {withTimezone: true}),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('security_tasks_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('security_tasks_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    unique('security_tasks_entity_area_unique').on(t.entityId, t.area),
+    foreignKey({name: 'security_tasks_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('security_tasks_area_allowed', oneOf(t.area, SECURITY_AREAS)),
+    check('security_tasks_cadence_basis_allowed', oneOf(t.cadenceBasis, CADENCE_BASES)),
+    check('security_tasks_cadence_months_range', between(t.cadenceMonths, 1, SECURITY_CADENCE_MONTHS_MAX)),
+    check('security_tasks_cadence_in_force_months_range', between(t.cadenceInForceMonths, 1, SECURITY_CADENCE_MONTHS_MAX)),
+    index('security_tasks_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/** [103] Evidence from the vault ([95]) linked to a task: once a person has reviewed it, it evidences the task. */
+export const securityTaskEvidence = pgTable(
+  'security_task_evidence',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'security_task_evidence_task_fk', columns: [t.taskId, t.entityId, t.workspaceId], foreignColumns: [securityTasks.id, securityTasks.entityId, securityTasks.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'security_task_evidence_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    unique('security_task_evidence_task_evidence_unique').on(t.taskId, t.evidenceId),
+  ],
+);
+
+/**
+ * [103] A result an outside scanner or tester produced, imported from CSV: never a scan App Register ran. Its scope, the
+ * day it was performed, pass or fail, severity (a fail's), remediation, and the finding it opened or retested ([95]).
+ */
+export const securityResults = pgTable(
+  'security_results',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    /** The outside scanner or tester that produced it, as the file names it. */
+    tool: text('tool').notNull(),
+    /** The tool's own id for what it checked: a later result with the same area and reference retests it. */
+    reference: text('reference').notNull(),
+    scope: text('scope').notNull(),
+    performedOn: date('performed_on', {mode: 'string'}).notNull(),
+    result: text('result').$type<SecurityResult>().notNull(),
+    severity: text('severity').$type<FindingSeverity>(),
+    remediation: text('remediation'),
+    /** The finding a fail opened, or the open finding this result retested. */
+    findingId: uuid('finding_id'),
+    isRetest: boolean('is_retest').notNull().default(false),
+    importedByUserId: uuid('imported_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    importedByName: text('imported_by_name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('security_results_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('security_results_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    // A result is imported once, whatever the case of its tool and reference: "pt-1" is "PT-1".
+    uniqueIndex('security_results_once').on(t.taskId, sql`lower(${t.tool})`, sql`lower(${t.reference})`, t.performedOn, t.result),
+    foreignKey({name: 'security_results_task_fk', columns: [t.taskId, t.entityId, t.workspaceId], foreignColumns: [securityTasks.id, securityTasks.entityId, securityTasks.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'security_results_finding_fk', columns: [t.findingId, t.entityId, t.workspaceId], foreignColumns: [findings.id, findings.entityId, findings.workspaceId]}).onDelete('cascade'),
+    check('security_results_result_allowed', oneOf(t.result, SECURITY_RESULTS)),
+    check('security_results_severity_allowed', oneOf(t.severity, FINDING_SEVERITIES)),
+    check('security_results_fail_has_severity', sql`${t.result} <> ${sql.raw(`'${SECURITY_RESULT.fail}'`)} or ${t.severity} is not null`),
+    check('security_results_text_not_blank', sql`btrim(${t.tool}) <> '' and btrim(${t.reference}) <> '' and btrim(${t.scope}) <> ''`),
+    index('security_results_task_idx').on(t.taskId),
   ],
 );
 

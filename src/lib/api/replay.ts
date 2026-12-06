@@ -27,6 +27,7 @@ import {getIncident} from '@/lib/services/cima-incidents';
 import {getEvidenceById, listRetention} from '@/lib/services/cima-evidence';
 import {getFindingById} from '@/lib/services/cima-findings';
 import {getAssessmentRegister} from '@/lib/services/cima-assessments';
+import {getSecurityOverview, getSecurityTaskById} from '@/lib/services/cima-security';
 import {getContinuityPlanById, getExerciseById, getExitTaskById} from '@/lib/services/cima-continuity';
 import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
@@ -115,11 +116,16 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {retention: await listRetention(db, workspaceId, resource.id)};
     case RESOURCE_KIND.cimaAssessments:
       return {register: await getAssessmentRegister(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.securityTask:
+      return {task: await getSecurityTaskById(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.securityTasks:
+      return {tasks: (await getSecurityOverview(db, workspaceId, resource.id)).tasks};
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:
     case RESOURCE_KIND.appImport:
     case RESOURCE_KIND.accessImport:
+    case RESOURCE_KIND.securityImport:
       return {import: resource.counts};
     case RESOURCE_KIND.discoveryAdd:
       return {import: resource.counts, withoutRepository: await addedWithoutRepository(db, workspaceId)};
