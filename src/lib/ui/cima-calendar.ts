@@ -1,6 +1,8 @@
 import {
+  CALENDAR_ESCALATION_WINDOW_DAYS,
   CALENDAR_KIND,
   CALENDAR_KINDS,
+  CALENDAR_RECIPIENT,
   CALENDAR_RECURRENCE,
   CALENDAR_REMINDER_KIND,
   CALENDAR_SOURCE,
@@ -17,6 +19,7 @@ import {
   cimaEvidenceItemRoute,
   cimaSecurityRoute,
   type CalendarKind,
+  type CalendarRecipient,
   type CalendarSource,
   type CalendarState,
   type DeliveryStatus,
@@ -105,6 +108,20 @@ export const CALENDAR_DELIVERY_STATUS: Record<DeliveryStatus, {label: string; va
   [DELIVERY_STATUS.skipped]: {label: 'Not sent', variant: 'neutral'},
 };
 export const RETRYABLE_DELIVERY: readonly DeliveryStatus[] = [DELIVERY_STATUS.failed, DELIVERY_STATUS.interrupted];
+
+/** Who a reminder went to when they are not named: a recipient is named only while they hold a role on the entity. */
+export const RECIPIENT_STANDING_LABEL: Record<CalendarRecipient, string> = {
+  [CALENDAR_RECIPIENT.named]: 'Member with a role here',
+  [CALENDAR_RECIPIENT.workspaceAdmin]: 'Workspace admin',
+  [CALENDAR_RECIPIENT.noRole]: 'No longer holds a role here',
+  [CALENDAR_RECIPIENT.formerMember]: 'Former member',
+};
+
+/** The Reminders panel's line: the offsets, that an email links here, and when emails go at all. */
+export function remindersText(reminders: {offsetDays: readonly number[]; isDefault: boolean}): string {
+  const offsets = `${reminders.offsetDays.join(', ')} days before the due date${reminders.isDefault ? ' (the default)' : ''}.`;
+  return `${offsets} An email names no record: it links here. Emails go only while sending is on in Settings › Notifications, and a task more than ${CALENDAR_ESCALATION_WINDOW_DAYS} days overdue is shown here, not emailed.`;
+}
 
 /** "30 days before" or "Escalated, overdue". */
 export function deliveryWhenText(delivery: Pick<CimaCalendarDelivery, 'kind' | 'offsetDays'>): string {

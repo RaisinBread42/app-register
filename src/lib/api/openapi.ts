@@ -1,5 +1,7 @@
 import {
+  CALENDAR_ESCALATION_WINDOW_DAYS,
   CALENDAR_KINDS,
+  CALENDAR_RECIPIENTS,
   CALENDAR_RECURRENCES,
   CALENDAR_REMINDER_KINDS,
   CALENDAR_REMINDER_MAX_DAYS,
@@ -1214,7 +1216,10 @@ const schemas = {
       description: 'The verified clause its cadence cites; null is policy',
     },
     taskId: {...nullable('string', {format: 'uuid'}), description: 'The task the daily run made for this date'},
-    escalatedAt: {...nullable('string', {format: 'date-time'}), description: 'When the overdue task escalated'},
+    escalatedAt: {
+      ...nullable('string', {format: 'date-time'}),
+      description: `When the overdue task escalated; one already more than ${CALENDAR_ESCALATION_WINDOW_DAYS} days overdue when first seen stays overdue and never escalates`,
+    },
   }),
   CimaCalendarDelivery: strict({
     id,
@@ -1223,7 +1228,13 @@ const schemas = {
     dueOn: day,
     kind: {type: 'string', enum: [...CALENDAR_REMINDER_KINDS], description: 'escalation: the overdue task, the day after its due day (offsetDays -1)'},
     offsetDays: {type: 'integer'},
-    recipient: {...nullable('string'), description: 'Name (never an address); null once their account was removed'},
+    recipient: {...nullable('string'), description: 'Name (never an address), only while recipientStanding is named'},
+    recipientStanding: {
+      type: 'string',
+      enum: [...CALENDAR_RECIPIENTS],
+      description:
+        'named: a member with a role on the entity; workspace_admin: a workspace admin without one; no_role: still a member but no longer holding a role on it; former_member: no longer in the workspace',
+    },
     status: {type: 'string', enum: [...DELIVERY_STATUSES], description: 'skipped: no longer right to send (the reason is in lastError); never sent'},
     attempts: {type: 'integer', minimum: 0},
     lastError: {...nullable('string'), description: "The error's name only, or why it was skipped"},
@@ -2928,7 +2939,9 @@ export const openApiSpec = {
           'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
           'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key. ' +
           '[100] It also emails each CIMA incident alert still due to the entity\'s compliance owners; an alert is marked sent only once its email has gone. ' +
-          '[102] And it runs every open legal entity\'s CIMA calendar: tasks follow the registers\' dates, reminders whose day has come go to the compliance owners and an overdue task escalates once (to them and the workspace\'s admins), each once per task, recipient and offset.',
+          '[102] And it runs every open legal entity\'s CIMA calendar: tasks follow the registers\' dates, reminders whose day has come go to the compliance owners and an overdue task escalates once (to them and the workspace\'s admins), each once per task, recipient and offset. ' +
+          `An overdue task escalates only within ${CALENDAR_ESCALATION_WINDOW_DAYS} days of its due day. The calendar follows the same sending switch: off, it does nothing (isSendingEnabled false); a dry run records without sending. ` +
+          'The three parts run independently: one that fails does not stop the others, and the call then answers with its error. An entity whose run fails is counted in calendar.errors and the others still run; entities left when the deadline passes are counted in calendar.notRead.',
         responses: {
           ...dailyJob(
             strict({
@@ -2941,6 +2954,7 @@ export const openApiSpec = {
                 skipped: {type: 'integer', minimum: 0, description: 'Deliveries checked just before sending and no longer right to send'},
               }),
               calendar: strict({
+                isSendingEnabled: {type: 'boolean', description: 'False while sending is off (or the workspace holds demo data): the calendar is not run'},
                 entities: count,
                 tasksOpened: count,
                 tasksClosed: count,
@@ -2950,6 +2964,8 @@ export const openApiSpec = {
                 failed: count,
                 skipped: count,
                 interrupted: count,
+                errors: {...count, description: 'Entities whose run failed (logged by the error name only); the others still ran'},
+                notRead: {...count, description: 'Entities and reminders left for the next run because the deadline passed'},
               }),
             }),
             'Sent',
@@ -4629,7 +4645,7 @@ export const openApiSpec = {
     },
     '/api/retention/apply': {
       post: {
-        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
+        summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago ([102]: and CIMA calendar reminders as old whose task is closed or already escalated), and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
           ...dailyJob(
             strict({
@@ -4637,6 +4653,7 @@ export const openApiSpec = {
                 before: timestamp,
                 alertDeliveries: {type: 'integer'},
                 digestDeliveries: {type: 'integer'},
+                calendarReminders: {type: 'integer'},
                 stackCheck: strict({stackChecks: {type: 'integer'}, stackCheckRateLimits: {type: 'integer'}, stackCheckSalts: {type: 'integer'}}),
               }),
             }),

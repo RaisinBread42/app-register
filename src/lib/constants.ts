@@ -3345,7 +3345,10 @@ export type CalendarKind = (typeof CALENDAR_KINDS)[number];
 export const CALENDAR_SOURCE = {
   /** [101] The annual self-assessment's schedule: the cycle in hand. */
   assessmentSchedule: 'assessment_schedule',
-  /** [101] The monthly board pack (its id is the entity's): due on the last day of the month until a board decision is recorded in it. */
+  /**
+   * [101] The monthly board pack (its id is the entity's): each month's pack is due on the month's last day, counted from
+   * the month the schedule was first approved, and owed until a board decision is recorded in that month.
+   */
   boardPack: 'board_pack',
   /** [97] An outsourcing arrangement's next review date. */
   arrangement: 'arrangement',
@@ -3398,3 +3401,17 @@ export const CALENDAR_REMINDERS_MAX = CONTRACT_REMINDERS_MAX;
 export const CALENDAR_REMINDER_MAX_DAYS = CONTRACT_REMINDER_MAX_DAYS;
 /** The latest deliveries the calendar lists. */
 export const CALENDAR_DELIVERY_LIST_LIMIT = 50;
+/**
+ * An overdue task escalates only while it is at most this many days past its due day: the escalation is about a date
+ * that has just passed. One that passed longer ago (on the first run after deploy, or after sending was off) shows as
+ * overdue on the calendar and is not emailed.
+ */
+export const CALENDAR_ESCALATION_WINDOW_DAYS = 7;
+/**
+ * Who a calendar delivery went to, as the calendar may show it: by name only while they are a member of the workspace
+ * with a role on the entity; otherwise a workspace admin (no role on the entity), someone still in the workspace who no
+ * longer holds a role on it, or a former member of the workspace, never by name.
+ */
+export const CALENDAR_RECIPIENT = {named: 'named', workspaceAdmin: 'workspace_admin', noRole: 'no_role', formerMember: 'former_member'} as const;
+export const CALENDAR_RECIPIENTS = Object.values(CALENDAR_RECIPIENT);
+export type CalendarRecipient = (typeof CALENDAR_RECIPIENTS)[number];

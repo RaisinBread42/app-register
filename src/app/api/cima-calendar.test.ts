@@ -1,14 +1,18 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
-import {and, eq} from 'drizzle-orm';
+import {and, eq, isNull} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/pglite';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  APP_KIND,
   ASSESSMENT_STATUS,
   AUDIT_ACTION,
   CALENDAR_CADENCE_CLAUSE,
   CALENDAR_ESCALATION_OFFSET_DAYS,
+  CALENDAR_ESCALATION_WINDOW_DAYS,
   CALENDAR_KIND,
   CALENDAR_KINDS,
+  CALENDAR_RECIPIENT,
   CALENDAR_RECURRENCE,
   CALENDAR_REMINDER_KIND,
   CALENDAR_SOURCE,
@@ -28,7 +32,10 @@ import {
 } from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {todayIn} from '@/lib/contract-dates';
+import {monthEndOf} from '@/lib/cima/assessment-cycle';
+import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
+import * as schema from '@/lib/db/schema';
 import {
   auditEvents,
   cimaAgreements,
@@ -41,6 +48,7 @@ import {
   cimaCalendarTasks,
   cimaProviders,
   findings,
+  legalEntities,
   workspaces,
 } from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -49,8 +57,9 @@ import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {sendDueCalendarReminders} from '@/lib/services/cima-calendar';
+import {applyRetention} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
-import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
 import {createWorkspace} from '@/lib/services/workspaces';
 
 let t: TestDb;
@@ -79,7 +88,7 @@ const HOLDERS: [Holder, EntityRole, string, string][] = [
 ];
 
 type Item = {kind: string; source: string; sourceId: string; title: string | null; dueOn: string | null; state: string; recurrence: string; clause: CadenceClause | null; taskId: string | null; escalatedAt: string | null};
-type Delivery = {id: string; kind: string; offsetDays: number; recipient: string | null; status: string; attempts: number; lastError: string | null; nextAttemptAt: string | null};
+type Delivery = {id: string; kind: string; offsetDays: number; recipient: string | null; recipientStanding: string; status: string; attempts: number; lastError: string | null; nextAttemptAt: string | null};
 
 /** Every clause of the verified catalogs (docs/research/cima/), as "R2 5.3", with its verification. */
 function verifiedClauses(): Set<string> {
@@ -109,6 +118,8 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
   const setSchedule = (body: object) => callApi(tokens.owner, 'POST', `${base()}/assessment-schedule`, {body});
   const run = (day: string, email: EmailPort = emails, workspaceId = workspaceA) => sendDueCalendarReminders(t.db, workspaceId, {email, from: FROM, appUrl: APP_URL, now: noonOn(day)});
   const deliveries = async (): Promise<Delivery[]> => (await calendar()).deliveries;
+  /** The calendar follows the workspace's sending switch (Settings › Notifications), which a dry run lets be turned on. */
+  const setSending = (workspaceId: string, isOn: boolean) => t.db.update(workspaces).set({alertsSendingEnabled: isOn, alertsDryRunAt: new Date()}).where(eq(workspaces.id, workspaceId));
   /** An open finding of the entity with a remediation date (stored directly: findings have their own tests). */
   const finding = async (dueOn: string, title = 'Stale accounts in the client portal', entityId = harbour, workspaceId = workspaceA) => {
     const id = newId();
@@ -137,6 +148,7 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     for (const [holder, role] of HOLDERS.slice(1)) {
       expect((await callApi(tokens.admin, 'POST', `${base()}/roles`, {body: {userId: userIds[holder], role}})).status).toBe(201);
     }
+    await setSending(workspaceA, true);
   });
 
   afterEach(() => {
@@ -322,6 +334,7 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     const cedarToken = (await signIn(t.db, {email: 'cora@example.test', password: PASSWORD})).token;
     const cedar = (await callApi(cedarToken, 'POST', '/api/cima/entities', {body: {legalName: 'Cedar Trust Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: cedarOwner}})).body.entity.id;
     expect(cedar).toEqual(expect.any(String));
+    await setSending(client, true);
     await finding(addDaysIso(today, -2));
     await finding(addDaysIso(today, -2), 'Cedar stale accounts', cedar, client);
 
@@ -405,5 +418,168 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     expect(await run(today)).toMatchObject({entities: 0, queued: 0, sent: 0});
     expect(emails.messages).toHaveLength(0);
     expect((await callApi(tokens.owner, 'PATCH', `${base()}/calendar/reminders`, {body: {offsetDays: [10]}})).status).toBe(400);
+  });
+
+  it('T11: a month\'s board pack stays due on its month end until a board decision covers that month: the day after, it is overdue and escalates', async () => {
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 200)})).status).toBe(200);
+    const monthEnd = monthEndOf(today);
+    await run(today);
+    await run(monthEnd);
+    const [pack] = await t.db.select().from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.entityId, harbour), eq(cimaCalendarTasks.sourceKind, CALENDAR_SOURCE.boardPack), eq(cimaCalendarTasks.dueOn, monthEnd)));
+    expect(pack).toBeDefined();
+    // No board decision was recorded this month: the day after its due day the pack is still owed, so it is overdue.
+    await run(addDaysIso(monthEnd, 1));
+    const [after] = await t.db.select().from(cimaCalendarTasks).where(eq(cimaCalendarTasks.id, pack.id));
+    const escalations = await t.db.select().from(cimaCalendarReminders).where(and(eq(cimaCalendarReminders.taskId, pack.id), eq(cimaCalendarReminders.kind, CALENDAR_REMINDER_KIND.escalation)));
+    expect({closedAt: after.closedAt, escalated: after.escalatedAt !== null, escalations: escalations.length}).toEqual({closedAt: null, escalated: true, escalations: 2});
+
+    // A board decision recorded in that month covers it: the pack moves on to the next month's end.
+    await t.db.insert(cimaBoardDecisions).values({id: newId(), workspaceId: workspaceA, entityId: harbour, decidedOn: monthEnd, title: 'Approve the board pack', recordedByName: 'Olive Owner'});
+    await run(addDaysIso(monthEnd, 2));
+    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(addDaysIso(monthEnd, 1))});
+  });
+
+  it('T11: a task escalates once: an admin added after it escalated is not sent a second escalation', async () => {
+    await finding(addDaysIso(today, -1));
+    await run(today);
+    expect(emails.messages.map((message) => message.to[0]).sort()).toEqual(['morgan@example.test', 'olive@example.test']);
+    await addUser(t.db, workspaceA, {name: 'Nia Newadmin', email: 'nia@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    await run(addDaysIso(today, 1));
+    await run(addDaysIso(today, 30));
+    expect(emails.messages.map((message) => message.to[0]).sort()).toEqual(['morgan@example.test', 'olive@example.test']);
+  });
+
+  it(`T11: only a task at most ${CALENDAR_ESCALATION_WINDOW_DAYS} days past its due day escalates; one overdue longer (the first run after deploy) shows as overdue and is not emailed`, async () => {
+    await finding(addDaysIso(today, -400), 'Stale accounts found last year');
+    await finding(addDaysIso(today, -(CALENDAR_ESCALATION_WINDOW_DAYS + 1)), 'Stale accounts found last week');
+    expect(await run(today)).toMatchObject({escalated: 0, queued: 0, sent: 0});
+    expect(emails.messages).toHaveLength(0);
+    const items = (await calendar()).items as Item[];
+    expect(items.filter((item) => item.source === CALENDAR_SOURCE.finding).map((item) => [item.state, item.escalatedAt])).toEqual([
+      [CALENDAR_STATE.overdue, null],
+      [CALENDAR_STATE.overdue, null],
+    ]);
+    await finding(addDaysIso(today, -CALENDAR_ESCALATION_WINDOW_DAYS), 'Stale accounts found this week');
+    expect(await run(today)).toMatchObject({escalated: 1, sent: 2});
+  });
+
+  it('S01: a recipient is named only while they hold a role on the entity: a removed member shows as a former member, an admin without a role as a workspace admin', async () => {
+    await finding(addDaysIso(today, -1));
+    await run(today);
+    const standing = async () => (await deliveries()).map((delivery) => [delivery.recipient, delivery.recipientStanding]).sort();
+    expect(await standing()).toEqual([
+      [null, CALENDAR_RECIPIENT.workspaceAdmin],
+      ['Olive Owner', CALENDAR_RECIPIENT.named],
+    ]);
+    await removeUser(t.db, workspaceA, userIds.owner, SYSTEM_ACTOR);
+    expect(await standing()).toEqual([
+      [null, CALENDAR_RECIPIENT.formerMember],
+      [null, CALENDAR_RECIPIENT.workspaceAdmin],
+    ]);
+    expect(JSON.stringify((await calendar()).deliveries)).not.toMatch(/Olive|Morgan/);
+  });
+
+  it('T11: a date moved and put back still gets its reminder: the task reopens with its reminders back in the queue', async () => {
+    const id = await finding(addDaysIso(today, 30));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await run(today, {send: async () => Promise.reject(new Error('down'))});
+    // A mistaken edit moves the date out, the daily run sees it, then the date is put back.
+    await t.db.update(findings).set({dueOn: addDaysIso(today, 300)}).where(eq(findings.id, id));
+    await sendDueCalendarReminders(t.db, workspaceA, {email: emails, from: FROM, now: new Date(noonOn(today).getTime() + 61 * 60_000)});
+    await t.db.update(findings).set({dueOn: addDaysIso(today, 30)}).where(eq(findings.id, id));
+    await run(addDaysIso(today, 1));
+    await run(addDaysIso(today, 2));
+    expect(emails.messages.map((message) => message.subject)).toEqual(['CIMA calendar: a task is due in 29 days']);
+    const rows = await t.db
+      .select({offsetDays: cimaCalendarReminders.offsetDays, status: cimaCalendarReminders.status})
+      .from(cimaCalendarReminders)
+      .innerJoin(cimaCalendarTasks, eq(cimaCalendarTasks.id, cimaCalendarReminders.taskId))
+      .where(eq(cimaCalendarTasks.dueOn, addDaysIso(today, 30)));
+    expect(rows.filter((row) => row.status === DELIVERY_STATUS.sent).map((row) => row.offsetDays)).toEqual([30]);
+  });
+
+  it('T11: a recovery exercise of an archived app makes no task and sends nothing', async () => {
+    const api = (method: string, url: string, body?: unknown) => callApi(tokens.admin, method, url, {body});
+    const person = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery@example.test'})).body.person;
+    const app = (await api('POST', '/api/apps', {name: 'Contoso CRM', kind: APP_KIND.saas, ownerId: person.id})).body.app;
+    const asset = (await api('POST', `${base()}/assets`, {appId: app.id, businessFunction: 'Client onboarding'})).body.asset;
+    const plan = (await api('POST', `${base()}/continuity-plans`, {title: 'Harbour continuity plan', assetIds: [asset.id]})).body.plan;
+    const exercise = (await api('POST', `${base()}/continuity-plans/${plan.id}/exercises`, {title: 'Restore the CRM', assetId: asset.id, scheduledOn: addDaysIso(today, 5)})).body.exercise;
+    expect(exercise?.id).toEqual(expect.any(String));
+    expect((await api('POST', `/api/apps/${app.id}/archive`)).status).toBe(200);
+    await run(addDaysIso(today, 6));
+    const tasks = await t.db.select().from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.entityId, harbour), eq(cimaCalendarTasks.sourceKind, CALENDAR_SOURCE.recoveryExercise)));
+    expect({tasks: tasks.length, emails: emails.messages.length}).toEqual({tasks: 0, emails: 0});
+  });
+
+  it('while sending is off (Settings › Notifications) the calendar sends nothing and makes no task; turned on, it runs', async () => {
+    await setSending(workspaceA, false);
+    await finding(addDaysIso(today, -1));
+    expect(await run(today)).toMatchObject({isSendingEnabled: false, entities: 0, queued: 0, sent: 0});
+    expect(emails.messages).toHaveLength(0);
+    expect(await t.db.select().from(cimaCalendarTasks).where(eq(cimaCalendarTasks.entityId, harbour))).toHaveLength(0);
+    await setSending(workspaceA, true);
+    expect(await run(today)).toMatchObject({isSendingEnabled: true, entities: 1, escalated: 1, sent: 2});
+  });
+
+  it('S06: each entity\'s run takes a lock on the entity before it reads the registers and the tasks', async () => {
+    // PGlite has one connection, so this cannot prove two runs at once against Postgres; it proves the lock is taken
+    // first, which is what makes a second run wait and then read what the first one wrote.
+    await finding(addDaysIso(today, 20));
+    const queries: string[] = [];
+    const logged = drizzle(t.client, {schema, logger: {logQuery: (query) => queries.push(query)}}) as unknown as AppDatabase;
+    await sendDueCalendarReminders(logged, workspaceA, {email: emails, from: FROM, now: noonOn(today)});
+    const lock = queries.findIndex((query) => query.includes('pg_advisory_xact_lock'));
+    expect(lock).toBeGreaterThan(-1);
+    expect(queries.findIndex((query) => query.includes('from "findings"'))).toBeGreaterThan(lock);
+    expect(queries.findIndex((query) => query.includes('from "cima_calendar_tasks"'))).toBeGreaterThan(lock);
+  });
+
+  it('C9: open tasks follow a change of the entity\'s time zone', async () => {
+    await finding(addDaysIso(today, 20));
+    await run(today);
+    expect((await callApi(tokens.admin, 'PATCH', base(), {body: {timeZone: 'America/New_York'}})).status).toBe(200);
+    await run(today);
+    const tasks = await t.db.select({timeZone: cimaCalendarTasks.timeZone}).from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.entityId, harbour), isNull(cimaCalendarTasks.closedAt)));
+    expect(tasks.map((task) => task.timeZone)).toEqual(['America/New_York']);
+  });
+
+  it('one entity whose run fails does not stop the others; a passed deadline leaves the rest for the next run', async () => {
+    const cedar = (await callApi(tokens.admin, 'POST', '/api/cima/entities', {body: {legalName: 'Cedar Trust Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: userIds.owner}})).body.entity.id;
+    await finding(addDaysIso(today, -1), 'Stale accounts in the Cedar portal', cedar);
+    // A time zone no clock knows makes Harbour's run throw.
+    await t.db.update(legalEntities).set({timeZone: 'Mars/Olympus_Mons'}).where(eq(legalEntities.id, harbour));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await run(today)).toMatchObject({entities: 1, errors: 1, escalated: 1, sent: 2});
+    expect(logged).toHaveBeenCalledWith('cima calendar entity failed', {entityId: harbour, name: 'RangeError'});
+
+    const late = await sendDueCalendarReminders(t.db, workspaceA, {email: emails, from: FROM, now: noonOn(today), deadline: new Date(Date.now() - 1)});
+    expect(late).toMatchObject({entities: 0, notRead: 2});
+  });
+
+  it('D10: retention removes calendar reminders older than two years only where the task is closed or already escalated', async () => {
+    await finding(addDaysIso(today, -1));
+    const moved = await finding(addDaysIso(today, 25), 'Rotate the backup keys');
+    await finding(addDaysIso(today, 30), 'Review the firewall rules');
+    await run(today);
+    await t.db.update(findings).set({dueOn: addDaysIso(today, 200)}).where(eq(findings.id, moved));
+    await run(today);
+    const before = await t.db.select({id: cimaCalendarReminders.id, taskId: cimaCalendarReminders.taskId}).from(cimaCalendarReminders).where(eq(cimaCalendarReminders.entityId, harbour));
+    const open = await t.db
+      .select({id: cimaCalendarTasks.id})
+      .from(cimaCalendarTasks)
+      .where(and(eq(cimaCalendarTasks.entityId, harbour), isNull(cimaCalendarTasks.closedAt), isNull(cimaCalendarTasks.escalatedAt)));
+    const kept = before.filter((row) => open.some((task) => task.id === row.taskId));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(before.length).toBeGreaterThan(kept.length);
+    await t.db.update(cimaCalendarReminders).set({createdAt: new Date('2023-01-01T00:00:00Z')});
+
+    expect(await applyRetention(t.db, workspaceA, noonOn(today))).toMatchObject({calendarReminders: before.length - kept.length});
+    const after = await t.db.select({id: cimaCalendarReminders.id}).from(cimaCalendarReminders).where(eq(cimaCalendarReminders.entityId, harbour));
+    expect(after.map((row) => row.id).sort()).toEqual(kept.map((row) => row.id).sort());
+    // The escalated task is not escalated again once its log is gone.
+    const sentBefore = emails.messages.length;
+    await run(addDaysIso(today, 1));
+    expect(emails.messages).toHaveLength(sentBefore);
   });
 });

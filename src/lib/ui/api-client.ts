@@ -153,6 +153,7 @@ import {
   type CadenceClause,
   type CalendarKind,
   type CalendarRecurrence,
+  type CalendarRecipient,
   type CalendarReminderKind,
   type CalendarSource,
   type CalendarState,
@@ -1098,7 +1099,9 @@ export type CimaCalendarDelivery = {
   dueOn: string;
   kind: CalendarReminderKind;
   offsetDays: number;
+  /** The name, only while recipientStanding is named. */
   recipient: string | null;
+  recipientStanding: CalendarRecipient;
   status: DeliveryStatus;
   attempts: number;
   lastError: string | null;

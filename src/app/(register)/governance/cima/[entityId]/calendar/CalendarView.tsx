@@ -24,6 +24,7 @@ import {
   CALENDAR_STATE_LABEL,
   CALENDAR_STATE_OPTIONS,
   CALENDAR_STATE_TONE,
+  RECIPIENT_STANDING_LABEL,
   RETRYABLE_DELIVERY,
   cadenceBasisText,
   calendarDeliveryDetail,
@@ -33,6 +34,7 @@ import {
   calendarSummary,
   deliveryWhenText,
   recurrenceText,
+  remindersText,
 } from '@/lib/ui/cima-calendar';
 import {parseOffsets} from '@/lib/ui/cima-contracts';
 import {formatDate, formatDateTime} from '@/lib/ui/register-view';
@@ -141,7 +143,7 @@ export function CalendarView({entity, calendar, mayManage, keys}: Props) {
         isFlush>
         <VStack gap={0}>
           <VStack paddingInline={5} paddingBlockEnd={3}>
-            <Text>{`${calendar.reminders.offsetDays.join(', ')} days before the due date${calendar.reminders.isDefault ? ' (the default)' : ''}. An email names no record: it links here.`}</Text>
+            <Text>{remindersText(calendar.reminders)}</Text>
           </VStack>
           {retry.error && (
             <VStack paddingInline={5} paddingBlock={3}>
@@ -156,7 +158,7 @@ export function CalendarView({entity, calendar, mayManage, keys}: Props) {
             columns={[
               {key: 'due', header: 'Task due', width: column(1.4), renderCell: (row: CimaCalendarDelivery) => `${CALENDAR_KIND_LABEL[row.taskKind]}, ${formatDate(row.dueOn)}`},
               {key: 'when', header: 'Reminder', width: column(1.1), renderCell: deliveryWhenText},
-              {key: 'recipient', header: 'To', width: column(1), renderCell: (row: CimaCalendarDelivery) => row.recipient ?? <Text color="secondary">No longer a member</Text>},
+              {key: 'recipient', header: 'To', width: column(1), renderCell: (row: CimaCalendarDelivery) => row.recipient ?? <Text color="secondary">{RECIPIENT_STANDING_LABEL[row.recipientStanding]}</Text>},
               {
                 key: 'status',
                 header: 'Status',

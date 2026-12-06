@@ -9,8 +9,10 @@ import {
   CALENDAR_CADENCE_CLAUSE,
   CALENDAR_DELIVERY_LIST_LIMIT,
   CALENDAR_ESCALATION_OFFSET_DAYS,
+  CALENDAR_ESCALATION_WINDOW_DAYS,
   CALENDAR_KIND,
   CALENDAR_KINDS,
+  CALENDAR_RECIPIENT,
   CALENDAR_RECURRENCE,
   CALENDAR_REMINDER_KIND,
   CALENDAR_REMINDER_MAX_DAYS,
@@ -32,6 +34,7 @@ import {
   cimaEntityRoute,
   type CadenceClause,
   type CalendarKind,
+  type CalendarRecipient,
   type CalendarRecurrence,
   type CalendarReminderKind,
   type CalendarSource,
@@ -46,6 +49,7 @@ import {daysBetween, todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {
+  apps,
   auditEvents,
   cimaAgreementObligations,
   cimaAgreements,
@@ -57,6 +61,7 @@ import {
   cimaCalendarReminders,
   cimaCalendarTasks,
   cimaProviders,
+  entityAssets,
   findings,
   legalEntities,
   legalEntityRoles,
@@ -66,26 +71,33 @@ import {
 } from '@/lib/db/schema';
 import type {EmailPort} from '@/lib/email';
 import {addDaysIso} from '@/lib/notice-alerts';
+import {timeLeft} from '@/lib/source-read';
 import {actorColumns, type Actor} from './actor';
 import {assessmentCycle} from './cima-assessment-cycle';
 import {contractReminders, noticeDeadlineOf} from './cima-contracts';
 import {taskViews} from './cima-security';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
-import {deliveryErrorName, nextAttemptAfter, staleClaimBefore} from './notice-alert-send';
+import {deliveryErrorName, getNotificationSettings, nextAttemptAfter, staleClaimBefore} from './notice-alert-send';
 import {hasDemoData} from './workspaces';
 
 /**
  * [102] The CIMA calendar (spec F11, T11, S06): one list of every dated thing a legal entity owes, read from the registers
  * that hold the dates ([94]–[104]); nothing is copied but a task row per record and due date that points back to it.
  *
- * The daily job (`POST /api/notice-alerts/send`, every workspace, [110]) runs `sendDueCalendarReminders`:
+ * The daily job (`POST /api/notice-alerts/send`, every workspace, [110]) runs `sendDueCalendarReminders`, only while the
+ * workspace's notice-alert sending is on (Settings › Notifications: the same switch covers the calendar's email):
  * 1. A `sending` claim older than DELIVERY_STALE_MINUTES becomes `interrupted` (it may have gone out; a person retries it).
- * 2. Each open entity's tasks are brought in line with its registers: a new date makes a task (unique per record and
- *    date, so concurrent runs make one), a date that moved, was done or was switched off closes its task.
+ * 2. Each open entity, in its own transaction holding the entity's lock (S06: one run at a time per entity, registers and
+ *    tasks read under it), has its tasks brought in line with its registers: a new date makes a task (unique per record
+ *    and date), a date that moved, was done or was switched off closes its task, and a date put back reopens it with the
+ *    reminders its closing skipped. Open tasks follow the entity's time zone.
  * 3. Each open task whose reminder day has come, in its own time zone, gets one reminder per compliance owner; earlier
- *    ones it supersedes are recorded as skipped. An overdue task escalates once, to its compliance owners and the
- *    workspace's admins. Each row is unique per task, recipient and offset: a retry or a second run never queues another.
+ *    ones it supersedes are recorded as skipped. A task that has just become overdue (at most
+ *    CALENDAR_ESCALATION_WINDOW_DAYS past its day) escalates once, to its compliance owners and the workspace's admins at
+ *    that moment: the task is claimed first, so nobody added later gets a second one. Each row is unique per task,
+ *    recipient and offset: a retry or a second run never queues another. An entity that fails is logged by id and error
+ *    name, and the others still run; the call's deadline stops it starting more.
  * 4. Each pending reminder, and each failed one whose wait is over, is claimed, checked again and sent: the email holds
  *    only the due day and a link, never the task's name, the entity's name or any evidence. A failure keeps the error's
  *    name and waits 1, 2, 4, 8 hours (the notice alerts' backoff). Every delivery and failure is logged.
@@ -118,8 +130,9 @@ export type CalendarDelivery = {
   dueOn: string;
   kind: CalendarReminderKind;
   offsetDays: number;
-  /** The recipient's name; null once their account was removed. Never their address. */
+  /** The recipient's name while they are a member with a role on the entity; otherwise null (see `recipientStanding`). Never their address. */
   recipient: string | null;
+  recipientStanding: CalendarRecipient;
   status: DeliveryStatus;
   attempts: number;
   lastError: string | null;
@@ -141,9 +154,25 @@ export type CalendarView = {
   deliveries: CalendarDelivery[];
 };
 
-export type CalendarSendResult = {entities: number; tasksOpened: number; tasksClosed: number; queued: number; escalated: number; sent: number; failed: number; skipped: number; interrupted: number};
+export type CalendarSendResult = {
+  /** The workspace's notice-alert sending switch, which covers the calendar: off, nothing is queued or sent. */
+  isSendingEnabled: boolean;
+  entities: number;
+  tasksOpened: number;
+  tasksClosed: number;
+  queued: number;
+  escalated: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  interrupted: number;
+  /** Entities whose run failed (logged by id and error name); the others still ran. */
+  errors: number;
+  /** [110] Entities and queued reminders the call's deadline left for the next run. */
+  notRead: number;
+};
 
-export type CalendarSendOptions = {email: EmailPort; from: string; appUrl?: string; now?: Date; provider?: EmailProvider};
+export type CalendarSendOptions = {email: EmailPort; from: string; appUrl?: string; now?: Date; provider?: EmailProvider; deadline?: Date};
 
 /** Why a reminder was not sent, as the calendar shows it. */
 const SKIPPED = {
@@ -178,22 +207,35 @@ const item = (kind: CalendarKind, source: CalendarSource, sourceId: string, dueO
   ...fields,
 });
 
+/** "2027-03" of "2027-03-31": the month a date falls in. */
+const monthOf = (isoDate: string) => isoDate.slice(0, 7);
+
+/**
+ * The board pack owed: the month end of the earliest month, from the month the schedule was first approved (`since`),
+ * with no board decision recorded in it. An unreported month stays owed, so its pack turns overdue the day after.
+ */
+async function boardPackDueOn(db: AppDatabase, workspaceId: string, entityId: string, since: string): Promise<string> {
+  const rows = await db
+    .select({decidedOn: cimaBoardDecisions.decidedOn})
+    .from(cimaBoardDecisions)
+    .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${monthOf(since)}-01`)));
+  const reported = new Set(rows.map((row) => monthOf(row.decidedOn)));
+  let monthEnd = monthEndOf(since);
+  while (reported.has(monthOf(monthEnd))) {
+    monthEnd = monthEndOf(addDaysIso(monthEnd, 1));
+  }
+  return monthEnd;
+}
+
 /** [101] The annual self-assessment's cycle in hand (a gap without a schedule), and the monthly board pack while the schedule has it on. */
-async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: string, today: string): Promise<Dated[]> {
+async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, today: string): Promise<Dated[]> {
   const cycle = await assessmentCycle(db, workspaceId, entityId, today);
   const assessment = item(CALENDAR_KIND.assessment, CALENDAR_SOURCE.assessmentSchedule, cycle.schedule?.id ?? entityId, cycle.dueOn, {recurrence: CALENDAR_RECURRENCE.annual});
   // The board pack is switched on and off with the schedule; without one, nothing is set up yet.
   if (!cycle.schedule?.hasMonthlyBoardPack) {
     return [assessment];
   }
-  // The month's pack is done once a board decision is recorded in it; then next month's is due.
-  const monthEnd = monthEndOf(today);
-  const [decided] = await db
-    .select({id: cimaBoardDecisions.id})
-    .from(cimaBoardDecisions)
-    .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${monthEnd.slice(0, 8)}01`), lte(cimaBoardDecisions.decidedOn, monthEnd)))
-    .limit(1);
-  const dueOn = decided ? monthEndOf(addDaysIso(monthEnd, 1)) : monthEnd;
+  const dueOn = await boardPackDueOn(db, workspaceId, entityId, todayIn(timeZone, cycle.schedule.createdAt));
   return [assessment, item(CALENDAR_KIND.boardReporting, CALENDAR_SOURCE.boardPack, entityId, dueOn, {recurrence: CALENDAR_RECURRENCE.monthly})];
 }
 
@@ -229,14 +271,19 @@ async function contractItems(db: AppDatabase, workspaceId: string, entityId: str
   return [...notices, ...obligations.map((row) => item(CALENDAR_KIND.contractNotice, CALENDAR_SOURCE.obligation, row.id, row.dueOn, {title: row.description}))];
 }
 
-/** [103] Each security evidence task on its cadence (never evidenced: a gap), and [104] each recovery exercise not yet recorded. */
+/**
+ * [103] Each security evidence task on its cadence (never evidenced: a gap), and [104] each recovery exercise not yet
+ * recorded, of an asset still on the entity whose app is not archived (as the continuity plans leave them out).
+ */
 async function testingItems(db: AppDatabase, workspaceId: string, entityId: string, today: string): Promise<Dated[]> {
   const [{tasks}, exercises] = await Promise.all([
     taskViews(db, workspaceId, entityId, today),
     db
       .select({id: recoveryExercises.id, title: recoveryExercises.title, scheduledOn: recoveryExercises.scheduledOn})
       .from(recoveryExercises)
-      .where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.entityId, entityId), isNull(recoveryExercises.recordedAt))),
+      .innerJoin(entityAssets, eq(entityAssets.id, recoveryExercises.assetId))
+      .innerJoin(apps, eq(apps.id, entityAssets.appId))
+      .where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.entityId, entityId), isNull(recoveryExercises.recordedAt), isNull(entityAssets.removedAt), isNull(apps.archivedAt))),
   ]);
   const security = tasks.map((task) => {
     const clause = task.cadenceBasis === CADENCE_BASIS.clause ? (SECURITY_CLAUSE_CADENCE[task.area] ?? null) : null;
@@ -265,9 +312,9 @@ async function remediationItems(db: AppDatabase, workspaceId: string, entityId: 
 }
 
 /** AC1: every dated thing the entity owes, read from its registers on `today`: soonest first, gaps (no date) last. */
-async function calendarItems(db: AppDatabase, workspaceId: string, entityId: string, today: string): Promise<Dated[]> {
+async function calendarItems(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, today: string): Promise<Dated[]> {
   const groups = await Promise.all([
-    assessmentItems(db, workspaceId, entityId, today),
+    assessmentItems(db, workspaceId, entityId, timeZone, today),
     vendorReviewItems(db, workspaceId, entityId),
     contractItems(db, workspaceId, entityId, today),
     testingItems(db, workspaceId, entityId, today),
@@ -316,9 +363,25 @@ async function recipientsFor(db: AppDatabase, workspaceId: string, entityId: str
   return [...new Set([...owners, ...admins.map((row) => row.userId)])].sort();
 }
 
-/** The latest reminders of the entity's tasks, newest first (names, never addresses); or the one with `deliveryId`. */
+/** Who a delivery went to, as the calendar may show it (`CALENDAR_RECIPIENT`). */
+function recipientStanding(memberRole: string | null, hasEntityRole: boolean): CalendarRecipient {
+  if (memberRole === null) {
+    return CALENDAR_RECIPIENT.formerMember;
+  }
+  if (hasEntityRole) {
+    return CALENDAR_RECIPIENT.named;
+  }
+  return memberRole === MEMBER_ROLE.admin ? CALENDAR_RECIPIENT.workspaceAdmin : CALENDAR_RECIPIENT.noRole;
+}
+
+/**
+ * The latest reminders of the entity's tasks, newest first; or the one with `deliveryId`. A recipient is named only while
+ * they are a member of the workspace holding a role on the entity: a workspace admin without one, someone who lost
+ * their role and a former member are shown by that standing, never by name or address.
+ */
 async function listDeliveries(db: AppDatabase, workspaceId: string, entityId: string, deliveryId?: string): Promise<CalendarDelivery[]> {
-  return db
+  const hasEntityRole = sql<boolean>`exists (select 1 from ${legalEntityRoles} where ${legalEntityRoles.workspaceId} = ${cimaCalendarReminders.workspaceId} and ${legalEntityRoles.entityId} = ${cimaCalendarReminders.entityId} and ${legalEntityRoles.userId} = ${cimaCalendarReminders.recipientUserId} and ${legalEntityRoles.removedAt} is null)`;
+  const rows = await db
     .select({
       id: cimaCalendarReminders.id,
       taskId: cimaCalendarReminders.taskId,
@@ -326,7 +389,9 @@ async function listDeliveries(db: AppDatabase, workspaceId: string, entityId: st
       dueOn: cimaCalendarTasks.dueOn,
       kind: cimaCalendarReminders.kind,
       offsetDays: cimaCalendarReminders.offsetDays,
-      recipient: users.name,
+      name: users.name,
+      memberRole: memberships.role,
+      hasEntityRole,
       status: cimaCalendarReminders.status,
       attempts: cimaCalendarReminders.attempts,
       lastError: cimaCalendarReminders.lastError,
@@ -338,9 +403,14 @@ async function listDeliveries(db: AppDatabase, workspaceId: string, entityId: st
     .from(cimaCalendarReminders)
     .innerJoin(cimaCalendarTasks, eq(cimaCalendarTasks.id, cimaCalendarReminders.taskId))
     .leftJoin(users, eq(users.id, cimaCalendarReminders.recipientUserId))
+    .leftJoin(memberships, and(eq(memberships.workspaceId, cimaCalendarReminders.workspaceId), eq(memberships.userId, cimaCalendarReminders.recipientUserId)))
     .where(and(eq(cimaCalendarReminders.workspaceId, workspaceId), eq(cimaCalendarReminders.entityId, entityId), ...(deliveryId ? [eq(cimaCalendarReminders.id, deliveryId)] : [])))
     .orderBy(desc(cimaCalendarReminders.createdAt), asc(cimaCalendarReminders.offsetDays))
     .limit(CALENDAR_DELIVERY_LIST_LIMIT);
+  return rows.map(({name, memberRole, hasEntityRole: holdsRole, ...row}) => {
+    const standing = recipientStanding(memberRole, holdsRole);
+    return {...row, recipient: standing === CALENDAR_RECIPIENT.named ? name : null, recipientStanding: standing};
+  });
 }
 
 /** AC1: the `kind` and `state` a calendar is filtered by; an unknown one is refused, never ignored. */
@@ -361,7 +431,7 @@ export async function getCalendar(db: AppDatabase, workspaceId: string, entityId
   const entity = await entityRow(db, workspaceId, entityId);
   const today = todayIn(entity.timeZone, now);
   const [dated, tasks, reminders, owners, deliveries] = await Promise.all([
-    calendarItems(db, workspaceId, entityId, today),
+    calendarItems(db, workspaceId, entityId, entity.timeZone, today),
     db.select().from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.workspaceId, workspaceId), eq(cimaCalendarTasks.entityId, entityId), isNull(cimaCalendarTasks.closedAt))),
     calendarReminders(db, workspaceId, entityId),
     complianceOwners(db, workspaceId, entityId),
@@ -404,9 +474,12 @@ export async function setCalendarReminders(db: AppDatabase, workspaceId: string,
   }
   const after = [...new Set(offsets as number[])].sort((a, b) => b - a);
   await db.transaction(async (tx) => {
+    // Locks the entity for update before anything else, so two saves take turns (never interleaving their delete and
+    // insert) and neither holds a share lock while waiting to upgrade it, which would deadlock them.
+    if (isUuid(entityId)) {
+      await tx.select({id: legalEntities.id}).from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId))).for('update');
+    }
     await assertOpenEntity(tx, workspaceId, entityId, caller);
-    // Locks the entity's offsets in turn, so two saves never interleave their delete and insert.
-    await tx.select({id: legalEntities.id}).from(legalEntities).where(eq(legalEntities.id, entityId)).for('update');
     const before = await calendarReminders(tx, workspaceId, entityId);
     if (!before.isDefault && before.offsetDays.join() === after.join()) {
       return;
@@ -419,9 +492,9 @@ export async function setCalendarReminders(db: AppDatabase, workspaceId: string,
 }
 
 /**
- * S06: brings the entity's tasks in line with its registers. A new date makes a task (one per record and date: a second
- * run's insert does nothing), a date seen again reopens its task, a date gone closes it. Each change is conditional, so
- * two runs at once never lose one another's update.
+ * S06: brings the entity's tasks in line with its registers, under the entity's lock (`syncEntity`). A new date makes a
+ * task (one per record and date), a date seen again reopens its task and puts back the reminders its closing skipped, a
+ * date gone closes it. Open tasks take the entity's time zone, should it have changed.
  */
 async function syncTasks(db: AppDatabase, workspaceId: string, entity: EntityRow, dated: Dated[], now: Date): Promise<{opened: number; closed: number}> {
   const existing = await db.select().from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.workspaceId, workspaceId), eq(cimaCalendarTasks.entityId, entity.id)));
@@ -438,17 +511,32 @@ async function syncTasks(db: AppDatabase, workspaceId: string, entity: EntityRow
     : [];
   const reopen = existing.filter((task) => task.closedAt !== null && wantedKeys.has(keyOf(task))).map((task) => task.id);
   if (reopen.length) {
-    await db.update(cimaCalendarTasks).set({closedAt: null}).where(and(inArray(cimaCalendarTasks.id, reopen), sql`${cimaCalendarTasks.closedAt} is not null`));
+    const reopened = await db
+      .update(cimaCalendarTasks)
+      .set({closedAt: null, updatedAt: now})
+      .where(and(inArray(cimaCalendarTasks.id, reopen), sql`${cimaCalendarTasks.closedAt} is not null`))
+      .returning({id: cimaCalendarTasks.id});
+    // A date moved and put back is owed again: what its closing skipped goes back in the queue (each still checked before it goes).
+    await db
+      .update(cimaCalendarReminders)
+      .set({status: DELIVERY_STATUS.pending, attempts: 0, lastError: null, nextAttemptAt: null, claimedAt: null, updatedAt: now})
+      .where(and(inArray(cimaCalendarReminders.taskId, reopened.map((task) => task.id)), eq(cimaCalendarReminders.status, DELIVERY_STATUS.skipped), eq(cimaCalendarReminders.lastError, SKIPPED.closed)));
   }
   const gone = existing.filter((task) => task.closedAt === null && !wantedKeys.has(keyOf(task))).map((task) => task.id);
-  const closed = gone.length ? await db.update(cimaCalendarTasks).set({closedAt: now}).where(and(inArray(cimaCalendarTasks.id, gone), isNull(cimaCalendarTasks.closedAt))).returning({id: cimaCalendarTasks.id}) : [];
+  const closed = gone.length ? await db.update(cimaCalendarTasks).set({closedAt: now, updatedAt: now}).where(and(inArray(cimaCalendarTasks.id, gone), isNull(cimaCalendarTasks.closedAt))).returning({id: cimaCalendarTasks.id}) : [];
+  await db
+    .update(cimaCalendarTasks)
+    .set({timeZone: entity.timeZone, updatedAt: now})
+    .where(and(eq(cimaCalendarTasks.workspaceId, workspaceId), eq(cimaCalendarTasks.entityId, entity.id), isNull(cimaCalendarTasks.closedAt), ne(cimaCalendarTasks.timeZone, entity.timeZone)));
   return {opened: opened.length, closed: closed.length};
 }
 
 /**
  * T11: queues the reminders whose day has come for each open task (the latest one per recipient; earlier ones it
- * supersedes are recorded as skipped), and the one escalation of each overdue task. Unique per task, recipient and
- * offset, so a retry, a second run or a run at the same time queues nothing twice.
+ * supersedes are recorded as skipped), and the one escalation of a task that has just become overdue (at most
+ * CALENDAR_ESCALATION_WINDOW_DAYS past its day; one that passed longer ago only shows as overdue). The task is claimed
+ * for escalation first, so its escalation goes to whoever is a recipient then, once: nobody added later gets another.
+ * Unique per task, recipient and offset, so a retry or a second run queues nothing twice.
  */
 async function queueDue(db: AppDatabase, workspaceId: string, entityId: string, now: Date): Promise<{queued: number; escalated: number}> {
   const tasks = await db.select().from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.workspaceId, workspaceId), eq(cimaCalendarTasks.entityId, entityId), isNull(cimaCalendarTasks.closedAt)));
@@ -464,10 +552,16 @@ async function queueDue(db: AppDatabase, workspaceId: string, entityId: string, 
     const today = todayIn(task.timeZone, now);
     const base = {workspaceId, entityId, taskId: task.id};
     if (today > task.dueOn) {
+      if (task.escalatedAt !== null || daysBetween(task.dueOn, today) > CALENDAR_ESCALATION_WINDOW_DAYS) {
+        continue;
+      }
+      const [claimed] = await db.update(cimaCalendarTasks).set({escalatedAt: now, updatedAt: now}).where(and(eq(cimaCalendarTasks.id, task.id), isNull(cimaCalendarTasks.escalatedAt))).returning({id: cimaCalendarTasks.id});
+      if (!claimed) {
+        continue;
+      }
+      escalated += 1;
       const rows = escalateTo.map((recipientUserId) => ({...base, id: newId(), recipientUserId, kind: CALENDAR_REMINDER_KIND.escalation, offsetDays: CALENDAR_ESCALATION_OFFSET_DAYS}));
       queued += rows.length ? (await db.insert(cimaCalendarReminders).values(rows).onConflictDoNothing().returning({id: cimaCalendarReminders.id})).length : 0;
-      const marked = await db.update(cimaCalendarTasks).set({escalatedAt: now}).where(and(eq(cimaCalendarTasks.id, task.id), isNull(cimaCalendarTasks.escalatedAt))).returning({id: cimaCalendarTasks.id});
-      escalated += marked.length;
       continue;
     }
     const [latest, ...superseded] = dueOffsets(task.dueOn, today, task.sourceKind === CALENDAR_SOURCE.agreement ? contract.offsetDays : calendar.offsetDays);
@@ -482,6 +576,23 @@ async function queueDue(db: AppDatabase, workspaceId: string, entityId: string, 
     queued += inserted.filter((row) => row.status === DELIVERY_STATUS.pending).length;
   }
   return {queued, escalated};
+}
+
+/**
+ * S06: one entity's part of a run, in one transaction holding a lock keyed on the entity, so two runs at once take
+ * turns: each reads the registers and the tasks only once the other is done, and can never bring back a moved date.
+ * The entity is read again under the lock, for its time zone and whether it was archived meanwhile.
+ */
+async function syncEntity(db: AppDatabase, workspaceId: string, entityId: string, now: Date): Promise<{opened: number; closed: number; queued: number; escalated: number}> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`cima-calendar:${entityId}`}))`);
+    const entity = await entityRow(tx, workspaceId, entityId);
+    if (entity.archivedAt) {
+      return {opened: 0, closed: 0, queued: 0, escalated: 0};
+    }
+    const synced = await syncTasks(tx, workspaceId, entity, await calendarItems(tx, workspaceId, entity.id, entity.timeZone, todayIn(entity.timeZone, now)), now);
+    return {...synced, ...(await queueDue(tx, workspaceId, entity.id, now))};
+  });
 }
 
 /** Pending reminders, and failed ones whose wait is over with tries left. */
@@ -593,15 +704,19 @@ async function sendOne(db: AppDatabase, workspaceId: string, id: string, options
 }
 
 /**
- * AC5: the daily job's run for one workspace (the job runs it for every workspace). Brings every open entity's tasks in
- * line, queues what is due and sends it. A workspace holding demo data sends nothing ([38]).
+ * AC5: the daily job's run for one workspace (the job runs it for every workspace). Does nothing while the workspace's
+ * notice-alert sending is off, or while it holds demo data ([38]). Otherwise brings every open entity's tasks in line,
+ * queues what is due and sends what is queued. An entity whose part fails is logged by id and error name only and the
+ * others still run; what is queued is sent all the same. Past the call's deadline it starts no further entity and sends
+ * nothing more: those are counted in `notRead` and left for the next run.
  */
 export async function sendDueCalendarReminders(db: AppDatabase, workspaceId: string, options: CalendarSendOptions): Promise<CalendarSendResult> {
   const now = options.now ?? new Date();
-  const result: CalendarSendResult = {entities: 0, tasksOpened: 0, tasksClosed: 0, queued: 0, escalated: 0, sent: 0, failed: 0, skipped: 0, interrupted: 0};
-  if (await hasDemoData(db, workspaceId)) {
+  const result: CalendarSendResult = {isSendingEnabled: false, entities: 0, tasksOpened: 0, tasksClosed: 0, queued: 0, escalated: 0, sent: 0, failed: 0, skipped: 0, interrupted: 0, errors: 0, notRead: 0};
+  if (!(await getNotificationSettings(db, workspaceId)).isSendingEnabled || (await hasDemoData(db, workspaceId))) {
     return result;
   }
+  result.isSendingEnabled = true;
   const interrupted = await db
     .update(cimaCalendarReminders)
     .set({status: DELIVERY_STATUS.interrupted, lastError: INTERRUPTED})
@@ -609,23 +724,35 @@ export async function sendDueCalendarReminders(db: AppDatabase, workspaceId: str
     .returning({id: cimaCalendarReminders.id});
   result.interrupted = interrupted.length;
   const entities = await db
-    .select({id: legalEntities.id, timeZone: legalEntities.timeZone, archivedAt: legalEntities.archivedAt})
+    .select({id: legalEntities.id})
     .from(legalEntities)
     .where(and(eq(legalEntities.workspaceId, workspaceId), isNull(legalEntities.archivedAt)))
     .orderBy(asc(legalEntities.createdAt), asc(legalEntities.id));
-  for (const entity of entities) {
-    const {opened, closed} = await syncTasks(db, workspaceId, entity, await calendarItems(db, workspaceId, entity.id, todayIn(entity.timeZone, now)), now);
-    const {queued, escalated} = await queueDue(db, workspaceId, entity.id, now);
-    result.entities += 1;
-    result.tasksOpened += opened;
-    result.tasksClosed += closed;
-    result.queued += queued;
-    result.escalated += escalated;
+  for (const [index, {id}] of entities.entries()) {
+    if (timeLeft(options.deadline) === 0) {
+      result.notRead += entities.length - index;
+      break;
+    }
+    try {
+      const {opened, closed, queued, escalated} = await syncEntity(db, workspaceId, id, now);
+      result.entities += 1;
+      result.tasksOpened += opened;
+      result.tasksClosed += closed;
+      result.queued += queued;
+      result.escalated += escalated;
+    } catch (error: unknown) {
+      result.errors += 1;
+      console.error('cima calendar entity failed', {entityId: id, name: deliveryErrorName(error)});
+    }
   }
   const ready = await db.select({id: cimaCalendarReminders.id}).from(cimaCalendarReminders).where(and(eq(cimaCalendarReminders.workspaceId, workspaceId), retryableNow(now))).orderBy(asc(cimaCalendarReminders.createdAt));
   // A claim's time moves on with the run, so one made minutes into a long run never looks stale to another run.
   const startedAt = Date.now();
-  for (const {id} of ready) {
+  for (const [index, {id}] of ready.entries()) {
+    if (timeLeft(options.deadline) === 0) {
+      result.notRead += ready.length - index;
+      break;
+    }
     const outcome = await sendOne(db, workspaceId, id, options, now, new Date(now.getTime() + Date.now() - startedAt));
     result.sent += outcome === DELIVERY_STATUS.sent ? 1 : 0;
     result.failed += outcome === DELIVERY_STATUS.failed ? 1 : 0;

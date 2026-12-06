@@ -121,7 +121,7 @@ export function NotificationsSection({
             <CardPartHeading title="Sending" state={sendingState(settings.isSendingEnabled)} />
             <VStack gap={1}>
               <Text type="supporting" color="secondary">
-                {settings.isSendingEnabled ? 'On: the daily job sends due reminders.' : 'Off: nothing is sent. Run a dry run first, then turn it on.'}
+                {settings.isSendingEnabled ? 'On: the daily job sends due reminders, and the CIMA calendar’s reminders and overdue escalations.' : 'Off: nothing is sent, CIMA calendar reminders included. Run a dry run first, then turn it on.'}
               </Text>
               <Text type="supporting" color="secondary">
                 {settings.dryRunAt ? `Last dry run: ${formatDateTime(settings.dryRunAt)}.` : 'No dry run since the recipients last changed.'}
