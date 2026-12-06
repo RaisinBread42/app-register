@@ -39,7 +39,8 @@ import {packageKey, type IndirectPackage} from './lockfile-tree';
 
 /**
  * An advisory found on an indirect package, with the first version OSV lists as fixing it there (null: it lists none),
- * and (AC8) the Not affected record that applies to it on that package and version, if any.
+ * and (AC8) the Not affected record that applies to it on that package and version, if any. [150] Its highest fixed
+ * version is stored, never read back into the API.
  */
 export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null; highestFixedVersion?: string | null};
 
@@ -443,7 +444,7 @@ async function advisoriesOf(db: AppDatabase, ids: string[]): Promise<Map<string,
     for (const {advisory: row, alias} of rows) {
       let advisory = byRowId.get(row.id);
       if (!advisory) {
-        advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId), fixedVersion: row.fixedVersion, highestFixedVersion: row.highestFixedVersion};
+        advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId), fixedVersion: row.fixedVersion};
         byRowId.set(row.id, advisory);
         byPackage.set(row.packageId, [...(byPackage.get(row.packageId) ?? []), advisory]);
       }
