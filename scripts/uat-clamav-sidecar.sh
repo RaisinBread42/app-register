@@ -18,8 +18,10 @@
 set -euo pipefail
 
 REQUIRED_ENV=(AZURE_SUBSCRIPTION_ID RESOURCE_GROUP APP_NAME APP_CONTAINER ACR_NAME CLAMAV_IMAGE CLAMAV_CONTAINER ARM_API_VERSION SECRETS_FILE)
-CLAMAV_CPU=1
-CLAMAV_MEMORY=2Gi
+# ClamAV documents a 3 GiB minimum: its signatures take upwards of 1.2 GiB, and the daily reload briefly needs double.
+# With the app's 0.25 / 0.5Gi the total is 1.75 vCPU / 3.5Gi, a Consumption combination (product owner, 6 Dec 2026).
+CLAMAV_CPU=1.5
+CLAMAV_MEMORY=3Gi
 PROVISIONING_DONE=Succeeded
 PROVISIONING_RUNNING=InProgress
 WAIT_TRIES=60

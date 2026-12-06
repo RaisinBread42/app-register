@@ -35,7 +35,7 @@ const APP = {
     {name: 'NODE_ENV', value: 'production'},
   ],
 };
-const CLAMAV = {name: 'clamav', image: 'acr.azurecr.io/clamav:1.4.3', resources: {cpu: 1, memory: '2Gi'}};
+const CLAMAV = {name: 'clamav', image: 'acr.azurecr.io/clamav:1.4.3', resources: {cpu: 1.5, memory: '3Gi'}};
 
 // A container app as ARM holds it. GET answers with secret names only, as Azure does; `secret list --show-values`
 // answers with the values. It also records the saved copy's permissions when the script writes it.
@@ -120,7 +120,7 @@ const patches = (calls: string[][]) => calls.filter((call) => call[0] === 'rest'
 describe('[127] UAT ClamAV sidecar', () => {
   afterEach(() => rmSync(dir, {recursive: true, force: true}));
 
-  it('AC1: with no clamav container, one PATCH sends only location and the containers: the app as it was, plus clamav from the registry at 1 vCPU / 2Gi', () => {
+  it('AC1: with no clamav container, one PATCH sends only location and the containers: the app as it was, plus clamav from the registry at 1.5 vCPU / 3Gi', () => {
     const result = run(uatApp());
     const [patch, ...others] = patches(result.calls);
     expect({code: result.code, others}).toEqual({code: 0, others: []});
