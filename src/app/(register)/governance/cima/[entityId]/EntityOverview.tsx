@@ -1,18 +1,25 @@
 'use client';
 
 import {Banner} from '@astryxdesign/core/Banner';
+import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Grid} from '@astryxdesign/core/Grid';
 import {ProgressBar} from '@astryxdesign/core/ProgressBar';
 import {Heading} from '@astryxdesign/core/Heading';
+import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
+import {List, ListItem} from '@astryxdesign/core/List';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {CIMA_TAB, ENTITY_ACTION, MEMBER_ROLE, cimaEntityRoute, cimaIncidentRoute, mayOnEntity} from '@/lib/constants';
-import type {CimaIncidentSummary, ControlReadiness, LegalEntity} from '@/lib/ui/api-client';
+import {readinessLevel} from '@/lib/cima/readiness';
+import type {AssessmentRegister, CimaIncidentSummary, ControlReadiness, LegalEntity} from '@/lib/ui/api-client';
 import {CONTROL_STATUS_LABEL, READINESS_BREAKDOWN, profileGaps, readinessFigure, readinessLine} from '@/lib/ui/cima';
+import {ATTENTION_REASON_LABEL, READINESS_LEVEL_LABEL, READINESS_LEVEL_TONE, attentionItems, comingUp, type AttentionItem} from '@/lib/ui/cima-assessments';
+import {formatDate} from '@/lib/ui/register-view';
 import {clockSentence, clockTag, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
-import {KeyValueRows} from '../../../_components/Cards';
+import {KeyValueRows, PanelCard} from '../../../_components/Cards';
 import {useCurrentUser} from '../../../_components/current-user';
 import {CimaEmptyTab} from './CimaEmptyTab';
 
@@ -21,21 +28,28 @@ import {CimaEmptyTab} from './CimaEmptyTab';
  * then what the overview will show once the entity's records exist.
  * [100] An overdue incident, or one to notify CIMA about now, comes first and overrides any positive summary: while one
  * is there, neither "The profile is filled in" nor a fully ready readiness is shown.
+ * [101] Then what needs attention (an overdue assessment, overdue board actions, missing evidence), each with its one
+ * step (the first is the page's primary); readiness with its colour; what is coming up and the latest approved
+ * assessment; and application health, kept apart from regulatory readiness.
  */
 export function EntityOverview({
   entity,
   readiness,
   hasActivePack,
   incidents,
+  register,
   now,
 }: {
   entity: LegalEntity;
   readiness: ControlReadiness;
   hasActivePack: boolean;
   incidents: CimaIncidentSummary[];
+  register: AssessmentRegister;
   now: string;
 }) {
   const attention = incidentsNeedingAttention(incidents);
+  const items = attentionItems(entity.id, register, readiness, hasActivePack);
+  const hasRecords = incidents.length > 0 || register.schedule !== null || register.assessments.length > 0 || register.decisions.length > 0;
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
   const gaps = profileGaps(entity);
   const mayChange = !entity.archivedAt && mayOnEntity(ENTITY_ACTION.manage, entity.myRole, isAdmin);
@@ -51,6 +65,7 @@ export function EntityOverview({
           collapsible={false}
         />
       ))}
+      {items.length > 0 && <AttentionPanel items={items} />}
       {(gaps.length > 0 || attention.length === 0) && (
         <Card padding={5}>
           <VStack gap={2}>
@@ -60,9 +75,98 @@ export function EntityOverview({
           </VStack>
         </Card>
       )}
-      {(attention.length === 0 || !readiness.isFullyReady) && <ReadinessCards entityId={entity.id} readiness={readiness} hasActivePack={hasActivePack} />}
-      {incidents.length === 0 && <CimaEmptyTab tab={CIMA_TAB.overview} />}
+      {(attention.length === 0 || !readiness.isFullyReady) && <ReadinessCards entityId={entity.id} readiness={readiness} hasActivePack={hasActivePack} register={register} />}
+      {hasRecords && <ComingUpCards entityId={entity.id} register={register} />}
+      <AppHealthCard entityId={entity.id} />
+      {!hasRecords && <CimaEmptyTab tab={CIMA_TAB.overview} />}
     </VStack>
+  );
+}
+
+/** [101] What needs attention (Figma "need attention"): each row its reason, what and why, and one step; only the first is primary. */
+function AttentionPanel({items}: {items: AttentionItem[]}) {
+  return (
+    <PanelCard title={`${items.length} ${items.length === 1 ? 'needs' : 'need'} attention`} subtitle="Overdue first, then what is missing." isFlush>
+      <List aria-label="Needs attention">
+        {items.map((item, index) => {
+          const {label, tone} = ATTENTION_REASON_LABEL[item.reason];
+          return (
+            <ListItem
+              key={item.key}
+              align="start"
+              label={
+                <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+                  <VStack gap={0.5} style={{flex: '1 1 16rem', minWidth: 0}}>
+                    <HStack gap={2} vAlign="center">
+                      <StatusDot variant={tone} label={label} />
+                      <Text weight="semibold">{`${label}: ${item.title}`}</Text>
+                    </HStack>
+                    <Text type="supporting" color="secondary">
+                      {item.detail}
+                    </Text>
+                  </VStack>
+                  <Button label={item.step} aria-label={`${item.step}: ${item.title}`} variant={index === 0 ? 'primary' : 'secondary'} size="sm" href={item.href} />
+                </HStack>
+              }
+            />
+          );
+        })}
+      </List>
+    </PanelCard>
+  );
+}
+
+/** [101] The dates coming up, and the latest approved annual assessment (the latest approved report). */
+function ComingUpCards({entityId, register}: {entityId: string; register: AssessmentRegister}) {
+  const dates = comingUp(register);
+  const latest = register.latestApproved;
+  return (
+    <Grid columns={{minWidth: 320, max: 2}} gap={4} align="start">
+      <Card padding={5}>
+        <VStack gap={2}>
+          <Heading level={2}>Coming up</Heading>
+          {dates.length === 0 && <Text color="secondary">No dates yet: set the annual assessment schedule.</Text>}
+          {dates.map((item) => (
+            <VStack key={item.key} gap={0.5}>
+              <Text weight="semibold">{`${formatDate(item.date)} · ${item.title}`}</Text>
+              <Text type="supporting" color="secondary">
+                {item.detail}
+              </Text>
+            </VStack>
+          ))}
+          <Link href={cimaEntityRoute(entityId, CIMA_TAB.assessment)}>Open Assessment &amp; board</Link>
+        </VStack>
+      </Card>
+      <Card padding={5}>
+        <VStack gap={2}>
+          <Heading level={2}>Latest approved assessment</Heading>
+          {latest ? (
+            <>
+              <Text weight="semibold">{`Annual assessment due ${formatDate(latest.dueOn)}`}</Text>
+              <Text type="supporting" color="secondary">{`Approved by ${latest.approvedByName}, ${formatDate(latest.approvedAt)}. Kept as it was signed off.`}</Text>
+              <Link href={cimaEntityRoute(entityId, CIMA_TAB.assessment)}>View assessment</Link>
+            </>
+          ) : (
+            <Text color="secondary">None approved yet.</Text>
+          )}
+        </VStack>
+      </Card>
+    </Grid>
+  );
+}
+
+/** [101] Application health is the register's own score: shown apart, never counted in regulatory readiness. */
+function AppHealthCard({entityId}: {entityId: string}) {
+  return (
+    <Card padding={5}>
+      <VStack gap={2}>
+        <Heading level={2}>Application health</Heading>
+        <Text color="secondary">
+          Each linked application keeps its own health score in the register, from its dependency, hosting and contract checks. It is not part of regulatory readiness, and readiness does not change it.
+        </Text>
+        <Link href={cimaEntityRoute(entityId, CIMA_TAB.assets)}>Linked applications</Link>
+      </VStack>
+    </Card>
   );
 }
 
@@ -70,8 +174,9 @@ export function EntityOverview({
  * [94] Regulatory readiness and the control gaps behind it (Figma 35:5330 / 35:5090): verified applicable controls over
  * applicable controls, with what is pending applicability apart. N/A with no active pack or no applicable control.
  */
-function ReadinessCards({entityId, readiness, hasActivePack}: {entityId: string; readiness: ControlReadiness; hasActivePack: boolean}) {
+function ReadinessCards({entityId, readiness, hasActivePack, register}: {entityId: string; readiness: ControlReadiness; hasActivePack: boolean; register: AssessmentRegister}) {
   const notVerified = readiness.applicable - readiness.verified;
+  const level = readinessLevel(readiness, register.cycle.state);
   return (
     <VStack gap={2}>
       <Grid columns={{minWidth: 320, max: 2}} gap={4} align="start">
@@ -79,6 +184,12 @@ function ReadinessCards({entityId, readiness, hasActivePack}: {entityId: string;
           <VStack gap={3}>
             <Heading level={2}>Regulatory readiness</Heading>
             <Heading level={3}>{readinessFigure(readiness)}</Heading>
+            {hasActivePack && (
+              <HStack gap={2} vAlign="center">
+                <StatusDot variant={READINESS_LEVEL_TONE[level]} label={READINESS_LEVEL_LABEL[level]} />
+                <Text>{READINESS_LEVEL_LABEL[level]}</Text>
+              </HStack>
+            )}
             <Text color="secondary">{hasActivePack ? readinessLine(readiness) : 'No control pack is active yet: load, review and publish one in Controls.'}</Text>
             {readiness.percent !== null && <ProgressBar label="Readiness" isLabelHidden value={readiness.percent} variant={readiness.isFullyReady ? 'success' : 'accent'} />}
             <Text type="supporting" color="secondary">

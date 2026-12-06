@@ -40,6 +40,20 @@ import {
   type NotificationStatus,
 } from '../constants';
 import {
+  ASSESSMENT_DOCUMENT_PURPOSES,
+  ASSESSMENT_STATUS,
+  ASSESSMENT_STATUSES,
+  ATTESTATION_RESULTS,
+  BOARD_ACTION_STATUS,
+  BOARD_ACTION_STATUSES,
+  EVIDENCE_STATE,
+  type AssessmentDocumentPurpose,
+  type AssessmentStatus,
+  type AttestationResult,
+  type BoardActionStatus,
+  type EvidenceState,
+} from '../constants';
+import {
   ACCESS_SOURCES,
   ADVISORY_SEVERITIES,
   ADVISORY_SOURCES,
@@ -2536,6 +2550,8 @@ export const controlPacks = pgTable(
   },
   (t) => [
     unique('control_packs_id_workspace_unique').on(t.id, t.workspaceId),
+    // [101] An assessment pins the pack version it assessed, on the same entity.
+    unique('control_packs_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
     foreignKey({name: 'control_packs_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
     unique('control_packs_entity_pack_version_unique').on(t.entityId, t.packKey, t.version),
     uniqueIndex('control_packs_one_active').on(t.entityId, t.packKey).where(sql`${t.status} = 'active'`),
@@ -2924,5 +2940,207 @@ export const findingRetests = pgTable(
     foreignKey({name: 'finding_retests_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
     check('finding_retests_result_allowed', oneOf(t.result, RETEST_RESULTS)),
     index('finding_retests_finding_idx').on(t.findingId),
+  ],
+);
+
+/**
+ * [101] A legal entity's approved schedule for its annual cybersecurity self-assessment (spec F06, T06; R2 5.3): the first
+ * due date (each later one is its anniversary), whether approving an assessment needs someone who took no part in it, and
+ * whether the monthly board pack (a product default, not a CIMA filing) is on. Set and approved by a signed-in person.
+ */
+export const cimaAssessmentSchedules = pgTable(
+  'cima_assessment_schedules',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    firstDueOn: date('first_due_on', {mode: 'string'}).notNull(),
+    requiresIndependence: boolean('requires_independence').notNull().default(true),
+    hasMonthlyBoardPack: boolean('has_monthly_board_pack').notNull().default(true),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name').notNull(),
+    approvedAt: timestamp('approved_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_assessment_schedules_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessment_schedules_entity_unique').on(t.entityId),
+  ],
+);
+
+/**
+ * [101] One annual cybersecurity self-assessment of a legal entity against the pack version active when it started (AC1):
+ * its risk appetite, and through its own tables the policy documents and assurance it rests on, the people responsible
+ * and each control's attestation. Draft, then submitted, then approved by a signed-in person who neither started nor
+ * submitted it (nor, where independence is required, attested any of it). One per cycle: its due date.
+ */
+export const cimaAssessments = pgTable(
+  'cima_assessments',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    packId: uuid('pack_id').notNull(),
+    dueOn: date('due_on', {mode: 'string'}).notNull(),
+    status: text('status').$type<AssessmentStatus>().notNull().default(ASSESSMENT_STATUS.draft),
+    /** Copied from the schedule when it starts, so changing the schedule never changes who may approve it. */
+    requiresIndependence: boolean('requires_independence').notNull().default(true),
+    riskAppetite: text('risk_appetite'),
+    startedByUserId: uuid('started_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    startedByName: text('started_by_name').notNull(),
+    submittedByUserId: uuid('submitted_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    submittedByName: text('submitted_by_name'),
+    submittedAt: timestamp('submitted_at', {withTimezone: true}),
+    /** Why a reviewer last sent it back to draft. */
+    returnNote: text('return_note'),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_assessments_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('cima_assessments_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_assessments_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_assessments_pack_fk', columns: [t.packId, t.entityId, t.workspaceId], foreignColumns: [controlPacks.id, controlPacks.entityId, controlPacks.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessments_entity_due_unique').on(t.entityId, t.dueOn),
+    check('cima_assessments_status_allowed', oneOf(t.status, ASSESSMENT_STATUSES)),
+    check('cima_assessments_approved_has_approver', sql`(${t.status} = ${sql.raw(`'${ASSESSMENT_STATUS.approved}'`)}) = (${t.approvedAt} is not null and ${t.approvedByName} is not null)`),
+    index('cima_assessments_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [101] One control's attestation in an assessment (AC1, T06), by control reference: satisfied, partly or not, with a note
+ * and the state of the control's evidence when it was attested. Only a signed-in person attests; satisfied needs current
+ * evidence a person reviewed, so an uploaded file alone never satisfies a control.
+ */
+export const cimaAssessmentAttestations = pgTable(
+  'cima_assessment_attestations',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assessmentId: uuid('assessment_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    result: text('result').$type<AttestationResult>().notNull(),
+    note: text('note'),
+    evidenceState: text('evidence_state').$type<EvidenceState>().notNull().default(EVIDENCE_STATE.missing),
+    isEvidenceReviewed: boolean('is_evidence_reviewed').notNull().default(false),
+    attestedByUserId: uuid('attested_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    attestedByName: text('attested_by_name').notNull(),
+    attestedAt: timestamp('attested_at', {withTimezone: true}).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_assessment_attestations_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessment_attestations_assessment_ref_unique').on(t.assessmentId, t.controlRef),
+    check('cima_assessment_attestations_result_allowed', oneOf(t.result, ATTESTATION_RESULTS)),
+    check('cima_assessment_attestations_evidence_state_allowed', oneOf(t.evidenceState, Object.values(EVIDENCE_STATE))),
+  ],
+);
+
+/** [101] AC1: an evidence record of the entity's vault an assessment rests on: a policy document, its risk appetite, independent assurance or an external assessment. */
+export const cimaAssessmentDocuments = pgTable(
+  'cima_assessment_documents',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assessmentId: uuid('assessment_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    purpose: text('purpose').$type<AssessmentDocumentPurpose>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_assessment_documents_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_assessment_documents_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessment_documents_unique').on(t.assessmentId, t.evidenceId, t.purpose),
+    check('cima_assessment_documents_purpose_allowed', oneOf(t.purpose, ASSESSMENT_DOCUMENT_PURPOSES)),
+  ],
+);
+
+/** [101] AC1: a member of the workspace an assessment names as responsible, and for what. One who has left is a gap. */
+export const cimaAssessmentPersonnel = pgTable(
+  'cima_assessment_personnel',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assessmentId: uuid('assessment_id').notNull(),
+    userId: uuid('user_id').references(() => users.id, {onDelete: 'set null'}),
+    responsibility: text('responsibility').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_assessment_personnel_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessment_personnel_assessment_user_unique').on(t.assessmentId, t.userId),
+    check('cima_assessment_personnel_responsibility_not_blank', sql`btrim(${t.responsibility}) <> ''`),
+  ],
+);
+
+/**
+ * [101] A decision of the entity's governing body (spec F06): what was decided and the day, recorded by a signed-in
+ * person, optionally about one assessment. Kept as minutes are: never changed. Its follow-up actions are board actions.
+ */
+export const cimaBoardDecisions = pgTable(
+  'cima_board_decisions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assessmentId: uuid('assessment_id'),
+    decidedOn: date('decided_on', {mode: 'string'}).notNull(),
+    title: text('title').notNull(),
+    details: text('details'),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    recordedByName: text('recorded_by_name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_board_decisions_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('cima_board_decisions_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_board_decisions_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_board_decisions_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
+    check('cima_board_decisions_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    index('cima_board_decisions_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [101] T06: a follow-up action of a board decision, with its owner and due date. Open until it is completed and then
+ * verified by a signed-in person other than whoever completed it: completed alone still counts as open.
+ */
+export const cimaBoardActions = pgTable(
+  'cima_board_actions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    decisionId: uuid('decision_id').notNull(),
+    title: text('title').notNull(),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    dueOn: date('due_on', {mode: 'string'}),
+    status: text('status').$type<BoardActionStatus>().notNull().default(BOARD_ACTION_STATUS.open),
+    completionNote: text('completion_note'),
+    completedByUserId: uuid('completed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    completedByName: text('completed_by_name'),
+    completedAt: timestamp('completed_at', {withTimezone: true}),
+    verifiedByUserId: uuid('verified_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    verifiedByName: text('verified_by_name'),
+    verifiedAt: timestamp('verified_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_board_actions_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('cima_board_actions_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_board_actions_decision_fk', columns: [t.decisionId, t.entityId, t.workspaceId], foreignColumns: [cimaBoardDecisions.id, cimaBoardDecisions.entityId, cimaBoardDecisions.workspaceId]}).onDelete('cascade'),
+    check('cima_board_actions_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('cima_board_actions_status_allowed', oneOf(t.status, BOARD_ACTION_STATUSES)),
+    check('cima_board_actions_verified_has_verifier', sql`(${t.status} = ${sql.raw(`'${BOARD_ACTION_STATUS.verified}'`)}) = (${t.verifiedAt} is not null)`),
+    index('cima_board_actions_entity_idx').on(t.workspaceId, t.entityId),
   ],
 );

@@ -160,6 +160,17 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.findingChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.findingRetested]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.findingClosed]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentScheduleSet]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentStarted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.controlAttested]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentSubmitted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentReturned]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.assessmentApproved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.boardDecisionRecorded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.boardActionAdded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.boardActionCompleted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.boardActionVerified]: HISTORY_CHANGE.workspace,
 };
 
 const CURSOR_SEPARATOR = '~';

@@ -1,12 +1,16 @@
 import {
   APPLICABILITY,
+  ASSESSMENT_CYCLE_STATE,
   CONTROL_STATUS,
   CONTROL_STATUSES,
   EVIDENCE_STATE,
+  READINESS_LEVEL,
   SPEC_TEST_IDS,
   type Applicability,
+  type AssessmentCycleState,
   type ControlStatus,
   type EvidenceState,
+  type ReadinessLevel,
 } from '@/lib/constants';
 
 /**
@@ -68,6 +72,18 @@ export function readiness(statuses: ControlStatus[]): Readiness {
   const verified = byStatus[CONTROL_STATUS.verified];
   const percent = applicable === 0 ? null : Math.floor((verified / applicable) * 100);
   return {applicable, verified, pendingApplicability, byStatus, percent, isFullyReady: applicable > 0 && verified === applicable && pendingApplicability === 0};
+}
+
+/**
+ * [101] T06: readiness as a colour. Red when the annual assessment is overdue or a control has failed or is overdue; amber
+ * for any other gap (no approved schedule, anything not verified, applicability still pending, nothing applicable);
+ * green only when every applicable control is verified and the assessment is not overdue.
+ */
+export function readinessLevel(readiness: Readiness, cycle: AssessmentCycleState): ReadinessLevel {
+  if (cycle === ASSESSMENT_CYCLE_STATE.overdue || readiness.byStatus[CONTROL_STATUS.failed] > 0 || readiness.byStatus[CONTROL_STATUS.overdue] > 0) {
+    return READINESS_LEVEL.red;
+  }
+  return cycle === ASSESSMENT_CYCLE_STATE.notScheduled || !readiness.isFullyReady ? READINESS_LEVEL.amber : READINESS_LEVEL.green;
 }
 
 type SourceMetadata = {docTitle: string; docVersion: string; sourceUrl: string; retrievedOn: string | null; clauseRef: string; clauseText: string; classification: string};

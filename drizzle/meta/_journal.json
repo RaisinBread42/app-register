@@ -337,6 +337,13 @@
       "when": 1796532232751,
       "tag": "0047_cima_contracts",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796533210065,
+      "tag": "0048_cima_assessments",
+      "breakpoints": true
     }
   ]
 }

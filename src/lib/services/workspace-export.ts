@@ -107,6 +107,15 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.findings,
   schema.findingControls,
   schema.findingRetests,
+  // [101] The annual self-assessment: its schedule, each assessment with its attestations, documents and responsible
+  // people, and the board's decisions and the actions that follow them.
+  schema.cimaAssessmentSchedules,
+  schema.cimaAssessments,
+  schema.cimaAssessmentAttestations,
+  schema.cimaAssessmentDocuments,
+  schema.cimaAssessmentPersonnel,
+  schema.cimaBoardDecisions,
+  schema.cimaBoardActions,
 ];
 
 /**

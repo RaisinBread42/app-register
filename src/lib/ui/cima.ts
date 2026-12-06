@@ -88,6 +88,7 @@ export const CIMA_TAB_LABEL: Record<CimaTab, string> = {
   [CIMA_TAB.calendar]: 'Calendar',
   [CIMA_TAB.incidents]: 'Incidents',
   [CIMA_TAB.evidence]: 'Evidence & Findings',
+  [CIMA_TAB.assessment]: 'Assessment & board',
   [CIMA_TAB.reports]: 'Reports',
   [CIMA_TAB.settings]: 'Settings',
 };
@@ -133,6 +134,10 @@ export const CIMA_TAB_EMPTY: Record<Exclude<CimaTab, typeof CIMA_TAB.settings>, 
   [CIMA_TAB.evidence]: {
     title: 'No evidence or findings yet',
     description: 'Evidence recorded against controls, and findings from reviews, each with its owner and when it is due to be resolved.',
+  },
+  [CIMA_TAB.assessment]: {
+    title: 'No assessment yet',
+    description: 'The annual cybersecurity self-assessment, each control attested, and the board’s decisions and the actions that follow them.',
   },
   [CIMA_TAB.reports]: {
     title: 'No reports yet',

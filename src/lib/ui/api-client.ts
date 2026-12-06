@@ -27,6 +27,13 @@ import {
   type FindingGap,
   type FindingSeverity,
   type FindingStatus,
+  type AssessmentCycleState,
+  type AssessmentDocumentPurpose,
+  type AssessmentGap,
+  type AssessmentStatus,
+  type AttestationResult,
+  type BoardActionGap,
+  type BoardActionStatus,
   type RetentionMeasure,
   type RetestResult,
   type ScanStatus,
@@ -1149,6 +1156,82 @@ export type Finding = {
 /** [95] What the finding forms send; a field left out keeps its value. */
 export type FindingInput = {title?: string; severity?: FindingSeverity; source?: string; action?: string | null; ownerUserId?: string | null; dueOn?: string | null; controlIds?: string[]; closureRationale?: string | null};
 export type RetestInput = {result: RetestResult; testedOn: string; note?: string | null};
+/** [101] One control attested in an annual self-assessment (`AssessmentRegister`). */
+export type Attestation = {controlRef: string; result: AttestationResult; note: string | null; evidenceState: EvidenceState; isEvidenceReviewed: boolean; attestedByUserId: string | null; attestedByName: string; attestedAt: string};
+/** [101] An applicable or undecided control of an open assessment's pack version, with its attestation if any. */
+export type AssessedControl = {
+  id: string;
+  controlRef: string;
+  sourceId: string;
+  clauseRef: string;
+  clauseHeading: string;
+  status: ControlStatus;
+  isApplicable: boolean;
+  evidence: EvidenceState;
+  isReviewed: boolean;
+  openFindings: number;
+  attestation: Attestation | null;
+};
+/** [101] An annual cybersecurity self-assessment of a legal entity. A null personnel `user` has left the workspace: a gap. */
+export type Assessment = {
+  id: string;
+  dueOn: string;
+  status: AssessmentStatus;
+  packId: string;
+  packVersion: number;
+  requiresIndependence: boolean;
+  riskAppetite: string | null;
+  startedByUserId: string | null;
+  startedByName: string;
+  submittedByUserId: string | null;
+  submittedByName: string | null;
+  submittedAt: string | null;
+  returnNote: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  documents: {evidenceId: string; title: string; purpose: AssessmentDocumentPurpose}[];
+  personnel: {user: PersonRef | null; responsibility: string}[];
+  attestations: Attestation[];
+  controls: AssessedControl[];
+  participantUserIds: string[];
+  gaps: AssessmentGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+/** [101] A follow-up action of a board decision: open until verified. A null owner is a gap. */
+export type BoardAction = {
+  id: string;
+  decisionId: string;
+  title: string;
+  owner: PersonRef | null;
+  dueOn: string | null;
+  status: BoardActionStatus;
+  isOpen: boolean;
+  completionNote: string | null;
+  completedByUserId: string | null;
+  completedByName: string | null;
+  completedAt: string | null;
+  verifiedByName: string | null;
+  verifiedAt: string | null;
+  gaps: BoardActionGap[];
+};
+export type BoardDecision = {id: string; assessmentId: string | null; decidedOn: string; title: string; details: string | null; recordedByName: string; createdAt: string; actions: BoardAction[]};
+/** [101] The Assessment & board tab: the schedule and cycle, the assessments newest first and the board's decisions. */
+export type AssessmentRegister = {
+  entityId: string;
+  today: string;
+  schedule: {firstDueOn: string; requiresIndependence: boolean; hasMonthlyBoardPack: boolean; approvedByName: string; approvedAt: string} | null;
+  cycle: {state: AssessmentCycleState; dueOn: string | null};
+  monthlyBoardPackDueOn: string | null;
+  assessments: Assessment[];
+  latestApproved: {id: string; dueOn: string; approvedAt: string; approvedByName: string} | null;
+  decisions: BoardDecision[];
+};
+export type AssessmentScheduleInput = {firstDueOn?: string; requiresIndependence?: boolean; hasMonthlyBoardPack?: boolean};
+export type AssessmentInput = {riskAppetite?: string | null; documents?: {evidenceId: string; purpose: AssessmentDocumentPurpose}[]; personnel?: {userId: string; responsibility: string}[]};
+export type AttestationInput = {controlId: string; result: AttestationResult; note?: string | null};
+export type BoardDecisionInput = {decidedOn: string; title: string; details?: string | null; assessmentId?: string | null};
+export type BoardActionInput = {title: string; ownerUserId?: string | null; dueOn?: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -1513,6 +1596,36 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [95] A step on one finding: `retests` (with the retest) or `close`. */
     async findingStep(idempotencyKey: string, entityId: string, findingId: string, step: string, body?: unknown): Promise<Finding> {
       return (await post<{finding: Finding}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings, segment(findingId), step), idempotencyKey, body)).finding;
+    },
+    /** [101] The entity's assessment schedule, its annual self-assessments and its board's decisions and actions. */
+    async getAssessmentRegister(entityId: string): Promise<AssessmentRegister> {
+      return (await get<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessments))).register;
+    },
+    async setAssessmentSchedule(idempotencyKey: string, entityId: string, input: AssessmentScheduleInput): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessmentSchedule), idempotencyKey, input)).register;
+    },
+    async startAssessment(idempotencyKey: string, entityId: string): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessments), idempotencyKey)).register;
+    },
+    async updateAssessment(idempotencyKey: string, entityId: string, assessmentId: string, input: AssessmentInput): Promise<AssessmentRegister> {
+      return (await patch<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessments, segment(assessmentId)), idempotencyKey, input)).register;
+    },
+    async attestControl(idempotencyKey: string, entityId: string, assessmentId: string, input: AttestationInput): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessments, segment(assessmentId), API_SUB_ROUTE.attestations), idempotencyKey, input)).register;
+    },
+    /** `step`: submit, return (with a note) or approve. */
+    async assessmentStep(idempotencyKey: string, entityId: string, assessmentId: string, step: string, body?: unknown): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.assessments, segment(assessmentId), step), idempotencyKey, body)).register;
+    },
+    async recordBoardDecision(idempotencyKey: string, entityId: string, input: BoardDecisionInput): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.boardDecisions), idempotencyKey, input)).register;
+    },
+    async addBoardAction(idempotencyKey: string, entityId: string, decisionId: string, input: BoardActionInput): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.boardDecisions, segment(decisionId), API_SUB_ROUTE.actions), idempotencyKey, input)).register;
+    },
+    /** `step`: complete (with an optional note) or verify. */
+    async boardActionStep(idempotencyKey: string, entityId: string, actionId: string, step: string, body?: unknown): Promise<AssessmentRegister> {
+      return (await post<{register: AssessmentRegister}>(cimaEntityPath(entityId, API_SUB_ROUTE.boardActions, segment(actionId), step), idempotencyKey, body)).register;
     },
     /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
     async listLegalEntities(): Promise<LegalEntity[]> {

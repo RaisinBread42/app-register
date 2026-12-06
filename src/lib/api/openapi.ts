@@ -241,6 +241,19 @@ import {
   OBLIGATION_STATUSES,
   RENEWAL_TYPES,
 } from '@/lib/constants';
+import {
+  ASSESSMENT_CYCLE_STATES,
+  ASSESSMENT_DOCUMENT_PURPOSES,
+  ASSESSMENT_DOCUMENTS_MAX,
+  ASSESSMENT_GAPS,
+  ASSESSMENT_PERSONNEL_MAX,
+  ASSESSMENT_STATUSES,
+  ASSESSMENT_TEXT_MAX_LENGTH,
+  ATTESTATION_RESULTS,
+  BOARD_ACTION_GAPS,
+  BOARD_ACTION_STATUSES,
+  BOARD_TITLE_MAX_LENGTH,
+} from '@/lib/constants';
 
 /**
  * Hand-written OpenAPI 3.1 document for every route in `src/app/api/`.
@@ -474,6 +487,35 @@ const findingInput = {
   dueOn: nullable('string', {format: 'date'}),
   controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
 };
+
+/** [101] An attestation, a board action and a board decision, as the assessment register answers them. */
+const evidenceStates = {type: 'string', enum: Object.values(EVIDENCE_STATE)};
+const attestation = strict({
+  controlRef: text,
+  result: {type: 'string', enum: [...ATTESTATION_RESULTS]},
+  note: nullable('string'),
+  evidenceState: {...evidenceStates, description: "The control's evidence when it was attested"},
+  isEvidenceReviewed: {type: 'boolean'},
+  attestedByUserId: nullable('string', {format: 'uuid'}),
+  attestedByName: text,
+  attestedAt: timestamp,
+});
+const boardAction = strict({
+  id,
+  decisionId: id,
+  title: text,
+  owner: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'Null when nobody is accountable: a gap'},
+  dueOn: nullable('string', {format: 'date'}),
+  status: {type: 'string', enum: [...BOARD_ACTION_STATUSES]},
+  isOpen: {type: 'boolean', description: 'Open until verified: a completed action still counts as open'},
+  completionNote: nullable('string'),
+  completedByUserId: nullable('string', {format: 'uuid'}),
+  completedByName: nullable('string'),
+  completedAt: nullable('string', {format: 'date-time'}),
+  verifiedByName: nullable('string'),
+  verifiedAt: nullable('string', {format: 'date-time'}),
+  gaps: {type: 'array', items: {type: 'string', enum: [...BOARD_ACTION_GAPS]}},
+});
 
 const entityErrors = {
   ...errors,
@@ -1175,6 +1217,67 @@ const schemas = {
     gaps: {type: 'array', items: {type: 'string', enum: [...FINDING_GAPS]}},
     createdAt: timestamp,
     updatedAt: timestamp,
+  }),
+  AssessmentRegister: strict({
+    entityId: id,
+    today: day,
+    schedule: {
+      oneOf: [strict({firstDueOn: day, requiresIndependence: {type: 'boolean'}, hasMonthlyBoardPack: {type: 'boolean'}, approvedByName: text, approvedAt: timestamp}), {type: 'null'}],
+      description: 'Null until the compliance owner sets and approves one: a gap',
+    },
+    cycle: strict({state: {type: 'string', enum: [...ASSESSMENT_CYCLE_STATES]}, dueOn: nullable('string', {format: 'date'})}),
+    monthlyBoardPackDueOn: {...nullable('string', {format: 'date'}), description: 'A product default, not a CIMA filing; null when switched off'},
+    assessments: {
+      type: 'array',
+      description: 'Newest first',
+      items: strict({
+        id,
+        dueOn: day,
+        status: {type: 'string', enum: [...ASSESSMENT_STATUSES]},
+        packId: id,
+        packVersion: {type: 'integer'},
+        requiresIndependence: {type: 'boolean'},
+        riskAppetite: nullable('string'),
+        startedByUserId: nullable('string', {format: 'uuid'}),
+        startedByName: text,
+        submittedByUserId: nullable('string', {format: 'uuid'}),
+        submittedByName: nullable('string'),
+        submittedAt: nullable('string', {format: 'date-time'}),
+        returnNote: nullable('string'),
+        approvedByName: nullable('string'),
+        approvedAt: nullable('string', {format: 'date-time'}),
+        documents: {type: 'array', items: strict({evidenceId: id, title: text, purpose: {type: 'string', enum: [...ASSESSMENT_DOCUMENT_PURPOSES]}})},
+        personnel: {type: 'array', items: strict({user: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'Null when they are no longer a member: a gap'}, responsibility: text})},
+        attestations: {type: 'array', items: attestation},
+        controls: {
+          type: 'array',
+          description: 'While it is not approved: the controls of its pack version that apply or are still undecided',
+          items: strict({
+            id,
+            controlRef: text,
+            sourceId: text,
+            clauseRef: text,
+            clauseHeading: text,
+            status: {type: 'string', enum: [...CONTROL_STATUSES]},
+            isApplicable: {type: 'boolean'},
+            evidence: evidenceStates,
+            isReviewed: {type: 'boolean'},
+            openFindings: {type: 'integer'},
+            attestation: {oneOf: [attestation, {type: 'null'}]},
+          }),
+        },
+        participantUserIds: {type: 'array', items: id},
+        gaps: {type: 'array', items: {type: 'string', enum: [...ASSESSMENT_GAPS]}},
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    },
+    latestApproved: {oneOf: [strict({id, dueOn: day, approvedAt: timestamp, approvedByName: text}), {type: 'null'}]},
+    decisions: {
+      type: 'array',
+      description: 'Newest first',
+      items: strict({id, assessmentId: nullable('string', {format: 'uuid'}), decidedOn: day, title: text, details: nullable('string'), recordedByName: text, createdAt: timestamp, actions: {type: 'array', items: boardAction}}),
+    },
   }),
   AssetOrphan: strict({
     app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
@@ -3597,6 +3700,122 @@ export const openApiSpec = {
         summary: '[95] Close a finding (compliance owner or independent reviewer, signed in) on its latest retest when it passed, or on its rationale; never on a retest the closer recorded or a rationale they wrote (403). With neither it is a 400; so is closing it again',
         parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
         responses: {200: json(strict({finding: ref('Finding')}), 'Closed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments': {
+      get: {
+        summary: "[101] The entity's assessment schedule and where it stands against it, its annual self-assessments with their attestations, and the board's decisions and actions. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Assessments and board'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[101] Start the assessment due next on the approved schedule, against the active pack version (compliance owner or contributor). Without an approved schedule or an active pack, or for a cycle already started, it is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {201: json(strict({register: ref('AssessmentRegister')}), 'Started'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessment-schedule': {
+      post: {
+        summary: '[101] Set and approve the assessment schedule (compliance owner, signed in; an API key gets 403): the first due date (later ones on its anniversary; 29 February falls on 28 February in a common year), whether approval needs independence, and whether the monthly board pack (a product default) is on. Only the fields sent change; an audit event per field changed',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({firstDueOn: day, requiresIndependence: {type: 'boolean'}, hasMonthlyBoardPack: {type: 'boolean'}})}}},
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Set'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments/{assessmentId}': {
+      patch: {
+        summary: "[101] Change the fields sent of a draft assessment (compliance owner or contributor): its risk appetite, its documents (evidence of this entity, each with its purpose) and the people responsible (members). An audit event per field changed; free text by name only. A submitted or approved one is a 400",
+        parameters: [pathId('id', 'Legal entity id'), pathId('assessmentId', 'Assessment id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({
+                riskAppetite: {...nullable('string'), maxLength: ASSESSMENT_TEXT_MAX_LENGTH},
+                documents: {type: 'array', maxItems: ASSESSMENT_DOCUMENTS_MAX, items: input({evidenceId: id, purpose: {type: 'string', enum: [...ASSESSMENT_DOCUMENT_PURPOSES]}}, ['evidenceId', 'purpose'])},
+                personnel: {type: 'array', maxItems: ASSESSMENT_PERSONNEL_MAX, items: input({userId: id, responsibility: {type: 'string', minLength: 1, maxLength: BOARD_TITLE_MAX_LENGTH}}, ['userId', 'responsibility'])},
+              }),
+            },
+          },
+        },
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments/{assessmentId}/attestations': {
+      post: {
+        summary: '[101] Attest one applicable control of a draft (compliance owner or contributor, signed in; an API key gets 403). Satisfied needs current evidence a person reviewed and no open finding: an uploaded file alone is a 400. A note is required unless satisfied. An audit event with the earlier and new result',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assessmentId', 'Assessment id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({controlId: id, result: {type: 'string', enum: [...ATTESTATION_RESULTS]}, note: {...nullable('string'), maxLength: ASSESSMENT_TEXT_MAX_LENGTH}}, ['controlId', 'result'])}},
+        },
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Attested'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments/{assessmentId}/submit': {
+      post: {
+        summary: "[101] Submit a draft for approval (compliance owner or contributor, signed in), once every control's applicability is decided and every applicable control is attested; otherwise a 400. An audit event",
+        parameters: [pathId('id', 'Legal entity id'), pathId('assessmentId', 'Assessment id'), idempotencyKey],
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Submitted'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments/{assessmentId}/return': {
+      post: {
+        summary: '[101] Return a submitted assessment to draft (compliance owner or independent reviewer, signed in), saying what needs to change. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assessmentId', 'Assessment id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({note: {type: 'string', minLength: 1, maxLength: ASSESSMENT_TEXT_MAX_LENGTH}}, ['note'])}}},
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Returned'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assessments/{assessmentId}/approve': {
+      post: {
+        summary: '[101] Sign off a submitted assessment (compliance owner or independent reviewer, signed in). Never someone who started or submitted it, nor, where independence is required, someone who attested any of it (403). Approving it again is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assessmentId', 'Assessment id'), idempotencyKey],
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/board-decisions': {
+      post: {
+        summary: '[101] Record a decision of the governing body (compliance owner or contributor, signed in): the day (not in the future), what was decided and optionally the assessment it is about. Never changed afterwards. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {decidedOn: day, title: {type: 'string', minLength: 1, maxLength: BOARD_TITLE_MAX_LENGTH}, details: {...nullable('string'), maxLength: ASSESSMENT_TEXT_MAX_LENGTH}, assessmentId: {...nullable('string'), format: 'uuid'}},
+                ['decidedOn', 'title'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({register: ref('AssessmentRegister')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/board-decisions/{decisionId}/actions': {
+      post: {
+        summary: '[101] Add a follow-up action to a board decision (compliance owner or contributor): a title, an owner (a member) and a due date not before the decision. Open until verified. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('decisionId', 'Board decision id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({title: {type: 'string', minLength: 1, maxLength: BOARD_TITLE_MAX_LENGTH}, ownerUserId: {...nullable('string'), format: 'uuid'}, dueOn: nullable('string', {format: 'date'})}, ['title'])}},
+        },
+        responses: {201: json(strict({register: ref('AssessmentRegister')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/board-actions/{actionId}/complete': {
+      post: {
+        summary: '[101] Mark an open board action done (compliance owner or contributor, signed in), with an optional note. It stays open until someone else verifies it. Completing it again is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('actionId', 'Board action id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({note: {...nullable('string'), maxLength: ASSESSMENT_TEXT_MAX_LENGTH}})}}},
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Completed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/board-actions/{actionId}/verify': {
+      post: {
+        summary: '[101] Verify a completed board action, which closes it (compliance owner or independent reviewer, signed in). Never the person who completed it (403). An open or verified action is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('actionId', 'Board action id'), idempotencyKey],
+        responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Verified'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/assets/import/dry-run': {

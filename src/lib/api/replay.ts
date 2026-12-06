@@ -25,6 +25,7 @@ import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
 import {getEvidenceById, listRetention} from '@/lib/services/cima-evidence';
 import {getFindingById} from '@/lib/services/cima-findings';
+import {getAssessmentRegister} from '@/lib/services/cima-assessments';
 import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
@@ -100,6 +101,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {finding: await getFindingById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.evidenceRetention:
       return {retention: await listRetention(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaAssessments:
+      return {register: await getAssessmentRegister(db, workspaceId, resource.id)};
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:
