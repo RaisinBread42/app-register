@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL} from '@/lib/constants';
+import {APP_KIND, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, MANIFEST_READ_ORDER} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -186,7 +186,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const github = fakeGitHub({'octo-org/portal': {files: {}, metadata: {default_branch: '../../../user/repos?x=1&ref=evil#frag'}}});
     await syncRepository(t.db, t.workspaceId, appId, github.send);
     expect(github.calls.slice(1)).toEqual(
-      ['package.json', 'package-lock.json', 'pnpm-lock.yaml'].map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
+      MANIFEST_READ_ORDER.map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
     );
   }, 60_000);
 

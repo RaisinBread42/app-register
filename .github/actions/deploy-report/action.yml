@@ -1,5 +1,5 @@
 name: App Register deploy report
-description: Tells App Register which npm packages a build deployed (from package-lock.json or pnpm-lock.yaml), so the application's register stays up to date.
+description: Tells App Register which npm packages a build deployed (from package-lock.json, pnpm-lock.yaml or yarn.lock), so the application's register stays up to date.
 author: Obsidian Software
 branding:
   icon: package
@@ -23,7 +23,7 @@ inputs:
     required: false
     default: main
   lockfile:
-    description: Path to the build's package-lock.json or pnpm-lock.yaml. Empty chooses as App Register does - package.json's packageManager, else the only lockfile, else the one changed last.
+    description: Path to the build's package-lock.json, pnpm-lock.yaml or yarn.lock (read with the package.json beside it). Empty chooses as App Register does - package.json's packageManager, else the only lockfile, else the one changed last.
     required: false
     default: ''
   build-id:

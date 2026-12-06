@@ -9,7 +9,8 @@ import {LOCKFILES, MANIFEST_FILE, PACKAGE_MANAGER_LOCKFILE, type Lockfile, type 
  * 4. with no lockfile, package.json itself.
  */
 
-export type ChosenManifest = {file: ManifestFile; text: string; otherLockfiles: Lockfile[]};
+/** [133] `packageJson`: the repository's package.json, read with any lockfile (a yarn.lock needs it beside it). */
+export type ChosenManifest = {file: ManifestFile; text: string; otherLockfiles: Lockfile[]; packageJson: string | null};
 
 /** A file's text at the repository root, or null when it has none; throws when the code host refuses or it is too large. */
 export type FetchFile = (file: ManifestFile) => Promise<string | null>;
@@ -22,7 +23,7 @@ export async function chooseManifest(fetchFile: FetchFile, lastChanged: LastChan
   if (named) {
     const text = await fetchFile(named);
     if (text !== null) {
-      return {file: named, text, otherLockfiles: []};
+      return {file: named, text, otherLockfiles: [], packageJson};
     }
   }
   const found: {file: Lockfile; text: string}[] = [];
@@ -33,14 +34,14 @@ export async function chooseManifest(fetchFile: FetchFile, lastChanged: LastChan
     }
   }
   if (found.length === 0) {
-    return packageJson === null ? null : {file: MANIFEST_FILE.packageJson, text: packageJson, otherLockfiles: []};
+    return packageJson === null ? null : {file: MANIFEST_FILE.packageJson, text: packageJson, otherLockfiles: [], packageJson};
   }
   if (found.length === 1) {
-    return {...found[0], otherLockfiles: []};
+    return {...found[0], otherLockfiles: [], packageJson};
   }
   const changed = await Promise.all(found.map(({file}) => lastChanged(file)));
   const newest = changed.reduce<number>((best, time, index) => ((time ?? -Infinity) > (changed[best] ?? -Infinity) ? index : best), 0);
-  return {...found[newest], otherLockfiles: found.filter((_, index) => index !== newest).map(({file}) => file)};
+  return {...found[newest], otherLockfiles: found.filter((_, index) => index !== newest).map(({file}) => file), packageJson};
 }
 
 /** The lockfile package.json's `packageManager` names ("pnpm@9.15.0+sha512…"), or null for none, another tool, or no package.json. */

@@ -85,7 +85,7 @@ describe('dependency import', () => {
     const tooLarge = JSON.stringify({name: 'x', description: 'y'.repeat(DEPENDENCY_IMPORT_MAX_BYTES)});
 
     for (const [file, message] of [
-      ['{"name": "harbor-portal", ', /must be package\.json, package-lock\.json or pnpm-lock\.yaml/],
+      ['{"name": "harbor-portal", ', /must be package\.json, package-lock\.json, pnpm-lock\.yaml or yarn\.lock/],
       ['{}', /not a package\.json/],
       ['["quill-forms"]', /not a package\.json/],
       ['{"compilerOptions": {"strict": true}}', /not a package\.json/],
