@@ -161,6 +161,10 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   // [102] The calendar: its reminder offsets and retrying a failed reminder are the compliance owner's.
   'PATCH /api/cima/entities/{id}/calendar/reminders': ENTITY_ACTION.manage,
   'POST /api/cima/entities/{id}/calendar/deliveries/{deliveryId}/retry': ENTITY_ACTION.manage,
+  // [106] Reports: a contributor generates a snapshot, a reviewer approves it, anyone with a role asks for a download link.
+  'POST /api/cima/entities/{id}/report-snapshots': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/report-snapshots/{snapshotId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/report-links': ENTITY_ACTION.read,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';

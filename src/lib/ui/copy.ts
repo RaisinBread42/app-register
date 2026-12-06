@@ -277,6 +277,9 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.securityTaskChanged]: "changed a technical security evidence task",
   [AUDIT_ACTION.securityCadenceApproved]: "approved the policy cadence of a technical security evidence task",
   [AUDIT_ACTION.securityResultsImported]: "imported outside security results for",
+  [AUDIT_ACTION.reportSnapshotGenerated]: "generated a report snapshot for",
+  [AUDIT_ACTION.reportSnapshotApproved]: "approved a report snapshot for",
+  [AUDIT_ACTION.reportExported]: "exported a report of",
 };
 
 /** [34] What was decided at a cancellation deadline. */

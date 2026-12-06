@@ -26,6 +26,11 @@ import {
   type CalendarKind,
   type CalendarReminderKind,
   type CalendarSource,
+  CIMA_REPORT_KINDS,
+  REPORT_FORMAT,
+  REPORT_FORMATS,
+  type CimaReportKind,
+  type ReportFormat,
 } from '../constants';
 import {
   DISPOSAL_METHODS,
@@ -3691,6 +3696,149 @@ export const exitTasks = pgTable(
     ),
     uniqueIndex('exit_tasks_one_data_disposal').on(t.arrangementId).where(sql`${t.kind} = ${sql.raw(`'${EXIT_TASK_KIND.dataDisposal}'`)}`),
     index('exit_tasks_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [106] A snapshot of a legal entity's nine inspection reports (spec F12, T12), kept as score_snapshots keep a score:
+ * made once, never rewritten. What the reports say about the entity when it was made (its name, the as-of date, the
+ * active pack version, the compliance owners) is kept here and in cima_report_snapshot_owners, and each report's register
+ * as the CSV it generated, so a report made before an edit stays unchanged. A draft until someone other than whoever
+ * generated it approves it; approving keeps each report's PDF as well. A trigger refuses every change to an approved
+ * snapshot, every row added to it and every deletion but its legal entity's or workspace's; a draft may be deleted, as
+ * removing a person's data does (drizzle/0052).
+ */
+export const cimaReportSnapshots = pgTable(
+  'cima_report_snapshots',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    legalName: text('legal_name').notNull(),
+    /** The day the reports describe, in the entity's time zone. */
+    asOf: date('as_of', {mode: 'string'}).notNull(),
+    /** The pack version active when it was made, whose clauses the reports cite; null: none was active, a gap. */
+    packId: uuid('pack_id'),
+    packVersion: integer('pack_version'),
+    generatedByUserId: uuid('generated_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    generatedByName: text('generated_by_name').notNull(),
+    generatedAt: timestamp('generated_at', {withTimezone: true}).notNull(),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_snapshots_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_report_snapshots_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_report_snapshots_pack_fk', columns: [t.packId, t.entityId, t.workspaceId], foreignColumns: [controlPacks.id, controlPacks.entityId, controlPacks.workspaceId]}),
+    check('cima_report_snapshots_pack_has_version', sql`(${t.packId} is null) = (${t.packVersion} is null)`),
+    check('cima_report_snapshots_approval_complete', sql`num_nonnulls(${t.approvedByName}, ${t.approvedAt}) in (0, 2)`),
+    index('cima_report_snapshots_entity_idx').on(t.workspaceId, t.entityId, t.generatedAt),
+  ],
+);
+
+/** [106] The entity's compliance owners when a snapshot was made, by name, in the order its reports list them. */
+export const cimaReportSnapshotOwners = pgTable(
+  'cima_report_snapshot_owners',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_snapshot_owners_position_unique').on(t.snapshotId, t.position),
+    foreignKey({name: 'cima_report_snapshot_owners_snapshot_fk', columns: [t.snapshotId, t.entityId, t.workspaceId], foreignColumns: [cimaReportSnapshots.id, cimaReportSnapshots.entityId, cimaReportSnapshots.workspaceId]}).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [106] One report of a snapshot: its register as the CSV generated (the rows the PDF is drawn from) with its SHA-256 and
+ * row count, and once the snapshot is approved, the PDF as approved with its SHA-256.
+ */
+export const cimaReportSnapshotFiles = pgTable(
+  'cima_report_snapshot_files',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    reportKind: text('report_kind').$type<CimaReportKind>().notNull(),
+    rowCount: integer('row_count').notNull(),
+    csv: bytea('csv').notNull(),
+    csvSha256: text('csv_sha256').notNull(),
+    pdf: bytea('pdf'),
+    pdfSha256: text('pdf_sha256'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_snapshot_files_kind_unique').on(t.snapshotId, t.reportKind),
+    foreignKey({name: 'cima_report_snapshot_files_snapshot_fk', columns: [t.snapshotId, t.entityId, t.workspaceId], foreignColumns: [cimaReportSnapshots.id, cimaReportSnapshots.entityId, cimaReportSnapshots.workspaceId]}).onDelete('cascade'),
+    check('cima_report_snapshot_files_kind_allowed', oneOf(t.reportKind, CIMA_REPORT_KINDS)),
+    check('cima_report_snapshot_files_row_count', sql`${t.rowCount} >= 0`),
+    check('cima_report_snapshot_files_csv_sha256_hex', sql`${t.csvSha256} ~ '^[0-9a-f]{64}$'`),
+    check('cima_report_snapshot_files_pdf_sha256_hex', sql`${t.pdfSha256} ~ '^[0-9a-f]{64}$'`),
+    check('cima_report_snapshot_files_pdf_has_sha256', sql`(${t.pdf} is null) = (${t.pdfSha256} is null)`),
+  ],
+);
+
+/**
+ * [106] An evidence version a snapshot's reports cite, every one, and whether it was usable when the snapshot was made (a
+ * clean file whose bytes were kept, of a record not archived). The snapshot's bundle attaches only the usable ones, never a
+ * later version; the manifest names the rest, and a usable one whose bytes are no longer kept, by its SHA-256.
+ */
+export const cimaReportSnapshotEvidence = pgTable(
+  'cima_report_snapshot_evidence',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    evidenceVersionId: uuid('evidence_version_id').notNull(),
+    isUsable: boolean('is_usable').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_snapshot_evidence_version_unique').on(t.snapshotId, t.evidenceVersionId),
+    foreignKey({name: 'cima_report_snapshot_evidence_snapshot_fk', columns: [t.snapshotId, t.entityId, t.workspaceId], foreignColumns: [cimaReportSnapshots.id, cimaReportSnapshots.entityId, cimaReportSnapshots.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_report_snapshot_evidence_version_fk', columns: [t.evidenceVersionId, t.entityId, t.workspaceId], foreignColumns: [evidenceVersions.id, evidenceVersions.entityId, evidenceVersions.workspaceId]}).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [106] A short-lived, single-use link to download a report or the bundle, of a snapshot or of the current state
+ * (`snapshot_id` null), for the person or key that asked for it; only its token's hash is kept (as [95]'s evidence links).
+ */
+export const cimaReportDownloadLinks = pgTable(
+  'cima_report_download_links',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    snapshotId: uuid('snapshot_id'),
+    /** Null: every report, as the ZIP bundle. */
+    reportKind: text('report_kind').$type<CimaReportKind>(),
+    format: text('format').$type<ReportFormat>().notNull(),
+    isRedacted: boolean('is_redacted').notNull().default(false),
+    tokenHash: text('token_hash').notNull(),
+    userId: uuid('user_id').references(() => users.id, {onDelete: 'cascade'}),
+    keyId: uuid('key_id'),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+    usedAt: timestamp('used_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_download_links_token_hash_unique').on(t.tokenHash),
+    foreignKey({name: 'cima_report_download_links_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_report_download_links_snapshot_fk', columns: [t.snapshotId, t.entityId, t.workspaceId], foreignColumns: [cimaReportSnapshots.id, cimaReportSnapshots.entityId, cimaReportSnapshots.workspaceId]}).onDelete('cascade'),
+    check('cima_report_download_links_one_holder', sql`num_nonnulls(${t.userId}, ${t.keyId}) = 1`),
+    check('cima_report_download_links_kind_allowed', oneOf(t.reportKind, CIMA_REPORT_KINDS)),
+    check('cima_report_download_links_format_allowed', oneOf(t.format, REPORT_FORMATS)),
+    check('cima_report_download_links_bundle_is_zip', sql`(${t.format} = ${sql.raw(`'${REPORT_FORMAT.zip}'`)}) = (${t.reportKind} is null)`),
   ],
 );
 

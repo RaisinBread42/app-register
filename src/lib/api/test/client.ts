@@ -198,6 +198,12 @@ import * as cimaSecurityTaskRoute from '@/app/api/cima/entities/[id]/security/ta
 import * as cimaSecurityTaskApproveRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/approve/route';
 import * as cimaSecurityImportRoute from '@/app/api/cima/entities/[id]/security/results/import/route';
 import * as cimaSecurityImportDryRunRoute from '@/app/api/cima/entities/[id]/security/results/import/dry-run/route';
+import * as cimaReportsRoute from '@/app/api/cima/entities/[id]/reports/route';
+import * as cimaReportRoute from '@/app/api/cima/entities/[id]/reports/[kind]/route';
+import * as cimaReportSnapshotsRoute from '@/app/api/cima/entities/[id]/report-snapshots/route';
+import * as cimaReportSnapshotApproveRoute from '@/app/api/cima/entities/[id]/report-snapshots/[snapshotId]/approve/route';
+import * as cimaReportLinksRoute from '@/app/api/cima/entities/[id]/report-links/route';
+import * as cimaReportDownloadRoute from '@/app/api/cima/entities/[id]/report-downloads/[token]/route';
 import * as cimaContinuityPlansRoute from '@/app/api/cima/entities/[id]/continuity-plans/route';
 import * as cimaContinuityPlanRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/route';
 import * as cimaContinuityPlanProviderRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/providers/[providerId]/route';
@@ -205,7 +211,7 @@ import * as cimaContinuityPlanExercisesRoute from '@/app/api/cima/entities/[id]/
 import * as cimaExerciseResultRoute from '@/app/api/cima/entities/[id]/exercises/[exerciseId]/result/route';
 import * as cimaArrangementExitTasksRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/exit-tasks/route';
 import * as cimaExitTaskCompleteRoute from '@/app/api/cima/entities/[id]/exit-tasks/[taskId]/complete/route';
-import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, OCTET_STREAM, ZIP_CONTENT_TYPE} from '@/lib/constants';
+import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, OCTET_STREAM, PDF_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
 /** Test-only: sends requests straight to the route handlers, as Next.js would. */
@@ -367,6 +373,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/security/results/import': cimaSecurityImportRoute,
   '/api/cima/entities/{id}/security/results/import/dry-run': cimaSecurityImportDryRunRoute,
   // [104] Continuity plans, recovery exercises and exit tasks.
+  '/api/cima/entities/{id}/reports': cimaReportsRoute,
+  '/api/cima/entities/{id}/reports/{kind}': cimaReportRoute,
+  '/api/cima/entities/{id}/report-snapshots': cimaReportSnapshotsRoute,
+  '/api/cima/entities/{id}/report-snapshots/{snapshotId}/approve': cimaReportSnapshotApproveRoute,
+  '/api/cima/entities/{id}/report-links': cimaReportLinksRoute,
+  '/api/cima/entities/{id}/report-downloads/{token}': cimaReportDownloadRoute,
   '/api/cima/entities/{id}/continuity-plans': cimaContinuityPlansRoute,
   '/api/cima/entities/{id}/continuity-plans/{planId}': cimaContinuityPlanRoute,
   '/api/cima/entities/{id}/continuity-plans/{planId}/providers/{providerId}': cimaContinuityPlanProviderRoute,
@@ -483,9 +495,9 @@ export async function callApi(
   const response = await handler(new Request(`http://localhost${url}`, {method, headers, body}), {
     params: Promise.resolve(params),
   });
-  // [41] A ZIP answer is bytes, as is [95] a downloaded evidence file; [39] a CSV export answers text; everything else answers JSON.
+  // [41] A ZIP answer is bytes, as is [95] a downloaded evidence file and [106] a report's PDF; [39] a CSV export answers text; everything else answers JSON.
   const contentType = response.headers.get(API_HEADER.contentType) ?? '';
-  if (contentType === ZIP_CONTENT_TYPE || contentType === OCTET_STREAM || contentType.startsWith('image/')) {
+  if (contentType === ZIP_CONTENT_TYPE || contentType === OCTET_STREAM || contentType === PDF_CONTENT_TYPE || contentType.startsWith('image/')) {
     const call = {status: response.status, body: Buffer.from(await response.arrayBuffer()), headers: response.headers};
     expectMatchesSpec(template, method, call);
     return call;

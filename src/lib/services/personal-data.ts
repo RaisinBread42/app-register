@@ -21,6 +21,7 @@ import {
   cimaIncidentCorrections,
   cimaIncidentNotifications,
   cimaDueDiligenceExceptions,
+  cimaReportSnapshots,
   cimaRisks,
   controlPacks,
   digestDeliveries,
@@ -40,6 +41,7 @@ import {
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
+import {lockReportSnapshots} from './cima-report-snapshots';
 import {NotFoundError, ValidationError} from './errors';
 import {getPerson, type PersonView} from './people';
 
@@ -73,6 +75,8 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
     throw new NotFoundError('Person not found');
   }
   await db.transaction(async (tx) => {
+    // [106] First, so no snapshot is being generated from records that still name them (see lockReportSnapshots).
+    await lockReportSnapshots(tx, workspaceId);
     const [person] = await tx
       .select()
       .from(people)
@@ -104,6 +108,9 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
       .set({name: REMOVED_PERSON_NAME, email: removedEmail(personId), status: PERSON_STATUS.left, leftOn: person.leftOn ?? today})
       .where(eq(people.id, personId));
     await removeCopiedSignInName(tx, workspaceId, person.email);
+    // [106] Draft report snapshots copy names into their frozen reports, and are drawn again from the live records: they
+    // are deleted, with their files, owners and cited evidence. An approved snapshot is a frozen record and stays.
+    await tx.delete(cimaReportSnapshots).where(and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNull(cimaReportSnapshots.approvedAt)));
     await tx.delete(alertRecipients).where(and(eq(alertRecipients.workspaceId, workspaceId), eq(alertRecipients.personId, personId)));
     await tx.delete(digestRecipients).where(and(eq(digestRecipients.workspaceId, workspaceId), eq(digestRecipients.personId, personId)));
     await tx.insert(auditEvents).values({

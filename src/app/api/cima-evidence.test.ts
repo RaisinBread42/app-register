@@ -5,6 +5,7 @@ import {and, eq} from 'drizzle-orm';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import CimaEvidencePage from '@/app/(register)/governance/cima/[entityId]/evidence/page';
+import {GET as downloadPage} from '@/app/(register)/governance/cima/[entityId]/evidence/[evidenceId]/download/route';
 import {
   API_HEADER,
   AUDIT_ACTION,
@@ -13,6 +14,7 @@ import {
   DOWNLOAD_CSP,
   ENTITY_ROLE,
   ENV,
+  FETCH_SITE,
   EVIDENCE_DOWNLOAD_LINK_MS,
   EVIDENCE_DOWNLOAD_RATE_LIMIT,
   EVIDENCE_FILE_MAX_BYTES,
@@ -446,6 +448,21 @@ describe('[95] CIMA evidence vault and findings', () => {
     expect((await linkFor(id, tokens.otherAdmin)).status).toBe(404);
     expect((await eventsOf(id)).filter((event) => event.action === AUDIT_ACTION.evidenceDownloaded)).toEqual([{action: AUDIT_ACTION.evidenceDownloaded, fromValue: null, toValue: '1', note: null, actor: 'Ada Auditor'}]);
     expect(JSON.stringify(await t.db.select().from(auditEvents))).not.toContain(link.url.split('/').at(-1));
+  });
+
+  it('security: an evidence download another site asks for is refused before any link is made', async () => {
+    vi.stubEnv(ENV.appUrl, 'http://app.example.test');
+    const send = vi.fn(async () => Response.json({error: 'Not found'}, {status: 404}));
+    vi.stubGlobal('fetch', send);
+    const evidenceId = newId();
+    const ask = (site: string) =>
+      downloadPage(new Request(`http://app.example.test/governance/cima/${harbour}/evidence/${evidenceId}/download`, {headers: {[API_HEADER.secFetchSite]: site}}), {params: Promise.resolve({entityId: harbour, evidenceId})});
+    for (const site of ['cross-site', 'same-site']) {
+      expect((await ask(site)).status, site).toBe(403);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect((await ask(FETCH_SITE.none)).status).toBe(404);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('AC5: an uploaded file alone never verifies a control: a person other than who added it, with the right role, must review the current version, for every control it is linked to', async () => {

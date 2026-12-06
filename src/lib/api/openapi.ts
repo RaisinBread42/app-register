@@ -299,6 +299,18 @@ import {
   BOARD_ACTION_STATUSES,
   BOARD_TITLE_MAX_LENGTH,
 } from '@/lib/constants';
+import {
+  CIMA_REPORT_KINDS,
+  CSV_CONTENT_TYPE,
+  PDF_CONTENT_TYPE,
+  REPORT_DOWNLOAD_LINK_MS,
+  REPORT_EXPORT_RATE_LIMIT,
+  REPORT_FLAG_ON,
+  REPORT_FORMATS,
+  REPORT_PDF_ROWS_MAX,
+  REPORT_RATE_WINDOW_MS,
+  REPORT_STATUSES,
+} from '@/lib/constants';
 
 /**
  * Hand-written OpenAPI 3.1 document for every route in `src/app/api/`.
@@ -1551,6 +1563,27 @@ const schemas = {
     recordedByName: nullable('string'),
     recordedAt: nullable('string', {format: 'date-time'}),
     createdAt: timestamp,
+  }),
+  ReportSnapshot: strict({
+    id,
+    asOf: {...day, description: "The entity's day its records were read on"},
+    packVersion: {...nullable('integer'), description: 'The active control pack version its clauses come from; null: no active pack, a gap'},
+    status: {type: 'string', enum: [...REPORT_STATUSES], description: 'Draft until someone other than its generator approves it; approved never changes'},
+    generatedByUserId: nullable('string', {format: 'uuid'}),
+    generatedByName: text,
+    generatedAt: timestamp,
+    approvedByName: nullable('string'),
+    approvedAt: nullable('string', {format: 'date-time'}),
+    files: {
+      type: 'array',
+      description: 'The nine reports, in order, as frozen',
+      items: strict({
+        kind: {type: 'string', enum: [...CIMA_REPORT_KINDS]},
+        rowCount: {type: 'integer', minimum: 0},
+        csvSha256: {type: 'string', pattern: '^[0-9a-f]{64}$'},
+        pdfSha256: {...nullable('string'), description: 'The approved PDF; null until approved'},
+      }),
+    },
   }),
   ExitTask: strict({
     id,
@@ -4305,6 +4338,143 @@ export const openApiSpec = {
         summary: '[101] Verify a completed board action, which closes it (compliance owner or independent reviewer, signed in). Never the person who completed it (403). An open or verified action is a 400. An audit event',
         parameters: [pathId('id', 'Legal entity id'), pathId('actionId', 'Board action id'), idempotencyKey],
         responses: {200: json(strict({register: ref('AssessmentRegister')}), 'Verified'), ...entityErrors},
+      },
+    },
+    // [106] Inspection reports, snapshots and the bundle (spec F12, T12).
+    '/api/cima/entities/{id}/reports': {
+      get: {
+        summary: "[106] The nine inspection reports of the entity's current state, with how many records and unresolved gaps each holds. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {
+          200: json(
+            strict({
+              asOf: day,
+              reports: {
+                type: 'array',
+                items: strict({kind: {type: 'string', enum: [...CIMA_REPORT_KINDS]}, title: text, rowCount: {type: 'integer', minimum: 0}, gapCount: {type: 'integer', minimum: 0}}),
+              },
+            }),
+            'Reports',
+          ),
+          401: errors[401],
+          403: entityErrors[403],
+          404: entityErrors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/cima/entities/{id}/reports/{kind}': {
+      get: {
+        summary: `[106] Preview one report as it will download: its cover (legal entity, as-of date, pack version, scope, owner, approval status, the inspection-aid label), register (the first ${REPORT_PDF_ROWS_MAX} rows), unresolved gaps, evidence references, source clauses and exclusions. Of the current state (always Draft), or of a snapshot (?snapshot=id); ?redacted=true leaves out sensitive values. Anyone with a role on the entity`,
+        parameters: [
+          pathId('id', 'Legal entity id'),
+          {name: 'kind', in: 'path', required: true, schema: {type: 'string', enum: [...CIMA_REPORT_KINDS]}},
+          {name: 'snapshot', in: 'query', required: false, schema: {type: 'string', format: 'uuid'}},
+          {name: 'redacted', in: 'query', required: false, schema: {type: 'string', enum: [REPORT_FLAG_ON]}},
+        ],
+        responses: {
+          200: json(
+            strict({
+              kind: {type: 'string', enum: [...CIMA_REPORT_KINDS]},
+              status: {type: 'string', enum: [...REPORT_STATUSES]},
+              rowCount: {type: 'integer', minimum: 0},
+              report: strict({
+                title: text,
+                cover: {type: 'array', items: strict({label: text, value: text})},
+                sections: {
+                  type: 'array',
+                  items: strict({
+                    title: text,
+                    blocks: {
+                      type: 'array',
+                      items: strict(
+                        {
+                          heading: text,
+                          lines: {type: 'array', items: text},
+                          table: strict({columns: {type: 'array', items: text}, rows: {type: 'array', items: {type: 'array', items: text}}, more: {type: 'integer', minimum: 0}}),
+                          empty: text,
+                        },
+                        ['heading', 'lines', 'table', 'empty'],
+                      ),
+                    },
+                  }),
+                },
+              }),
+            }),
+            'Preview',
+          ),
+          401: errors[401],
+          403: entityErrors[403],
+          404: entityErrors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/cima/entities/{id}/report-snapshots': {
+      get: {
+        summary: "[106] The entity's report snapshots, newest first. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({snapshots: {type: 'array', items: ref('ReportSnapshot')}}), 'Snapshots'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: `[106] Freeze all nine reports as they stand now (compliance owner or contributor, signed in: an API key or an agent is a 403). A draft until someone else approves it. Not on an archived entity (400). At most ${REPORT_EXPORT_RATE_LIMIT} per person every ${REPORT_RATE_WINDOW_MS / 60_000} minutes (429). An audit event`,
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {
+          201: json(strict({snapshot: ref('ReportSnapshot')}), 'Generated'),
+          ...entityErrors,
+          429: json(ref('Error'), 'Too many snapshots by this person: try again after Retry-After seconds'),
+        },
+      },
+    },
+    '/api/cima/entities/{id}/report-snapshots/{snapshotId}/approve': {
+      post: {
+        summary: '[106] Approve a draft snapshot (compliance owner or independent reviewer, signed in). Never the person who generated it, an API key or an agent (403). Its PDFs are stored as approved and it never changes again; approving it again is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('snapshotId', 'Report snapshot id'), idempotencyKey],
+        responses: {200: json(strict({snapshot: ref('ReportSnapshot')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/report-links': {
+      post: {
+        summary: `[106] A single-use link to download one report (PDF or CSV, kind required) or the inspection bundle (ZIP: every report, a manifest of file names, SHA-256 and record ids, and the evidence files; no kind), of a snapshot (snapshotId) or of the current state, redacted when isRedacted. For this person or key only, valid ${REPORT_DOWNLOAD_LINK_MS / 60_000} minutes. Anyone with a role on the entity; at most ${REPORT_EXPORT_RATE_LIMIT} per person every ${REPORT_RATE_WINDOW_MS / 60_000} minutes, counted before the request is checked (429). Safe to repeat`,
+        parameters: [pathId('id', 'Legal entity id')],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  snapshotId: {type: ['string', 'null'], format: 'uuid'},
+                  kind: {type: ['string', 'null'], enum: [...CIMA_REPORT_KINDS, null]},
+                  format: {type: 'string', enum: [...REPORT_FORMATS]},
+                  isRedacted: {type: 'boolean'},
+                },
+                ['format'],
+              ),
+            },
+          },
+        },
+        responses: {
+          200: json(strict({link: strict({url: text, expiresAt: timestamp, fileName: text})}), 'Link'),
+          ...entityErrors,
+          429: json(ref('Error'), 'Too many downloads by this person: try again after Retry-After seconds'),
+        },
+      },
+    },
+    '/api/cima/entities/{id}/report-downloads/{token}': {
+      get: {
+        summary: '[106] The report or bundle behind a download link: once, for the person or key it was made for, while it lasts. Always an attachment (nosniff, never cached); an audit event records the export with the file name and its SHA-256. Any other link is a 404',
+        parameters: [pathId('id', 'Legal entity id'), {name: 'token', in: 'path', required: true, schema: text}],
+        responses: {
+          200: {
+            description: 'The file, as an attachment',
+            content: {
+              [PDF_CONTENT_TYPE]: {schema: {type: 'string', format: 'binary'}},
+              [CSV_CONTENT_TYPE]: {schema: {type: 'string'}},
+              [ZIP_CONTENT_TYPE]: {schema: {type: 'string', format: 'binary'}},
+            },
+          },
+          ...entityErrors,
+        },
       },
     },
     // [104] Continuity plans, recovery exercises and exit tasks (spec F08, T08).

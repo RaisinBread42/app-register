@@ -20,7 +20,7 @@ const EMPTY_TITLES: Record<string, string> = {
   'Evidence & Findings': 'No evidence yet',
   // [101] No schedule is set and nothing is assessed yet.
   'Assessment & board': 'No assessment yet',
-  Reports: 'No reports yet',
+  Reports: 'No snapshots yet',
 };
 
 const tabLink = (page: Page, name: string) => page.getByRole('navigation').filter({has: page.getByRole('link', {name: 'Controls', exact: true})}).getByRole('link', {name, exact: true});
