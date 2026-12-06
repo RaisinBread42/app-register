@@ -139,14 +139,15 @@ times again and commit `scripts/test-durations.json`:
   times two parts apart, and the step logs both: "Waited N s for the scanner to start; the scan took M s".
 - **The scan** (AC5's budget: under 15 s). The step warns above 15 s.
   - Measured before merge, against fakes on 127.0.0.1 (this machine cannot reach UAT's clamd): a few milliseconds.
-  - On UAT, first deploy (6 Dec 2026, baf0467): 8 ms. Within budget.
+  - On UAT, first deploy (6 Dec 2026, baf0467): 8 ms, from the check's own answer (`scanMs`, read from
+    `GET /api/health/scanner` at 14:46 UTC); the step's log rounds it to 0 s. Within budget.
 - **The wait for clamd to start** (no budget of its own).
   - A deploy of a new commit starts a new replica, and clamd opens its port only after loading its signatures. So the
     check usually waits for clamd first, for up to 90 s. A re-run on the same commit can reuse the running replica,
     where clamd is already up and the wait is near 0.
   - That wait is part of the deploy's time, not the scan's.
-  - On UAT, first deploy (6 Dec 2026, baf0467): 1 s. clamd had loaded its signatures while the revision check and the
-    smoke test ran, so the step added about 1 s to the deploy.
+  - On UAT, first deploy (6 Dec 2026, baf0467): 1 s (`startupWaitMs` 1006). clamd was still loading when the step
+    started and opened its port about 1 s later, so the step added about 1 s to the deploy.
 
 ## Still over budget: next fixes, by payoff
 

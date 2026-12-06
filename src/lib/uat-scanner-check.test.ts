@@ -94,7 +94,7 @@ describe('[139] Deploy UAT: prove a real ClamAV scan', () => {
     const result = await runStep(answer(HTTP_STATUS.ok, stale));
     expect(result.code).toBe(0);
     expect(result.lines.at(-1)).toBe(
-      '::warning::The signatures ClamAV loaded at start-up (version 27480) are from 2026-12-05T09:24:02.000Z, more than 3 days old. They come with the clamav image, fixed at its import date: check the clamav container\'s log for "Database correctly reloaded" (freshclam\'s update loaded), or import the image again.',
+      '::warning::The signatures ClamAV loaded at start-up (version 27480) are from 2026-12-05T09:24:02.000Z, more than 3 days old. They come with the clamav image, fixed at its upstream build (copied once into the registry): check the clamav container\'s log for "Database correctly reloaded" (freshclam\'s update loaded; run the UAT ClamAV log workflow), or import the image again.',
     );
   });
 
