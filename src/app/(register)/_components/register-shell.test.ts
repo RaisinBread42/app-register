@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({push: vi.fn(), replace: vi.fn(), refresh: vi.fn()}),
   usePathname: () => '/applications',
 }));
-vi.mock('../actions', () => ({removeDemoDataAction: vi.fn(), switchWorkspaceAction: vi.fn(), changePasswordAction: vi.fn(), signOutAction: vi.fn()}));
+vi.mock('../actions', () => ({removeDemoDataAction: vi.fn(), switchWorkspaceAction: vi.fn(), joinInvitationAction: vi.fn(), changePasswordAction: vi.fn(), signOutAction: vi.fn()}));
 
 const WORKSPACE = {id: 'ws-1', name: 'Default workspace'};
 const USER = {id: 'user-1', name: 'Alex Morgan', email: 'alex@example.test', role: MEMBER_ROLE.admin};
@@ -23,7 +23,7 @@ function renderShell({counts = {today: 3, apps: 8, notices: 7}, hasDemoData = fa
   const shell = {
     counts,
     user: USER,
-    workspaces: {current: WORKSPACE, mine: [{...WORKSPACE, role: MEMBER_ROLE.admin}]},
+    workspaces: {current: WORKSPACE, mine: [{...WORKSPACE, role: MEMBER_ROLE.admin}], invitations: []},
     hasDemoData,
     hasPasswordSignIn: true,
     children: createElement(PageFrame, frame),

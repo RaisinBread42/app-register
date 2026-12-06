@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import {VIEWPORTS} from './e2e-config';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME, tokenRgb} from './theme-colours';
 
 /**
  * [77] Applications matches its approved mockup; [117] rebuilt to the Figma "Recommended" frame (30:2598 light): the
@@ -14,15 +15,15 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
  * Fictional data only.
  */
 
-/** The [115] theme's light colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(88, 99, 201)';
-const TEXT_ACCENT = 'rgb(82, 93, 189)';
-const TEXT_PRIMARY = 'rgb(32, 38, 53)';
-const TEXT_SECONDARY = 'rgb(90, 103, 124)';
-const TEXT_WARNING = 'rgb(146, 96, 10)';
-const TEXT_ERROR = 'rgb(184, 50, 73)';
-const TEXT_SUCCESS = 'rgb(38, 122, 91)';
-const MUTED = 'rgb(240, 243, 248)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_ACCENT = THEME.textAccent;
+const TEXT_PRIMARY = THEME.textPrimary;
+const TEXT_SECONDARY = tokenRgb('--color-text-secondary');
+const TEXT_WARNING = THEME.textWarning;
+const TEXT_ERROR = THEME.textError;
+const TEXT_SUCCESS = THEME.textSuccess;
+const MUTED = THEME.backgroundMuted;
 
 /** A UTC date `days` from today, as the API takes dates. */
 const isoDay = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -75,7 +76,7 @@ const row = (page: Page, name: string) => table(page).locator('tbody tr').filter
 const colour = (locator: Locator) => locator.evaluate((element) => getComputedStyle(element).color);
 /** Each badge in a row as "text=variant". */
 const badges = (locator: Locator) => locator.locator('[data-variant]').evaluateAll((nodes) => nodes.map((node) => `${node.textContent}=${node.getAttribute('data-variant')}`));
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [69] AC2 method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [69] AC2 method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
     // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.
@@ -102,7 +103,7 @@ test('AC1 header: "5 active · 3 need attention · checked …" as one quiet lin
   const [guideBox, importBox, addBox] = [await guide.boundingBox(), await importCsv.boundingBox(), await add.boundingBox()];
   expect(guideBox!.x, 'the AI agent guide comes first').toBeLessThan(importBox!.x);
   expect(importBox!.x, 'then Import CSV, then Add application').toBeLessThan(addBox!.x);
-  expect(await colour(guide), 'the guide reads as a link (accent text, no fill)').toBe(TEXT_ACCENT);
+  expect(await colour(guide), 'the guide reads as a link (the accent\'s link text, no fill)').toBe(TEXT_ACCENT);
   expect(await primaries(page), 'one primary').toEqual(['Add application']);
   await expect(async () => {
     await page.mouse.move(0, 0);
@@ -208,6 +209,12 @@ test('AC3 filter row of secondary controls on the page, above the list: Type: an
   await page.getByRole('option', {name: 'Any notices'}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await expect(row(page, 'Fabrikam CRM')).toHaveCount(1);
+
+  // [117] "Not monitored" in Health opens that tab, which has no Health control: keyboard focus moves to the tab.
+  await health.click();
+  await page.getByRole('option', {name: 'Not monitored', exact: true}).click();
+  await expect(page.getByRole('tab', {name: /^Not monitored/, selected: true}), 'focus is on the tab the choice opened').toBeFocused();
+  await expect(health).toHaveCount(0);
   await page.context().close();
 });
 
@@ -294,7 +301,7 @@ test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", 
     }
     return null;
   });
-  expect(surface, 'on the list\'s own surface, not the page colour').toBe('rgb(255, 255, 255)');
+  expect(surface, 'on the list\'s own surface, not the page colour').toBe(THEME.backgroundSurface);
   // [117] The count and the order share one live region, so a new sort is announced too.
   const foot = page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'});
   await expect(foot).toBeVisible();

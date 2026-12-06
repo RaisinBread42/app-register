@@ -1,5 +1,6 @@
 import {expect, test, type Locator, type Page} from '@playwright/test';
 import {expectNoAxeViolations} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [69] Applications answers "What do we manage, and which ones need help?" (docs/design/screens.md): the view switch
@@ -8,12 +9,12 @@ import {expectNoAxeViolations} from './helpers';
  * the Figma frame (30:2598) shows. Runs on the seeded demo workspace. Fictional data only.
  */
 
-/** The [115] theme's light colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(88, 99, 201)';
-const TEXT_PRIMARY = 'rgb(32, 38, 53)';
-const TEXT_WARNING = 'rgb(146, 96, 10)';
-const TEXT_ERROR = 'rgb(184, 50, 73)';
-const TEXT_SUCCESS = 'rgb(38, 122, 91)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_PRIMARY = THEME.textPrimary;
+const TEXT_WARNING = THEME.textWarning;
+const TEXT_ERROR = THEME.textError;
+const TEXT_SUCCESS = THEME.textSuccess;
 
 /** The first background that is not transparent, from the element up: what the eye sees behind it. */
 const backgroundBehind = (locator: Locator) =>
@@ -69,7 +70,7 @@ test('AC1: the view switch and the search come first; by default the list is gro
 test('AC2: the page has exactly one primary button, Add application', async ({page}) => {
   await page.goto('/applications');
   await expect(page.getByRole('table', {name: 'Applications'})).toBeVisible();
-  // Anything visible and button-sized filled with the brand purple, traced to its control. The selected tab's thin
+  // Anything visible and button-sized filled with the accent, traced to its control. The selected tab's thin
   // underline is accent by design (brand.md); the closed dialogs' buttons are not on screen.
   const primaries = await page.evaluate((accent) => {
     // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.

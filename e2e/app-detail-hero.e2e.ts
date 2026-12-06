@@ -1,5 +1,6 @@
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
 import {expectNoAxeViolations} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [71] The application page answers "Is this application healthy, and why?" (docs/design/screens.md): its open notices
@@ -8,7 +9,7 @@ import {expectNoAxeViolations} from './helpers';
  */
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-const ACCENT = 'rgb(97, 44, 204)';
+const ACCENT = THEME.accent;
 const WORDS = '(critical of \\d+ open notices?|open notices?, none critical|open notices)';
 const HEADLINE = new RegExp(`^\\d+ ${WORDS}$`);
 /** The same headline inside a longer text, such as the whole hero's. */
@@ -50,7 +51,7 @@ test('AC2: the score shows in its own card, with its word and what lowers it', a
 test('AC3: the page has one primary button, the first "Review notice"', async ({page, request}) => {
   await openApp(page, request, 'Northwind Portal');
   const primaries = await page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);

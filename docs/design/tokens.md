@@ -49,13 +49,14 @@ Set with `npx astryx experimental theme editor set obsidian … --on <part>`; ea
 
 | Part | What changed |
 | --- | --- |
+| `app-shell` | `--color-background-body`, so the content area and every screen sit on the page background (Figma 30:2598, 32:4382); cards and tables keep their surface |
 | `side-nav` | Light `#EEF2F7` / dark `#10131B`; width 220px; padding 18px 12px 16px |
 | `side-nav-item` | Text and icons `#4F5C71` / `#ABB5C8`, weight 500, min-height 34px; selected: `--color-accent-muted` fill, primary text, weight 600 |
 | `side-nav-section` | 2px between items; its title 11px, weight 500, secondary |
 | `card` | Light: `--color-border-emphasized` border, no shadow. Dark: no border |
-| `table-header-cell`, `table-cell`, `table-row` | Header on `--color-background-muted` in secondary text, weight 500; row lines `--color-border`; hover `#F7F8FB` / `#212736` |
-| `badge` | Weight 500; neutral on `--color-background-muted` in `#4F5C71` / `#ABB5C8` |
-| `button` | Weight 500; secondary on `--color-background-muted` with a `--color-border-emphasized` border and primary text |
+| `table-header-cell`, `table-cell`, `table-row`, `table-body` | Header on `--color-background-muted` in secondary text, weight 500; row lines `--color-border`; hover `#F7F8FB` / `#212736`. Inside `table-body`, `--color-background-muted` is the table's own surface (`#FFFFFF` / `#1B202C`), so a group header row sits on the list's surface, not on a muted band |
+| `badge` | Weight 500; neutral on `#F0F3F8` / `#252C3B` (the muted values, set per mode so a badge in a table row keeps its fill) in `#4F5C71` / `#ABB5C8` |
+| `button` | Weight 500; secondary on `#F0F3F8` / `#252C3B` (hover `#E4E9F1` / `#2C3446`) with a `--color-border-emphasized` border and primary text. The fills are set per mode, not as the token: a toast's inverted side takes the fill of its own scheme, so its Undo stays readable |
 | `inputs` | `--color-border-emphasized` border |
 | `tab` | `#4F5C71` / `#ABB5C8`, weight 500; selected in primary text |
 | `avatar-fallback` | `--color-accent-muted` fill, accent text, weight 600 |
@@ -80,5 +81,5 @@ Every status is shown with a word as well as a colour (spec §6). Contrast is ch
 - `src/lib/ui/theme-contrast.test.ts` checks WCAG AA (4.5:1) for the theme's text and status tokens on their surfaces, and [115] the shell's part colours (nav items, the selected item, counts, badges, table headers, tabs, buttons), in light and dark. `src/app/providers.test.ts` checks that the app pins no mode and that each scheme resolves to this palette. axe checks the contrast of what every screen renders, at 1280 and 360 px, in light and dark (`e2e/screens.e2e.ts`, `e2e/shell.e2e.ts`).
 - Status never shows by colour alone: badges carry a word (severity, status), scores sit next to a verdict.
 - Motion: Astryx components honour `prefers-reduced-motion` themselves (dialogs and drawers stop sliding, spinners slow down instead of freezing), so the app adds no global rule.
-- The keyboard focus ring is the Astryx default on every part, the side nav included.
+- The keyboard focus ring is the Astryx default on every part, the side nav included: the accent in light, and `#9AA8FA` in dark (`--focus-outline-color`), where the accent is under 3:1 on the muted and accent-muted surfaces. `theme-contrast.test.ts` checks the ring at 3:1 (WCAG 1.4.11) on the page, cards, muted, accent-muted and the side nav, in both modes.
 - Known: the resting input border is Figma's `#D9DFE9` on white (1.3:1) and `#333C4D` on `#1B202C` (1.5:1), below the 3:1 the theme editor asks of an edge. Every field has a label (visible, or read by screen readers for the compact list filters), and the field's fill differs from the page behind it.
