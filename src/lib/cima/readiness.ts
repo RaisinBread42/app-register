@@ -1,12 +1,18 @@
 import {
   APPLICABILITY,
+  ASSESSMENT_CYCLE_STATE,
+  ATTESTATION_RESULT,
   CONTROL_STATUS,
   CONTROL_STATUSES,
   EVIDENCE_STATE,
+  READINESS_LEVEL,
   SPEC_TEST_IDS,
   type Applicability,
+  type AssessmentCycleState,
+  type AttestationResult,
   type ControlStatus,
   type EvidenceState,
+  type ReadinessLevel,
 } from '@/lib/constants';
 
 /**
@@ -68,6 +74,24 @@ export function readiness(statuses: ControlStatus[]): Readiness {
   const verified = byStatus[CONTROL_STATUS.verified];
   const percent = applicable === 0 ? null : Math.floor((verified / applicable) * 100);
   return {applicable, verified, pendingApplicability, byStatus, percent, isFullyReady: applicable > 0 && verified === applicable && pendingApplicability === 0};
+}
+
+/** [101] What the annual assessment and the board add to readiness: where the cycle stands, the latest approved assessment's results and any board action past due. */
+export type AssessmentSignals = {cycle: AssessmentCycleState; latestResults: AttestationResult[]; hasOverdueBoardAction: boolean};
+
+/**
+ * [101] T06: readiness as a colour. Red when the annual assessment is overdue, a control has failed or is overdue, or the
+ * latest approved assessment attested a control not satisfied; amber for any other gap (no approved schedule, anything
+ * not verified, applicability still pending, nothing applicable, a control the latest approved assessment found only
+ * partly satisfied, a board action past due); green only when none of these holds.
+ */
+export function readinessLevel(readiness: Readiness, signals: AssessmentSignals): ReadinessLevel {
+  const {cycle, latestResults, hasOverdueBoardAction} = signals;
+  if (cycle === ASSESSMENT_CYCLE_STATE.overdue || readiness.byStatus[CONTROL_STATUS.failed] > 0 || readiness.byStatus[CONTROL_STATUS.overdue] > 0 || latestResults.includes(ATTESTATION_RESULT.notSatisfied)) {
+    return READINESS_LEVEL.red;
+  }
+  const hasGap = cycle === ASSESSMENT_CYCLE_STATE.notScheduled || !readiness.isFullyReady || latestResults.includes(ATTESTATION_RESULT.partiallySatisfied) || hasOverdueBoardAction;
+  return hasGap ? READINESS_LEVEL.amber : READINESS_LEVEL.green;
 }
 
 type SourceMetadata = {docTitle: string; docVersion: string; sourceUrl: string; retrievedOn: string | null; clauseRef: string; clauseText: string; classification: string};

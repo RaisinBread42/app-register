@@ -5,7 +5,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AUDIT_ACTION, MATCH_STATUS, MEMBER_ROLE} from '@/lib/constants';
 import {callApi, ROUTES} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {apiKeys, apps, auditEvents, workspaces} from '@/lib/db/schema';
+import {apiKeys, apps, auditEvents, cimaAssessments, cimaBoardActions, cimaBoardDecisions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -105,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string; assessment: string; decision: string; boardAction: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -151,6 +151,11 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
+    // [101] An annual assessment of it, against its pack, and a board decision with a follow-up action (stored directly: a schedule and an active pack are set up in cima-assessments.test.ts).
+    const [assessmentId, decisionId, boardActionId] = [newId(), newId(), newId()];
+    await t.db.insert(cimaAssessments).values({id: assessmentId, workspaceId: first.workspaceId, entityId: entity.id, packId: pack.id, dueOn: '2027-03-31', requiresIndependence: true, startedByName: 'Morgan Admin'});
+    await t.db.insert(cimaBoardDecisions).values({id: decisionId, workspaceId: first.workspaceId, entityId: entity.id, assessmentId, decidedOn: '2026-11-30', title: 'Contoso Trust board: fund a second site', recordedByName: 'Morgan Admin'});
+    await t.db.insert(cimaBoardActions).values({id: boardActionId, workspaceId: first.workspaceId, entityId: entity.id, decisionId, title: 'Contoso Trust: price two sites'});
     // [103] Its technical security evidence tasks (set up by A's Admin, signed in: an API key cannot); one of them.
     const securityTask = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
     // [104] A continuity plan covering that asset and provider, a recovery exercise scheduled for it, and an exit task of the arrangement.
@@ -182,6 +187,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       agreement: agreement.id,
       clause: agreement.current.clauses[0].id,
       obligation: obligation.id,
+      assessment: assessmentId,
+      decision: decisionId,
+      boardAction: boardActionId,
       securityTask: securityTask.id,
       plan: plan.id,
       exercise: exercise.id,
@@ -221,6 +229,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{agreementId}', a.agreement)
       .replace('{clauseId}', a.clause)
       .replace('{obligationId}', a.obligation)
+      .replace('{assessmentId}', a.assessment)
+      .replace('{decisionId}', a.decision)
+      .replace('{actionId}', a.boardAction)
       .replace('{planId}', a.plan)
       .replace('{exerciseId}', a.exercise)
       // Two kinds of task share the parameter name: [103] security evidence tasks and [104] exit tasks.

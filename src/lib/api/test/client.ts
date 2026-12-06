@@ -178,6 +178,17 @@ import * as cimaFindingsRoute from '@/app/api/cima/entities/[id]/findings/route'
 import * as cimaFindingRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/route';
 import * as cimaFindingRetestsRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/retests/route';
 import * as cimaFindingCloseRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/close/route';
+import * as cimaAssessmentsRoute from '@/app/api/cima/entities/[id]/assessments/route';
+import * as cimaAssessmentRoute from '@/app/api/cima/entities/[id]/assessments/[assessmentId]/route';
+import * as cimaAssessmentAttestationsRoute from '@/app/api/cima/entities/[id]/assessments/[assessmentId]/attestations/route';
+import * as cimaAssessmentSubmitRoute from '@/app/api/cima/entities/[id]/assessments/[assessmentId]/submit/route';
+import * as cimaAssessmentReturnRoute from '@/app/api/cima/entities/[id]/assessments/[assessmentId]/return/route';
+import * as cimaAssessmentApproveRoute from '@/app/api/cima/entities/[id]/assessments/[assessmentId]/approve/route';
+import * as cimaAssessmentScheduleRoute from '@/app/api/cima/entities/[id]/assessment-schedule/route';
+import * as cimaBoardDecisionsRoute from '@/app/api/cima/entities/[id]/board-decisions/route';
+import * as cimaBoardDecisionActionsRoute from '@/app/api/cima/entities/[id]/board-decisions/[decisionId]/actions/route';
+import * as cimaBoardActionCompleteRoute from '@/app/api/cima/entities/[id]/board-actions/[actionId]/complete/route';
+import * as cimaBoardActionVerifyRoute from '@/app/api/cima/entities/[id]/board-actions/[actionId]/verify/route';
 import * as cimaSecurityRoute from '@/app/api/cima/entities/[id]/security/route';
 import * as cimaSecurityTasksRoute from '@/app/api/cima/entities/[id]/security/tasks/route';
 import * as cimaSecurityTaskRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/route';
@@ -331,6 +342,18 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/findings/{findingId}': cimaFindingRoute,
   '/api/cima/entities/{id}/findings/{findingId}/retests': cimaFindingRetestsRoute,
   '/api/cima/entities/{id}/findings/{findingId}/close': cimaFindingCloseRoute,
+  // [101]
+  '/api/cima/entities/{id}/assessments': cimaAssessmentsRoute,
+  '/api/cima/entities/{id}/assessments/{assessmentId}': cimaAssessmentRoute,
+  '/api/cima/entities/{id}/assessments/{assessmentId}/attestations': cimaAssessmentAttestationsRoute,
+  '/api/cima/entities/{id}/assessments/{assessmentId}/submit': cimaAssessmentSubmitRoute,
+  '/api/cima/entities/{id}/assessments/{assessmentId}/return': cimaAssessmentReturnRoute,
+  '/api/cima/entities/{id}/assessments/{assessmentId}/approve': cimaAssessmentApproveRoute,
+  '/api/cima/entities/{id}/assessment-schedule': cimaAssessmentScheduleRoute,
+  '/api/cima/entities/{id}/board-decisions': cimaBoardDecisionsRoute,
+  '/api/cima/entities/{id}/board-decisions/{decisionId}/actions': cimaBoardDecisionActionsRoute,
+  '/api/cima/entities/{id}/board-actions/{actionId}/complete': cimaBoardActionCompleteRoute,
+  '/api/cima/entities/{id}/board-actions/{actionId}/verify': cimaBoardActionVerifyRoute,
   '/api/cima/entities/{id}/security': cimaSecurityRoute,
   '/api/cima/entities/{id}/security/tasks': cimaSecurityTasksRoute,
   '/api/cima/entities/{id}/security/tasks/{taskId}': cimaSecurityTaskRoute,

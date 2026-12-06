@@ -569,6 +569,21 @@ export const API_SUB_ROUTE = {
   clauses: 'clauses',
   contractReminders: 'contract-reminders',
   /**
+   * [101] `/api/cima/entities/:id/assessments` (and `/:assessmentId`, `/:assessmentId/attestations`, `/submit`, `/return`,
+   * `/approve`), `/assessment-schedule`, `/board-decisions` (and `/:decisionId/actions`), and `/board-actions/:actionId`
+   * (`/complete`, `/verify`).
+   */
+  assessments: 'assessments',
+  assessmentSchedule: 'assessment-schedule',
+  attestations: 'attestations',
+  submit: 'submit',
+  return: 'return',
+  boardDecisions: 'board-decisions',
+  actions: 'actions',
+  boardActions: 'board-actions',
+  complete: 'complete',
+  verify: 'verify',
+  /**
    * [103] `/api/cima/entities/:id/security` (its tasks and notices), `/security/tasks` (set up, `/:taskId`,
    * `/:taskId/approve`) and `/security/results/import` (and `/dry-run`).
    */
@@ -583,7 +598,6 @@ export const API_SUB_ROUTE = {
   exercises: 'exercises',
   result: 'result',
   exitTasks: 'exit-tasks',
-  complete: 'complete',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -1007,6 +1021,27 @@ export const AUDIT_ACTION = {
   /** [98] The entity's contract reminder offsets were changed (from, to: the days before the notice deadline, largest first). */
   contractRemindersChanged: 'cima.contract_reminders_changed',
   /**
+   * [101] The annual self-assessment (spec F06, T06). Its schedule set and approved (subject: the entity; note: the field;
+   * from and to: its values), an assessment started (subject: the assessment; to: the due date of its cycle), changed
+   * (note: the fields; risk appetite by name only), a control attested (note: the control; from and to: the result),
+   * submitted, returned to draft, and approved (from and to: the status).
+   */
+  assessmentScheduleSet: 'cima.assessment_schedule_set',
+  assessmentStarted: 'cima.assessment_started',
+  assessmentChanged: 'cima.assessment_changed',
+  controlAttested: 'cima.control_attested',
+  assessmentSubmitted: 'cima.assessment_submitted',
+  assessmentReturned: 'cima.assessment_returned',
+  assessmentApproved: 'cima.assessment_approved',
+  /**
+   * [101] A board decision recorded (subject: the decision; to: the day it was taken), an action added to one (subject:
+   * the action; to: its due date), completed and verified (from and to: its status).
+   */
+  boardDecisionRecorded: 'cima.board_decision_recorded',
+  boardActionAdded: 'cima.board_action_added',
+  boardActionCompleted: 'cima.board_action_completed',
+  boardActionVerified: 'cima.board_action_verified',
+  /**
    * [103] Technical security evidence: the evidence tasks set up (subject: the entity; to: how many), a task changed (subject:
    * the task; note: the field; from and to), its policy cadence approved (to: months), and outside results imported (subject:
    * the entity; note: the counts). A failed result's finding and a retest are the finding's own events.
@@ -1065,6 +1100,10 @@ export const AUDIT_SUBJECT = {
   cimaAgreement: 'cima_agreement',
   agreementClause: 'agreement_clause',
   agreementObligation: 'agreement_obligation',
+  /** [101] An annual self-assessment of a legal entity, a board decision and a board action. */
+  cimaAssessment: 'cima_assessment',
+  boardDecision: 'cima_board_decision',
+  boardAction: 'cima_board_action',
   /** [103] A technical security evidence task of a legal entity. */
   securityTask: 'cima_security_task',
   /** [104] A continuity plan, a recovery exercise, and an exit task of an outsourcing arrangement. */
@@ -1782,6 +1821,8 @@ export const RESOURCE_KIND = {
   /** [98] A contract agreement: every write to it, its versions, clauses and obligations answers with it. And an entity's contract reminders. */
   cimaAgreement: 'cima_agreement',
   contractReminders: 'contract_reminders',
+  /** [101] A legal entity's assessments and board (its id is the entity's): every write answers with all of it as it is now. */
+  cimaAssessments: 'cima_assessments',
   /** [103] One technical security evidence task; the tasks set up (the entity's id); a CSV import of results (counts). */
   securityTask: 'cima_security_task',
   securityTasks: 'cima_security_tasks',
@@ -2432,6 +2473,10 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   AUDIT_SUBJECT.cimaAgreement,
   AUDIT_SUBJECT.agreementClause,
   AUDIT_SUBJECT.agreementObligation,
+  // [101]
+  AUDIT_SUBJECT.cimaAssessment,
+  AUDIT_SUBJECT.boardDecision,
+  AUDIT_SUBJECT.boardAction,
   // [104]
   AUDIT_SUBJECT.continuityPlan,
   AUDIT_SUBJECT.recoveryExercise,
@@ -2450,6 +2495,8 @@ export const CIMA_TAB = {
   incidents: 'incidents',
   continuity: 'continuity',
   evidence: 'evidence',
+  /** [101] The annual self-assessment, its attestations and the board's decisions and actions (spec F06). */
+  assessment: 'assessment',
   reports: 'reports',
   settings: 'settings',
 } as const;
@@ -3051,6 +3098,65 @@ export function cimaEvidenceItemRoute(entityId: string, param: EvidenceTabParam,
   return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}?${param}=${encodeURIComponent(id)}`;
 }
 
+// [101] CIMA annual self-assessment, per-control attestations, board decisions and actions (spec F06, T06, T11 and §4 Overview)
+/** An assessment is recorded in draft, submitted for approval, then approved (signed off). Approved means closed. */
+export const ASSESSMENT_STATUS = {draft: 'draft', submitted: 'submitted', approved: 'approved'} as const;
+export const ASSESSMENT_STATUSES = Object.values(ASSESSMENT_STATUS);
+export type AssessmentStatus = (typeof ASSESSMENT_STATUSES)[number];
+/** T06: where the entity stands against its approved schedule. No approved schedule is a gap, never a pass. */
+export const ASSESSMENT_CYCLE_STATE = {notScheduled: 'not_scheduled', scheduled: 'scheduled', dueSoon: 'due_soon', overdue: 'overdue'} as const;
+export const ASSESSMENT_CYCLE_STATES = Object.values(ASSESSMENT_CYCLE_STATE);
+export type AssessmentCycleState = (typeof ASSESSMENT_CYCLE_STATES)[number];
+/** Product default, labelled policy (C9): how many days ahead a date counts as coming up, and an assessment as due soon. */
+export const UPCOMING_DAYS = 30;
+/** What one control's attestation says. Satisfied needs current evidence a person reviewed and no open finding: a file alone never satisfies it (T06). */
+export const ATTESTATION_RESULT = {satisfied: 'satisfied', partiallySatisfied: 'partially_satisfied', notSatisfied: 'not_satisfied'} as const;
+export const ATTESTATION_RESULTS = Object.values(ATTESTATION_RESULT);
+export type AttestationResult = (typeof ATTESTATION_RESULTS)[number];
+/**
+ * T06: how someone worked on an assessment. Kept for good, never cleared by a return or a new attestation: nobody who
+ * started, changed, attested or ever submitted it approves it. (Where independence is required, nobody named in its
+ * responsible personnel as it stands approves it either: that is read from the personnel, not kept here.)
+ */
+export const ASSESSMENT_PART = {started: 'started', changed: 'changed', attested: 'attested', submitted: 'submitted'} as const;
+export const ASSESSMENT_PARTS = Object.values(ASSESSMENT_PART);
+export type AssessmentPart = (typeof ASSESSMENT_PARTS)[number];
+/** AC1: what a document linked to an assessment is. Each is an evidence record of the entity's vault ([95]). */
+export const ASSESSMENT_DOCUMENT_PURPOSE = {
+  policy: 'policy_document',
+  riskAppetite: 'risk_appetite',
+  independentAssurance: 'independent_assurance',
+  externalAssessment: 'external_assessment',
+} as const;
+export const ASSESSMENT_DOCUMENT_PURPOSES = Object.values(ASSESSMENT_DOCUMENT_PURPOSE);
+export type AssessmentDocumentPurpose = (typeof ASSESSMENT_DOCUMENT_PURPOSES)[number];
+/** T06: a board action is open until someone other than whoever completed it verifies it. Only verified closes it. */
+export const BOARD_ACTION_STATUS = {open: 'open', completed: 'completed', verified: 'verified'} as const;
+export const BOARD_ACTION_STATUSES = Object.values(BOARD_ACTION_STATUS);
+export type BoardActionStatus = (typeof BOARD_ACTION_STATUSES)[number];
+/** AC2: regulatory readiness as a colour. An overdue assessment, or a failed or overdue control, is red; any gap is amber. */
+export const READINESS_LEVEL = {red: 'red', amber: 'amber', green: 'green'} as const;
+export type ReadinessLevel = (typeof READINESS_LEVEL)[keyof typeof READINESS_LEVEL];
+export const ASSESSMENT_TEXT_MAX_LENGTH = 2000;
+export const BOARD_TITLE_MAX_LENGTH = 200;
+/** Most people one assessment names as responsible, and most documents it links. */
+export const ASSESSMENT_PERSONNEL_MAX = 20;
+export const ASSESSMENT_DOCUMENTS_MAX = 50;
+/** AC1: what an assessment still lacks. Each is a gap; unknown applicability and unattested controls keep it from being submitted. */
+export const ASSESSMENT_GAP = {
+  pendingApplicability: 'pending_applicability',
+  unattested: 'unattested',
+  policyDocument: 'policy_document',
+  riskAppetite: 'risk_appetite',
+  personnel: 'personnel',
+  independentAssurance: 'independent_assurance',
+} as const;
+export const ASSESSMENT_GAPS = Object.values(ASSESSMENT_GAP);
+export type AssessmentGap = (typeof ASSESSMENT_GAPS)[number];
+/** What an open board action still lacks: nobody accountable (none named, or they left), no due date, or past it. */
+export const BOARD_ACTION_GAP = {owner: 'owner', dueDate: 'due_date', overdue: 'overdue'} as const;
+export const BOARD_ACTION_GAPS = Object.values(BOARD_ACTION_GAP);
+export type BoardActionGap = (typeof BOARD_ACTION_GAPS)[number];
 // [103] CIMA technical security evidence (spec F07, T07; R2 §§7.2.3, 9, 12, 14; C9)
 /** AC1: the areas technical security evidence is kept for. Each entity has one evidence task per area. */
 export const SECURITY_AREA = {

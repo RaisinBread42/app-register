@@ -1,9 +1,12 @@
-import {and, asc, desc, eq, inArray, isNull} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull, ne} from 'drizzle-orm';
 import {
   APPLICABILITIES,
   APPLICABILITY,
+  ASSESSMENT_CYCLE_STATE,
+  ASSESSMENT_STATUS,
   AUDIT_ACTION,
   AUDIT_SUBJECT,
+  CONTROL_CADENCE,
   CONTROL_COVERAGE,
   CONTROL_RATIONALE_MAX_LENGTH,
   ENTITY_ACTION,
@@ -29,8 +32,9 @@ import {todayIn} from '@/lib/contract-dates';
 import {controlStatus, hasSourceMetadata, hasTests, readiness, type Readiness} from '@/lib/cima/readiness';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {auditEvents, controlPacks, entityControls, legalEntities, memberships, packChanges, packControls, users} from '@/lib/db/schema';
+import {auditEvents, cimaAssessmentAttestations, cimaAssessments, controlPacks, entityControls, legalEntities, memberships, packChanges, packControls, users} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
+import {assessmentCycle} from './cima-assessment-cycle';
 import {controlSignals, NO_SIGNALS, type ControlSignals, type LinkedEvidence, type LinkedFinding} from './cima-control-signals';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
@@ -186,12 +190,16 @@ export function changeSummaryText(changes: {change: PackChange}[], controlCount:
   return parts.length ? parts.join(', ') : 'No control changed';
 }
 
-/** A control's status from the entity's decision on it, the state of its pack version, and [95] its evidence and findings. */
+/**
+ * A control's status from the entity's decision on it, the state of its pack version, [95] its evidence and findings, and
+ * [101] the annual assessment: while it is overdue, every control checked each year is overdue too (T06).
+ */
 function statusOf(
   control: ControlRow,
   pack: PackRow,
   decision: DecisionRow | undefined,
   signals: ControlSignals,
+  isAssessmentOverdue: boolean,
 ): Pick<ControlView, 'applicability' | 'rationale' | 'isRationaleApproved' | 'decidedByUserId' | 'decidedByName' | 'approvedByName' | 'evidence' | 'linkedEvidence' | 'openFindings' | 'status'> {
   const isPackReviewed = pack.status !== PACK_STATUS.unreviewed;
   // A row that only names an owner holds no decision: applicability is still undecided.
@@ -210,7 +218,14 @@ function statusOf(
     evidence: signals.evidence,
     linkedEvidence: signals.linkedEvidence,
     openFindings: signals.openFindings,
-    status: controlStatus({applicability, isRationaleApproved, isFailed: signals.isFailed, isOverdue: false, evidence: signals.evidence, isReviewed: signals.isReviewed}),
+    status: controlStatus({
+      applicability,
+      isRationaleApproved,
+      isFailed: signals.isFailed,
+      isOverdue: isAssessmentOverdue && control.cadence === CONTROL_CADENCE.annual,
+      evidence: signals.evidence,
+      isReviewed: signals.isReviewed,
+    }),
   };
 }
 
@@ -249,7 +264,8 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
     .map((definition) => definition.key);
   const shown = shownVersions(packs, excludedKeys);
   const ids = packs.map((pack) => pack.id);
-  const [controls, changes, decisions, signals] = await Promise.all([
+  const today = todayIn(entity.timeZone, now);
+  const [controls, changes, decisions, signals, cycle] = await Promise.all([
     ids.length ? db.select().from(packControls).where(and(eq(packControls.workspaceId, workspaceId), inArray(packControls.packId, ids))) : [],
     ids.length ? db.select().from(packChanges).where(and(eq(packChanges.workspaceId, workspaceId), inArray(packChanges.packId, ids))).orderBy(asc(packChanges.controlRef)) : [],
     db
@@ -257,8 +273,10 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
       .from(entityControls)
       .leftJoin(users, eq(users.id, entityControls.ownerUserId))
       .where(and(eq(entityControls.workspaceId, workspaceId), eq(entityControls.entityId, entityId))),
-    controlSignals(db, workspaceId, entityId, todayIn(entity.timeZone, now)),
+    controlSignals(db, workspaceId, entityId, today),
+    assessmentCycle(db, workspaceId, entityId, today),
   ]);
+  const isAssessmentOverdue = cycle.state === ASSESSMENT_CYCLE_STATE.overdue;
   const byRef = new Map(decisions.map((row) => [row.decision.controlRef, row]));
   const shownIds = new Set(shown.map((pack) => pack.id));
   const packOf = new Map(packs.map((pack) => [pack.id, pack]));
@@ -273,7 +291,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
         id, packId, controlRef, sourceId, docTitle, docVersion, sourceUrl, retrievedOn, effectiveDate, clauseRef, clauseHeading, clauseText, classification, obligationType, featureId, cadence, cadenceBasis, requiredEvidence, coverage,
         packVersion: pack.version,
         isPreview: pack.isPreview,
-        ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS),
+        ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS, isAssessmentOverdue),
         owner: row?.decision.ownerUserId && row.ownerName ? {id: row.decision.ownerUserId, name: row.ownerName} : null,
       };
     });
@@ -451,18 +469,32 @@ export async function publishControlPack(
     const summary = changeSummaryText(changes, controls.length, !active);
     if (active) {
       await tx.update(controlPacks).set({status: PACK_STATUS.superseded, supersededAt: now}).where(eq(controlPacks.id, active.id));
+      // [101] An assessment not yet approved goes on against the new version; its attestations are by control reference.
+      await tx
+        .update(cimaAssessments)
+        .set({packId, updatedAt: now})
+        .where(and(eq(cimaAssessments.entityId, entityId), eq(cimaAssessments.packId, active.id), ne(cimaAssessments.status, ASSESSMENT_STATUS.approved)));
     }
     await tx
       .update(controlPacks)
       .set({status: PACK_STATUS.active, publishedByUserId: publisher.userId, publishedByName: publisher.name, publishedAt: now, changeSummary: summary})
       .where(eq(controlPacks.id, packId));
-    // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale.
+    // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale, and [101] attesting
+    // again in an assessment not yet approved: its earlier attestation no longer counts.
     const changedRefs = changes.filter((change) => change.change === PACK_CHANGE.changed).map((change) => change.controlRef);
     if (changedRefs.length > 0) {
       await tx
         .update(entityControls)
         .set({approvedByUserId: null, approvedByName: null, approvedAt: null, updatedAt: now})
         .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, changedRefs)));
+      const openAssessments = tx
+        .select({id: cimaAssessments.id})
+        .from(cimaAssessments)
+        .where(and(eq(cimaAssessments.entityId, entityId), eq(cimaAssessments.packId, packId), ne(cimaAssessments.status, ASSESSMENT_STATUS.approved)));
+      await tx
+        .update(cimaAssessmentAttestations)
+        .set({needsReattest: true})
+        .where(and(eq(cimaAssessmentAttestations.entityId, entityId), inArray(cimaAssessmentAttestations.assessmentId, openAssessments), inArray(cimaAssessmentAttestations.controlRef, changedRefs)));
     }
     if (changes.length > 0) {
       await tx.insert(packChanges).values(changes.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
@@ -524,7 +556,8 @@ export async function getEntityControl(db: AppDatabase, workspaceId: string, ent
   const control = await controlRow(db, workspaceId, entityId, controlId);
   const [pack] = await db.select().from(controlPacks).where(eq(controlPacks.id, control.packId));
   const [entity] = await db.select({timeZone: legalEntities.timeZone}).from(legalEntities).where(eq(legalEntities.id, entityId));
-  const signals = await controlSignals(db, workspaceId, entityId, todayIn(entity.timeZone, now));
+  const today = todayIn(entity.timeZone, now);
+  const [signals, cycle] = await Promise.all([controlSignals(db, workspaceId, entityId, today), assessmentCycle(db, workspaceId, entityId, today)]);
   const [row] = await db
     .select({decision: entityControls, ownerName: users.name})
     .from(entityControls)
@@ -535,7 +568,7 @@ export async function getEntityControl(db: AppDatabase, workspaceId: string, ent
     id, packId, controlRef, sourceId, docTitle, docVersion, sourceUrl, retrievedOn, effectiveDate, clauseRef, clauseHeading, clauseText, classification, obligationType, featureId, cadence, cadenceBasis, requiredEvidence, coverage,
     packVersion: pack.version,
     isPreview: pack.isPreview,
-    ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS),
+    ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS, cycle.state === ASSESSMENT_CYCLE_STATE.overdue),
     owner: row?.decision.ownerUserId && row.ownerName ? {id: row.decision.ownerUserId, name: row.ownerName} : null,
   };
 }

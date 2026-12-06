@@ -10,6 +10,11 @@ import {
   auditEvents,
   cimaAgreementClauses,
   cimaAgreementVersions,
+  cimaAssessmentAttestations,
+  cimaAssessmentSchedules,
+  cimaAssessments,
+  cimaBoardActions,
+  cimaBoardDecisions,
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
@@ -49,7 +54,9 @@ import {getPerson, type PersonView} from './people';
  * name next to their user id. When the removed person signs in with the same email, those copied names read
  * "Removed person" too; the user ids stay, so who did what still holds together.
  * [100] So do CIMA incident chronology entries, corrections and notifications (who drafted, approved and recorded the send),
- * and [98] contract versions (who wrote them) and clause readings (who recorded and approved them).
+ * and [98] contract versions (who wrote them) and clause readings (who recorded and approved them), and [101] assessment
+ * schedules, assessments, attestations, board decisions and board actions (who approved, started, submitted, attested,
+ * recorded, completed and verified them).
  *
  * Retention: audit events and score history are kept for good; alert and digest deliveries older than
  * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
@@ -153,6 +160,17 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);
   await tx.update(cimaAgreementClauses).set({recordedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.recordedByUserId, user.id)));
   await tx.update(cimaAgreementClauses).set({approvedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.approvedByUserId, user.id)));
+  // [101] Who approved a schedule; started, submitted or approved an assessment; attested a control; recorded a board decision; completed or verified an action.
+  await tx.update(cimaAssessmentSchedules).set({approvedByName: REMOVED_PERSON_NAME}).where(and(eq(cimaAssessmentSchedules.workspaceId, workspaceId), eq(cimaAssessmentSchedules.approvedByUserId, user.id)));
+  const assessments = eq(cimaAssessments.workspaceId, workspaceId);
+  await tx.update(cimaAssessments).set({startedByName: REMOVED_PERSON_NAME}).where(and(assessments, eq(cimaAssessments.startedByUserId, user.id)));
+  await tx.update(cimaAssessments).set({submittedByName: REMOVED_PERSON_NAME}).where(and(assessments, eq(cimaAssessments.submittedByUserId, user.id)));
+  await tx.update(cimaAssessments).set({approvedByName: REMOVED_PERSON_NAME}).where(and(assessments, eq(cimaAssessments.approvedByUserId, user.id)));
+  await tx.update(cimaAssessmentAttestations).set({attestedByName: REMOVED_PERSON_NAME}).where(and(eq(cimaAssessmentAttestations.workspaceId, workspaceId), eq(cimaAssessmentAttestations.attestedByUserId, user.id)));
+  await tx.update(cimaBoardDecisions).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.recordedByUserId, user.id)));
+  const actions = eq(cimaBoardActions.workspaceId, workspaceId);
+  await tx.update(cimaBoardActions).set({completedByName: REMOVED_PERSON_NAME}).where(and(actions, eq(cimaBoardActions.completedByUserId, user.id)));
+  await tx.update(cimaBoardActions).set({verifiedByName: REMOVED_PERSON_NAME}).where(and(actions, eq(cimaBoardActions.verifiedByUserId, user.id)));
   // [104] Who recorded a recovery exercise's result or completed an exit task.
   await tx.update(recoveryExercises).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.recordedByUserId, user.id)));
   await tx.update(exitTasks).set({doneByName: REMOVED_PERSON_NAME}).where(and(eq(exitTasks.workspaceId, workspaceId), eq(exitTasks.doneByUserId, user.id)));

@@ -131,6 +131,19 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/clauses/{clauseId}/approve': ENTITY_ACTION.approve,
   'PATCH /api/cima/entities/{id}/obligations/{obligationId}': ENTITY_ACTION.record,
   'PATCH /api/cima/entities/{id}/contract-reminders': ENTITY_ACTION.manage,
+  // [101] Assessments and the board: a contributor starts, attests and submits an assessment and records board decisions
+  // and actions; approving or returning an assessment and verifying an action are approvals; the schedule is the compliance owner's.
+  'POST /api/cima/entities/{id}/assessment-schedule': ENTITY_ACTION.manage,
+  'POST /api/cima/entities/{id}/assessments': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/assessments/{assessmentId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assessments/{assessmentId}/attestations': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assessments/{assessmentId}/submit': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/assessments/{assessmentId}/return': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/assessments/{assessmentId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/board-decisions': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/board-decisions/{decisionId}/actions': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/board-actions/{actionId}/complete': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/board-actions/{actionId}/verify': ENTITY_ACTION.approve,
   // [103] Technical security evidence: a contributor sets up tasks and imports outside results; approving a policy cadence is an approval.
   'POST /api/cima/entities/{id}/security/tasks': ENTITY_ACTION.record,
   'PATCH /api/cima/entities/{id}/security/tasks/{taskId}': ENTITY_ACTION.record,

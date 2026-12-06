@@ -26,6 +26,7 @@ import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
 import {getEvidenceById, listRetention} from '@/lib/services/cima-evidence';
 import {getFindingById} from '@/lib/services/cima-findings';
+import {getAssessmentRegister} from '@/lib/services/cima-assessments';
 import {getSecurityOverview, getSecurityTaskById} from '@/lib/services/cima-security';
 import {getContinuityPlanById, getExerciseById, getExitTaskById} from '@/lib/services/cima-continuity';
 import {getShareLink} from '@/lib/services/share-links';
@@ -113,6 +114,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {exitTask: await getExitTaskById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.evidenceRetention:
       return {retention: await listRetention(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaAssessments:
+      return {register: await getAssessmentRegister(db, workspaceId, resource.id)};
     case RESOURCE_KIND.securityTask:
       return {task: await getSecurityTaskById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.securityTasks:
