@@ -46,7 +46,7 @@ param cognitoDomain string = ''
 param clamavEnabled bool = true
 
 @description('[127] The ClamAV image in this template\'s registry, as repository:tag, pinned to a version. The Deploy UAT workflow copies docker.io/clamav/<repository:tag> there (`az acr import`), so UAT pulls it with the app\'s identity, never from Docker Hub; keep it equal to CLAMAV_IMAGE in .github/workflows/deploy-uat.yml. A new environment needs that copy before the app is deployed with clamavEnabled. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
-param clamavImage string = 'clamav:1.4.3'
+param clamavImage string = 'clamav:1.4.7'
 
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
