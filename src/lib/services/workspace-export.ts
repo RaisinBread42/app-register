@@ -34,6 +34,8 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appIndirectPackageVias,
   schema.indirectPackageAdvisories,
   schema.indirectAdvisoryAliases,
+  // [129] Who marked which advisory Not affected on which package and version, and why (by user id, with the name copied as [94] does).
+  schema.dependencyNotAffected,
   schema.appHosting,
   schema.hostingIncidents,
   schema.notices,

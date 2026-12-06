@@ -313,7 +313,10 @@ type DependencyFields = {
   recommendedAction: string | null;
 };
 
-export type Advisory = {id: string; aliases: string[]; severity: AdvisorySeverity; summary: string; url: string};
+/** [129] A person's record that the advisory does not affect one version of the package; `isApplying` false once the version changed. */
+export type NotAffected = {id: string; advisoryId: string; packageName: string; version: string; reason: string; decidedBy: string; decidedByUserId: string | null; decidedAt: string; isApplying: boolean};
+
+export type Advisory = {id: string; aliases: string[]; severity: AdvisorySeverity; summary: string; url: string; notAffected?: NotAffected | null};
 
 export type Dependency = DependencyFields & {
   id: string;
@@ -321,6 +324,8 @@ export type Dependency = DependencyFields & {
   source: DependencySource;
   isDev: boolean;
   advisories: Advisory[];
+  /** [129] The version in use is newer than the registry's latest: that latest is no upgrade target. */
+  isNewerThanLatest?: boolean;
   checkedAt: string | null;
   checkError: DependencyCheckError | null;
   status: HealthStatus;
@@ -1764,6 +1769,16 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async refreshAllDependencies(): Promise<DependencyRefresh & {apps: number}> {
       return (await request<{refresh: DependencyRefresh & {apps: number}}>(HTTP_METHOD.post, API_MONITORING_DEPENDENCIES_REFRESH)).refresh;
     },
+    /** [129] Marks an advisory Not affected on the package's version in use, with the person's reason. */
+    async markNotAffected(idempotencyKey: string, appId: string, dependencyId: string, input: {advisoryId: string; reason: string}): Promise<Dependency> {
+      const path = `${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${segment(dependencyId)}/${API_SUB_ROUTE.notAffected}`;
+      return (await post<{dependency: Dependency}>(path, idempotencyKey, input)).dependency;
+    },
+    /** [129] Withdraws the Not affected record that applies to the advisory. */
+    async withdrawNotAffected(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string): Promise<Dependency> {
+      const path = `${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${segment(dependencyId)}/${API_SUB_ROUTE.notAffected}/${API_SUB_ROUTE.withdraw}`;
+      return (await post<{dependency: Dependency}>(path, idempotencyKey, {advisoryId})).dependency;
+    },
     removeDependency(appId: string, id: string): Promise<void> {
       return remove(`${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${segment(id)}`);
     },
@@ -2261,6 +2276,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [41] People who left and still have their name and email. */
     async listPeopleWhoLeft(): Promise<Person[]> {
       return (await get<{people: Person[]}>(`${API_ROUTES.people}?${new URLSearchParams({[API_QUERY.status]: PERSON_STATUS.left})}`)).people;
+    },
+    /** [140] Before a removal is confirmed: how many approved CIMA inspection report snapshots name the person and keep the name. */
+    async removalPreview(id: string): Promise<{approvedReportSnapshots: number}> {
+      return get<{approvedReportSnapshots: number}>(`${API_ROUTES.people}/${segment(id)}/${API_SUB_ROUTE.removePersonalData}`);
     },
     /** [41] Replaces a person's name and email; a repeat changes nothing, so no Idempotency-Key. */
     async removePersonalData(id: string): Promise<Person> {

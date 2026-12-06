@@ -102,6 +102,11 @@ export function isUniqueViolation(error: unknown): boolean {
   return errorCode(error) === PG_ERROR_CODE.uniqueViolation;
 }
 
+/** [129] A row a check constraint refused: the service's own rule should have caught it first, so it is still a 400. */
+export function isCheckViolation(error: unknown): boolean {
+  return errorCode(error) === PG_ERROR_CODE.checkViolation;
+}
+
 /** postgres.js and PGlite put the SQLSTATE on `code`; Drizzle may wrap it in `cause`. */
 /** The database error code, wherever the error carries it (drizzle wraps a failed query; the code is on its cause). */
 export function errorCode(error: unknown): string | undefined {

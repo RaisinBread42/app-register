@@ -2,10 +2,11 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {AUDIT_ACTION, CALENDAR_KIND, CALENDAR_REMINDER_KIND, CALENDAR_SOURCE, CIMA_REPORT_KIND, DEFAULT_ENTITY_TIME_ZONE, DELIVERY_STATUS, MATCH_STATUS, MEMBER_ROLE} from '@/lib/constants';
+import {API_KEY_SCOPE, AUDIT_ACTION, CALENDAR_KIND, CALENDAR_REMINDER_KIND, CALENDAR_SOURCE, CIMA_REPORT_KIND, DEFAULT_ENTITY_TIME_ZONE, DELIVERY_STATUS, MATCH_STATUS, MEMBER_ROLE, SESSION_TOKEN_PREFIX} from '@/lib/constants';
 import {callApi, ROUTES} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {apiKeys, apps, auditEvents, cimaAssessments, cimaBoardActions, cimaBoardDecisions, cimaCalendarReminders, cimaCalendarTasks, workspaces} from '@/lib/db/schema';
+import {apiKeys, apps, auditEvents, cimaAssessments, cimaBoardActions, cimaBoardDecisions, cimaCalendarReminders, cimaCalendarTasks, userSessions, workspaces} from '@/lib/db/schema';
+import {sha256Hex} from '@/lib/hash';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -29,7 +30,7 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
-const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
+const PUBLIC_ROUTES = ['/api/openapi.json', '/api/health/scanner', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
 /** [95] A download link's token: B is refused before any token is looked at. */
 const DOWNLOAD_TOKEN = 'ab'.repeat(32);
 /** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */
@@ -62,6 +63,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/digests/send'],
   ['GET', '/api/workspace/export'],
   ['POST', '/api/retention/apply'],
+  ['GET', '/api/people/{id}/remove-personal-data'],
   ['POST', '/api/people/{id}/remove-personal-data'],
   ['GET', '/api/settings/source-credentials'],
   ['POST', '/api/settings/source-credentials'],
@@ -315,6 +317,20 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     expect(event.actorUserId).not.toBeNull();
     const session = await callApi(tokens.memberA, 'GET', '/api/sessions/current');
     expect(session.body).toMatchObject({user: {name: 'Riley Member', role: MEMBER_ROLE.member}});
+  });
+
+  it('[129] AC5: only a signed-in person marks an advisory Not affected or withdraws it: API keys and AI agents get 403', async () => {
+    const agent = `${SESSION_TOKEN_PREFIX}agent-for-not-affected-test`;
+    await t.db.insert(userSessions).values({id: newId(), workspaceId: (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, userId: a.admin, tokenHash: sha256Hex(agent), expiresAt: new Date(Date.now() + 3_600_000), agentName: 'Claude'});
+    const restricted = (await createApiKey(t.db, (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, 'A dependency writer', {scopes: [API_KEY_SCOPE.dependenciesWrite]})).key;
+    const body = {advisoryId: 'GHSA-4r6h-8v6p-xvw6', reason: 'Fixed outside the registry in this version.'};
+    for (const template of ['/api/apps/{id}/dependencies/{dependencyId}/not-affected', '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw']) {
+      for (const token of [keyA, restricted, agent]) {
+        expect((await callApi(token, 'POST', pathFor(template), {body})).status, `${template} as ${token.slice(0, 4)}`).toBe(403);
+      }
+      // A person is let through to the rule itself: left-pad has no such advisory.
+      expect((await callApi(tokens.memberA, 'POST', pathFor(template), {body})).status).toBe(404);
+    }
   });
 
   it('AC1: signing in, then out, through the API: the token works until DELETE /api/sessions/current, then is a 401', async () => {

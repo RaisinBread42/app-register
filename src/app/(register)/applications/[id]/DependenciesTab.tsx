@@ -16,12 +16,12 @@ import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
 import type {AppDetail, Dependency, DependencyImport, Repository} from '@/lib/ui/api-client';
-import {isPackageAtRisk, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
+import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
 import {dependencyToForm, type DependencyFormValues} from '@/lib/ui/forms';
 import type {InboxRow} from '@/lib/ui/notice-inbox';
-import {handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
+import {countingAdvisories, handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
 import {importDependenciesAction, refreshDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
 import {CopyFixButton} from '../../_components/CopyFixButton';
 import {FootNote} from '../../_components/Cards';
@@ -29,6 +29,7 @@ import {EditDialog} from '../../_components/EditDialog';
 import {IndirectPackages} from './IndirectPackages';
 import {FormError} from '../../_components/FormError';
 import {CheckPill} from '../../_components/Health';
+import {NotAffectedButton, WithdrawNotAffectedButton} from '../../_components/NotAffected';
 import {useAction} from '../../_components/use-action';
 
 type Props = {
@@ -165,8 +166,8 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         columns={[
           {key: 'name', header: 'Package', width: proportional(4, {minWidth: 180}), renderCell: (d: Dependency) => <NameCell dependency={d} />},
           {key: 'currentVersion', header: 'In use', width: column(2)},
-          {key: 'latestVersion', header: 'Latest', width: column(2), renderCell: (d: Dependency) => orDash(d.latestVersion)},
-          {key: 'status', header: 'Status', width: proportional(4, {minWidth: 160}), renderCell: (d: Dependency) => <StatusCell dependency={d} />},
+          {key: 'latestVersion', header: 'Latest', width: column(2), renderCell: (d: Dependency) => <LatestCell dependency={d} />},
+          {key: 'status', header: 'Status', width: proportional(4, {minWidth: 160}), renderCell: (d: Dependency) => <StatusCell appId={app.id} dependency={d} isReadOnly={isReadOnly} />},
           {
             key: 'actions',
             header: '',
@@ -260,11 +261,49 @@ function NameCell({dependency}: {dependency: Dependency}) {
   );
 }
 
+/** [129] The registry's latest; when the version in use is newer, a note says so, so it never reads as an upgrade target. */
+function LatestCell({dependency}: {dependency: Dependency}) {
+  const note = latestNote(dependency);
+  if (!note) {
+    return orDash(dependency.latestVersion);
+  }
+  return (
+    <VStack gap={0.5}>
+      <Text size="sm">{orDash(dependency.latestVersion)}</Text>
+      <Text type="supporting" color="secondary">
+        {note}
+      </Text>
+    </VStack>
+  );
+}
+
 /**
- * The package's status: the severity of each advisory monitoring found (worst first, linked to OSV and named by its id),
- * a count of the rest and ids recorded by hand; otherwise "Update available", "Up to date", or the status pill and why.
+ * [129] The package's status, then each Not affected record on its advisories: one in force is a neutral "Not affected"
+ * (never a severity colour) with its reason, who and when, and can be withdrawn; one for another version has lapsed.
  */
-function StatusCell({dependency}: {dependency: Dependency}) {
+function StatusCell({appId, dependency, isReadOnly}: {appId: string; dependency: Dependency; isReadOnly: boolean}) {
+  const notes = notAffectedNotes(dependency);
+  return (
+    <VStack gap={1}>
+      <PackageStatus dependency={dependency} />
+      {notes.map(({advisory, record, text}) => (
+        <HStack key={record.id} gap={1} vAlign="center" wrap="wrap">
+          {record.isApplying && <Badge label="Not affected" variant="neutral" />}
+          <Text type="supporting" color="secondary" maxLines={2}>
+            {text}
+          </Text>
+          {record.isApplying && !isReadOnly && <WithdrawNotAffectedButton appId={appId} dependency={dependency} advisory={advisory} />}
+        </HStack>
+      ))}
+    </VStack>
+  );
+}
+
+/**
+ * The package's status: the severity of each advisory that counts (worst first, linked to OSV and named by its id), a
+ * count of the rest and ids recorded by hand; otherwise "Update available", "Up to date", or the status pill and why.
+ */
+function PackageStatus({dependency}: {dependency: Dependency}) {
   const state = packageState(dependency);
   if (state === PACKAGE_STATE.updateAvailable) {
     return <Badge label="Update available" variant="blue" />;
@@ -285,8 +324,9 @@ function StatusCell({dependency}: {dependency: Dependency}) {
       </HStack>
     );
   }
-  const shown = worstAdvisoriesFirst(dependency.advisories).slice(0, ADVISORIES_SHOWN);
-  const hidden = dependency.advisories.length - shown.length;
+  const counting = countingAdvisories(dependency);
+  const shown = worstAdvisoriesFirst(counting).slice(0, ADVISORIES_SHOWN);
+  const hidden = counting.length - shown.length;
   return (
     <HStack gap={1} wrap="wrap">
       {shown.map((advisory) => (
@@ -310,9 +350,13 @@ function StatusCell({dependency}: {dependency: Dependency}) {
   );
 }
 
-/** A package at risk copies its own fix instructions (#119); editing and removing stay quiet beside it. */
+/**
+ * A package at risk copies its own fix instructions (#119); [129] one with an advisory monitoring found offers "Not
+ * affected…"; editing and removing stay quiet beside them.
+ */
 function RowActions({app, dependency, rows, isReadOnly, onEdit, onRemove}: {app: AppDetail; dependency: Dependency; rows: InboxRow[]; isReadOnly: boolean; onEdit: () => void; onRemove: () => void}) {
   const fixRows = packageFixRows(rows, dependency.name);
+  const markable = markableAdvisories(dependency);
   return (
     <HStack gap={1} hAlign="end" vAlign="center">
       {fixRows.length > 0 && (
@@ -324,6 +368,7 @@ function RowActions({app, dependency, rows, isReadOnly, onEdit, onRemove}: {app:
           markdown={() => fixInstructions({app, rows: fixRows, dependencies: app.dependencies})}
         />
       )}
+      {!isReadOnly && markable.length > 0 && <NotAffectedButton appId={app.id} dependency={dependency} advisories={markable} />}
       {!isReadOnly && <Button label="Edit" variant="ghost" size="sm" onClick={onEdit} />}
       {!isReadOnly && <Button label="Remove" variant="ghost" size="sm" onClick={onRemove} />}
     </HStack>

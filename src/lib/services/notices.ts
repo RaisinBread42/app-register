@@ -17,6 +17,7 @@ import {
   NOTICE_SEVERITIES,
   NOTICE_SEVERITY,
   NOTICE_SOURCE,
+  NOT_AFFECTED_CLOSING_NOTE,
   NOTICE_STATE,
   NOTICE_STATES,
   NOTICE_SUMMARY_MAX_LENGTH,
@@ -43,7 +44,7 @@ import {activeAppsIn} from './app-scope';
 import {areNoticeSummariesEnabled} from './notice-summary-settings';
 import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
-import {loadDependencies, type DependencyRecord} from './dependency-advisories';
+import {affectingAdvisories, findAdvisory, foundAdvisoryIds, loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
 import {countedIndirectPackages, isCountedSeverity, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
@@ -179,7 +180,8 @@ function deadlineNotices(app: {id: string; name: string}, contract: ContractSumm
 function dependencyNotices(app: {name: string}, dependency: DependencyRecord): DerivedNotice[] {
   const component = dependency.name;
   const version = dependency.currentVersion;
-  const found = dependency.advisories.map((advisory) => ({
+  // [129] An advisory a person marked Not affected for the version in use makes no notice: its match closes, as an upgrade would close it.
+  const found = affectingAdvisories(dependency).map((advisory) => ({
     dedupeKey: key(NOTICE_SOURCE.osv, advisory.id),
     category: NOTICE_CATEGORY.security,
     severity: advisory.severity,
@@ -200,7 +202,7 @@ function dependencyNotices(app: {name: string}, dependency: DependencyRecord): D
       confidence: MATCH_CONFIDENCE.high,
     },
   }));
-  const foundIds = new Set(dependency.advisories.flatMap((advisory) => [advisory.id, ...advisory.aliases]).map((id) => id.toUpperCase()));
+  const foundIds = foundAdvisoryIds(dependency);
   const byHand = dependency.vulnerabilities
     .filter((id) => !foundIds.has(id.toUpperCase()))
     .map((id) => ({
@@ -390,11 +392,12 @@ export async function syncAppNotices(
     if (!app) {
       return [];
     }
+    const dependencies = app.archivedAt ? [] : await loadDependencies(tx, and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)));
     const direct = app.archivedAt
       ? []
       : noticesForApp(
           app,
-          await loadDependencies(tx, and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId))),
+          dependencies,
           await loadHosting(tx, and(eq(appHosting.workspaceId, workspaceId), eq(appHosting.appId, appId))),
           today,
           (await contractSummaries(tx, workspaceId, [appId], now)).get(appId) ?? null,
@@ -454,13 +457,50 @@ export async function syncAppNotices(
       )
       .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
     // An archived app's notices close because of the archiving (its own event), not because a source stopped.
+    const closed = app.archivedAt || resolved.length === 0 ? [] : await tx.select().from(notices).where(inArray(notices.id, resolved.map((row) => row.noticeId)));
     for (const row of app.archivedAt ? [] : resolved) {
-      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: null, toValue: row.severity, snoozedUntil: null, note: row.matchReason, now};
+      const notice = closed.find((candidate) => candidate.id === row.noticeId);
+      // [129] Why it closed, not why it opened; a notice other than a package's keeps its reason as before.
+      const why = notice ? closingReason(app.name, row.component, notice, dependencies) : null;
+      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.notAffectedId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
     await markResolvedUpstream(tx, workspaceId, [...new Set(resolved.map((row) => row.noticeId))], now);
     return app.archivedAt ? [] : resolved.map(({noticeId, component}) => ({noticeId, component}));
   });
+}
+
+/**
+ * [129] Why a sync closed an app's match on a package's advisory, for its history: the package is gone, a person marked the
+ * advisory Not affected for the version in use (the mark is named by its id, `notAffectedId`, and who made it is read
+ * from the mark when the history is read, so personal-data removal holds; the reason's words are never copied), or the
+ * version in use is one the source does not list. That last is said only when the source answered for the version in use
+ * (checked, no check error); otherwise the version is "not yet checked". Null for any other notice, which keeps the
+ * reason it matched on.
+ */
+function closingReason(
+  appName: string,
+  component: string,
+  notice: {category: string; source: string; sourceName: string; externalId: string | null},
+  dependencies: DependencyRecord[],
+): {note: string; notAffectedId: string | null} | null {
+  if (notice.category !== NOTICE_CATEGORY.security) {
+    return null;
+  }
+  const dependency = dependencies.find((row) => row.name.toLowerCase() === component.toLowerCase());
+  if (!dependency) {
+    return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
+  }
+  const record = notice.externalId ? findAdvisory(dependency, notice.externalId)?.notAffected : null;
+  if (record?.isApplying) {
+    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${record.decidedAt.toISOString().slice(0, 10)}`, notAffectedId: record.id};
+  }
+  if (notice.source === NOTICE_SOURCE.manual) {
+    return {note: `${appName}'s ${component} ${dependency.currentVersion} no longer lists ${notice.externalId}`, notAffectedId: null};
+  }
+  const isAnswered = dependency.checkedAt !== null && dependency.checkError === null;
+  const answer = isAnswered ? `which ${notice.sourceName} does not list as affected` : `not yet checked by ${notice.sourceName}`;
+  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}`, notAffectedId: null};
 }
 
 /**

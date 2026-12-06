@@ -9,13 +9,14 @@ import {
   AUDIT_SUBJECT,
   MATCH_STATUS,
   MATCH_STATUSES,
+  NOT_AFFECTED_CLOSING_NOTE,
   type AuditAction,
   type AuditSubject,
   type MatchStatus,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appNoticeMatches, apps, auditEvents, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
+import {appNoticeMatches, apps, auditEvents, dependencyNotAffected, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -345,15 +346,25 @@ function personNamed(personId: AnyPgColumn, personWorkspaceId: AnyPgColumn, valu
   return and(inArray(auditEvents.action, PERSON_ACTIONS), eq(personWorkspaceId, auditEvents.workspaceId), eq(sql`${personId}::text`, value));
 }
 
+/**
+ * [129] The Not affected mark that closed a match, for its closing note: the event's from value is the mark's id. The mark
+ * copies who made it, and personal-data removal ([41]) replaces that copy, so the note never names a removed person.
+ */
+const closingMark = alias(dependencyNotAffected, 'closing_mark');
+
 /** Audit events with the names a history line needs: the app, the notice and its source, and the people an owner change or assignment names. */
 export function selectAuditEvents(db: AppDatabase) {
   return db
-    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name})
+    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name, deciderName: closingMark.decidedByName})
     .from(auditEvents)
     .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
     .leftJoin(notices, and(eq(notices.id, auditEvents.noticeId), eq(notices.workspaceId, auditEvents.workspaceId)))
     .leftJoin(fromPerson, personNamed(fromPerson.id, fromPerson.workspaceId, auditEvents.fromValue))
     .leftJoin(toPerson, personNamed(toPerson.id, toPerson.workspaceId, auditEvents.toValue))
+    .leftJoin(
+      closingMark,
+      and(eq(auditEvents.action, AUDIT_ACTION.noticeResolved), eq(closingMark.workspaceId, auditEvents.workspaceId), eq(sql`${closingMark.id}::text`, auditEvents.fromValue)),
+    )
     .$dynamic();
 }
 
@@ -364,9 +375,20 @@ type AuditEventRow = {
   noticeSource: string | null;
   fromName: string | null;
   toName: string | null;
+  deciderName: string | null;
 };
 
-export function toAuditEventView({event, appName, noticeTitle, noticeSource, fromName, toName}: AuditEventRow): AuditEventView {
+/**
+ * [129] A closing note that names who marked the advisory Not affected gets the name the mark holds now, never copied into
+ * the note, so personal-data removal ([41]) holds: "marked Not affected by Morgan Admin on 2026-12-06", then "by Removed
+ * person". A mark removed with its package leaves "marked Not affected on 2026-12-06".
+ */
+function noteOf(event: AuditEventRow['event'], deciderName: string | null): string | null {
+  const {note} = event;
+  return deciderName && note ? note.replace(NOT_AFFECTED_CLOSING_NOTE, `${NOT_AFFECTED_CLOSING_NOTE} by ${deciderName}`) : note;
+}
+
+export function toAuditEventView({event, appName, noticeTitle, noticeSource, fromName, toName, deciderName}: AuditEventRow): AuditEventView {
   return {
     id: event.id,
     occurredAt: event.occurredAt,
@@ -383,7 +405,7 @@ export function toAuditEventView({event, appName, noticeTitle, noticeSource, fro
     fromValue: event.fromValue,
     toValue: event.toValue,
     snoozedUntil: event.snoozedUntil,
-    note: event.note,
+    note: noteOf(event, deciderName),
     fromName,
     toName,
   };

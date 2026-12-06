@@ -133,6 +133,15 @@ jobs:
           done
           echo "UAT did not answer 200 on /api/openapi.json"; exit 1
 
+      # [139] A real scan on every deploy: the app streams the EICAR test string to clamd and answers with the verdict and
+      # the signature version and date. Fails naming the reason (unreachable, timeout, no signatures, not detected);
+      # signatures more than 3 days old are a warning. Logs the wait for clamd to start and the scan apart. Reads no
+      # secret. See docs/environments.md.
+      - name: Prove a real ClamAV scan
+        env:
+          url: ${{ steps.address.outputs.url }}
+        run: bash scripts/uat-scanner-check.sh
+
       # [127] The copies of the secrets (the saved one and the one read after the PATCH, $SECRETS_COPY and
       # $SECRETS_COPY.after) never outlive the job, whatever happened above.
       - name: Delete the copies of the secrets

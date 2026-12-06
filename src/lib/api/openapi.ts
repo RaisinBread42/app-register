@@ -27,6 +27,8 @@ import {
   AGENT_SESSION_MINUTES,
   ADVISORY_ID_MAX_LENGTH,
   ADVISORY_SEVERITIES,
+  NOT_AFFECTED_REASON_MAX_LENGTH,
+  NOT_AFFECTED_REASON_MIN_LENGTH,
   API_KEY_NAME_MAX_LENGTH,
   API_KEY_SCOPES,
   API_KEY_STATUSES,
@@ -315,6 +317,15 @@ import {
   REPORT_PDF_ROWS_MAX,
   REPORT_RATE_WINDOW_MS,
   REPORT_STATUSES,
+} from '@/lib/constants';
+import {
+  MS_PER_SECOND,
+  SCANNER_CHECK_PATH,
+  SCANNER_CHECK_RATE_LIMIT,
+  SCANNER_CHECK_RATE_WINDOW_MS,
+  SCANNER_CHECK_RUNNING_RETRY_SECONDS,
+  SCANNER_CHECK_STATUSES,
+  SCANNER_SIGNATURES_STALE_DAYS,
 } from '@/lib/constants';
 
 /**
@@ -817,7 +828,11 @@ const dependencyMonitoring = {
   advisories: {
     type: 'array',
     items: ref('Advisory'),
-    description: 'Advisories OSV knows for the tracked version',
+    description: 'Advisories OSV knows for the tracked version, each with any Not affected record a person made ([129])',
+  },
+  isNewerThanLatest: {
+    type: 'boolean',
+    description: "[129] The version in use is newer than the registry's latest (the package ships some releases outside npm): the latest is no upgrade target",
   },
   checkedAt: {
     ...nullable('string', {format: 'date-time'}),
@@ -846,7 +861,7 @@ const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
   unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
-  advisories: {...count, description: 'Advisories now known across the checked dependencies'},
+  advisories: {...count, description: 'Advisories now known across the checked dependencies that count: one a Not affected mark applies to is left out'},
 };
 
 const hostingFields = {
@@ -918,6 +933,29 @@ const hostingCheckFields = {
 
 const schemas = {
   Error: strict({error: text}),
+  /** [139] The scanner check's answer: nothing about where ClamAV is or how it is set up. */
+  ScannerCheck: strict({
+    status: {type: 'string', enum: [...SCANNER_CHECK_STATUSES]},
+    isPassed: {type: 'boolean', description: 'true only when status is detected'},
+    message: text,
+    detectedAs: {...nullable('string'), description: 'The signature ClamAV named for the EICAR string, when it detected it'},
+    signatures: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      required: ['version', 'date', 'isStale'],
+      properties: {
+        version: {type: 'integer', description: 'The signature database version ClamAV reports'},
+        date: {...timestamp, description: 'When that database was built'},
+        isStale: {type: 'boolean', description: `true when the signatures are more than ${SCANNER_SIGNATURES_STALE_DAYS} days old`},
+      },
+      description: 'null when ClamAV did not report a signature database',
+    },
+    startupWaitMs: {type: 'integer', minimum: 0, description: 'How long the check waited for ClamAV to open its port (it loads its signatures first), in ms'},
+    scanMs: {type: 'integer', minimum: 0, description: 'How long the scan took once ClamAV took the connection (VERSION, then INSTREAM), in ms'},
+    checkedAt: {...timestamp, description: 'When the real check finished: a call within the rate limit gets an earlier one'},
+  }),
+  /** [139] The answer to a call made while a scanner check is running. */
+  ScannerCheckRunning: strict({error: text, isRunning: {const: true}}),
   /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
   McpMessage: {
     type: jsonRpcTypes,
@@ -1008,6 +1046,25 @@ const schemas = {
     severity: {type: 'string', enum: [...ADVISORY_SEVERITIES]},
     summary: text,
     url: {type: 'string', format: 'uri'},
+    notAffected: {
+      oneOf: [ref('NotAffected'), {type: 'null'}],
+      description: "[129] A person's Not affected record on it: the one for the version in use, else the latest lapsed one; null when there is none",
+    },
+  }),
+  NotAffected: strict({
+    id,
+    advisoryId: {...text, description: 'The advisory id as monitoring found it'},
+    packageName: {...text, description: 'The package name in use when it was recorded'},
+    version: {...text, description: 'The package version in use when it was recorded'},
+    reason: text,
+    decidedBy: {...text, description: 'Who recorded it, as named then; "Removed person" once their personal data is removed'},
+    decidedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Their user id; null once that account is gone'},
+    decidedAt: timestamp,
+    isApplying: {
+      type: 'boolean',
+      description:
+        'true while the package in use is still `packageName` at `version`: the advisory then counts nowhere (status, score, notices). false once the name or version changed (lapsed): it counts again if it still applies',
+    },
   }),
   /** [130] An advisory on an indirect package, with the version to move to. */
   IndirectAdvisory: strict({
@@ -2947,6 +3004,40 @@ export const openApiSpec = {
           403: errors[403],
           404: errors[404],
         },
+      },
+    },
+    '/api/apps/{id}/dependencies/{dependencyId}/not-affected': {
+      post: {
+        summary: '[129] Mark an advisory monitoring found Not affected on the version of the package in use now',
+        description:
+          'A signed-in person only (an API key or an AI agent gets 403): a risk decision a person makes. While the version in use stays ' +
+          'the one recorded, the advisory counts nowhere: status, score, notices (the match closes), alerts and digest. Marking it again ' +
+          'while one applies, an id only recorded by hand, or an archived app are refused; an advisory not on the package is a 404.',
+        parameters: [appId, pathId('dependencyId', 'Dependency id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  advisoryId: {...text, description: 'The advisory id, or one of its aliases'},
+                  reason: {type: 'string', minLength: NOT_AFFECTED_REASON_MIN_LENGTH, maxLength: NOT_AFFECTED_REASON_MAX_LENGTH, description: 'Why this version is not affected (trimmed)'},
+                },
+                ['advisoryId', 'reason'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({dependency: ref('Dependency')}), 'Marked'), ...errors},
+      },
+    },
+    '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw': {
+      post: {
+        summary: '[129] Withdraw the Not affected record that applies to an advisory: it counts again at once',
+        description: 'The same callers as marking. One with no record in force on the version in use is a 400.',
+        parameters: [appId, pathId('dependencyId', 'Dependency id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({advisoryId: text}, ['advisoryId'])}}},
+        responses: {200: json(strict({dependency: ref('Dependency')}), 'Withdrawn'), ...errors},
       },
     },
     '/api/apps/{id}/hosting': {
@@ -5024,11 +5115,24 @@ export const openApiSpec = {
       },
     },
     '/api/people/{id}/remove-personal-data': {
+      get: {
+        summary:
+          '[140] Before a removal is confirmed (Admin only): how many approved CIMA inspection report snapshots hold the person\'s current name, or name their sign-in account (the user with their email, counted only when it is or was a member of this workspace). Those keep the name as the regulator\'s record; drafts are deleted by the removal. A report approved before the person was renamed is not counted. A count, never the names; 0 once their data is removed',
+        parameters: [pathId('id', 'Person id')],
+        responses: {200: json(strict({approvedReportSnapshots: {type: 'integer', minimum: 0}}), 'What the removal keeps'), 401: errors[401], 403: errors[403], 404: errors[404]},
+      },
       post: {
         summary:
-          '[41] Replaces the person\'s name and email (Admin only): they then read "Removed person" everywhere, and the audit trail stays as it was, with one more event. Refused while they own or back up an active application. A repeat changes nothing',
+          '[41] Replaces the person\'s name and email (Admin only): they then read "Removed person" everywhere, and the audit trail stays as it was, with one more event. Refused while they own or back up an active application. A repeat changes nothing. [140] `approvedReportSnapshots`: how many approved CIMA inspection report snapshots kept their name, as the removal\'s audit event recorded it (null for a removal made before that was counted)',
         parameters: [pathId('id', 'Person id')],
-        responses: {200: json(strict({person: ref('Person')}), 'Removed'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+        responses: {
+          200: json(strict({person: ref('Person'), approvedReportSnapshots: nullable('integer', {minimum: 0})}), 'Removed'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
       },
     },
     '/api/notice-alerts/{id}/acknowledge': {
@@ -5241,6 +5345,19 @@ export const openApiSpec = {
         summary: '[46] Turn generated notice summaries on or off (Admin only; an audit event). Choosing what is set changes nothing, so no Idempotency-Key is needed',
         requestBody: {required: true, content: {'application/json': {schema: strict({isEnabled: {type: 'boolean'}})}}},
         responses: {200: json(strict({isEnabled: {type: 'boolean'}}), 'Notice summaries'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    [SCANNER_CHECK_PATH]: {
+      get: {
+        summary: `[139] Proves a real malware scan (no token needed): streams the EICAR anti-virus test string to ClamAV and answers with the verdict, the signature version and date ClamAV reports, and how long it waited for ClamAV and how long the scan took. Takes no input. At most ${SCANNER_CHECK_RATE_LIMIT} real check every ${SCANNER_CHECK_RATE_WINDOW_MS / MS_PER_SECOND} s for the whole server, and only the call that starts it waits for it: any other call answers at once: a 503 with Retry-After while a check is running, else the last result. Never cached`,
+        security: [],
+        responses: {
+          200: json(ref('ScannerCheck'), 'ClamAV has signatures and detected the EICAR test string'),
+          503: json(
+            {oneOf: [ref('ScannerCheck'), ref('ScannerCheckRunning')]},
+            `The check failed (status names the reason: not detected, no signatures, unreachable, timeout), or a check is running (isRunning; ask again after Retry-After, ${SCANNER_CHECK_RUNNING_RETRY_SECONDS} s)`,
+          ),
+        },
       },
     },
     '/api/openapi.json': {

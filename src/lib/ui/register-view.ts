@@ -38,6 +38,16 @@ export function handRecordedAdvisories(dependency: Dependency): string[] {
   return dependency.vulnerabilities.filter((id) => !found.has(id.toUpperCase()));
 }
 
+/** [129] A found advisory whose Not affected record applies to the version in use counts nowhere. */
+export function isNotAffected(advisory: Advisory): boolean {
+  return advisory.notAffected?.isApplying === true;
+}
+
+/** [129] The found advisories that count: every one but those marked Not affected on the version in use. */
+export function countingAdvisories(dependency: Pick<Dependency, "advisories">): Advisory[] {
+  return dependency.advisories.filter((advisory) => !isNotAffected(advisory));
+}
+
 /** Advisories with the most severe first (critical, high, medium, low, unrated). */
 export function worstAdvisoriesFirst<T extends Advisory>(advisories: T[]): T[] {
   const rank = (advisory: Advisory) => ADVISORY_SEVERITIES.indexOf(advisory.severity);

@@ -9,6 +9,8 @@ import * as appScoreHistory from '@/app/api/apps/[id]/score-history/route';
 import * as appContractDecision from '@/app/api/apps/[id]/contract/decision/route';
 import * as appDependency from '@/app/api/apps/[id]/dependencies/[dependencyId]/route';
 import * as appDependencyImport from '@/app/api/apps/[id]/dependencies/import/route';
+import * as appDependencyNotAffected from '@/app/api/apps/[id]/dependencies/[dependencyId]/not-affected/route';
+import * as appDependencyNotAffectedWithdraw from '@/app/api/apps/[id]/dependencies/[dependencyId]/not-affected/withdraw/route';
 import * as appDependencyRefresh from '@/app/api/apps/[id]/dependencies/refresh/route';
 import * as appDependencies from '@/app/api/apps/[id]/dependencies/route';
 import * as appIndirectPackages from '@/app/api/apps/[id]/indirect-packages/route';
@@ -34,6 +36,7 @@ import * as noticeAlertsDryRun from '@/app/api/notice-alerts/dry-run/route';
 import * as deliveryRetry from '@/app/api/notice-alerts/deliveries/[id]/retry/route';
 import * as notificationSettings from '@/app/api/settings/notifications/route';
 import * as openapi from '@/app/api/openapi.json/route';
+import * as healthScanner from '@/app/api/health/scanner/route';
 import * as personById from '@/app/api/people/[id]/route';
 import * as people from '@/app/api/people/route';
 import * as monitoringSources from '@/app/api/settings/monitoring-sources/route';
@@ -240,6 +243,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/dependencies/refresh': appDependencyRefresh,
   '/api/apps/{id}/dependencies/{dependencyId}': appDependency,
   '/api/apps/{id}/indirect-packages': appIndirectPackages,
+  '/api/apps/{id}/dependencies/{dependencyId}/not-affected': appDependencyNotAffected,
+  '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw': appDependencyNotAffectedWithdraw,
   '/api/apps/{id}/hosting': appHosting,
   // Before `{hostingId}`: a fixed segment wins over a parameter, as in Next.js.
   '/api/apps/{id}/hosting/refresh': appHostingRefresh,
@@ -444,6 +449,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/users': usersRoute,
   '/api/users/{id}': userById,
   '/api/openapi.json': openapi,
+  '/api/health/scanner': healthScanner,
 };
 
 const ajv = new Ajv2020({strict: false, validateFormats: false, allErrors: true});
