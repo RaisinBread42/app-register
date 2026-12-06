@@ -460,7 +460,12 @@ export type ResolvedChange = ChangeFact & {notice: {id: string; title: string; s
 export type Changes = {since: string; proposals: Proposal[]; facts: ChangeFact[]; factCount: number; resolved: ResolvedChange[]; lastChangeAt: string | null};
 /** [128] One fact a deploy recorded: a package added, removed or moved, or a notice it resolved (with that notice). */
 export type DeployFact = {id: string; kind: ChangeKind; subject: string; fromValue: string | null; toValue: string | null; notice: ResolvedChange['notice'] | null};
-/** [128] A deploy report with what it changed: `changes` counts every fact, `facts` lists the first ones. */
+/** [128] A package another environment ran differently from production: null where one of them has none. */
+export type DeployDifference = {id: string; name: string; version: string | null; productionVersion: string | null};
+/**
+ * [128] A deploy report with what it changed: `changes` counts every fact, `facts` lists the first ones. Another
+ * environment's report changes nothing: its `changes` are zero, and `differencesFromProduction` says what it ran instead.
+ */
 export type DeployReport = {
   id: string;
   appId: string;
@@ -472,10 +477,13 @@ export type DeployReport = {
   receivedAt: string;
   changes: {added: number; removed: number; changed: number; noticesResolved: number};
   facts: DeployFact[];
+  differencesFromProduction: {count: number; packages: DeployDifference[]};
 };
 export type LastDeployed = {environment: string; receivedAt: string};
-/** [128] One page of an app's deploy reports, newest first, and when each environment was last deployed. */
-export type DeployHistory = {reports: DeployReport[]; nextCursor: string | null; lastDeployed: LastDeployed[]};
+/** [128] When each environment was last deployed, production first, and how many environments that leaves out. */
+export type LastDeployedSummary = {lastDeployed: LastDeployed[]; moreEnvironments: number};
+/** [128] One page of an app's deploy reports, newest first. */
+export type DeployHistory = {reports: DeployReport[]; nextCursor: string | null};
 
 /** [59] An AI agent's request to connect, as the approval page shows it. */
 export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean; workspaceName: string | null};
@@ -2335,6 +2343,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listDeployReports(appId: string, before?: string): Promise<DeployHistory> {
       const search = before ? `?${new URLSearchParams({[API_QUERY.before]: before})}` : '';
       return get<DeployHistory>(`${appPath(appId)}/${API_SUB_ROUTE.deployReports}${search}`);
+    },
+    /** [128] "Last deployed" for the application page's header. */
+    async getLastDeployed(appId: string): Promise<LastDeployedSummary> {
+      return get<LastDeployedSummary>(`${appPath(appId)}/${API_SUB_ROUTE.lastDeployed}`);
     },
     /** [45] Oldest first, as the API answers. */
     async getScoreHistory(appId: string): Promise<ScoreSnapshot[]> {

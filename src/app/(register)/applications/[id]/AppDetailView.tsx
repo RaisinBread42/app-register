@@ -38,7 +38,7 @@ import {
   type NoticeSeverity,
   type SetupItemKey,
 } from '@/lib/constants';
-import type {Access, AppDetail, AuditEvent, Deduction, DeployHistory, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
+import type {Access, AppDetail, AuditEvent, Deduction, DeployHistory, Health, HostingCatalog, LastDeployedSummary, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {attentionMeta, checkedAgo, checkedCoverageLine, contractLine, deductionTone, environmentsLine, firstToFix, isPackageAtRisk, repositoryLabel, runsOn} from '@/lib/ui/app-detail';
 import {
   CHECK_FAILED,
@@ -119,8 +119,10 @@ type Props = {
   /** [79] Who has or had access (null when it could not be read), and the people access can be recorded for. */
   access?: Access[] | null;
   people?: {id: string; name: string}[];
-  /** [128] One page of the app's deploy reports and when each environment was last deployed (null when it could not be read). */
+  /** [128] One page of the app's deploy reports, read only while the Deploys tab is open (null when it could not be read). */
   deploys?: DeployHistory | null;
+  /** [128] When each environment was last deployed, for the header (null when it could not be read). */
+  lastDeployed?: LastDeployedSummary | null;
   /** [128] The Deploys tab shows an older page ("Older deploys"). */
   isOlderDeploysPage?: boolean;
 };
@@ -149,13 +151,15 @@ const dateOrDash = (iso: string | null) => (iso ? formatDate(iso) : NOT_SET);
 /** Tab text with its count, "Hosting · 2"; the plain name when there is nothing to count. */
 const withCount = (name: string, count: number | null) => (count ? `${name} · ${count}` : name);
 
-export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, now: nowIso, repository = null, credentials = [], relationships = null, otherApps = [], scoreHistory = null, access = null, people = [], deploys = null, isOlderDeploysPage = false}: Props) {
+export function AppDetailView({app, notices, activity, initialTab, keys, catalog, today, now: nowIso, repository = null, credentials = [], relationships = null, otherApps = [], scoreHistory = null, access = null, people = [], deploys = null, isOlderDeploysPage = false, lastDeployed = null}: Props) {
   const router = useRouter();
   const searchParams = useSearchParams();
   /** The open tab lives in the URL, so a link or Back opens the same tab; the server's choice covers the first render. */
   const tab = searchParams.has(UI_QUERY.tab) ? appTab(searchParams.getAll(UI_QUERY.tab)) : initialTab;
-  // Only the URL changes (no server round trip); the tab follows it.
-  const setTab = (value: string) => window.history.replaceState(null, '', appTabRoute(app.id, value as AppTab));
+  // Only the URL changes (no server round trip); the tab follows it. [128] The Deploys tab's history is read on the server
+  // only while that tab is open, so opening it asks the server for the page.
+  const setTab = (value: string) =>
+    value === APP_TAB.deploys ? router.replace(appTabRoute(app.id, APP_TAB.deploys), {scroll: false}) : window.history.replaceState(null, '', appTabRoute(app.id, value as AppTab));
   /** Back to the list as the user left it (filters, search, sort); the plain list until known. */
   const listHref = useRememberedListHref();
   const confirm = useImperativeAlertDialog();
@@ -215,9 +219,9 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
             <VStack gap={0.5} style={{minWidth: 0}}>
               <Heading level={1}>{app.name}</Heading>
               <Text color="secondary">{identity}</Text>
-              {deploys && (
+              {lastDeployed && (
                 <Text size="sm" color="secondary">
-                  {lastDeployedLine(deploys.lastDeployed, now)}
+                  {lastDeployedLine(lastDeployed, now)}
                 </Text>
               )}
               {app.description && (
@@ -302,7 +306,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
             {tab === APP_TAB.access && (
               <AccessTab appId={app.id} access={access} people={people} keys={{add: keys.addAccess, remove: keys.removeAccess}} canChange={isAdmin && !isArchived} />
             )}
-            {tab === APP_TAB.deploys && <DeploysTab appId={app.id} deploys={deploys} isOlderPage={isOlderDeploysPage} isArchived={isArchived} canSetUp={isAdmin} now={now} />}
+            {tab === APP_TAB.deploys && <DeploysTab appId={app.id} deploys={deploys} isOlderPage={isOlderDeploysPage} isArchived={isArchived} isAdmin={isAdmin} now={now} />}
             {tab === APP_TAB.activity && <ScoreHistoryPanel snapshots={scoreHistory} />}
             {tab === APP_TAB.activity && <ActivityTab events={activity} />}
           </VStack>

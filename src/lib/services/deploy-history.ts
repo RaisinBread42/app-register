@@ -19,6 +19,8 @@ import {NotFoundError, ValidationError} from './errors';
  * [128] Deploys: an application's deploy reports ([85]), newest first, each with what it changed (counted from its facts
  * in the change log, and the facts themselves), and when each environment was last deployed. Read-only. A page is a few
  * batched queries whatever its size (no query per report); `before` (a report's id) pages back from that report.
+ * Only a production report changes the app ([85]): another environment's report changes nothing, and its facts are
+ * what it runs differently from production, kept apart as `differencesFromProduction`.
  * Archived applications keep their history. Deploy reports hold no personal data.
  */
 
@@ -32,19 +34,31 @@ export type DeployFactView = {
   notice: {id: string; title: string; severity: NoticeSeverity; externalId: string | null; sourceName: string} | null;
 };
 
-/** A deploy report with its facts: at most DEPLOY_REPORT_FACTS_MAX of them, while `changes` counts them all. */
-export type DeployReportDetail = DeployReportView & {facts: DeployFactView[]};
+/** A package another environment runs differently from production, as it was when reported: null where one has none. */
+export type DeployDifferenceView = {id: string; name: string; version: string | null; productionVersion: string | null};
+
+/**
+ * A deploy report with what it changed and its facts (a production report), or with what it runs differently from
+ * production (another environment's, whose `changes` are all zero). At most DEPLOY_REPORT_FACTS_MAX facts or differences
+ * are listed, while the counts count them all.
+ */
+export type DeployReportDetail = DeployReportView & {facts: DeployFactView[]; differencesFromProduction: {count: number; packages: DeployDifferenceView[]}};
 
 export type LastDeployed = {environment: string; receivedAt: Date};
 
-export type DeployHistoryPage = {reports: DeployReportDetail[]; nextCursor: string | null; lastDeployed: LastDeployed[]};
+/** "Last deployed": at most LAST_DEPLOYED_MAX_ENVIRONMENTS environments, and how many more the app has reported. */
+export type LastDeployedSummary = {lastDeployed: LastDeployed[]; moreEnvironments: number};
+
+export type DeployHistoryPage = {reports: DeployReportDetail[]; nextCursor: string | null};
 
 export type DeployHistoryQuery = {limit?: string | null; before?: string | null};
 
 /** The kinds of fact a deploy records. */
 const DEPLOY_FACT_KINDS: ChangeKind[] = [CHANGE_KIND.packageAdded, CHANGE_KIND.packageRemoved, CHANGE_KIND.packageChanged, CHANGE_KIND.noticeResolved];
 
-/** One page of the application's deploy reports, newest first, and when each environment was last deployed. */
+const NO_CHANGES: DeployReportView['changes'] = {added: 0, removed: 0, changed: 0, noticesResolved: 0};
+
+/** One page of the application's deploy reports, newest first. */
 export async function listDeployReports(db: AppDatabase, workspaceId: string, appId: string, query: DeployHistoryQuery = {}): Promise<DeployHistoryPage> {
   const limit = pageLimit(query.limit);
   await assertAppInWorkspace(db, workspaceId, appId);
@@ -58,23 +72,36 @@ export async function listDeployReports(db: AppDatabase, workspaceId: string, ap
     .limit(limit + 1);
   const page = rows.slice(0, limit);
   const ids = page.map((row) => row.id);
-  const [counts, facts] = ids.length ? await Promise.all([countsOf(db, workspaceId, ids), factsOf(db, workspaceId, ids)]) : [[], []];
-  const count = (id: string, kind: ChangeKind) => counts.find((row) => row.reportId === id && row.kind === kind)?.n ?? 0;
+  const [counts, facts] = ids.length ? await Promise.all([countsOf(db, workspaceId, appId, ids), factsOf(db, workspaceId, appId, ids)]) : [[], []];
   return {
-    reports: page.map((row) => ({
-      id: row.id,
-      appId: row.appId,
-      buildId: row.buildId,
-      environment: row.environment,
-      component: row.component,
-      commit: row.commitSha,
-      packageCount: row.packageCount,
-      receivedAt: row.receivedAt,
-      changes: {added: count(row.id, CHANGE_KIND.packageAdded), removed: count(row.id, CHANGE_KIND.packageRemoved), changed: count(row.id, CHANGE_KIND.packageChanged), noticesResolved: count(row.id, CHANGE_KIND.noticeResolved)},
-      facts: facts.filter((fact) => fact.reportId === row.id).map(factView),
-    })),
+    reports: page.map((row) =>
+      reportDetail(
+        row,
+        counts.filter((count) => count.reportId === row.id),
+        facts.filter((fact) => fact.reportId === row.id),
+      ),
+    ),
     nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
-    lastDeployed: await lastDeployed(db, workspaceId, appId),
+  };
+}
+
+/**
+ * "Last deployed": the latest report of each environment the app has reported, production first, then the most recently
+ * deployed; at most LAST_DEPLOYED_MAX_ENVIRONMENTS, and how many more there are. One query on the deploy reports alone.
+ */
+export async function getLastDeployed(db: AppDatabase, workspaceId: string, appId: string): Promise<LastDeployedSummary> {
+  await assertAppInWorkspace(db, workspaceId, appId);
+  const latest = max(deployReports.receivedAt);
+  const rows = await db
+    .select({environment: deployReports.environment, receivedAt: latest, environments: sql<number>`(count(*) over ())::int`})
+    .from(deployReports)
+    .where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.appId, appId)))
+    .groupBy(deployReports.environment)
+    .orderBy(sql`${deployReports.environment} = ${DEPLOY_ENVIRONMENT_PRODUCTION} desc`, desc(latest), asc(deployReports.environment))
+    .limit(LAST_DEPLOYED_MAX_ENVIRONMENTS);
+  return {
+    lastDeployed: rows.flatMap((row) => (row.receivedAt ? [{environment: row.environment, receivedAt: row.receivedAt}] : [])),
+    moreEnvironments: Math.max(0, (rows[0]?.environments ?? 0) - rows.length),
   };
 }
 
@@ -113,17 +140,27 @@ async function beforeCursor(db: AppDatabase, workspaceId: string, appId: string,
   return sql`(${deployReports.receivedAt}, ${deployReports.id}) < (select c.received_at, c.id from deploy_reports c where c.workspace_id = ${workspaceId} and c.id = ${cursor.id})`;
 }
 
+/** The facts of these reports of the app: its own, of the kinds a deploy records. */
+function ofReports(workspaceId: string, appId: string, reportIds: string[]) {
+  return and(
+    eq(changeLogEntries.workspaceId, workspaceId),
+    eq(changeLogEntries.appId, appId),
+    inArray(changeLogEntries.deployReportId, reportIds),
+    inArray(changeLogEntries.kind, DEPLOY_FACT_KINDS),
+  );
+}
+
 /** How many facts of each kind each report recorded. */
-function countsOf(db: AppDatabase, workspaceId: string, reportIds: string[]) {
+function countsOf(db: AppDatabase, workspaceId: string, appId: string, reportIds: string[]) {
   return db
     .select({reportId: sql<string>`${changeLogEntries.deployReportId}`, kind: changeLogEntries.kind, n: sql<number>`count(*)::int`})
     .from(changeLogEntries)
-    .where(and(eq(changeLogEntries.workspaceId, workspaceId), inArray(changeLogEntries.deployReportId, reportIds), inArray(changeLogEntries.kind, DEPLOY_FACT_KINDS)))
+    .where(ofReports(workspaceId, appId, reportIds))
     .groupBy(changeLogEntries.deployReportId, changeLogEntries.kind);
 }
 
 /** The first DEPLOY_REPORT_FACTS_MAX facts of each report (resolved notices first, then by kind and package), in one query. */
-function factsOf(db: AppDatabase, workspaceId: string, reportIds: string[]) {
+function factsOf(db: AppDatabase, workspaceId: string, appId: string, reportIds: string[]) {
   const ranked = db.$with('ranked').as(
     db
       .select({
@@ -142,12 +179,45 @@ function factsOf(db: AppDatabase, workspaceId: string, reportIds: string[]) {
       })
       .from(changeLogEntries)
       .leftJoin(notices, and(eq(notices.id, changeLogEntries.noticeId), eq(notices.workspaceId, changeLogEntries.workspaceId)))
-      .where(and(eq(changeLogEntries.workspaceId, workspaceId), inArray(changeLogEntries.deployReportId, reportIds), inArray(changeLogEntries.kind, DEPLOY_FACT_KINDS))),
+      .where(ofReports(workspaceId, appId, reportIds)),
   );
   return db.with(ranked).select().from(ranked).where(lte(ranked.position, DEPLOY_REPORT_FACTS_MAX)).orderBy(asc(ranked.position));
 }
 
+type ReportRow = typeof deployReports.$inferSelect;
+type CountRow = Awaited<ReturnType<typeof countsOf>>[number];
 type FactRow = Awaited<ReturnType<typeof factsOf>>[number];
+
+/**
+ * One report as listed. A production report has what it changed and its facts. Another environment's changes nothing
+ * ([85]): its counts are zero, and its facts are what it ran differently from production when it was reported.
+ */
+function reportDetail(row: ReportRow, counts: CountRow[], facts: FactRow[]): DeployReportDetail {
+  const count = (kind: ChangeKind) => counts.find((each) => each.kind === kind)?.n ?? 0;
+  const report = {id: row.id, appId: row.appId, buildId: row.buildId, environment: row.environment, component: row.component, commit: row.commitSha, packageCount: row.packageCount, receivedAt: row.receivedAt};
+  if (row.environment === DEPLOY_ENVIRONMENT_PRODUCTION) {
+    return {
+      ...report,
+      changes: {added: count(CHANGE_KIND.packageAdded), removed: count(CHANGE_KIND.packageRemoved), changed: count(CHANGE_KIND.packageChanged), noticesResolved: count(CHANGE_KIND.noticeResolved)},
+      facts: facts.map(factView),
+      differencesFromProduction: {count: 0, packages: []},
+    };
+  }
+  return {
+    ...report,
+    changes: NO_CHANGES,
+    facts: [],
+    differencesFromProduction: {
+      count: count(CHANGE_KIND.packageAdded) + count(CHANGE_KIND.packageRemoved) + count(CHANGE_KIND.packageChanged),
+      packages: facts.filter((fact) => fact.kind !== CHANGE_KIND.noticeResolved).map(differenceView),
+    },
+  };
+}
+
+/** A fact of another environment's report, read as a difference: added is not in production, removed only production has. */
+function differenceView(row: FactRow): DeployDifferenceView {
+  return {id: row.id, name: row.subject, version: row.toValue, productionVersion: row.fromValue};
+}
 
 function factView(row: FactRow): DeployFactView {
   return {
@@ -161,16 +231,4 @@ function factView(row: FactRow): DeployFactView {
         ? null
         : {id: row.noticeId, title: row.noticeTitle ?? '', severity: row.noticeSeverity as NoticeSeverity, externalId: row.noticeExternalId, sourceName: row.noticeSourceName ?? ''},
   };
-}
-
-/** The latest report of each environment the app has reported, production first, then by name. */
-async function lastDeployed(db: AppDatabase, workspaceId: string, appId: string): Promise<LastDeployed[]> {
-  const rows = await db
-    .select({environment: deployReports.environment, receivedAt: max(deployReports.receivedAt)})
-    .from(deployReports)
-    .where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.appId, appId)))
-    .groupBy(deployReports.environment)
-    .orderBy(sql`${deployReports.environment} = ${DEPLOY_ENVIRONMENT_PRODUCTION} desc`, asc(deployReports.environment))
-    .limit(LAST_DEPLOYED_MAX_ENVIRONMENTS);
-  return rows.flatMap((row) => (row.receivedAt ? [{environment: row.environment, receivedAt: row.receivedAt}] : []));
 }

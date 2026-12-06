@@ -474,6 +474,8 @@ export const API_SUB_ROUTE = {
   deployReports: 'deploy-reports',
   /** [33][45] `GET /api/apps/:id/score-history`. */
   scoreHistory: 'score-history',
+  /** [128] `GET /api/apps/:id/last-deployed`. */
+  lastDeployed: 'last-deployed',
   sync: 'sync',
   rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
@@ -2256,8 +2258,8 @@ export const DEPLOY_HISTORY_PAGE_DEFAULT = 20;
 export const DEPLOY_HISTORY_PAGE_MAX = 100;
 /** [128] Most facts listed with one deploy report (a first deploy can add thousands); its counts still count them all. */
 export const DEPLOY_REPORT_FACTS_MAX = 100;
-/** [128] Most environments "Last deployed" names, production first. */
-export const LAST_DEPLOYED_MAX_ENVIRONMENTS = 10;
+/** [128] Most environments "Last deployed" names (production first, then the most recently deployed); the rest are counted. */
+export const LAST_DEPLOYED_MAX_ENVIRONMENTS = 4;
 /** [128] How many characters of a commit the Deploys tab shows; the copy button copies all of it. */
 export const SHORT_COMMIT_LENGTH = 7;
 /** [40] Most changes the weekly digest names for one application; the rest are counted. */

@@ -305,10 +305,12 @@ leaves:
 
 ## Reading what was deployed
 
-When your user asks what was deployed, or when an application was last deployed: \`GET ${origin}/api/apps/<appId>/deploy-reports\`
-lists its deploy reports newest first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time, each with what it changed (packages added,
-removed and changed, and notices resolved), and \`lastDeployed\`, the latest deploy of each environment, production first.
-For older ones, call it again with \`?before=<nextCursor>\`. It only reads.
+When your user asks what was deployed: \`GET ${origin}/api/apps/<appId>/deploy-reports\` lists its deploy reports newest
+first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time. A production deploy has what it changed (packages added, removed and changed,
+and notices resolved). A deploy to another environment changed nothing: its counts are zero, and
+\`differencesFromProduction\` says what it ran differently from production. For older ones, call it again with
+\`?before=<nextCursor>\`. When it was last deployed: \`GET ${origin}/api/apps/<appId>/last-deployed\` gives the latest
+deploy of each environment, production first. Both only read.
 
 ## Worked example (fictional): a correct save
 

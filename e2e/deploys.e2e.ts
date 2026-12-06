@@ -8,7 +8,7 @@ import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
  * only this test's reports. Fictional data only.
  */
 
-test('the Deploys tab: empty until a pipeline reports, then each deploy newest first with what it changed, a deploy that changed nothing too, Last deployed in the header, and older deploys a page at a time', async ({browser}) => {
+test('the Deploys tab: empty until a pipeline reports, then each deploy newest first with what it changed (a uat deploy changes nothing, and says how it differs from production), Last deployed in the header, and older deploys a page at a time', async ({browser}) => {
   test.setTimeout(120_000);
   const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
   const headers = {authorization: `Bearer ${token}`};
@@ -29,24 +29,31 @@ test('the Deploys tab: empty until a pipeline reports, then each deploy newest f
   expect((await report('412', 'uat', [['left-pad', '1.3.1']])).status()).toBe(201);
   expect((await report('413', 'production', [['left-pad', '1.3.0'], ['moment', '2.29.4']])).status()).toBe(201);
 
-  // AC1 and AC3: newest first, a deploy that changed nothing is listed, and Last deployed names production first.
-  await page.reload();
+  // AC1 and AC3: newest first, a deploy that changed nothing is listed, and Last deployed names production first. The
+  // history is read when the Deploys tab opens, from another tab too.
+  await page.goto(`/applications/${app.id}`);
   await expect(page.getByText('Last deployed: production just now · uat just now')).toBeVisible();
+  await page.getByRole('tab', {name: 'Deploys'}).click();
   const table = panel.getByRole('table', {name: 'Deploys of this application'});
   const rows = table.getByRole('row').filter({hasText: '4be1d0c'});
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('413');
   await expect(rows.nth(0)).toContainText('No package changes');
+  // A uat deploy changes nothing ([85]); what it runs differently from production is said apart.
   await expect(rows.nth(1)).toContainText('uat');
-  await expect(rows.nth(1)).toContainText('1 removed · 1 changed');
+  await expect(rows.nth(1)).toContainText('No package changes');
+  await expect(rows.nth(1)).toContainText('Differs from production in 2 packages');
   await expect(rows.nth(2)).toContainText('2 added');
   await expect(table.getByRole('button', {name: 'Copy commit 4be1d0c'}).first()).toBeVisible();
 
-  // AC2: a deploy opens to its changes, read from its facts. Every row opens, one that changed nothing too, so the columns line up.
+  // AC2: a deploy opens to its changes, read from its facts; a uat deploy to how it differs from production. Every row
+  // opens, one that changed nothing too, so the columns line up.
   await expect(table.getByRole('button', {name: 'Expand build 413 to production'})).toBeVisible();
+  await table.getByRole('button', {name: 'Expand build 411 to production'}).click();
+  await expect(table.getByText('added moment 2.29.4')).toBeVisible();
   await table.getByRole('button', {name: 'Expand build 412 to uat'}).click();
-  await expect(table.getByText('left-pad 1.3.0 → 1.3.1')).toBeVisible();
-  await expect(table.getByText('moment', {exact: true})).toBeVisible();
+  await expect(table.getByText('runs left-pad 1.3.1 · production 1.3.0')).toBeVisible();
+  await expect(table.getByText('production also has: moment 2.29.4')).toBeVisible();
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'app-deploys');
 

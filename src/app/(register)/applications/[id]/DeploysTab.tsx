@@ -10,7 +10,7 @@ import {Table, proportional, useTableRowExpansion} from '@astryxdesign/core/Tabl
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import type {DeployHistory, DeployReport} from '@/lib/ui/api-client';
-import {changesSummary, deployFactWords, deploysHref, noDeploysWords, shortCommit, unlistedFactCount} from '@/lib/ui/deploys';
+import {changesSummary, deployFactWords, deploysHref, differenceWords, differencesLine, noDeploysWords, shortCommit, unlistedFactCount} from '@/lib/ui/deploys';
 import {formatDateTime, timeAgo} from '@/lib/ui/register-view';
 import {FootNote, PanelCard} from '../../_components/Cards';
 import {CopyButton} from '../../_components/CopyButton';
@@ -24,17 +24,18 @@ type Props = {
   /** An older page, opened from "Older deploys". */
   isOlderPage: boolean;
   isArchived: boolean;
-  /** An Admin sets up the deploy step in Settings; a Member is told where it is. */
-  canSetUp: boolean;
+  /** An Admin sets up the deploy step in Settings; a Member is told to ask one. */
+  isAdmin: boolean;
   now: Date;
 };
 
 /**
  * [128] Deploys: the app's deploy reports, newest first, as rows (when, environment, build, component, commit and what it
- * changed); each row opens to its changes (every row, so the columns line up). Read-only, so no primary action of its own. The latest
- * 20, then "Older deploys" a page at a time.
+ * changed); each row opens to its changes, or to what another environment ran differently from production (every row
+ * opens, so the columns line up). Read-only, so no primary action of its own. The latest 20, then "Older deploys" a page
+ * at a time.
  */
-export function DeploysTab({appId, deploys, isOlderPage, isArchived, canSetUp, now}: Props) {
+export function DeploysTab({appId, deploys, isOlderPage, isArchived, isAdmin, now}: Props) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const expansion = useTableRowExpansion<DeployReport>({
     expandedKeys: expanded,
@@ -57,8 +58,8 @@ export function DeploysTab({appId, deploys, isOlderPage, isArchived, canSetUp, n
     return <EmptyState title="Deploys could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />;
   }
   if (deploys.reports.length === 0 && !isOlderPage) {
-    const words = noDeploysWords(isArchived);
-    const action = words.settingsHref && canSetUp ? <Button label="Set up deploy reports" variant="secondary" size="sm" href={words.settingsHref} /> : undefined;
+    const words = noDeploysWords(isArchived, isAdmin);
+    const action = words.settingsHref ? <Button label="Set up deploy reports" variant="secondary" size="sm" href={words.settingsHref} /> : undefined;
     return <EmptyState title={words.title} description={words.description} actions={action} isCompact />;
   }
   return (
@@ -97,7 +98,24 @@ export function DeploysTab({appId, deploys, isOlderPage, isArchived, canSetUp, n
               </HStack>
             ),
           },
-          {key: 'changes', header: 'What it changed', width: column(1.6), renderCell: (report: DeployReport) => changesSummary(report.changes)},
+          {
+            key: 'changes',
+            header: 'What it changed',
+            width: column(1.6),
+            renderCell: (report: DeployReport) => {
+              const differences = differencesLine(report.differencesFromProduction.count);
+              return (
+                <VStack gap={0.5}>
+                  <Text size="sm">{changesSummary(report.changes)}</Text>
+                  {differences && (
+                    <Text type="supporting" color="secondary">
+                      {differences}
+                    </Text>
+                  )}
+                </VStack>
+              );
+            },
+          },
         ]}
       />
       {(deploys.nextCursor || isOlderPage) && (
@@ -110,12 +128,16 @@ export function DeploysTab({appId, deploys, isOlderPage, isArchived, canSetUp, n
   );
 }
 
-/** What one deploy changed, from its facts: packages added, removed or moved, and the notices it resolved. */
+/**
+ * What one deploy changed, from its facts: packages added, removed or moved, and the notices it resolved. Another
+ * environment's deploy changed nothing: it lists what it ran differently from production instead.
+ */
 function DeployChanges({report}: {report: DeployReport}) {
   const more = unlistedFactCount(report);
+  const differences = report.differencesFromProduction.packages;
   return (
     <VStack gap={1} paddingBlock={2}>
-      {report.facts.length === 0 && (
+      {report.facts.length === 0 && differences.length === 0 && (
         <Text size="sm" color="secondary">
           {changesSummary(report.changes)}
         </Text>
@@ -126,6 +148,16 @@ function DeployChanges({report}: {report: DeployReport}) {
           <Text key={fact.id} size="sm">
             {verb && `${verb} `}
             <Code>{code}</Code>
+          </Text>
+        );
+      })}
+      {differences.map((difference) => {
+        const {lead, code, tail} = differenceWords(difference);
+        return (
+          <Text key={difference.id} size="sm">
+            {`${lead} `}
+            <Code>{code}</Code>
+            {tail && ` ${tail}`}
           </Text>
         );
       })}

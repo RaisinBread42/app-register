@@ -4,11 +4,11 @@ import {APP_KIND, CHANGE_KIND, DEPLOY_HISTORY_PAGE_DEFAULT, NOTICE_CATEGORY, NOT
 import {newId} from '@/lib/db/ids';
 import {appDependencies, deployReports} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {changesSummary, lastDeployedLine} from '@/lib/ui/deploys';
+import {changesSummary, differenceWords, differencesLine, lastDeployedLine} from '@/lib/ui/deploys';
 import {SYSTEM_ACTOR} from './actor';
 import {archiveApp, createApp} from './apps';
 import {recordFacts} from './change-log';
-import {listDeployReports} from './deploy-history';
+import {getLastDeployed, listDeployReports, type LastDeployedSummary} from './deploy-history';
 import {checkDeployedVersions, receiveDeployReport} from './deploy-reports';
 import {enterNotice} from './entered-notices';
 import {createPerson} from './people';
@@ -36,13 +36,13 @@ describe('[128] deploy history', () => {
   });
 
   /** `count` reports of the app received a minute apart from 1 Dec 2026, straight into the table (paging needs many). */
-  const manyReports = async (forApp: string, count: number) => {
+  const manyReports = async (forApp: string, count: number, environment = 'uat') => {
     const rows = Array.from({length: count}, (_, index) => ({
       id: newId(),
       workspaceId: t.workspaceId,
       appId: forApp,
       buildId: `b${String(index).padStart(3, '0')}`,
-      environment: 'uat',
+      environment,
       commitSha: 'c0ffee1234567',
       packageCount: 1,
       receivedAt: new Date(Date.UTC(2026, 11, 1, 9, index)),
@@ -58,7 +58,17 @@ describe('[128] deploy history', () => {
 
     const {reports} = await listDeployReports(t.db, t.workspaceId, appId);
     expect(reports.map((row) => row.buildId)).toEqual(['413', '412', '411']);
-    expect(reports[0]).toMatchObject({appId, environment: 'production', component: 'web', commit: '9f2c4e1a7b3d5e6f', packageCount: 3, receivedAt: new Date('2026-12-03T10:00:00Z'), changes: {added: 0, removed: 0, changed: 0, noticesResolved: 0}, facts: []});
+    expect(reports[0]).toMatchObject({
+      appId,
+      environment: 'production',
+      component: 'web',
+      commit: '9f2c4e1a7b3d5e6f',
+      packageCount: 3,
+      receivedAt: new Date('2026-12-03T10:00:00Z'),
+      changes: {added: 0, removed: 0, changed: 0, noticesResolved: 0},
+      facts: [],
+      differencesFromProduction: {count: 0, packages: []},
+    });
     expect(changesSummary(reports[0].changes)).toBe('No package changes');
     expect(reports[1].changes).toEqual({added: 1, removed: 0, changed: 1, noticesResolved: 0});
     expect(changesSummary(reports[1].changes)).toBe('1 added · 1 changed');
@@ -86,26 +96,35 @@ describe('[128] deploy history', () => {
     expect(earlier.facts.map((fact) => `${fact.kind} ${fact.subject} ${fact.toValue}`)).toEqual(['package_added moment 2.29.4', 'package_added xlsx 0.20.3']);
   }, 60_000);
 
-  it('AC3: "Last deployed" is the latest report of each environment the app has reported, production first; an app with no report has none, never a made-up value', async () => {
+  it('AC3: "Last deployed" is the latest report of each environment, production first, then the most recently deployed; past the cap it says how many more, so a recent uat is never hidden behind older previews; an app with no report has none, never a made-up value', async () => {
     await receiveDeployReport(t.db, t.workspaceId, appId, report('500', [npm('express', '4.21.2')]), at('2026-12-01T10:00:00Z'));
     await receiveDeployReport(t.db, t.workspaceId, appId, report('501', [npm('express', '4.21.2')], 'dev'), at('2026-12-05T10:00:00Z'));
     await receiveDeployReport(t.db, t.workspaceId, appId, report('502', [npm('express', '4.21.2')]), at('2026-12-03T10:00:00Z'));
     await receiveDeployReport(t.db, t.workspaceId, appId, report('503', [npm('express', '4.21.2')], 'uat'), at('2026-12-04T10:00:00Z'));
+    // Five preview environments, each deployed before all of those.
+    await t.db.insert(deployReports).values(
+      [1, 2, 3, 4, 5].map((n) => ({id: newId(), workspaceId: t.workspaceId, appId, buildId: `p${n}`, environment: `preview-${n}`, commitSha: 'c0ffee1234567', packageCount: 1, receivedAt: new Date(Date.UTC(2026, 11, 1, n))})),
+    );
 
-    const {lastDeployed} = await listDeployReports(t.db, t.workspaceId, appId);
-    expect(lastDeployed).toEqual([
-      {environment: 'production', receivedAt: new Date('2026-12-03T10:00:00Z')},
-      {environment: 'dev', receivedAt: new Date('2026-12-05T10:00:00Z')},
-      {environment: 'uat', receivedAt: new Date('2026-12-04T10:00:00Z')},
-    ]);
+    const last = await getLastDeployed(t.db, t.workspaceId, appId);
+    expect(last).toEqual({
+      lastDeployed: [
+        {environment: 'production', receivedAt: new Date('2026-12-03T10:00:00Z')},
+        {environment: 'dev', receivedAt: new Date('2026-12-05T10:00:00Z')},
+        {environment: 'uat', receivedAt: new Date('2026-12-04T10:00:00Z')},
+        {environment: 'preview-5', receivedAt: new Date('2026-12-01T05:00:00Z')},
+      ],
+      moreEnvironments: 4,
+    });
     const now = new Date('2026-12-06T10:00:00Z');
-    const asJson = (rows: typeof lastDeployed) => rows.map((row) => ({environment: row.environment, receivedAt: row.receivedAt.toISOString()}));
-    expect(lastDeployedLine(asJson(lastDeployed), now)).toBe('Last deployed: production 3 days ago · dev yesterday · uat 2 days ago');
+    const asJson = (summary: LastDeployedSummary) => ({...summary, lastDeployed: summary.lastDeployed.map((row) => ({environment: row.environment, receivedAt: row.receivedAt.toISOString()}))});
+    expect(lastDeployedLine(asJson(last), now)).toBe('Last deployed: production 3 days ago · dev yesterday · uat 2 days ago · preview-5 5 days ago and 4 more');
 
     const quiet = (await createApp(t.db, t.workspaceId, {name: 'Staff Directory', kind: APP_KIND.inHouse, ownerId})).id;
-    const none = await listDeployReports(t.db, t.workspaceId, quiet);
-    expect(none).toEqual({reports: [], nextCursor: null, lastDeployed: []});
-    expect(lastDeployedLine(asJson(none.lastDeployed), now)).toBe('Last deployed: none reported');
+    const none = await getLastDeployed(t.db, t.workspaceId, quiet);
+    expect(none).toEqual({lastDeployed: [], moreEnvironments: 0});
+    expect(await listDeployReports(t.db, t.workspaceId, quiet)).toEqual({reports: [], nextCursor: null});
+    expect(lastDeployedLine(asJson(none), now)).toBe('Last deployed: none reported');
   }, 60_000);
 
   it('AC5: long histories stay fast: the latest 20 by default with a cursor for older ones, and a page costs the same few queries for 3 reports as for 25', async () => {
@@ -118,7 +137,7 @@ describe('[128] deploy history', () => {
     };
     const longer = (await createApp(t.db, t.workspaceId, {name: 'Payroll Bridge', kind: APP_KIND.inHouse, ownerId})).id;
     await manyReports(appId, 3);
-    const rows = await manyReports(longer, 25);
+    const rows = await manyReports(longer, 25, 'production');
     for (const row of rows) {
       await recordFacts(t.db, t.workspaceId, [{appId: longer, source: SYNC_SOURCE.deployReport, kind: CHANGE_KIND.packageAdded, subject: `pkg-${row.buildId}`, toValue: '1.0.0', buildId: row.buildId, deployReportId: row.id, occurredAt: row.receivedAt}]);
     }
@@ -133,19 +152,28 @@ describe('[128] deploy history', () => {
     expect(long.calls).toBeLessThanOrEqual(5);
   }, 60_000);
 
-  it('edge: a report for another environment is listed with what it runs differently from production, and changes nothing', async () => {
-    await receiveDeployReport(t.db, t.workspaceId, appId, report('600', [npm('express', '4.21.2')]), at('2026-12-01T10:00:00Z'));
-    await receiveDeployReport(t.db, t.workspaceId, appId, report('601', [npm('express', '5.0.0')], 'staging'), at('2026-12-02T10:00:00Z'));
+  it('edge: a deploy to another environment changes nothing: it says "No package changes" and, apart from that, how it differs from production: what it runs instead, what production lacks, and what production also has', async () => {
+    await receiveDeployReport(t.db, t.workspaceId, appId, report('600', [npm('express', '4.21.2'), npm('moment', '2.29.4')]), at('2026-12-01T10:00:00Z'));
+    await receiveDeployReport(t.db, t.workspaceId, appId, report('601', [npm('express', '5.0.0'), npm('zod', '3.23.8')], 'staging'), at('2026-12-02T10:00:00Z'));
 
     const [staging] = (await listDeployReports(t.db, t.workspaceId, appId)).reports;
-    expect(staging).toMatchObject({buildId: '601', environment: 'staging', changes: {added: 0, removed: 0, changed: 1, noticesResolved: 0}});
-    expect(staging.facts).toMatchObject([{kind: CHANGE_KIND.packageChanged, subject: 'express', fromValue: '4.21.2', toValue: '5.0.0'}]);
-    const running = await t.db.select({version: appDependencies.currentVersion}).from(appDependencies).where(eq(appDependencies.appId, appId));
-    expect(running).toEqual([{version: '4.21.2'}]);
+    expect(staging).toMatchObject({buildId: '601', environment: 'staging', changes: {added: 0, removed: 0, changed: 0, noticesResolved: 0}, facts: []});
+    expect(changesSummary(staging.changes)).toBe('No package changes');
+    expect(differencesLine(staging.differencesFromProduction.count)).toBe('Differs from production in 3 packages');
+    expect(staging.differencesFromProduction.packages.map(differenceWords)).toEqual([
+      {lead: 'not in production:', code: 'zod 3.23.8', tail: null},
+      {lead: 'runs', code: 'express 5.0.0', tail: '· production 4.21.2'},
+      {lead: 'production also has:', code: 'moment 2.29.4', tail: null},
+    ]);
+    const running = await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion}).from(appDependencies).where(eq(appDependencies.appId, appId)).orderBy(appDependencies.name);
+    expect(running).toEqual([
+      {name: 'express', version: '4.21.2'},
+      {name: 'moment', version: '2.29.4'},
+    ]);
   }, 60_000);
 
   it('edge: a report that only resolved notices says so, beside "No package changes"', async () => {
-    const [row] = await manyReports(appId, 1);
+    const [row] = await manyReports(appId, 1, 'production');
     const noticeId = await enterNotice(
       t.db,
       t.workspaceId,
@@ -166,7 +194,7 @@ describe('[128] deploy history', () => {
 
     const page = await listDeployReports(t.db, t.workspaceId, appId);
     expect(page.reports.map((row) => row.buildId)).toEqual(['700']);
-    expect(page.lastDeployed).toEqual([{environment: 'production', receivedAt: new Date('2026-12-01T10:00:00Z')}]);
+    expect(await getLastDeployed(t.db, t.workspaceId, appId)).toEqual({lastDeployed: [{environment: 'production', receivedAt: new Date('2026-12-01T10:00:00Z')}], moreEnvironments: 0});
   }, 60_000);
 
   it('edge: paging past the first page lists every report once, in order, even two received in the same millisecond; a cursor of another app or a page over 100 is refused', async () => {

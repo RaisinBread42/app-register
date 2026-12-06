@@ -1931,8 +1931,33 @@ const schemas = {
     commit: {...text, description: 'The full commit'},
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
-    changes: strict({added: {type: 'integer'}, removed: {type: 'integer'}, changed: {type: 'integer'}, noticesResolved: {type: 'integer'}}),
-    facts: {type: 'array', maxItems: DEPLOY_REPORT_FACTS_MAX, items: ref('DeployFact'), description: `Notices resolved first, then by kind and package; at most ${DEPLOY_REPORT_FACTS_MAX}, while changes counts them all`},
+    changes: {
+      ...strict({added: {type: 'integer'}, removed: {type: 'integer'}, changed: {type: 'integer'}, noticesResolved: {type: 'integer'}}),
+      description: `What the report changed; all zero for a report of an environment other than ${DEPLOY_ENVIRONMENT_PRODUCTION}, which changes nothing`,
+    },
+    facts: {
+      type: 'array',
+      maxItems: DEPLOY_REPORT_FACTS_MAX,
+      items: ref('DeployFact'),
+      description: `What a ${DEPLOY_ENVIRONMENT_PRODUCTION} report changed: notices resolved first, then by kind and package; at most ${DEPLOY_REPORT_FACTS_MAX}, while changes counts them all. Empty for another environment's report`,
+    },
+    differencesFromProduction: {
+      ...strict({
+        count: {type: 'integer', description: 'How many packages it ran differently from production'},
+        packages: {
+          type: 'array',
+          maxItems: DEPLOY_REPORT_FACTS_MAX,
+          items: strict({
+            id,
+            name: text,
+            version: nullable('string', {description: 'The version this environment ran; null when production has a package it lacks'}),
+            productionVersion: nullable('string', {description: 'The version production ran then; null when production lacks the package'}),
+          }),
+          description: `At most ${DEPLOY_REPORT_FACTS_MAX}, while count counts them all`,
+        },
+      }),
+      description: `What a report of another environment ran differently from ${DEPLOY_ENVIRONMENT_PRODUCTION} when it was reported; count 0 and no packages for a ${DEPLOY_ENVIRONMENT_PRODUCTION} report`,
+    },
   }),
   Proposal: strict({
     id,
@@ -3281,10 +3306,10 @@ export const openApiSpec = {
     },
     '/api/apps/{id}/deploy-reports': {
       get: {
-        summary: `[128] The app's deploy reports, newest first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time, each with what it changed, and when each environment was last deployed`,
+        summary: `[128] The app's deploy reports, newest first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time, each with what it changed`,
         description:
-          "Each report has its counts (packages added, removed and changed, notices resolved) and its facts from the change log. A report that changed nothing is listed with zero counts. " +
-          `lastDeployed is the latest report of each environment the app has reported, ${DEPLOY_ENVIRONMENT_PRODUCTION} first (at most ${LAST_DEPLOYED_MAX_ENVIRONMENTS}); empty when none was. ` +
+          `A ${DEPLOY_ENVIRONMENT_PRODUCTION} report has its counts (packages added, removed and changed, notices resolved) and its facts from the change log; one that changed nothing is listed with zero counts. ` +
+          'A report of another environment changes nothing: its counts are zero, and differencesFromProduction says what it ran differently from production. ' +
           'Active and archived apps. Needs the apps:read scope (a deploy key gets 403); another workspace\'s app is a 404. 400 for a limit outside the range, or a before that is not a report of this app.',
         parameters: [
           pathId('id', 'App id'),
@@ -3296,7 +3321,6 @@ export const openApiSpec = {
             strict({
               reports: {type: 'array', maxItems: DEPLOY_HISTORY_PAGE_MAX, items: ref('DeployReportDetail')},
               nextCursor: nullable('string', {format: 'uuid', description: 'Null on the last page'}),
-              lastDeployed: {type: 'array', maxItems: LAST_DEPLOYED_MAX_ENVIRONMENTS, items: strict({environment: text, receivedAt: timestamp})},
             }),
             'Deploy reports',
           ),
@@ -3338,6 +3362,28 @@ export const openApiSpec = {
           200: json(strict({report: ref('DeployReport')}), 'That build was already reported: nothing changed'),
           201: json(strict({report: ref('DeployReport')}), 'Recorded'),
           400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/apps/{id}/last-deployed': {
+      get: {
+        summary: `[128] When the app was last deployed: the latest report of each environment, ${DEPLOY_ENVIRONMENT_PRODUCTION} first`,
+        description:
+          `lastDeployed is the latest report of each environment the app has reported, ${DEPLOY_ENVIRONMENT_PRODUCTION} first, then the most recently deployed (at most ${LAST_DEPLOYED_MAX_ENVIRONMENTS}); empty when none was. ` +
+          'moreEnvironments counts the environments it leaves out. Active and archived apps. Needs the apps:read scope (a deploy key gets 403); another workspace\'s app is a 404.',
+        parameters: [pathId('id', 'App id')],
+        responses: {
+          200: json(
+            strict({
+              lastDeployed: {type: 'array', maxItems: LAST_DEPLOYED_MAX_ENVIRONMENTS, items: strict({environment: text, receivedAt: timestamp})},
+              moreEnvironments: {type: 'integer', minimum: 0},
+            }),
+            'Last deployed',
+          ),
           401: errors[401],
           403: errors[403],
           404: errors[404],
