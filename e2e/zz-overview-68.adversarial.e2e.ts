@@ -7,9 +7,7 @@ import {expect, test, type Page} from '@playwright/test';
 import postgres from 'postgres';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
-
-/** The theme's error colours as the browser reports them (docs/design/tokens.md), as in overview-hero.e2e.ts. */
-const ERROR_COLOURS = ['rgb(180, 42, 62)', 'rgb(196, 49, 74)', 'rgb(252, 232, 236)'];
+import {ERROR_COLOURS} from './theme-colours';
 
 const isoDay = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 
@@ -28,7 +26,7 @@ async function workspace(browser: Parameters<typeof signedInSession>[0]) {
 /** Texts of everything in main drawn in the theme's error colours. */
 const redOn = (page: Page) =>
   page.evaluate((colours) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     return [...main.querySelectorAll('*')]
       .filter((element) => {
         const style = getComputedStyle(element);

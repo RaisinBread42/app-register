@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {expect, test, type Browser, type Page} from '@playwright/test';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [77] Notices matches its approved mockup (docs/design/screens.md): the header counts what is open and what to act on
@@ -10,9 +11,9 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
  * pairs); on a narrow one the drawer. Read-only tests use the seeded workspace; the rest make their own. Fictional data.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_ERROR = THEME.textError;
 
 const rows = (page: Page) => page.locator('a[data-inbox-row]');
 const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
@@ -20,7 +21,7 @@ const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISO
 const settled = (page: Page) =>
   page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
 
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [70] AC2 test's method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [70] AC2 test's method). */
 async function primariesIn(page: Page, scope: ReturnType<Page['locator']>): Promise<string[]> {
   await settled(page);
   return scope.evaluate((root, accent) => {

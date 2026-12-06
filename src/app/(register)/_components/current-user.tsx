@@ -1,7 +1,7 @@
 'use client';
 
 import {createContext, useContext} from 'react';
-import type {MyWorkspace, SignedInUser, Workspace} from '@/lib/ui/api-client';
+import type {MyInvitation, MyWorkspace, SignedInUser, Workspace} from '@/lib/ui/api-client';
 
 /** [37] The signed-in user, for the topbar's account menu and role-aware screens. Set once by the register layout. */
 const CurrentUserContext = createContext<SignedInUser | null>(null);
@@ -12,8 +12,11 @@ export function useCurrentUser(): SignedInUser | null {
   return useContext(CurrentUserContext);
 }
 
-/** [81] The workspace this session works in, and every workspace the person belongs to, for the top bar's switcher. */
-export type CurrentWorkspace = {current: Workspace; mine: MyWorkspace[]};
+/**
+ * [81] The workspace this session works in, and every workspace the person belongs to, for the top bar's switcher;
+ * [111] with their open invitations, to join from there.
+ */
+export type CurrentWorkspace = {current: Workspace; mine: MyWorkspace[]; invitations: MyInvitation[]};
 
 const CurrentWorkspaceContext = createContext<CurrentWorkspace | null>(null);
 

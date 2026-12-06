@@ -15,6 +15,10 @@ import {
   MCP_TOOL,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
+  WORKSPACE_CREATE_RATE_LIMIT,
+  WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
+  INVITATION_RATE_LIMIT,
+  COGNITO_SIGNED_IN_AS_MINUTES,
   WORKSPACE_NAME_MAX_LENGTH,
   INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
@@ -606,6 +610,13 @@ const schemas = {
     sources: strict({used: {type: 'integer', description: 'Connected sources: code-host tokens not revoked'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
   }),
   MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
+  MyInvitation: strict({
+    id,
+    workspaceName: text,
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+    invitedBy: {...nullable('string'), description: 'Who invited them, by name; null when an API key did'},
+    inviterDomain: {...nullable('string'), description: "The domain of the inviter's email, verified by Cognito (never the address), in ASCII as browsers show it (a non-ASCII domain as xn--…); null when an API key did, or when it cannot be written in ASCII"},
+  }),
   Invitation: strict({
     id,
     email: {type: 'string', format: 'email'},
@@ -1359,10 +1370,7 @@ export const openApiSpec = {
         responses: {
           200: {description: 'The icon', content: Object.fromEntries(ICON_TYPES.map((type) => [type, {schema: {type: 'string', format: 'binary'}}]))},
           401: errors[401],
-          403: json(
-            strict({error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text}, ['email']),
-            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, or no workspace yet (email: the one they signed in with)',
-          ),
+          403: errors[403],
           404: errors[404],
           500: errors[500],
         },
@@ -1491,14 +1499,42 @@ export const openApiSpec = {
     '/api/sessions/cognito': {
       post: {
         summary:
-          '[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created; pending invitations are accepted, and someone in no workspace gets one of their own. 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified',
+          `[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created. [111] No invitation is accepted by signing in alone. Someone in no workspace gets a 403 with code no-workspace, their open invitations and a sealed, short-lived reference (for POST /api/sessions/cognito/invitations), unless they chose one to join (invitationId: only that one, still open and theirs, else a 403 with code invitation-closed) or named a workspace to start (workspaceName): then it is made with them as its Admin, on the free plan, and the session starts there. At most ${WORKSPACE_CREATE_RATE_LIMIT} workspaces an hour per person and per visitor address, and none while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour (429). 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified`,
         security: [],
-        requestBody: {required: true, content: {'application/json': {schema: input({code: text, codeVerifier: text, nonce: text}, ['code', 'codeVerifier', 'nonce'])}}},
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({code: text, codeVerifier: text, nonce: text, invitationId: id, workspaceName: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['code', 'codeVerifier', 'nonce']),
+            },
+          },
+        },
         responses: {
           201: json(strict({token: text, expiresAt: timestamp, workspace: strict({id, name: text})}), 'Signed in'),
           400: errors[400],
           401: errors[401],
-          403: errors[403],
+          403: json(
+            strict(
+              {error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text, invitations: {type: 'array', items: ref('MyInvitation')}, reference: nullable('string')},
+              ['email', 'invitations', 'reference'],
+            ),
+            `Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, an invitation no longer open, or no workspace yet, with none chosen to join or named to start (email: the one they signed in with; invitations: their open ones, to join; reference: lists them again for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes, null when the server has no CREDENTIALS_KEY)`,
+          ),
+          404: errors[404],
+          429: json(ref('Error'), 'Too many workspaces started by this person, from this address or by everyone: try again after Retry-After seconds'),
+          500: errors[500],
+        },
+      },
+    },
+    '/api/sessions/cognito/invitations': {
+      post: {
+        summary: `[111] For the sign-in page, each time it shows someone in no workspace yet (no token needed): the reference from the no-workspace 403 of POST /api/sessions/cognito gives their email and every open invitation, newest first, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes. A missing, changed, made-up or ended reference is a 401, and so is one whose person has since joined or started a workspace. 404 unless AUTH_PROVIDER is cognito`,
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({reference: text}, ['reference'])}}},
+        responses: {
+          200: json(strict({email: text, invitations: {type: 'array', items: ref('MyInvitation')}}), 'The person and their open invitations'),
+          400: errors[400],
+          401: errors[401],
           404: errors[404],
           500: errors[500],
         },
@@ -2370,10 +2406,14 @@ export const openApiSpec = {
       },
       post: {
         summary:
-          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when an account with that email, verified by Cognito, signs in, within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email`,
+          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when the person with that email, verified by Cognito, joins it ([111]: their own click, never signing in alone), within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email. [111] At most ${INVITATION_RATE_LIMIT} invitations an hour per inviting person, in all their workspaces (an API key: per workspace's keys); 429 with Retry-After`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({email: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['email', 'role'])}}},
-        responses: {201: json(strict({invitation: ref('Invitation')}), 'Invited'), ...errors},
+        responses: {
+          201: json(strict({invitation: ref('Invitation')}), 'Invited'),
+          ...errors,
+          429: json(ref('Error'), 'Too many invitations sent by this person in the last hour: try again after Retry-After seconds'),
+        },
       },
     },
     '/api/workspace/invitations/{id}/revoke': {
@@ -2474,10 +2514,28 @@ export const openApiSpec = {
       },
       post: {
         summary:
-          '[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key',
+          `[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key. [111] At most ${WORKSPACE_CREATE_RATE_LIMIT} an hour per person and per visitor address (429); a refused name or a repeat does not count. Someone in no workspace who starts one (a sign-up) also waits while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
-        responses: {201: json(strict({workspace: ref('Workspace')}), 'Created'), ...errors},
+        responses: {
+          201: json(strict({workspace: ref('Workspace')}), 'Created'),
+          ...errors,
+          429: json(ref('Error'), 'Too many workspaces created by this person, from this address, or (for a sign-up) by everyone: try again after Retry-After seconds'),
+        },
+      },
+    },
+    '/api/invitations': {
+      get: {
+        summary: `[111] Every open invitation to the signed-in person, newest first: each workspace's name, the role, the inviter's name and their email's domain (never the address), to join. Only for an email verified by Cognito; none with password sign-in. A person signed in themselves only (not an AI agent, not an API key)`,
+        responses: {200: json(strict({invitations: {type: 'array', items: ref('MyInvitation')}}), 'Invitations'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/invitations/{id}/accept': {
+      post: {
+        summary:
+          "[111] Join the workspace of one of the signed-in person's own open invitations, with its role (an audit event); move the session there with POST /api/workspaces/{id}/switch. Only an open, unexpired invitation to their email, verified by Cognito: anyone else's, a used, revoked, expired or unknown one is the same 404, and so is a repeat. 400 with password sign-in. Never an AI agent or an API key",
+        parameters: [pathId('id', 'Invitation id')],
+        responses: {200: json(strict({workspace: ref('Workspace')}), 'Joined'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/workspaces/{id}/switch': {

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {colour, contrast, partColour, type Mode, type Part} from './test/theme-tokens';
+import {colour, contrast, isSetPerMode, partColour, type Mode, type Part} from './test/theme-tokens';
 
 /**
  * [30] The Obsidian theme's text and status colours meet WCAG AA (4.5:1 for text) on
@@ -9,6 +9,8 @@ import {colour, contrast, partColour, type Mode, type Part} from './test/theme-t
  */
 
 const AA_TEXT = 4.5;
+/** WCAG 1.4.11: a focus indicator needs 3:1 against what it sits on. */
+const AA_NON_TEXT = 3;
 
 /** A token (`--color-…`) or a part's own colour set with the theme editor. */
 type Colour = string | Part;
@@ -53,6 +55,21 @@ const TOKEN_PAIRS: [string, string][] = [
 const SIDE_NAV: Part = {on: 'side-nav', thing: 'background-color'};
 const SELECTED_ITEM: Part = {on: 'side-nav-item', thing: 'background-color', state: 'selected'};
 const SECONDARY_BUTTON_TEXT: Part = {on: 'button', thing: 'color', when: 'variant:secondary'};
+const SECONDARY_BUTTON_FILLS: Part[] = [
+  {on: 'button', thing: 'background-color', when: 'variant:secondary'},
+  {on: 'button', thing: 'background-color', when: 'variant:secondary', state: 'hover'},
+];
+/** [115] Every surface a focusable control sits on: the page, cards and lists, muted bars, selected rows and the side nav. */
+const FOCUS_SURFACES: Colour[] = [
+  '--color-background-body',
+  '--color-background-card',
+  '--color-background-surface',
+  '--color-background-muted',
+  '--color-accent-muted',
+  SIDE_NAV,
+];
+/** On an inverted surface the text turns to the other scheme's: light text on a dark toast, dark text on a light one. */
+const INVERTED_TEXT: Record<Mode, string> = {light: '--color-on-light', dark: '--color-on-dark'};
 
 /** [115] The shell's parts: nav items, the selected item, counts (secondary; Overview's in the error colour), the brand and footer text. */
 const PART_PAIRS: [Colour, Colour][] = [
@@ -68,8 +85,7 @@ const PART_PAIRS: [Colour, Colour][] = [
   ['--color-text-secondary', {on: 'table-row', thing: 'background-color', state: 'hover'}],
   [{on: 'tab', thing: 'color'}, '--color-background-body'],
   [{on: 'tab', thing: 'color'}, '--color-background-surface'],
-  [SECONDARY_BUTTON_TEXT, {on: 'button', thing: 'background-color', when: 'variant:secondary'}],
-  [SECONDARY_BUTTON_TEXT, {on: 'button', thing: 'background-color', when: 'variant:secondary', state: 'hover'}],
+  ...SECONDARY_BUTTON_FILLS.map((fill): [Colour, Colour] => [SECONDARY_BUTTON_TEXT, fill]),
   [{on: 'avatar-fallback', thing: 'color'}, {on: 'avatar-fallback', thing: 'background-color'}],
 ];
 
@@ -90,6 +106,29 @@ describe('theme contrast', () => {
       }
     }
   });
+
+  it('[115] a secondary button on a toast (its Undo) keeps readable text: its fill is saved per mode, so the toast\'s inverted side takes the fill its text is made for', () => {
+    for (const fill of SECONDARY_BUTTON_FILLS) {
+      expect(isSetPerMode(fill), `${nameOf(fill)} is saved for light and for dark`).toBe(true);
+      for (const mode of ['light', 'dark'] as const) {
+        const ratio = contrast(colour(INVERTED_TEXT[mode], mode)!, partColour(fill, mode)!);
+        expect(ratio, `${INVERTED_TEXT[mode]} on ${nameOf(fill)} (${mode})`).toBeGreaterThanOrEqual(AA_TEXT);
+      }
+    }
+  });
+
+  for (const mode of ['light', 'dark'] as const) {
+    it(`[115] the keyboard focus ring is at least ${AA_NON_TEXT}:1 on every surface a control sits on in ${mode} mode`, () => {
+      const ring = colour('--focus-outline-color', mode);
+      expect(ring, '--focus-outline-color').not.toBeNull();
+      const failures = FOCUS_SURFACES.flatMap((surface) => {
+        const background = colourOf(surface, mode)!;
+        const ratio = contrast(ring!, background);
+        return ratio < AA_NON_TEXT ? [`${ring} on ${nameOf(surface)} ${background}: ${ratio.toFixed(2)}`] : [];
+      });
+      expect(failures).toEqual([]);
+    });
+  }
 
   for (const mode of ['light', 'dark'] as const) {
     it(`AC2: every text and status colour with an opaque value meets WCAG AA (${AA_TEXT}:1) on its surface in ${mode} mode (axe checks what each screen renders)`, () => {

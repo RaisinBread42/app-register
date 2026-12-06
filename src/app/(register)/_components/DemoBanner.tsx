@@ -6,12 +6,15 @@ import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
+import {useMediaQuery} from '@astryxdesign/core/hooks';
 import {MEMBER_ROLE, ROUTES} from '@/lib/constants';
 import {removeDemoDataAction} from '../actions';
 import {useCurrentUser} from './current-user';
 import {useAction} from './use-action';
 
 const REMOVE_LABEL = 'Remove demo data';
+/** [115] Below this width (phones) the top bar keeps its room for the search; the Demo banner still says the data is fictional. */
+const ROOM_FOR_BADGE = '(min-width: 40em)';
 
 /** [115] Whether the workspace holds demo data, for the top bar's Demo badge; null when that could not be checked. */
 const HasDemoDataContext = createContext<boolean | null>(false);
@@ -48,7 +51,8 @@ export function DemoState({initial, children}: {initial: boolean | null; childre
     return () => {
       isCurrent = false;
     };
-  }, [pathname]);
+    // A new answer from the layout also ends the wait for an older page's answer, so that one cannot overwrite it.
+  }, [pathname, initial]);
   return (
     <HasDemoDataContext.Provider value={hasDemoData}>
       {hasDemoData === null ? (
@@ -66,9 +70,11 @@ export function DemoState({initial, children}: {initial: boolean | null; childre
   );
 }
 
-/** [115] The top bar's "Demo" label while the workspace holds demo data (Figma 30:2598); the banner explains it. */
+/** [115] The top bar's "Demo" label while the workspace holds demo data (Figma 30:2598); the banner explains it. Not on phones. */
 export function DemoBadge() {
-  return useHasDemoData() ? <Badge label="Demo" variant="neutral" /> : null;
+  const hasDemoData = useHasDemoData();
+  const hasRoom = useMediaQuery(ROOM_FOR_BADGE, true);
+  return hasDemoData && hasRoom ? <Badge label="Demo" variant="neutral" /> : null;
 }
 
 /**
