@@ -185,9 +185,10 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     const published = await publishControlPack(t.db, workspaceA, harbour, loaded.id, {}, actor, owner, new Date(), definitions);
     expect(published.changeSummary).toBe('1 added, 1 changed, 1 removed');
     expect(published.changes).toEqual(
+      // [105] Each decision as publishing leaves it: 1.1 and 1.2 ask for nothing, so in the new version they do not apply.
       expect.arrayContaining([
-        {controlRef: 'CIMA-R2-99.1', change: PACK_CHANGE.added, applicability: null, isApprovalCleared: false},
-        {controlRef: first.controlRef, change: PACK_CHANGE.changed, applicability: null, isApprovalCleared: false},
+        {controlRef: 'CIMA-R2-99.1', change: PACK_CHANGE.added, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
+        {controlRef: first.controlRef, change: PACK_CHANGE.changed, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
         {controlRef: second.controlRef, change: PACK_CHANGE.removed, applicability: null, isApprovalCleared: false},
       ]),
     );

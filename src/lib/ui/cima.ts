@@ -249,7 +249,7 @@ export function cadenceLine(control: Pick<EntityControl, 'cadence' | 'cadenceBas
 
 export const PACK_CHANGE_LABEL: Record<PackChange, string> = {[PACK_CHANGE.added]: 'Added', [PACK_CHANGE.changed]: 'Changed', [PACK_CHANGE.removed]: 'Removed'};
 
-/** [105] T13: what publishing a version did to the entity's decision on a control in its change report. */
+/** [105] T13: the entity's decision on a control in a version's change report, as publishing left it. */
 export function migrationLine(change: Pick<ControlPack['changes'][number], 'change' | 'applicability' | 'isApprovalCleared'>): string {
   if (change.isApprovalCleared) {
     return 'Not applicable: the clause changed, so its rationale must be approved again';
@@ -258,7 +258,7 @@ export function migrationLine(change: Pick<ControlPack['changes'][number], 'chan
     return change.change === PACK_CHANGE.removed ? 'No decision' : 'To decide whether it applies';
   }
   const decision = APPLICABILITY_LABEL[change.applicability];
-  return change.change === PACK_CHANGE.removed ? `${decision}: kept, no longer counted` : `${decision}: carried over`;
+  return change.change === PACK_CHANGE.removed ? `${decision}: kept, no longer counted` : decision;
 }
 
 /** The readiness figure: a percentage, or N/A with no applicable control. It describes records kept, never the entity. */

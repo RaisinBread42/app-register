@@ -2862,6 +2862,8 @@ export const CADENCE_NOT_MAPPED = 'not_mapped';
  */
 export const CIMA_SOURCE = {rule: 'R1', guidance: 'R2', proposal: 'R4'} as const;
 export type CimaSource = (typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE];
+/** [105] Every control reference of a preview pack starts with this, and no in-force one does: a proposal, not in force. */
+export const PROPOSAL_CONTROL_REF_PREFIX = `CIMA-${CIMA_SOURCE.proposal}`;
 /** AC3: a control applies, does not apply (only once its rationale is approved), or nobody has decided yet. */
 export const APPLICABILITY = {applicable: 'applicable', notApplicable: 'not_applicable', pending: 'pending'} as const;
 export const APPLICABILITIES = Object.values(APPLICABILITY);

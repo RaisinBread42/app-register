@@ -4,12 +4,15 @@ import {
   APPLICABILITY,
   CADENCE_NOT_MAPPED,
   CIMA_REPORT_KIND,
+  CONTROL_COVERAGE,
   ENTITY_ROLE,
+  FINDING_SEVERITY,
   LICENCE_TYPE,
   MEMBER_ROLE,
   PACK_CHANGE,
   PACK_KEY,
   PACK_STATUS,
+  PROPOSAL_CONTROL_REF_PREFIX,
   PROPOSAL_TITLE_PREFIX,
   SESSION_TOKEN_PREFIX,
   type EntityRole,
@@ -17,7 +20,7 @@ import {
 import {CIMA_CYBER_2023, CIMA_CYBER_PROPOSAL_2026, CIMA_VASP_PROPOSAL_2026, type PackDefinition} from '@/lib/cima/packs';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {cimaCalendarTasks, controlPacks, userSessions, workspaces} from '@/lib/db/schema';
+import {cimaCalendarTasks, controlPacks, findingControls, userSessions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createSinkEmail} from '@/lib/email';
 import {sha256Hex} from '@/lib/hash';
@@ -25,11 +28,12 @@ import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {getCalendar, sendDueCalendarReminders} from '@/lib/services/cima-calendar';
-import {loadControlPack, publishControlPack, reviewControlPack} from '@/lib/services/control-packs';
+import {listEntityControls, loadControlPack, publishControlPack, reviewControlPack} from '@/lib/services/control-packs';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 import {exportWorkspace} from '@/lib/services/workspace-export';
 import {todayIn} from '@/lib/contract-dates';
+import {migrationLine} from '@/lib/ui/cima';
 import {COVER_LABEL} from '@/lib/ui/cima-reports';
 
 let t: TestDb;
@@ -223,7 +227,8 @@ describe('[105] CIMA proposed-changes preview pack and VASP profile', () => {
     expect(published.changes).toEqual([
       {controlRef: changed.controlRef, change: PACK_CHANGE.changed, applicability: APPLICABILITY.notApplicable, isApprovalCleared: true},
       {controlRef: removedRef, change: PACK_CHANGE.removed, applicability: APPLICABILITY.applicable, isApprovalCleared: false},
-      {controlRef: 'CIMA-R1-99.1', change: PACK_CHANGE.added, applicability: null, isApprovalCleared: false},
+      // A copy of 1.1, a clause that asks for nothing: not applicable once its pack is reviewed, as the Controls tab shows it.
+      {controlRef: 'CIMA-R1-99.1', change: PACK_CHANGE.added, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
     ]);
     const view = await controls();
     expect(view.packs.filter((pack: {packKey: string}) => pack.packKey === PACK_KEY.cimaCyber2023).map((pack: {id: string; status: string}) => [pack.id === v1, pack.status])).toEqual([
@@ -237,6 +242,56 @@ describe('[105] CIMA proposed-changes preview pack and VASP profile', () => {
       ((await callApi(tokens.auditor, 'GET', `${base()}/reports/${CIMA_REPORT_KIND.controls}${query}`)).body.report.cover as {label: string; value: string}[]).find((line) => line.label === COVER_LABEL.pack)?.value;
     expect(await packLine(`?snapshot=${snapshot.body.snapshot.id}`)).toMatch(/, version 1$/);
     expect(await packLine('')).toMatch(/, version 2$/);
+  });
+
+  it('T13: the change report states each decision as publishing leaves it: a control the publish marks applicable is applicable, an added clause that asks for nothing is not applicable, and one left to decide says so', async () => {
+    await activate();
+    const native = CIMA_CYBER_2023.controls.find((control) => control.coverage === CONTROL_COVERAGE.nativeWorkflow)!;
+    const noObligation = CIMA_CYBER_2023.controls.find((control) => control.coverage === CONTROL_COVERAGE.notApplicable)!;
+    const perEntity = CIMA_CYBER_2023.controls.find((control) => control.coverage === CONTROL_COVERAGE.pending)!;
+    const added = (control: typeof native, clauseRef: string) => ({...control, controlRef: `CIMA-R1-${clauseRef}`, clauseRef});
+    const v2: PackDefinition = {...CIMA_CYBER_2023, version: 2, controls: [...CIMA_CYBER_2023.controls, added(native, '99.1'), added(noObligation, '99.2'), added(perEntity, '99.3')]};
+    const definitions = {[PACK_KEY.cimaCyber2023]: v2};
+    const owner = {userId: userIds.owner, isTenantAdmin: false};
+    const actor = userActor('Olive Owner', userIds.owner);
+    const loaded = await loadControlPack(t.db, workspaceA, harbour, {packKey: PACK_KEY.cimaCyber2023}, actor, owner, new Date(), definitions);
+    await reviewControlPack(t.db, workspaceA, harbour, loaded.id, {note: REVIEW_NOTE}, actor, owner);
+    // Published the way the screen publishes it: obligations nobody has decided on are marked applicable.
+    const published = await publishControlPack(t.db, workspaceA, harbour, loaded.id, {markObligationsApplicable: true}, actor, owner, new Date(), definitions);
+
+    expect(published.changes).toEqual([
+      {controlRef: 'CIMA-R1-99.1', change: PACK_CHANGE.added, applicability: APPLICABILITY.applicable, isApprovalCleared: false},
+      {controlRef: 'CIMA-R1-99.2', change: PACK_CHANGE.added, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
+      {controlRef: 'CIMA-R1-99.3', change: PACK_CHANGE.added, applicability: null, isApprovalCleared: false},
+    ]);
+    expect(published.changes.map(migrationLine)).toEqual(['Applies', 'Does not apply', 'To decide whether it applies']);
+    // The report agrees with the Controls tab.
+    const shown = (await listEntityControls(t.db, workspaceA, harbour, definitions)).controls.filter((control) => control.controlRef.startsWith('CIMA-R1-99.'));
+    expect(shown.map((control) => control.applicability)).toEqual([APPLICABILITY.applicable, APPLICABILITY.notApplicable, APPLICABILITY.pending]);
+  });
+
+  it('T13, AC3: a finding or evidence cannot be linked to a preview control, and the findings report leaves out a draft reference an older or imported row still holds', async () => {
+    await activate();
+    await loadPreview();
+    const draft = await controlOf('CIMA-R4A-CHANGE-NOTIFICATION');
+    const inForce = await controlOf('CIMA-R1-6.2.1');
+    const finding = {title: 'Change log not kept for the core ledger', severity: FINDING_SEVERITY.medium, source: 'Internal audit'};
+    const refused = await callApi(tokens.contributor, 'POST', `${base()}/findings`, {body: {...finding, controlIds: [inForce.id, draft.id]}});
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('preview pack');
+    const evidence = {title: 'Change log export', url: 'https://ledger.example.test/change-log', collectedOn: today, expiresOn: addDaysIso(today, 365)};
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/evidence`, {body: {...evidence, controlIds: [draft.id]}})).status).toBe(400);
+    const opened = await callApi(tokens.contributor, 'POST', `${base()}/findings`, {body: {...finding, controlIds: [inForce.id]}});
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const findingId = opened.body.finding.id as string;
+    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/findings/${findingId}`, {body: {controlIds: [draft.id]}})).status).toBe(400);
+
+    // A row from before this rule, or from an import, still links the finding to the draft control.
+    await t.db.insert(findingControls).values({id: newId(), workspaceId: workspaceA, entityId: harbour, findingId, controlRef: draft.controlRef});
+    const report = await callApi(tokens.auditor, 'GET', `${base()}/reports/${CIMA_REPORT_KIND.findings}`);
+    expect(report.status).toBe(200);
+    expect(JSON.stringify(report.body)).toContain(inForce.controlRef);
+    expect(JSON.stringify(report.body)).not.toContain('CIMA-R4');
   });
 
   it('AC3: a preview control cites no clause, cadence or date the sources lack, and every report and export that holds the preview carries the draft watermark or leaves it out', async () => {
@@ -253,6 +308,7 @@ describe('[105] CIMA proposed-changes preview pack and VASP profile', () => {
     const zip = (await exportWorkspace(t.db, workspaceA, SYSTEM_ACTOR)).toString('utf8');
     expect(zip).toContain(preview.title);
     expect(zip).toContain(`DRAFT: a control pack with is_preview true (its title starts "${PROPOSAL_TITLE_PREFIX}")`);
+    expect(zip).toContain(`control_ref that starts "${PROPOSAL_CONTROL_REF_PREFIX}", in any file (pack_controls, pack_changes, entity_controls,`);
   });
 
   it('S01: workspace B cannot load, review or read the preview of an entity in workspace A', async () => {
@@ -260,6 +316,12 @@ describe('[105] CIMA proposed-changes preview pack and VASP profile', () => {
     expect((await load(PACK_KEY.cimaCyberProposal2026, tokens.otherAdmin)).status).toBe(404);
     expect((await review(preview.id, tokens.otherAdmin)).status).toBe(404);
     expect((await callApi(tokens.otherAdmin, 'GET', `${base()}/controls`)).status).toBe(404);
+  });
+
+  it('edge: a packKey that names an Object property is a bad request, not a server error', async () => {
+    for (const packKey of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect((await load(packKey)).status, packKey).toBe(400);
+    }
   });
 
   it('edge: the draft keeps the funds exclusion, the same proposal cannot be loaded twice, and an archived entity refuses it', async () => {

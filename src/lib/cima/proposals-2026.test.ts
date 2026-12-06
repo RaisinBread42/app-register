@@ -1,8 +1,8 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {CADENCE_NOT_MAPPED, CONTROL_CADENCE, LICENCE_TYPE, LICENCE_TYPES, PROPOSAL_TITLE_PREFIX, SOURCE_CLASSIFICATION} from '@/lib/constants';
-import {CIMA_CYBER_2023, CIMA_CYBER_PROPOSAL_2026, CIMA_VASP_PROPOSAL_2026, PACKS} from './packs';
+import {CADENCE_NOT_MAPPED, CONTROL_CADENCE, LICENCE_TYPE, LICENCE_TYPES, PROPOSAL_CONTROL_REF_PREFIX, PROPOSAL_TITLE_PREFIX, SOURCE_CLASSIFICATION} from '@/lib/constants';
+import {CIMA_CYBER_PROPOSAL_2026, CIMA_VASP_PROPOSAL_2026, PACKS} from './packs';
 
 /** [105] F13, AC1, AC3: the preview packs say only what the verified sources record about the October 2026 consultations. */
 
@@ -56,9 +56,14 @@ describe('[105] October 2026 preview packs', () => {
     }
   });
 
-  it('edge: a preview control never shares a reference with an in-force control, so no decision on it carries over to one', () => {
-    const inForce = new Set(CIMA_CYBER_2023.controls.map((control) => control.controlRef));
-    expect(controls.filter((control) => inForce.has(control.controlRef))).toEqual([]);
-    expect(new Set(controls.map((control) => control.controlRef)).size).toBe(controls.length);
+  it('T13: an in-force pack never reuses a preview reference: decisions are kept by control reference, so none made on a proposal carries over to an in-force control', () => {
+    const packs = Object.values(PACKS);
+    const preview = packs.filter((pack) => pack.isPreview).flatMap((pack) => pack.controls.map((control) => control.controlRef));
+    const inForce = packs.filter((pack) => !pack.isPreview).flatMap((pack) => pack.controls.map((control) => control.controlRef));
+    expect(inForce.filter((ref) => preview.includes(ref))).toEqual([]);
+    expect(new Set(preview).size).toBe(preview.length);
+    // The findings report and the workspace export's README tell a proposal's reference by its prefix.
+    expect(preview.filter((ref) => !ref.startsWith(PROPOSAL_CONTROL_REF_PREFIX))).toEqual([]);
+    expect(inForce.filter((ref) => ref.startsWith(PROPOSAL_CONTROL_REF_PREFIX))).toEqual([]);
   });
 });

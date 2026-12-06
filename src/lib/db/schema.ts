@@ -2660,8 +2660,8 @@ export const packControls = pgTable(
 
 /**
  * [94] T01, T13: the change report of a published version, one row per control added, changed or removed against the
- * version it replaced. [105] With its migration: the entity's decision on the control as it was carried over when the
- * version was published (null: none), and whether publishing cleared an approved not-applicable rationale.
+ * version it replaced. [105] With its migration: the entity's decision on the control once the version was published
+ * (null: still to decide), and whether publishing cleared an approved not-applicable rationale.
  */
 export const packChanges = pgTable(
   'pack_changes',
