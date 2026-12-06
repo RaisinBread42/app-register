@@ -36,7 +36,7 @@ type FixProps = {
  * [88] AC2: each failing source leads Sources and syncing, saying what is wrong (the connector's message, which says how
  * to fix it), how many applications are not being updated, and that what was read before is kept. The first fix (a new
  * token or secret) is the page's one primary action; it opens the same dialog as the source's own card. A revoked token
- * still used has no button: its message says to add a token that can read the Code links ([143]), linked on the next read.
+ * still used has no button: its message says to add a token that can read the Code links ([143]), linked once it is connected.
  */
 export function FailingSources({sources, isKeySet, rotateKeys, azure, entra, connectKeys}: FixProps) {
   const [fixing, setFixing] = useState<ConnectedSource | null>(null);

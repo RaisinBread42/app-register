@@ -204,7 +204,7 @@ describe('[88] connected sources', () => {
         status: SOURCE_SYNC_STATUS.failing,
         lastSyncAt: expect.any(Date),
         lastFailedAt: expect.any(Date),
-        error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it on the next read',
+        error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it once it is connected',
         nextRunAt: null,
         appsFed: 1,
         appsNotUpdated: 2,

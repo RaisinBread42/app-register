@@ -1,10 +1,10 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, CSV_CONTENT_TYPE, GITHUB_API_URL, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, CSV_CONTENT_TYPE, GITHUB_API_URL, MANIFEST_READ_ORDER, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
+import {appDependencies, appRepositories, apps, dependencyAdvisories, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApiKey} from '@/lib/services/api-keys';
 import {checkNow as checkNowService} from '@/lib/services/check-now';
@@ -115,9 +115,9 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const check = await checkNow(appId);
 
     expect(check.status).toBe(200);
-    expect(githubCalls(outside)).toEqual([REPO, `${REPO}/contents/package.json?ref=main`, `${REPO}/contents/package-lock.json?ref=main`, `${REPO}/contents/pnpm-lock.yaml?ref=main`]);
+    expect(githubCalls(outside)).toEqual([REPO, ...MANIFEST_READ_ORDER.map((file) => `${REPO}/contents/${file}?ref=main`)]);
     const firstRegistryCall = outside.urls.findIndex((url) => !url.startsWith(GITHUB_API_URL));
-    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/contents/pnpm-lock.yaml?ref=main`));
+    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/contents/${MANIFEST_READ_ORDER.at(-1)}?ref=main`));
     const app = (await api('GET', `/api/apps/${appId}`)).body.app;
     expect(app.dependencies.map((d: {name: string; currentVersion: string; checkedAt: string | null}) => [d.name, d.currentVersion, d.checkedAt !== null])).toEqual([
       ['left-pad', '1.3.0', true],
@@ -339,7 +339,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const realNow = Date.now.bind(Date);
     const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
       // [132] The read's last file: the lockfile choice asks for package.json and each lockfile.
-      if (url.includes('/contents/pnpm-lock.yaml')) {
+      if (url.includes(`/contents/${MANIFEST_READ_ORDER.at(-1)}`)) {
         vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS + 1);
       }
     });
@@ -457,7 +457,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const realNow = Date.now.bind(Date);
     const outside = fakeOutside(repo, {advisories: {'wordwrap@0.0.2': [WORDWRAP_ADVISORY]}}, async (url) => {
       // [132] The read's last file: the lockfile choice asks for package.json and each lockfile.
-      if (url.includes('/contents/pnpm-lock.yaml')) {
+      if (url.includes(`/contents/${MANIFEST_READ_ORDER.at(-1)}`)) {
         vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS - 3_000);
       }
     });
@@ -569,6 +569,38 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const saved = await api('PATCH', `/api/apps/${appId}`, {repositoryUrl: 'https://github.com/octo-org/portal'});
 
     expect(saved.status).toBe(200);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(REPO, expect.anything()), {timeout: 10_000});
+    expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
+    answer();
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] AC1: connecting a token links an existing application's Code link it can read, with no save and no Check now", async () => {
+    const appId = await newApp('Northwind Portal');
+    // Its Code link was there before any token: written straight to the table, so no save's follow-up runs.
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
+  }, 60_000);
+
+  it('[143] connecting a token answers without waiting on the code host: the Code links are linked after the answer, once GitHub answers', async () => {
+    const appId = await newApp('Northwind Portal');
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0'})});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    // GitHub does not answer until the test says so; a save that waited on it would never answer.
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(GITHUB_API_URL)) await githubAnswers;
+      return outside.send(input, init);
+    });
+    vi.stubGlobal('fetch', send);
+
+    const saved = await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN});
+
+    expect(saved.status).toBe(201);
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(REPO, expect.anything()), {timeout: 10_000});
     expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
     answer();

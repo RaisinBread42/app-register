@@ -94,8 +94,8 @@ type Token = {id: string; provider: SourceProvider; label: string; revokedAt: Da
 /** A repository of an active application: its last write is its last read (linking it again clears what was read). */
 type LinkedRepository = {credentialId: string; syncedAt: Date | null; syncError: string | null; updatedAt: Date};
 
-/** What a revoked token's row says: nothing reads its repositories until [143] the next read links each Code link to another token. */
-const REVOKED_TOKEN = 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it on the next read';
+/** What a revoked token's row says: nothing reads its repositories until [143] a token that can read each Code link is connected, which links it. */
+const REVOKED_TOKEN = 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it once it is connected';
 
 /**
  * One per code-host token not revoked, and one per revoked token that active applications still use (never fail open):

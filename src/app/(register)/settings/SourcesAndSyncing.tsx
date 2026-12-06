@@ -50,7 +50,7 @@ export type SourcesKeys = {
  * [88] Settings › Sources and syncing for an Admin: a failing source first with its fix, then every connected source,
  * how to sync on every deploy and how to connect an AI assistant, then the connector cards ([42], [43], [86], [87]) and
  * the public sources. One primary action: the first failing source's fix (a revoked token has none: its applications are
- * linked to another token from their Code links on the next read), else Entra ID's Check now once its secret was replaced, else the upgrade card's ([83]), else
+ * linked to another token from their Code links once one is connected), else Entra ID's Check now once its secret was replaced, else the upgrade card's ([83]), else
  * Connect a source.
  */
 export function SourcesAndSyncing({connected, credentials, isKeySet, azure, entra, apps, publicSources, fullSources, origin, now, keys}: Props) {

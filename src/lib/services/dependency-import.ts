@@ -15,6 +15,7 @@ import {applyIndirectPackages, recordIndirectChange} from './indirect-packages';
 import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from './lockfile-tree';
 import {recordPackageFile} from './package-files';
 import {isPnpmLockfile, readPnpmLockfile} from './pnpm-lockfile';
+import {isYarnLockfile, readYarnLockfile} from './yarn-lockfile';
 import {recordDriftBeforeEdit} from './score-history';
 
 /**
@@ -48,12 +49,14 @@ const LOCKFILE_ROOT = '';
 const LOCKFILE_MODULES_PREFIX = 'node_modules/';
 /** `"forms-old": "npm:quill-forms@^3.9.0"` installs quill-forms under another name. */
 const ALIAS_PREFIX = 'npm:';
+/** [133] A body that starts as a lockfile-and-package.json pair does; a real package file never has these keys first. */
+const PAIR_START = /^\s*\{\s*"(?:lockfile|packageJson)"\s*:/;
 const NOT_A_PACKAGE_FILE =
   'This is not a package.json or package-lock.json: it has no "dependencies", "devDependencies" or "optionalDependencies"';
 
 /** The direct dependencies a package file lists, each once, under its real package name. */
-export function parsePackageFile(text: string): ImportedPackage[] {
-  return readPackages(text).packages;
+export function parsePackageFile(text: string, packageJson: string | null = null): ImportedPackage[] {
+  return readPackages(text, packageJson).packages;
 }
 
 /**
@@ -64,12 +67,19 @@ export function parsePackageFile(text: string): ImportedPackage[] {
  */
 export type PackageFileRead = {file: ManifestFile; packages: ImportedPackage[]; indirect: IndirectPackage[] | null; unreadImporters: string[]};
 
-export function readPackages(text: string): PackageFileRead {
+export function readPackages(text: string, packageJson: string | null = null): PackageFileRead {
   if (Buffer.byteLength(text) > DEPENDENCY_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
   }
+  const pair = packageJson === null ? packageFilePair(text) : null;
+  if (pair) {
+    return readPackages(pair.lockfile, pair.packageJson);
+  }
   if (isPnpmLockfile(text)) {
     return {file: MANIFEST_FILE.pnpmLockfile, ...readPnpmLockfile(text)};
+  }
+  if (isYarnLockfile(text)) {
+    return {file: MANIFEST_FILE.yarnLockfile, ...readYarnLockfile(text, packageJson)};
   }
   const {root, installed, isLockfile} = readPackageFile(text);
 
@@ -98,6 +108,25 @@ export function readPackages(text: string): PackageFileRead {
   };
 }
 
+/**
+ * [133] A lockfile sent with its package.json, as one JSON body: `{"lockfile": "<text>", "packageJson": "<text>"}`. A
+ * yarn.lock needs package.json to say which packages are direct and which are dev-only. Null for any other body.
+ */
+function packageFilePair(text: string): {lockfile: string; packageJson: string} | null {
+  if (!PAIR_START.test(text)) {
+    return null;
+  }
+  try {
+    const body: unknown = JSON.parse(text);
+    if (isPlainObject(body) && typeof body.lockfile === 'string' && typeof body.packageJson === 'string' && Object.keys(body).length === 2) {
+      return {lockfile: body.lockfile, packageJson: body.packageJson};
+    }
+  } catch {
+    // Not a pair: read as a package file, which says why it is refused.
+  }
+  return null;
+}
+
 /** [85] One package that an import or a deploy report added, removed or moved to another version. */
 export type PackageChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
 
@@ -119,6 +148,8 @@ export type ApplyOptions = {
   changeSource?: ChangeSource;
   /** [132] A repository read: the other lockfiles it found besides the one it read, for the tab's warning. */
   otherLockfiles?: readonly Lockfile[];
+  /** [133] A repository read: its package.json, which a yarn.lock needs beside it. */
+  packageJson?: string | null;
 };
 
 type DependencyRow = typeof appDependencies.$inferSelect;
@@ -187,7 +218,7 @@ export async function importDependencies(
   fileText: string,
   options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const {file, packages, indirect, unreadImporters} = readPackages(fileText);
+  const {file, packages, indirect, unreadImporters} = readPackages(fileText, options.packageJson ?? null);
   await recordDriftBeforeEdit(db, workspaceId, appId);
   return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
@@ -267,7 +298,7 @@ function readPackageFile(text: string): {root: Record<string, unknown>; installe
   try {
     file = JSON.parse(text);
   } catch {
-    throw new ValidationError('The file must be package.json, package-lock.json or pnpm-lock.yaml, sent as the request body');
+    throw new ValidationError('The file must be package.json, package-lock.json, pnpm-lock.yaml or yarn.lock (with its package.json), sent as the request body');
   }
   if (!isPlainObject(file)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);

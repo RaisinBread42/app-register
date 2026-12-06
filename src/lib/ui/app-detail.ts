@@ -117,7 +117,7 @@ export function repositoryStatus(
   const codeLabel = app.repositoryUrl ? repositoryLabel(app.repositoryUrl) : null;
   const editDetails = {label: 'Edit details', href: editAppRoute(app.id)};
   const sources = {label: 'Sources and syncing', href: settingsRoute(SETTINGS_SECTION.sources)};
-  const connect = (provider: SourceProvider) => `Connect ${hostLabel(provider)} with a read-only token that can read it: the next read or Check now links it.`;
+  const connect = (provider: SourceProvider) => `Connect ${hostLabel(provider)} with a read-only token that can read it: connecting it links it.`;
   const noCodeLink = codeLabel
     ? `The Code link ${codeLabel} is not on GitHub or Azure DevOps, so its packages cannot be read.`
     : 'Add the Code link to read its packages from a connected GitHub or Azure DevOps source.';

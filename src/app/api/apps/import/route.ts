@@ -24,7 +24,7 @@ export function POST(request: Request): Promise<Response> {
       maxBodyBytes: CSV_IMPORT_MAX_BYTES, isStrictUtf8: true,
       // Contract dates in the file may raise deadline notices, as when an app is added by hand.
       afterCommit: async ({db, workspaceId}) => {
-        // [143] Their Code links are linked as after a save, without waiting on the code host: the daily read links any not reached.
+        // [143] Their Code links are linked as after a save, without waiting on the code host: Check now links any not reached.
         void linkSavedCodeLinks(db, workspaceId, written);
         for (const appId of written) {
           await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.appEdit);

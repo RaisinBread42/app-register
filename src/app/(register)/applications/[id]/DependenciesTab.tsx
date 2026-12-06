@@ -17,6 +17,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
 import {codeLinkRepository} from '@/lib/code-link';
 import type {AppDetail, Dependency, DependencyCheck, DependencyImport, Repository} from '@/lib/ui/api-client';
+import {IMPORT_MAX_FILES, importBody} from '@/lib/ui/package-import';
 import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFileWarnings, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
@@ -57,7 +58,7 @@ const ADVISORIES_SHOWN = 3;
 const PACKAGES_SHOWN = 5;
 
 const IMPORT_LABEL = 'Import package file';
-const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,application/json,application/yaml';
+const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,.lock,application/json,application/yaml';
 
 /**
  * [77] The Dependencies tab, as the mockup shows it: how many packages, from where and how fresh, then the packages with
@@ -68,7 +69,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
   const [values, setValues] = useState<DependencyFormValues>(dependencyToForm());
   const [isImporting, setIsImporting] = useState(false);
   const [isShowingAll, setIsShowingAll] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [imported, setImported] = useState<DependencyImport | null>(null);
   const [checked, setChecked] = useState<DependencyCheck | null>(null);
   const save = useAction();
@@ -95,16 +96,16 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
 
   function openImport() {
     importFile.clearError();
-    setFile(null);
+    setFiles([]);
     setIsImporting(true);
   }
 
   function submitImport() {
-    if (!file) {
+    if (files.length === 0) {
       return;
     }
     importFile.run(
-      async () => importDependenciesAction(importKey, app.id, await file.text()),
+      async () => importDependenciesAction(importKey, app.id, importBody(await Promise.all(files.map(async (file) => ({name: file.name, text: await file.text()}))))),
       (result) => {
         setImported(result.summary ?? null);
         setIsImporting(false);
@@ -249,11 +250,13 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         saveLabel="Import">
         <FileInput
           label="Package file"
-          description="package-lock.json or pnpm-lock.yaml gives exact installed versions and the indirect packages; package.json works too, for direct dependencies only."
+          description="package-lock.json or pnpm-lock.yaml gives exact installed versions and the indirect packages; a yarn.lock goes with its package.json (choose both); package.json alone works too, for direct dependencies only."
           accept={PACKAGE_FILE_TYPES}
           maxSize={DEPENDENCY_IMPORT_MAX_BYTES}
-          value={file}
-          onChange={(picked) => setFile(Array.isArray(picked) ? (picked[0] ?? null) : picked)}
+          value={files}
+          onChange={(picked) => setFiles(Array.isArray(picked) ? picked : picked ? [picked] : [])}
+          isMultiple
+          maxFiles={IMPORT_MAX_FILES}
           mode="dropzone"
           isRequired
         />

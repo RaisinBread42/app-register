@@ -91,7 +91,7 @@ describe('[143] the Source repository status', () => {
   it('[143] review: a link whose token was revoked is not read: the tab says so, never that it is read with that token, and links to Sources and syncing', () => {
     const codeLinks = panel(APP, repository(), [REVOKED]);
     expect(codeLinks).toContain("The Code link's repository is not read: the GitHub token Harbour Digital was revoked.");
-    expect(codeLinks).toContain('Connect GitHub with a read-only token that can read it: the next read or Check now links it.');
+    expect(codeLinks).toContain('Connect GitHub with a read-only token that can read it: connecting it links it.');
 
     const another = panel({...APP, repositoryUrl: 'https://github.com/harbour-digital/harbour-admin'}, repository(), [REVOKED]);
     expect(another).toContain('The repository linked before is not read: the GitHub token Harbour Digital was revoked.');

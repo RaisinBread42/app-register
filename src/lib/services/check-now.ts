@@ -153,7 +153,7 @@ function failedRead(repository: RepositoryView, error: string | null): CheckRead
 /** Reads the linked repository now (`send` stops at the deadline); a read that brought no package file counts as failed. */
 async function readRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch): Promise<{read: CheckRead; sync: SyncReport | null}> {
   // [143] The Code link's repository is linked first when a connected token can read it, so it is read straight away.
-  await linkFromCodeLinks(db, workspaceId, send, [appId]);
+  await linkFromCodeLinks(db, workspaceId, send, {appIds: [appId]});
   // Only to know whether one is linked, and to name it if the read cannot start; the read names the row it read.
   const before = await getRepository(db, workspaceId, appId);
   if (!before) {

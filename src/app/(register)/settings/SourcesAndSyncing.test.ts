@@ -119,7 +119,7 @@ describe('[88] Settings › Sources and syncing', () => {
       scope: 'Old portal token',
       status: SOURCE_SYNC_STATUS.failing,
       lastFailedAt: '2026-12-05T08:00:00.000Z',
-      error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it on the next read',
+      error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it once it is connected',
       nextRunAt: null,
       appsFed: 1,
       appsNotUpdated: 2,
@@ -131,7 +131,7 @@ describe('[88] Settings › Sources and syncing', () => {
     const banner = html.indexOf('GitHub (Old portal token) was revoked, but applications still use it');
     expect(banner).toBeGreaterThanOrEqual(0);
     expect(banner).toBeLessThan(html.indexOf('Connected sources'));
-    expect(html).toContain('each application with a Code link is linked to it on the next read. 2 applications are not being updated from it.');
+    expect(html).toContain('each application with a Code link is linked to it once it is connected. 2 applications are not being updated from it.');
     expect(html).toContain('Revoked 1 h ago');
     expect(html).not.toContain('Replace token');
     expect(primaryActions(html)).toEqual(['Connect a source']);
@@ -160,13 +160,13 @@ describe('[143] Sources and syncing says each application is read from its Code 
   const codeHost = (fields: Partial<ConnectedSource>) =>
     source({id: 'cred-github', kind: CONNECTED_SOURCE_KIND.github, scope: 'Harbour repositories', appsFed: 3, codeLinksNotRead: {total: 0, names: []}, codeLinksMissing: {total: 0, names: []}, ...fields});
 
-  it("AC5: a GitHub or Azure DevOps row says it reads the repository in each application's Code link, counts the applications it feeds, and names those whose Code link no connected token can read, and when they are tried again", () => {
+  it("AC5: a GitHub or Azure DevOps row says it reads the repository in each application's Code link, counts the applications it feeds, and names those whose Code link no connected token can read, and that Check now on the application tries again", () => {
     const html = readable(page([codeHost({codeLinksNotRead: {total: 2, names: ['Harbour Bookings', 'Harbour Wiki']}})]));
 
     expect(html).toContain("The repository in each application's Code link, and its package file.");
     expect(html).toContain('3 applications');
     expect(html).toContain('2 Code links no connected token can read: Harbour Bookings, Harbour Wiki');
-    expect(html).toContain('Tried again every 7 days and when a token is added, or at once with Check now');
+    expect(html).toContain('Check now on the application tries again');
     expect(html).not.toContain('with no Code link');
   });
 

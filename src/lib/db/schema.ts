@@ -565,8 +565,6 @@ export const apps = pgTable(
     repositoryUrl: text('repository_url'),
     /** [80] The application's own website (http or https); its icon is fetched from there. */
     websiteUrl: text('website_url'),
-    /** [143] When the connected tokens were last tried on its Code link, null when never: the one tried longest ago goes first. */
-    codeLinkLastAttemptAt: timestamp('code_link_last_attempt_at', {withTimezone: true}),
     archivedAt: timestamp('archived_at', {withTimezone: true}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

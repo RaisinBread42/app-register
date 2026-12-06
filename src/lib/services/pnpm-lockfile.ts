@@ -1,8 +1,5 @@
 import {FAILSAFE_SCHEMA, load, YAMLException} from 'js-yaml';
 import {
-  DEPENDENCY_VERSION_MAX_LENGTH,
-  INDIRECT_VIA_MAX,
-  INDIRECT_WALK_MAX_STEPS,
   LOCAL_VERSION_PREFIXES,
   MANIFEST_FILE,
   PNPM_LOCKFILE_FORMATS,
@@ -12,7 +9,8 @@ import {
 import type {ImportedPackage} from './dependency-import';
 import {dependencyName, dependencyVersion} from './dependencies';
 import {ValidationError} from './errors';
-import {packageKey, type IndirectPackage} from './lockfile-tree';
+import {indirectFromGraph, type GraphPackage, type LockfileGraph} from './lockfile-graph';
+import type {IndirectPackage} from './lockfile-tree';
 import {isNpmPackageName} from './package-sources';
 import {isPlainObject} from './validation';
 
@@ -41,12 +39,11 @@ const NEEDS = [DEPENDENCIES, OPTIONAL_DEPENDENCIES] as const;
 const V6_KEY_PREFIX = '/';
 const PEERS_START = '(';
 const LOCKFILE_VERSION_LINE = /^lockfileVersion:\s*['"]?([^'"\s]+)/m;
-const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 const FILE = MANIFEST_FILE.pnpmLockfile;
 
 type Graph = Record<string, unknown>;
 /** One dependency as the lockfile names it: its real name, its version without the peer suffix, and its graph key (null for a local folder). */
-type Resolved = {name: string; version: string; key: string | null};
+type Resolved = GraphPackage;
 type Direct = Resolved & {listedAs: string; section: string; isDev: boolean};
 
 /** Whether a package file's text is a pnpm lockfile rather than JSON: its first setting is the lockfile format. */
@@ -81,7 +78,7 @@ export function readPnpmLockfile(text: string): PnpmRead {
         .sort()
         .slice(0, UNREAD_IMPORTERS_MAX)
     : [];
-  return {packages: packagesOf(direct), indirect: indirectPackages(direct, lockfile), unreadImporters};
+  return {packages: packagesOf(direct), indirect: indirectFromGraph(direct, graphOf(lockfile)), unreadImporters};
 }
 
 function parse(text: string): Record<string, unknown> {
@@ -166,94 +163,21 @@ function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
   return {name, version, key};
 }
 
-/**
- * Every package the direct runtime dependencies need, and what those need in turn, once per name and version, with
- * the direct runtime dependencies that bring it in. A walk stops at another direct dependency: what that one needs,
- * it brings in itself. Past INDIRECT_WALK_MAX_STEPS links the packages are still read, without "brought in by"; a file
- * whose first walk alone passes it is refused.
- */
-function indirectPackages(direct: Direct[], lockfile: Lockfile): IndirectPackage[] {
-  const runtime = direct.filter((item) => !item.isDev && item.key !== null);
-  // Only a direct runtime dependency is counted as direct: one listed only in devDependencies that a runtime package
-  // needs runs in production, so it is an indirect package, as [130] reads npm's lockfile.
-  const directKeys = new Set(runtime.map((item) => packageKey(item.name, item.version)));
-  const stops = new Set(runtime.map((item) => item.key!));
-
-  // First what runs at all, in one walk from every direct runtime dependency; then, within the limit, what brings each in.
-  // pnpm writes each link once, so a first walk past the limit is a crafted file (YAML aliases): it is refused whole.
-  const found = new Map<string, {name: string; version: string; via: Set<string>}>();
-  let reachSteps = 0;
-  const isReached = walk(
-    runtime.map((item) => item.key!),
-    stops,
-    lockfile,
-    (target) => {
-      const key = packageKey(target.name, target.version);
-      if (!directKeys.has(key) && isRecordable(target) && !found.has(key)) {
-        found.set(key, {name: target.name, version: target.version, via: new Set()});
-      }
-    },
-    () => ++reachSteps <= INDIRECT_WALK_MAX_STEPS,
-  );
-  if (!isReached) {
-    throw lockfile.fail('is too large to read: its packages need each other more often than a lockfile can');
-  }
-  let steps = 0;
-  for (const item of runtime) {
-    const isWithinLimit = walk([item.key!], stops, lockfile, (target) => found.get(packageKey(target.name, target.version))?.via.add(item.name), () => ++steps <= INDIRECT_WALK_MAX_STEPS);
-    if (!isWithinLimit) {
-      found.forEach((known) => known.via.clear());
-      break;
-    }
-  }
-  return [...found.values()]
-    .map(({name, version, via}) => {
-      const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length};
-    })
-    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-}
-
-/**
- * Follows the graph from `starts`, calling `visit` once for each package reached (not the starts, not past a stop).
- * A package the graph names but does not describe is refused, unless it is optional (one for another platform).
- * Answers false when `canStep` stops it.
- */
-function walk(starts: string[], stops: Set<string>, lockfile: Lockfile, visit: (target: Resolved) => void, canStep: () => boolean = () => true): boolean {
-  const seen = new Set<string>(starts);
-  const queue = [...starts];
-  while (queue.length > 0) {
-    const key = queue.pop()!;
-    const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
-    for (const need of NEEDS) {
-      const needed = isPlainObject(entry) && isPlainObject(entry[need]) ? entry[need] : {};
-      for (const [listedAs, written] of Object.entries(needed)) {
-        if (!canStep()) {
-          return false;
-        }
-        if (typeof written !== 'string') {
-          throw lockfile.fail(`gives no version for "${listedAs}"`);
-        }
-        const target = resolve(listedAs, written, lockfile.isV6);
-        if (target.key === null || seen.has(target.key) || stops.has(target.key)) {
-          continue;
-        }
-        if (!Object.hasOwn(lockfile.graph, target.key)) {
-          if (need === OPTIONAL_DEPENDENCIES) {
-            continue;
+/** pnpm's graph: each package's dependencies and optional dependencies, as written beside their names. */
+function graphOf(lockfile: Lockfile): LockfileGraph {
+  return {
+    has: (key) => Object.hasOwn(lockfile.graph, key),
+    needs: (key) => {
+      const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
+      return NEEDS.flatMap((need) =>
+        Object.entries(isPlainObject(entry) && isPlainObject(entry[need]) ? entry[need] : {}).map(([listedAs, written]) => {
+          if (typeof written !== 'string') {
+            throw lockfile.fail(`gives no version for "${listedAs}"`);
           }
-          throw lockfile.fail(`lists ${target.name}@${target.version} but does not describe it`);
-        }
-        seen.add(target.key);
-        queue.push(target.key);
-        visit(target);
-      }
-    }
-  }
-  return true;
-}
-
-/** A name and version that can be checked and stored: an npm name, and a version with no space or control character. */
-function isRecordable({name, version}: Resolved): boolean {
-  return isNpmPackageName(name) && version !== '' && version.length <= DEPENDENCY_VERSION_MAX_LENGTH && !WHITESPACE_OR_CONTROL.test(version);
+          return {target: resolve(listedAs, written, lockfile.isV6), isOptional: need === OPTIONAL_DEPENDENCIES};
+        }),
+      );
+    },
+    fail: lockfile.fail,
+  };
 }

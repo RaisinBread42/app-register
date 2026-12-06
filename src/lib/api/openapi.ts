@@ -2008,7 +2008,7 @@ const schemas = {
   PackageFile: {
     type: 'object',
     description:
-      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), or [132] a pnpm-lock.yaml (lockfileVersion 6 or 9: the root project is read, other workspace projects are listed as not read), sent as it is on disk. ' +
+      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), or [132] a pnpm-lock.yaml (lockfileVersion 6 or 9: the root project is read, other workspace projects are listed as not read), sent as it is on disk; [133] or a yarn.lock (classic or Berry) with its package.json as one JSON body `{"lockfile": "<yarn.lock text>", "packageJson": "<package.json text>"}`. ' +
       'A JSON file must have `lockfileVersion` and `packages`, or at least one of `dependencies`, `devDependencies` and ' +
       `\`optionalDependencies\` (an empty one counts). At most ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB.`,
   },
@@ -2192,7 +2192,7 @@ const schemas = {
     connectedNow: {...nullable('integer'), description: 'Assistants connected now; null for every other source'},
     repositories: {...nullable('integer'), description: "A token's repositories of active applications; null for every other source"},
     repositoriesNotRead: {...nullable('integer'), description: 'Of those, the ones not read yet: never read, or not since the token was replaced; null for every other source'},
-    isRevoked: {type: 'boolean', description: 'A revoked token that active applications still use: add a token that can read their repositories, and each application with a Code link is linked to it on the next read (or relink one with POST /api/apps/{id}/repository)'},
+    isRevoked: {type: 'boolean', description: 'A revoked token that active applications still use: add a token that can read their repositories, and each application with a Code link is linked to it once it is connected (or relink one with POST /api/apps/{id}/repository)'},
     codeLinksNotRead: {
       oneOf: [ref('AppsNamed'), {type: 'null'}],
       description: "[143] A token's code host: active applications whose Code link there no connected token reads yet; null for every other source",
@@ -3866,7 +3866,7 @@ export const openApiSpec = {
               sync: strict({
                 synced: {type: 'integer'},
                 failed: {type: 'integer'},
-                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had. [143] Also the Code links never tried that it left: the next call tries them first'},
+                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had'},
               }),
               azure: {oneOf: [ref('AzureSync'), notRead, {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
               entra: {oneOf: [ref('EntraSync'), notRead, {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
