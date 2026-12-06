@@ -105,6 +105,17 @@ export function cycleLine(register: AssessmentRegister): string {
   return `The next annual assessment is due on ${formatDate(dueOn)}${state === ASSESSMENT_CYCLE_STATE.dueSoon ? `, in ${plural(daysBetween(register.today, dueOn), 'day', 'days')}` : ''}.`;
 }
 
+/** The monthly board pack on the schedule: off, overdue (its month end passed with no board decision in that month) or next due. */
+export function boardPackLine(register: AssessmentRegister): {label: string; isOverdue: boolean} {
+  const dueOn = register.monthlyBoardPackDueOn;
+  if (dueOn === null) {
+    return {label: 'Off', isOverdue: false};
+  }
+  return dueOn < register.today
+    ? {label: `Overdue: the pack due ${formatDate(dueOn)} has no board decision recorded in its month`, isOverdue: true}
+    : {label: `On (a product default, not a CIMA filing): next due ${formatDate(dueOn)}`, isOverdue: false};
+}
+
 /** Every board action still open (completed ones wait to be verified), the overdue first. */
 export function openBoardActions(register: AssessmentRegister): (BoardAction & {decisionTitle: string})[] {
   const actions = register.decisions.flatMap((decision) => decision.actions.filter((action) => action.isOpen).map((action) => ({...action, decisionTitle: decision.title})));
@@ -185,13 +196,13 @@ export function attentionItems(entityId: string, register: AssessmentRegister, r
 
 export type ComingUpItem = {key: string; date: string; title: string; detail: string};
 
-/** AC3, AC4: the dates coming up, soonest first: the annual assessment, the monthly board pack (when on) and open board actions not yet late. */
+/** AC3, AC4: the dates coming up, soonest first: the annual assessment, the monthly board pack (when on) and open board actions, none yet late. */
 export function comingUp(register: AssessmentRegister): ComingUpItem[] {
   const items: ComingUpItem[] = [];
   if (register.cycle.dueOn && register.cycle.state !== ASSESSMENT_CYCLE_STATE.overdue) {
     items.push({key: 'assessment', date: register.cycle.dueOn, title: 'Annual cybersecurity assessment', detail: 'On the approved schedule'});
   }
-  if (register.monthlyBoardPackDueOn) {
+  if (register.monthlyBoardPackDueOn && register.monthlyBoardPackDueOn >= register.today) {
     items.push({key: 'board-pack', date: register.monthlyBoardPackDueOn, title: 'Monthly board pack', detail: 'A product default, not a CIMA filing'});
   }
   for (const action of openBoardActions(register).filter((row) => row.dueOn && !row.gaps.includes(BOARD_ACTION_GAP.overdue))) {

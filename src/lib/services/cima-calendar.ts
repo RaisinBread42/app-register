@@ -18,7 +18,6 @@ import {
   CALENDAR_REMINDER_MAX_DAYS,
   CALENDAR_REMINDERS_MAX,
   CALENDAR_SOURCE,
-  SCHEDULE_BOARD_PACK_FIELD,
   CALENDAR_STATES,
   CIMA_TAB,
   DELIVERY_MAX_ATTEMPTS,
@@ -45,7 +44,6 @@ import {
   type SecurityArea,
 } from '@/lib/constants';
 import {calendarState, dueOffsets, filterCalendar, type CalendarFilter} from '@/lib/cima/calendar';
-import {monthEndOf} from '@/lib/cima/assessment-cycle';
 import {daysBetween, todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -57,7 +55,6 @@ import {
   cimaAgreementVersions,
   cimaArrangements,
   cimaBoardActions,
-  cimaBoardDecisions,
   cimaCalendarReminderOffsets,
   cimaCalendarReminders,
   cimaCalendarTasks,
@@ -71,10 +68,9 @@ import {
   users,
 } from '@/lib/db/schema';
 import type {EmailPort} from '@/lib/email';
-import {addDaysIso} from '@/lib/notice-alerts';
 import {timeLeft} from '@/lib/source-read';
 import {actorColumns, type Actor} from './actor';
-import {assessmentCycle} from './cima-assessment-cycle';
+import {assessmentCycle, boardPackDueOn} from './cima-assessment-cycle';
 import {contractReminders, noticeDeadlineOf} from './cima-contracts';
 import {taskViews} from './cima-security';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -208,49 +204,6 @@ const item = (kind: CalendarKind, source: CalendarSource, sourceId: string, dueO
   ...fields,
 });
 
-/** "2027-03" of "2027-03-31": the month a date falls in. */
-const monthOf = (isoDate: string) => isoDate.slice(0, 7);
-
-/**
- * When the monthly board pack was last switched on: the latest change of it to on in the schedule's history (which also
- * records the schedule's first approval), else when the schedule was first approved. Months before it are not owed.
- */
-async function boardPackOnSince(db: AppDatabase, workspaceId: string, entityId: string, approvedAt: Date): Promise<Date> {
-  const [switchedOn] = await db
-    .select({occurredAt: auditEvents.occurredAt})
-    .from(auditEvents)
-    .where(
-      and(
-        eq(auditEvents.workspaceId, workspaceId),
-        eq(auditEvents.subjectId, entityId),
-        eq(auditEvents.subjectKind, AUDIT_SUBJECT.legalEntity),
-        eq(auditEvents.action, AUDIT_ACTION.assessmentScheduleSet),
-        eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD),
-        eq(auditEvents.toValue, String(true)),
-      ),
-    )
-    .orderBy(desc(auditEvents.seq))
-    .limit(1);
-  return switchedOn?.occurredAt ?? approvedAt;
-}
-
-/**
- * The board pack owed: the month end of the earliest month, from the month it was last switched on (`since`), with no
- * board decision recorded in it. An unreported month stays owed, so its pack turns overdue the day after.
- */
-async function boardPackDueOn(db: AppDatabase, workspaceId: string, entityId: string, since: string): Promise<string> {
-  const rows = await db
-    .select({decidedOn: cimaBoardDecisions.decidedOn})
-    .from(cimaBoardDecisions)
-    .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${monthOf(since)}-01`)));
-  const reported = new Set(rows.map((row) => monthOf(row.decidedOn)));
-  let monthEnd = monthEndOf(since);
-  while (reported.has(monthOf(monthEnd))) {
-    monthEnd = monthEndOf(addDaysIso(monthEnd, 1));
-  }
-  return monthEnd;
-}
-
 /** [101] The annual self-assessment's cycle in hand (a gap without a schedule), and the monthly board pack while the schedule has it on. */
 async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, today: string): Promise<Dated[]> {
   const cycle = await assessmentCycle(db, workspaceId, entityId, today);
@@ -259,8 +212,7 @@ async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: s
   if (!cycle.schedule?.hasMonthlyBoardPack) {
     return [assessment];
   }
-  const since = await boardPackOnSince(db, workspaceId, entityId, cycle.schedule.createdAt);
-  const dueOn = await boardPackDueOn(db, workspaceId, entityId, todayIn(timeZone, since));
+  const dueOn = await boardPackDueOn(db, workspaceId, entityId, cycle.schedule, timeZone, today);
   return [assessment, item(CALENDAR_KIND.boardReporting, CALENDAR_SOURCE.boardPack, entityId, dueOn, {recurrence: CALENDAR_RECURRENCE.monthly})];
 }
 

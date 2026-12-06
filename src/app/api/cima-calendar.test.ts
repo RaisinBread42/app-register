@@ -463,6 +463,21 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     expect(emails.messages.filter((message) => message.subject === 'CIMA calendar: a task is overdue')).toHaveLength(0);
   });
 
+  it('the Assessment tab and the calendar show the same board pack due date', async () => {
+    const owner = {actor: userActor('Olive Owner', userIds.owner), caller: {userId: userIds.owner, isTenantAdmin: false}};
+    const approvedAt = new Date(Date.now() - 120 * 86_400_000);
+    await setAssessmentSchedule(t.db, workspaceA, harbour, {firstDueOn: addDaysIso(today, 200)}, owner.actor, owner.caller, approvedAt);
+    const both = async () => ({assessmentTab: (await callApi(tokens.auditor, 'GET', `${base()}/assessments`)).body.register.monthlyBoardPackDueOn, calendar: (await itemOf(CALENDAR_SOURCE.boardPack))?.dueOn});
+    // The month the schedule was approved has no board decision: both show its pack, overdue.
+    const missed = monthEndOf(todayIn(TIME_ZONE, approvedAt));
+    expect(missed < today).toBe(true);
+    expect(await both()).toEqual({assessmentTab: missed, calendar: missed});
+    // A board decision recorded in that month covers it: both move on to the next month.
+    await t.db.insert(cimaBoardDecisions).values({id: newId(), workspaceId: workspaceA, entityId: harbour, decidedOn: missed, title: 'Approve the board pack', recordedByName: 'Olive Owner'});
+    const next = monthEndOf(addDaysIso(missed, 1));
+    expect(await both()).toEqual({assessmentTab: next, calendar: next});
+  });
+
   it('T11: a task escalates once: an admin added after it escalated is not sent a second escalation', async () => {
     await finding(addDaysIso(today, -1));
     await run(today);

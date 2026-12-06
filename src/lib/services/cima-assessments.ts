@@ -36,7 +36,6 @@ import {
   type EntityAction,
   type EvidenceState,
 } from '@/lib/constants';
-import {monthEndOf} from '@/lib/cima/assessment-cycle';
 import {todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -58,7 +57,7 @@ import {
 } from '@/lib/db/schema';
 import {addDaysIso, isIsoDateOnly} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
-import {assessmentCycle} from './cima-assessment-cycle';
+import {assessmentCycle, boardPackDueOn} from './cima-assessment-cycle';
 import {memberId} from './cima-evidence';
 import {listEntityControls, type ControlView} from './control-packs';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
@@ -446,8 +445,8 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
     today,
     schedule: schedule && {firstDueOn: schedule.firstDueOn, requiresIndependence: schedule.requiresIndependence, hasMonthlyBoardPack: schedule.hasMonthlyBoardPack, approvedByName: schedule.approvedByName, approvedAt: schedule.approvedAt},
     cycle: {state: cycle.state, dueOn: cycle.dueOn},
-    // The product default is on until someone switches it off.
-    monthlyBoardPackDueOn: (schedule?.hasMonthlyBoardPack ?? true) ? monthEndOf(today) : null,
+    // The product default is on until someone switches it off; its date follows the calendar's rule ([102]).
+    monthlyBoardPackDueOn: await boardPackDueOn(db, workspaceId, entityId, schedule, entity.timeZone, today),
     assessments,
     latestApproved: latest && latest.approvedAt && latest.approvedByName ? {id: latest.id, dueOn: latest.dueOn, approvedAt: latest.approvedAt, approvedByName: latest.approvedByName} : null,
     decisions: decisions.map((decision) => ({

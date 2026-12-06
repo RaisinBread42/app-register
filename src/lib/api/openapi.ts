@@ -1428,7 +1428,11 @@ const schemas = {
       description: 'Null until the compliance owner sets and approves one: a gap',
     },
     cycle: strict({state: {type: 'string', enum: [...ASSESSMENT_CYCLE_STATES]}, dueOn: nullable('string', {format: 'date'})}),
-    monthlyBoardPackDueOn: {...nullable('string', {format: 'date'}), description: 'A product default, not a CIMA filing; null when switched off'},
+    monthlyBoardPackDueOn: {
+      ...nullable('string', {format: 'date'}),
+      description:
+        "A product default, not a CIMA filing; null when switched off. The month end of the oldest month since the pack was last switched on that no board decision covers, as the calendar shows it ([102]): before today means overdue",
+    },
     assessments: {
       type: 'array',
       description: 'Newest first',
