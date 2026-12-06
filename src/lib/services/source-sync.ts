@@ -8,7 +8,7 @@ import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github
 import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
-import {importDependencies} from './dependency-import';
+import {importDependencies, type ApplyOptions} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -291,8 +291,18 @@ export async function unlinkRepository(db: AppDatabase, workspaceId: string, app
   await db.delete(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)));
 }
 
-/** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
-export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncResult> {
+/**
+ * Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API).
+ * An add-only sync (an AI agent's, [59] D23) adds and updates, and removes nothing the manifest leaves out.
+ */
+export async function syncRepository(
+  db: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  send: typeof fetch = fetch,
+  now = new Date(),
+  {isAddOnly = false}: Pick<ApplyOptions, 'isAddOnly'> = {},
+): Promise<SyncResult> {
   const [row] = isUuid(appId)
     ? await db
         .select({repo: appRepositories, credential: sourceCredentials})
@@ -336,6 +346,7 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
         // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
         // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
         await importDependencies(tx, workspaceId, appId, read.manifest.text, {
+          isAddOnly,
           isNewPackagesOnly: await hasRecentProductionDeploy(tx, workspaceId, appId, now),
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });

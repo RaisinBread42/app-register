@@ -8,8 +8,9 @@ export async function POST(request: Request, {params}: {params: Promise<{id: str
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId}) => {
-      const sync = await syncRepository(db, workspaceId, id);
+    async ({db, workspaceId, session}) => {
+      // [59] An AI agent's sync never removes what the manifest leaves out: agents delete nothing.
+      const sync = await syncRepository(db, workspaceId, id, fetch, new Date(), {isAddOnly: Boolean(session?.agentName)});
       return ok({repository: await getRepository(db, workspaceId, id), sync});
     },
     {requiredScope: API_KEY_SCOPE.dependenciesWrite, isSafeToRepeat: true, afterCommit: ({db, workspaceId}) => checkAfterWrite(db, workspaceId, id)},
