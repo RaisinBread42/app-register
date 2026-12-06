@@ -9,11 +9,11 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {createStaticSource, Typeahead, TypeaheadItem} from '@astryxdesign/core/Typeahead';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, SOURCE_PROVIDER, SOURCE_PROVIDERS, type SourceProvider} from '@/lib/constants';
+import {MEMBER_ROLE, REPOSITORY_PANEL_ANCHOR, SOURCE_PROVIDER, SOURCE_PROVIDERS, type SourceProvider} from '@/lib/constants';
 import type {Repository, RepositoryChoices, SourceCredential} from '@/lib/ui/api-client';
 import {repositoryChoiceItems, repositoryListNote, repositoryNameHints, repositoryToLink, type RepositoryChoiceItem} from '@/lib/ui/app-detail';
 import {formatDateTime} from '@/lib/ui/register-view';
-import {linkRepositoryAction, listRepositoryChoicesAction, syncRepositoryAction, unlinkRepositoryAction} from '../../actions';
+import {linkRepositoryAction, listRepositoryChoicesAction, unlinkRepositoryAction} from '../../actions';
 import {FootNote, PanelCard} from '../../_components/Cards';
 import {useCurrentUser} from '../../_components/current-user';
 import {FormError} from '../../_components/FormError';
@@ -23,7 +23,8 @@ const HOST_LABEL: Record<SourceProvider, string> = {[SOURCE_PROVIDER.github]: 'G
 
 /**
  * [42][43] The GitHub or Azure DevOps repository an application's dependencies come from: what was last read (metadata and which manifest
- * file), Sync now, and for an Admin, linking or unlinking with one of the workspace's read-only tokens. [113] The
+ * file), and for an Admin, linking or unlinking with one of the workspace's read-only tokens. [131] The tab's Check now reads it, so
+ * there is no separate Sync now. [113] The
  * Repository field offers the repositories the chosen token can see, read only when the Admin picks a token or asks
  * (List repositories, then Refresh), and still takes a typed name, which is what it falls back to when the list cannot
  * be read.
@@ -41,7 +42,6 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
   const [project, setProject] = useState('');
   const link = useAction();
   const list = useAction();
-  const sync = useAction();
   const unlink = useAction();
   const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
   const target = repositoryToLink(provider, picked?.auxiliaryData ?? null, repo);
@@ -86,6 +86,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
 
   if (!repository) {
     return (
+      <VStack id={REPOSITORY_PANEL_ANCHOR}>
       <PanelCard title="Source repository" subtitle="Link the GitHub or Azure DevOps repository to read its declared dependencies every day and on demand, read-only.">
         {!isAdmin ? (
           <Text size="sm" color="secondary">No repository is linked. An Admin can link one.</Text>
@@ -174,21 +175,18 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
           </VStack>
         )}
       </PanelCard>
+      </VStack>
     );
   }
 
   return (
+    <VStack id={REPOSITORY_PANEL_ANCHOR}>
     <PanelCard
       title={`${HOST_LABEL[repository.provider]} repository: ${[repository.owner, repository.project, repository.name].filter(Boolean).join('/')}`}
       subtitle={repository.syncedAt ? `Last read ${formatDateTime(repository.syncedAt)}${repository.manifestFile ? `, from ${repository.manifestFile}` : ''}` : 'Not read yet'}
-      action={
-        <HStack gap={2}>
-          <Button label="Sync now" size="sm" isDisabled={isReadOnly} isLoading={sync.isPending} onClick={() => sync.run(() => syncRepositoryAction(appId))} />
-          {isAdmin && <Button label="Unlink" variant="secondary" size="sm" isLoading={unlink.isPending} onClick={() => unlink.run(() => unlinkRepositoryAction(appId))} />}
-        </HStack>
-      }>
+      action={isAdmin && <Button label="Unlink" variant="secondary" size="sm" isLoading={unlink.isPending} onClick={() => unlink.run(() => unlinkRepositoryAction(appId))} />}>
       <VStack gap={2}>
-        <FormError error={sync.error ?? unlink.error} />
+        <FormError error={unlink.error} />
         {repository.syncError && <Banner status="warning" title="The last read did not bring dependencies" description={repository.syncError} collapsible={false} />}
         <Text size="sm">
           {[
@@ -201,5 +199,6 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
         </Text>
       </VStack>
     </PanelCard>
+    </VStack>
   );
 }

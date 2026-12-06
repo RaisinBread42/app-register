@@ -59,6 +59,9 @@ import {
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
+  CHECK_READ_STATUSES,
+  CHECK_NOTICES_STATUSES,
+  STORED_VERSIONS_ORIGINS,
   RELATIONSHIP_TARGETS,
   RELATIONSHIP_VERIFICATIONS,
   BYTES_PER_MB,
@@ -150,6 +153,9 @@ import {
   HAND_OVER_ITEMS,
   API_KEY_PURPOSES,
   CHANGE_KINDS,
+  PACKAGE_CHANGE_KINDS,
+  CHECK_NOW_DEADLINE_MS,
+  DEPLOYS_ARE_TRUTH_DAYS,
   AZURE_RESOURCE_KINDS,
   AZURE_UNLINKED_SHOWN,
   CHANGES_WINDOW_DAYS,
@@ -856,10 +862,14 @@ const dependencyMonitoring = {
   },
 };
 
+/** [131] A notice as Check now names it. */
+const checkNowNotice = {noticeId: id, title: text, externalId: nullable('string'), severity: {type: 'string', enum: [...NOTICE_SEVERITIES]}};
+
 const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
   unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
+  invalidVersion: {...count, description: '[131] A version that is not exact (a range or a tag): the registry answered, but advisories cannot be checked'},
   advisories: {...count, description: 'Advisories now known across the checked dependencies that count: one a Not affected mark applies to is left out'},
 };
 
@@ -1874,6 +1884,62 @@ const schemas = {
     removed: {...count, description: 'Imported earlier and no longer in the file'},
   }),
   DependencyRefresh: strict(refreshCounts),
+  CheckNowRead: strict({
+    status: {type: 'string', enum: [...CHECK_READ_STATUSES], description: 'read: a package file was read; failed: the read failed or found none (the last good read is named); not_linked: no repository'},
+    provider: nullable('string', {enum: [...SOURCE_PROVIDERS, null]}),
+    repository: {...nullable('string'), description: 'The repository the read found linked (if the read could not start, the one linked when the check began): owner/name on GitHub, organization/project/name on Azure DevOps'},
+    branch: {...nullable('string'), description: 'The branch read (the default branch), on a read that worked'},
+    file: {...nullable('string', {enum: [...MANIFEST_FILES, null]}), description: 'The file read; on a failed read, the file of the last good read'},
+    error: {...nullable('string'), description: 'Why the read failed (the token, the file, the code host or Check now running out of time, the link changing during the check)'},
+    lastGoodReadAt: {...nullable('string', {format: 'date-time'}), description: 'The last read that brought a package file: the date of the versions checked when this one failed'},
+  }),
+  CheckNowNotice: strict(checkNowNotice),
+  CheckNowChange: strict({kind: {type: 'string', enum: [...PACKAGE_CHANGE_KINDS]}, name: text, from: nullable('string'), to: nullable('string')}),
+  CheckNow: strict({
+    refresh: ref('DependencyRefresh'),
+    notChecked: {
+      ...count,
+      description: `Packages whose current version this check did not answer: Check now starts no work after ${CHECK_NOW_DEADLINE_MS / 1000} s, and an answer is dropped when another write moves the package on meanwhile. They keep what they had and go first next time`,
+    },
+    notices: {
+      type: 'string',
+      enum: [...CHECK_NOTICES_STATUSES],
+      description: 'updated: the notices were updated; failed: they could not be; not_checked: Check now ran out of time before the check. Unless updated, `resolved` and `stillOpen` may be out of date and the result is incomplete',
+    },
+    read: ref('CheckNowRead'),
+    changes: {
+      type: 'array',
+      description: 'Packages this read added, removed or moved to another version (empty: no package changes)',
+      items: ref('CheckNowChange'),
+    },
+    notApplied: {
+      type: 'array',
+      description: `While production deploys say what runs (a production deploy report in the last ${DEPLOYS_ARE_TRUTH_DAYS} days), a read only adds packages: the versions it found that differ, which show once deployed`,
+      items: ref('CheckNowChange'),
+    },
+    productionDeploy: {
+      ...nullable('object'),
+      description: 'The latest production deploy report while deploys say what runs, else null',
+      properties: {buildId: text, receivedAt: timestamp},
+      required: ['buildId', 'receivedAt'],
+      additionalProperties: false,
+    },
+    resolved: {
+      type: 'array',
+      description: 'The notice matches on this app that this check closed, each with the package (component) it was about: on a package whose current version this check answered, or one this read removed',
+      items: strict({...checkNowNotice, component: {...text, description: 'The package (or other component) the notice was about'}}),
+    },
+    stillOpen: {
+      type: 'array',
+      description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories, mark them Not affected ([129], a signed-in person) if the version is fixed outside the registry, or record why the risk is accepted. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.notFound`, `refresh.unavailable`, `refresh.invalidVersion` and `notChecked` are 0 and `notices` is updated',
+      items: strict({name: text, currentVersion: text, notices: {type: 'array', items: ref('CheckNowNotice')}}),
+    },
+    storedVersions: {
+      type: 'array',
+      description: 'The versions checked that this read did not give (all of them with no read or a failed read; with deploys saying what runs, those the file differs on): where they came from, by the latest change-log fact for each package from a repository read or a production deploy report, how many, and the latest of their changes. `unknown`: no fact gives the version (entered by hand or from a file sent to the import API), so `at` is null. They may be out of date',
+      items: strict({origin: {type: 'string', enum: [...STORED_VERSIONS_ORIGINS]}, packages: count, at: nullable('string', {format: 'date-time'})}),
+    },
+  }),
   WorkspaceDependencyRefresh: strict({
     apps: {...count, description: 'Active apps with dependencies'},
     ...refreshCounts,
@@ -2936,11 +3002,16 @@ export const openApiSpec = {
     },
     '/api/apps/{id}/dependencies/refresh': {
       post: {
-        summary: "Check an app's dependencies against the npm registry and OSV now",
-        description: 'Safe to repeat, so it needs no Idempotency-Key. One package failing never fails the refresh.',
+        summary: "[131] Check now: read the linked repository's package file, then check the app's dependencies against the npm registry and OSV",
+        description:
+          'Safe to repeat, so it needs no Idempotency-Key. With a linked repository, its package file is read first, as `POST …/repository/sync` ' +
+          'does, and the packages are checked after. The answer is this request\'s own: what was read (or why the read failed, and the date of ' +
+          'the last good read whose versions were checked instead), what changed, the notices it closed and each package still at risk. With no ' +
+          'repository, or a failed read, `storedVersions` says where the versions checked came from. One package failing never fails the check; ' +
+          'a package a source did not answer for in time counts in `refresh.unavailable` and keeps its last reading. An archived app is a 404.',
         parameters: [appId],
         responses: {
-          200: json(strict({refresh: ref('DependencyRefresh')}), 'Checked'),
+          200: json(ref('CheckNow'), 'Checked'),
           401: errors[401],
           403: errors[403],
           404: errors[404],

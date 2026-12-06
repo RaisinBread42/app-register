@@ -78,6 +78,9 @@ import {
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
+  type CheckNoticesStatus,
+  type CheckReadStatus,
+  type StoredVersionsOrigin,
   type AzureResourceKind,
   type DiscoverySource,
   type CandidateLeftOutReason,
@@ -334,7 +337,33 @@ export type Dependency = DependencyFields & {
 };
 
 export type DependencyImport = {added: number; updated: number; unchanged: number; removed: number};
-export type DependencyRefresh = {checked: number; notFound: number; unavailable: number; advisories: number};
+export type DependencyRefresh = {checked: number; notFound: number; unavailable: number; invalidVersion: number; advisories: number};
+
+/** [131] A notice as Check now names it. */
+export type CheckNowNotice = {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity};
+export type CheckNowChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
+
+/** [131] What Check now read, changed, resolved and left open: the answer to that one request. */
+export type DependencyCheck = {
+  refresh: DependencyRefresh;
+  read: {
+    status: CheckReadStatus;
+    provider: SourceProvider | null;
+    repository: string | null;
+    branch: string | null;
+    file: string | null;
+    error: string | null;
+    lastGoodReadAt: string | null;
+  };
+  notChecked: number;
+  notices: CheckNoticesStatus;
+  changes: CheckNowChange[];
+  notApplied: CheckNowChange[];
+  productionDeploy: {buildId: string; receivedAt: string} | null;
+  resolved: (CheckNowNotice & {component: string})[];
+  stillOpen: {name: string; currentVersion: string; notices: CheckNowNotice[]}[];
+  storedVersions: {origin: StoredVersionsOrigin; packages: number; at: string | null}[];
+};
 
 type HostingFields = {
   provider: string;
@@ -1741,10 +1770,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       const path = `${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${API_SUB_ROUTE.import}`;
       return (await request<{import: DependencyImport}>(HTTP_METHOD.post, path, {idempotencyKey, text: fileText})).import;
     },
-    /** Safe to repeat, so it sends no Idempotency-Key. */
-    async refreshDependencies(appId: string): Promise<DependencyRefresh> {
-      const path = `${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${API_SUB_ROUTE.refresh}`;
-      return (await request<{refresh: DependencyRefresh}>(HTTP_METHOD.post, path)).refresh;
+    /** [131] Check now: reads the linked repository, then checks the packages. Safe to repeat, so it sends no Idempotency-Key. */
+    async checkDependencies(appId: string): Promise<DependencyCheck> {
+      return request<DependencyCheck>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${API_SUB_ROUTE.refresh}`);
     },
     async refreshAllDependencies(): Promise<DependencyRefresh & {apps: number}> {
       return (await request<{refresh: DependencyRefresh & {apps: number}}>(HTTP_METHOD.post, API_MONITORING_DEPENDENCIES_REFRESH)).refresh;
@@ -2393,9 +2421,6 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [80] The stored icon as the API serves it (its bytes and headers), for the UI's own icon route. */
     async getAppIcon(appId: string): Promise<Response> {
       return request<Response>(HTTP_METHOD.get, `${appPath(appId)}/${API_SUB_ROUTE.icon}`, {isRawAnswer: true});
-    },
-    async syncRepository(appId: string): Promise<{repository: Repository; sync: {isOk: boolean; error: string | null}}> {
-      return request(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}/${API_SUB_ROUTE.sync}`);
     },
     async getDigest(): Promise<DigestView> {
       return get<DigestView>(API_ROUTES.digestSettings);

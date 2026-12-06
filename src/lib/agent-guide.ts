@@ -278,7 +278,14 @@ The type of application:
       application use \`"targetKind": "${RELATIONSHIP_TARGET.app}"\` with its \`"targetAppId"\` instead of \`targetName\`.
 5. **Check what you saved:** read back \`GET ${origin}/api/apps/<appId>\`, its \`/hosting\`, \`/dependencies\` and
    \`/relationships\`, and \`GET ${origin}/api/apps\` to make sure no other application was added. If something was added
-   by mistake, tell your user: you cannot archive it, they can.
+   by mistake, tell your user: you cannot archive it, they can. To check its packages now, \`POST
+   ${origin}/api/apps/<appId>/dependencies/refresh\` (no body) reads its linked repository first, then answers \`read\` (what
+   was read, or why the read failed), \`changes\`, \`resolved\` (notices it closed), \`stillOpen\` (each package still at risk:
+   tell your user to upgrade it past those advisories, mark them Not affected on the application page if their version
+   is fixed outside the registry, or record why the risk is accepted) and \`storedVersions\` (where
+   the versions this read did not give came from). Say "nothing to do" only when \`stillOpen\` is empty and the answer
+   is complete: \`read.status\` is not \`failed\`, \`notChecked\`, \`refresh.notFound\`, \`refresh.invalidVersion\` and
+   \`refresh.unavailable\` are 0, and \`notices\` is \`updated\`.
 6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
    missing, then ask whether there is another application to add.
 

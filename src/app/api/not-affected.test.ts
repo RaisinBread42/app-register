@@ -294,7 +294,7 @@ describe('[129] marking an advisory Not affected on one package version', () => 
     await mark(PROTOTYPE);
     const refreshed = await callApi(tokens.admin, 'POST', `/api/apps/${reports}/dependencies/refresh`);
     expect(refreshed.status).toBe(200);
-    expect(refreshed.body.refresh).toEqual({checked: 1, notFound: 0, unavailable: 0, advisories: 1});
+    expect(refreshed.body.refresh).toEqual({checked: 1, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 1});
   }, 60_000);
 
   it('security: the reason is never written to the logs', async () => {

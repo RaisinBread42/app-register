@@ -1,5 +1,5 @@
 import {and, asc, count, eq, isNull, sql} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, CHANGE_KIND, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
@@ -8,7 +8,8 @@ import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github
 import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
-import {importDependencies} from './dependency-import';
+import {lockActiveApp} from './app-scope';
+import {comparePackages, importDependencies, parsePackageFile, type ImportedPackage, type PackageChange} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -49,6 +50,23 @@ export type RepositoryView = {
   syncError: string | null;
 };
 export type SyncResult = {appId: string; isOk: boolean; manifestFile: ManifestFile | null; error: string | null};
+/**
+ * [131] What one read did, for Check now's answer: the repository as linked when it began, the branch read, the packages
+ * the file lists, the packages this read changed, and while production deploys say what runs (`isDeploysTruth`: it then
+ * only adds packages), the versions it found that differ and left as they were. `isLinkChanged`: the link changed while
+ * the code host was being read, so nothing was written.
+ */
+export type SyncReport = SyncResult & {
+  repository: RepositoryView;
+  branch: string | null;
+  packages: ImportedPackage[];
+  changes: PackageChange[];
+  notApplied: PackageChange[];
+  isDeploysTruth: boolean;
+  isLinkChanged: boolean;
+};
+
+const NOTHING_APPLIED = {branch: null, packages: [], changes: [], notApplied: [], isDeploysTruth: false, isLinkChanged: false};
 
 const HINT_LENGTH = 4;
 const TOKEN_MIN_LENGTH = 20;
@@ -293,6 +311,12 @@ export async function unlinkRepository(db: AppDatabase, workspaceId: string, app
 
 /** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
 export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncResult> {
+  const {isOk, manifestFile, error} = await syncRepositoryReporting(db, workspaceId, appId, send, now);
+  return {appId, isOk, manifestFile, error};
+}
+
+/** [131] The same read, answering what it did (`SyncReport`). */
+export async function syncRepositoryReporting(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncReport> {
   const [row] = isUuid(appId)
     ? await db
         .select({repo: appRepositories, credential: sourceCredentials})
@@ -303,9 +327,9 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   if (!row) {
     throw new NotFoundError('No repository is linked to this app');
   }
-  const fail = async (message: string): Promise<SyncResult> => {
+  const fail = async (message: string): Promise<SyncReport> => {
     await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
-    return {appId, isOk: false, manifestFile: null, error: message};
+    return {appId, isOk: false, manifestFile: null, error: message, repository: toView(row.repo), ...NOTHING_APPLIED};
   };
   if (row.credential.revokedAt) {
     return fail('The token for this repository was revoked: link it with another token');
@@ -320,6 +344,7 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     const read = await readLinked(row.repo, token, send);
     const message = read.manifest ? null : read.isArchived ? ARCHIVED_REPOSITORY : NO_MANIFEST;
     // The link may have changed while the code host was being read: then this read belongs to nothing, and nothing is written.
+    let applied: Pick<SyncReport, 'packages' | 'changes' | 'notApplied' | 'isDeploysTruth'> = NOTHING_APPLIED;
     const isStillLinked = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(appRepositories).where(eq(appRepositories.id, row.repo.id)).for('update');
       const isSame =
@@ -335,8 +360,19 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
       if (read.manifest) {
         // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
         // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
+        // [131] Worked out under the app's lock first, so it is what the import applies, whatever else writes meanwhile.
+        await lockActiveApp(tx, workspaceId, appId);
+        const packages = parsePackageFile(read.manifest.text);
+        const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
+        // Only another version is a difference to show: a package the file lacks may be another deploy component's.
+        applied = {
+          packages,
+          changes: await comparePackages(tx, workspaceId, appId, packages, {isNewPackagesOnly}),
+          notApplied: isNewPackagesOnly ? (await comparePackages(tx, workspaceId, appId, packages)).filter((change) => change.kind === CHANGE_KIND.packageChanged) : [],
+          isDeploysTruth: isNewPackagesOnly,
+        };
         await importDependencies(tx, workspaceId, appId, read.manifest.text, {
-          isNewPackagesOnly: await hasRecentProductionDeploy(tx, workspaceId, appId, now),
+          isNewPackagesOnly,
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });
       }
@@ -353,9 +389,9 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
       return true;
     });
     if (!isStillLinked) {
-      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED};
+      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED, repository: toView(row.repo), ...NOTHING_APPLIED, isLinkChanged: true};
     }
-    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message};
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, repository: toView(row.repo), ...applied, branch: read.defaultBranch, isLinkChanged: false};
   } catch (error: unknown) {
     // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
     if (error instanceof DeadlinePassedError) {
