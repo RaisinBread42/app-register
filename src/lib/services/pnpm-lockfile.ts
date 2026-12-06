@@ -119,7 +119,7 @@ function directDependencies(root: Record<string, unknown>, lockfile: Lockfile): 
         throw lockfile.fail(`gives no version for "${listedAs}" in "${key}"`);
       }
       const resolved = resolve(listedAs, version, lockfile.isV6);
-      if (resolved.key !== null && lockfile.graph[resolved.key] === undefined) {
+      if (resolved.key !== null && !Object.hasOwn(lockfile.graph, resolved.key)) {
         throw lockfile.fail(`lists ${resolved.name}@${resolved.version} but does not describe it`);
       }
       return {...resolved, listedAs, isDev};
@@ -168,7 +168,8 @@ function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
 /**
  * Every package the direct runtime dependencies need, and what those need in turn, once per name and version, with
  * the direct runtime dependencies that bring it in. A walk stops at another direct dependency: what that one needs,
- * it brings in itself. Past INDIRECT_WALK_MAX_STEPS the packages are still read, without "brought in by".
+ * it brings in itself. Past INDIRECT_WALK_MAX_STEPS links the packages are still read, without "brought in by"; a file
+ * whose first walk alone passes it is refused.
  */
 function indirectPackages(direct: Direct[], lockfile: Lockfile): IndirectPackage[] {
   const runtime = direct.filter((item) => !item.isDev && item.key !== null);
@@ -176,8 +177,10 @@ function indirectPackages(direct: Direct[], lockfile: Lockfile): IndirectPackage
   const stops = new Set(runtime.map((item) => item.key!));
 
   // First what runs at all, in one walk from every direct runtime dependency; then, within the limit, what brings each in.
+  // pnpm writes each link once, so a first walk past the limit is a crafted file (YAML aliases): it is refused whole.
   const found = new Map<string, {name: string; version: string; via: Set<string>}>();
-  walk(
+  let reachSteps = 0;
+  const isReached = walk(
     runtime.map((item) => item.key!),
     stops,
     lockfile,
@@ -187,7 +190,11 @@ function indirectPackages(direct: Direct[], lockfile: Lockfile): IndirectPackage
         found.set(key, {name: target.name, version: target.version, via: new Set()});
       }
     },
+    () => ++reachSteps <= INDIRECT_WALK_MAX_STEPS,
   );
+  if (!isReached) {
+    throw lockfile.fail('is too large to read: its packages need each other more often than a lockfile can');
+  }
   let steps = 0;
   for (const item of runtime) {
     const isWithinLimit = walk([item.key!], stops, lockfile, (target) => found.get(packageKey(target.name, target.version))?.via.add(item.name), () => ++steps <= INDIRECT_WALK_MAX_STEPS);
@@ -213,7 +220,8 @@ function walk(starts: string[], stops: Set<string>, lockfile: Lockfile, visit: (
   const seen = new Set<string>(starts);
   const queue = [...starts];
   while (queue.length > 0) {
-    const entry = lockfile.graph[queue.pop()!];
+    const key = queue.pop()!;
+    const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
     for (const need of NEEDS) {
       const needed = isPlainObject(entry) && isPlainObject(entry[need]) ? entry[need] : {};
       for (const [listedAs, written] of Object.entries(needed)) {
@@ -227,7 +235,7 @@ function walk(starts: string[], stops: Set<string>, lockfile: Lockfile, visit: (
         if (target.key === null || seen.has(target.key) || stops.has(target.key)) {
           continue;
         }
-        if (lockfile.graph[target.key] === undefined) {
+        if (!Object.hasOwn(lockfile.graph, target.key)) {
           if (need === OPTIONAL_DEPENDENCIES) {
             continue;
           }

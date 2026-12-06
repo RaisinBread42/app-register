@@ -112,7 +112,7 @@ export function readPnpmLockfile(text) {
         throw fail(`gives no version for "${listedAs}" in "${key}"`);
       }
       const resolved = resolvePnpm(listedAs, entry.version, isV6);
-      if (resolved.key !== null && graph[resolved.key] === undefined) {
+      if (resolved.key !== null && !Object.hasOwn(graph, resolved.key)) {
         throw fail(`lists ${resolved.name}@${resolved.version} but does not describe it`);
       }
       return {...resolved, isDev};
@@ -157,13 +157,17 @@ function pnpmIndirect(direct, runtime, lockfile) {
   const directKeys = new Set(direct.map((item) => `${item.name.toLowerCase()}@${item.version}`));
   const stops = new Set(runtime.map((item) => item.key));
   const found = new Map();
-  walkPnpm(runtime.map((item) => item.key), stops, lockfile, (target) => {
+  let reachSteps = 0;
+  const isReached = walkPnpm(runtime.map((item) => item.key), stops, lockfile, (target) => {
     const key = `${target.name.toLowerCase()}@${target.version}`;
     const isRecordable = isPackageName(target.name) && target.version !== '' && target.version.length <= VERSION_MAX_LENGTH && !WHITESPACE_OR_CONTROL.test(target.version);
     if (!directKeys.has(key) && isRecordable && !found.has(key)) {
       found.set(key, {name: target.name, version: target.version, via: new Set()});
     }
-  });
+  }, () => ++reachSteps <= WALK_MAX_STEPS);
+  if (!isReached) {
+    throw lockfile.fail('is too large to read: its packages need each other more often than a lockfile can');
+  }
   let steps = 0;
   for (const item of runtime) {
     const visit = (target) => found.get(`${target.name.toLowerCase()}@${target.version}`)?.via.add(item.name);
@@ -184,7 +188,8 @@ function walkPnpm(starts, stops, lockfile, visit, canStep = () => true) {
   const seen = new Set(starts);
   const queue = [...starts];
   while (queue.length > 0) {
-    const entry = lockfile.graph[queue.pop()];
+    const key = queue.pop();
+    const entry = Object.hasOwn(lockfile.graph, key) ? lockfile.graph[key] : undefined;
     for (const need of ['dependencies', 'optionalDependencies']) {
       for (const [listedAs, written] of Object.entries(isPlain(entry?.[need]) ? entry[need] : {})) {
         if (!canStep()) {
@@ -197,7 +202,7 @@ function walkPnpm(starts, stops, lockfile, visit, canStep = () => true) {
         if (target.key === null || seen.has(target.key) || stops.has(target.key)) {
           continue;
         }
-        if (lockfile.graph[target.key] === undefined) {
+        if (!Object.hasOwn(lockfile.graph, target.key)) {
           if (need === 'optionalDependencies') {
             continue;
           }

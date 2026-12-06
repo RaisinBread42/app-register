@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {MANIFEST_FILE} from '@/lib/constants';
+import {readFileSync} from 'node:fs';
+import {DEPENDENCY_IMPORT_MAX_BYTES, MANIFEST_FILE} from '@/lib/constants';
 import {chooseLockfile, readPnpmLockfile} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 import {readPackages} from './dependency-import';
 
@@ -266,5 +267,27 @@ describe('[132] reading pnpm-lock.yaml', () => {
     expect(chooseLockfile(repo({'pnpm-lock.yaml': '', 'package.json': '{}'}))).toBe('pnpm-lock.yaml');
     expect(chooseLockfile(repo(both, {'package-lock.json': 1_741_000_000, 'pnpm-lock.yaml': 1_764_000_000}))).toBe('pnpm-lock.yaml');
     expect(() => chooseLockfile(repo(both))).toThrow(/set "packageManager" in package\.json, or the action's lockfile input/);
+  });
+});
+
+describe('[132] security: a crafted pnpm-lock.yaml', () => {
+  it('a small file whose YAML aliases make a huge graph is refused quickly, never walked for long', () => {
+    // pnpm never writes anchors or aliases; here 3,000 packages each "need" the same 3,000 names through one alias.
+    const names = Array.from({length: 3000}, (_, n) => `p${n}`);
+    const needs = names.map((name) => `    ${name}: 1.0.0`).join('\n');
+    const snapshots = names.map((name, n) => (n === 0 ? `  ${name}@1.0.0:\n    dependencies: &all\n${needs.replace(/^ {4}/gm, '      ')}` : `  ${name}@1.0.0:\n    dependencies: *all`)).join('\n');
+    const text = `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      p0:\n        specifier: 1.0.0\n        version: 1.0.0\nsnapshots:\n${snapshots}\n`;
+    expect(text.length).toBeLessThan(DEPENDENCY_IMPORT_MAX_BYTES);
+    const started = performance.now();
+    expect(() => readPackages(text)).toThrow(/pnpm-lock\.yaml \(format 9\.0\) is too large to read/);
+    expect(() => readPnpmLockfile(text)).toThrow(/is too large to read/);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it('the deploy action carries js-yaml exactly as published, with its licence', () => {
+    const vendored = readFileSync('.github/actions/deploy-report/vendor/js-yaml.mjs', 'utf8');
+    const published = readFileSync('node_modules/js-yaml/dist/js-yaml.mjs', 'utf8').replace(/\n\/\/# sourceMappingURL=.*\n?$/, '\n');
+    expect(vendored.endsWith(published)).toBe(true);
+    expect(vendored).toContain('Copyright (C) 2011-2015 by Vitaly Puzrin');
   });
 });
