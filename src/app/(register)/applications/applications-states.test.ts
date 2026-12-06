@@ -125,13 +125,14 @@ describe('[117] Applications flat inventory row', () => {
     expect(textOf(cellHtml(unchecked, HEALTH))).toBe('— Not monitored No checks');
   });
 
-  it('when the notices could not be read, no row is shown as calm: its Status is grey words with no green dot', async () => {
+  it('when the notices could not be read, no row is shown as calm: its Status reads "Notices not loaded" in grey, with no green dot', async () => {
     const html = await render({apps: [appWith(HEALTHY)], issues: null, people: ACTIVE});
     expect(html, 'precondition: the page says the notices are missing').toContain('Notices could not be loaded');
     const row = rowHtml(html);
     expect(row, 'no green status dot').not.toContain('data-variant="success"');
     expect(row, 'no status word in the success colour').not.toContain('var(--color-text-success)');
     expect(cellHtml(html, STATUS)).toContain('data-color="secondary"');
+    expect(textOf(cellHtml(html, STATUS)), 'it says why, not an all-clear').toBe('Notices not loaded');
   });
 
   it('an app in Need attention because its notice deadline passed with no decision is never shown calm: its Status says the deadline passed, in red', async () => {
