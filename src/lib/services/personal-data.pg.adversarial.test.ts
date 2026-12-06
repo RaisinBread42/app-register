@@ -1,9 +1,11 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {and, eq, isNotNull, isNull} from 'drizzle-orm';
 import {drizzle} from 'drizzle-orm/postgres-js';
 import {migrate} from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import {APP_KIND, LICENCE_TYPE, REMOVED_PERSON_NAME} from '@/lib/constants';
+import {APP_KIND, LICENCE_TYPE, REMOVED_PERSON_NAME, WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES} from '@/lib/constants';
 import {MIGRATIONS_FOLDER, type AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import * as schema from '@/lib/db/schema';
@@ -13,7 +15,7 @@ import {createRisk} from './cima-risks';
 import {createLegalEntity} from './legal-entities';
 import {removePersonalData} from './personal-data';
 import {createPerson} from './people';
-import {exportWorkspace} from './workspace-export';
+import {exportWorkspaceStream} from './workspace-export';
 
 /**
  * ADV41 and [140] against real Postgres (PGlite runs one transaction at a time). Runs only with ADV41_PG_URL set to a throwaway
@@ -126,23 +128,45 @@ describe.skipIf(!URL)('ADV41 real Postgres: removing personal data while someone
     });
   }, 60_000);
 
-  it('ADV41-8b measured on real Postgres: memory the API holds while exporting 60,000 audit events', async () => {
+  it('ADV41-8b [55] on real Postgres: memory the export retains (heap plus buffers, after collection) while streaming 60,000 audit events stays under the budget and under half the archive', async () => {
     const owner = await createPerson(db, workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
     const app = await createApp(db, workspaceId, {name: 'Northwind Portal', kind: APP_KIND.saas, ownerId: owner.id});
     await admin.unsafe(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, from_value, to_value, note)
       select gen_random_uuid(), '${workspaceId}', now(), 'System', 'app.score_changed', 'app', '${app.id}', '${app.id}', '80', '75', 'Dependencies: 2 known advisories (lodash, minimist); hosting: end of support in 60 days'
       from generate_series(1, 60000)`);
-    const start = process.memoryUsage();
-    let peak = 0;
-    const sample = () => {
-      const now = process.memoryUsage();
-      peak = Math.max(peak, now.rss - start.rss);
+    // Collect before each sample so only what the export still holds counts, not garbage; Buffers live outside heapUsed.
+    v8.setFlagsFromString('--expose_gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const retained = () => {
+      gc();
+      const usage = process.memoryUsage();
+      return usage.heapUsed + usage.arrayBuffers;
     };
-    const timer = setInterval(sample, 5);
-    const zip = await exportWorkspace(db, workspaceId, {name: 'Morgan Admin', keyId: null});
-    clearInterval(timer);
+    const baseline = retained();
+    let peak = 0;
+    let bytes = 0;
+    let reads = 0;
+    const sample = () => {
+      peak = Math.max(peak, retained() - baseline);
+    };
+    const reader = exportWorkspaceStream(db, workspaceId, {name: 'Morgan Admin', keyId: null}).getReader();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) {
+        break;
+      }
+      bytes += value.byteLength;
+      reads += 1;
+      if (reads % 16 === 0) {
+        sample();
+      }
+    }
     sample();
-    console.info(`ADV41-8b zip ${(zip.length / 1e6).toFixed(1)} MB; resident memory grew by up to ${(peak / 1e6).toFixed(0)} MB (${(peak / zip.length).toFixed(1)}x the file) before the API copies it into the response and the UI server buffers it again`);
-    expect(zip.length).toBeGreaterThan(0);
+    console.info(
+      `ADV41-8b streamed ${(bytes / 1e6).toFixed(1)} MB; retained peak (heap plus buffers, after gc) ${(peak / 1e6).toFixed(1)} MB (budget ${(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES / 1e6).toFixed(0)} MB, half the archive ${(bytes / 2e6).toFixed(1)} MB)`,
+    );
+    expect(bytes).toBeGreaterThan(0);
+    expect(peak).toBeLessThan(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES);
+    expect(peak).toBeLessThan(bytes / 2);
   }, 120_000);
 });

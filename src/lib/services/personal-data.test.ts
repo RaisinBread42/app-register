@@ -44,7 +44,8 @@ describe('[41] export, personal data and retention', () => {
     await createPerson(other.db, other.workspaceId, {name: 'Somebody Else', email: 'else@example.test'});
 
     const tables = [schema.people, schema.apps, schema.appContracts, schema.notices, schema.appNoticeMatches, schema.noticeAlerts, schema.auditEvents, schema.apiKeys, schema.digestRecipients];
-    // Counted before the export, which then records itself as one more audit event.
+    // Counted before the export. [55] The export commits its own workspace.exported audit event before its snapshot
+    // opens (no byte leaves unaudited), so audit_events.csv holds that event too: one row more than counted here.
     const counts = new Map<string, number>();
     for (const table of tables) {
       const [{n}] = await t.db.select({n: count()}).from(table).where(eq((table as typeof schema.people).workspaceId, t.workspaceId));
@@ -54,9 +55,11 @@ describe('[41] export, personal data and retention', () => {
     expect(files.has('README.txt')).toBe(true);
     for (const [name, n] of counts) {
       const [header, ...rows] = parseCsv(files.get(`${name}.csv`) ?? '');
-      expect({name, rows: rows.length}).toEqual({name, rows: n});
+      const itsOwnExportEvent = name === getTableName(schema.auditEvents) ? 1 : 0;
+      expect({name, rows: rows.length}).toEqual({name, rows: n + itsOwnExportEvent});
       expect(header).toContain('workspace_id');
     }
+    expect(files.get(`${getTableName(schema.auditEvents)}.csv`)).toContain(AUDIT_ACTION.workspaceExported);
     const [{exports}] = await t.db.select({exports: count()}).from(schema.auditEvents).where(eq(schema.auditEvents.action, AUDIT_ACTION.workspaceExported));
     expect(exports).toBe(1);
     const everything = [...files.values()].join('\n');

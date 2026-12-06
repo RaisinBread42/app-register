@@ -215,6 +215,7 @@ curl -fsS -X POST "$APP_REGISTER_URL/api/digests/send" -H "Authorization: Bearer
   - Never included: password, API key and session token hashes, signed-in sessions, AI agent connection requests ([59]), stored Idempotency-Keys, and [95] evidence download links (single-use, five minutes) and evidence file bytes (`evidence_versions.csv` has each file's name, size and SHA-256; download a file from the evidence vault). Approving and disconnecting an agent, and each evidence download, are audit events, so they are in `audit_events.csv`.
   - Cells are escaped against spreadsheet formulas as in the applications CSV.
   - Everything is read as one snapshot (a read-only, repeatable-read transaction), so the ids in one file always find their rows in the others. Each export is an audit event (`workspace.exported`).
+  - [55] The ZIP is streamed: rows are read in batches and written as they come; the API and the UI download route pass the body through without buffering the whole file.
   - In the UI: Settings › Data › Export all data.
 - **Removing a person's personal data (Admin only):** `POST /api/people/:id/remove-personal-data` → `{person, approvedReportSnapshots}`.
   - The name becomes "Removed person" and the email `removed-<id>@removed.invalid`, an address that can never receive mail. The person is marked as left and taken off the reminder and digest lists.
