@@ -1,10 +1,13 @@
-import {and, asc, desc, eq, inArray, isNull} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull, ne} from 'drizzle-orm';
 import {
   APPLICABILITY,
   ASSESSMENT_DOCUMENT_PURPOSE,
   ASSESSMENT_DOCUMENT_PURPOSES,
+  ASSESSMENT_AUTHOR_PARTS,
+  ASSESSMENT_CYCLE_STATE,
   ASSESSMENT_DOCUMENTS_MAX,
   ASSESSMENT_GAP,
+  ASSESSMENT_PART,
   ASSESSMENT_PERSONNEL_MAX,
   ASSESSMENT_STATUS,
   ASSESSMENT_TEXT_MAX_LENGTH,
@@ -19,9 +22,11 @@ import {
   ENTITY_ACTION,
   EVIDENCE_STATE,
   PACK_STATUS,
+  UPCOMING_DAYS,
   type AssessmentCycleState,
   type AssessmentDocumentPurpose,
   type AssessmentGap,
+  type AssessmentPart,
   type AssessmentStatus,
   type AttestationResult,
   type AuditAction,
@@ -40,6 +45,7 @@ import {
   auditEvents,
   cimaAssessmentAttestations,
   cimaAssessmentDocuments,
+  cimaAssessmentParticipants,
   cimaAssessmentPersonnel,
   cimaAssessmentSchedules,
   cimaAssessments,
@@ -51,7 +57,7 @@ import {
   memberships,
   users,
 } from '@/lib/db/schema';
-import {isIsoDateOnly} from '@/lib/notice-alerts';
+import {addDaysIso, isIsoDateOnly} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
 import {assessmentCycle} from './cima-assessment-cycle';
 import {memberId} from './cima-evidence';
@@ -64,9 +70,11 @@ import {atMost, optionalLine, optionalText} from './validation';
  * [101] A legal entity's annual cybersecurity self-assessment and its board (spec F06, T06, AC1–AC4). The compliance owner
  * sets and approves the schedule; each year's assessment starts against the active pack version, holds its risk appetite,
  * policy documents, assurance and the people responsible, and attests each applicable control. Satisfied needs current
- * evidence a person reviewed: a file alone never satisfies a control. It is approved by a signed-in person who neither
- * started nor submitted it, nor (where independence is required) attested any of it. Board decisions are recorded with
- * their follow-up actions, each open until someone other than whoever completed it verifies it. Every change is an audit event.
+ * evidence a person reviewed: a file alone never satisfies a control. It is approved by a signed-in person who never
+ * started, changed, attested or submitted it, nor (where independence is required) is named as responsible for it: all
+ * of them are kept for good in its participants. Board decisions
+ * are recorded with their follow-up actions, each open until someone other than its owner or whoever completed it
+ * verifies it. Every change is an audit event.
  */
 
 export type ScheduleView = {firstDueOn: string; requiresIndependence: boolean; hasMonthlyBoardPack: boolean; approvedByName: string; approvedAt: Date};
@@ -78,6 +86,8 @@ export type AttestationView = {
   /** The control's evidence when it was attested. */
   evidenceState: EvidenceState;
   isEvidenceReviewed: boolean;
+  /** Its clause changed in a newer pack version: it must be attested again, and counts as not attested until then. */
+  needsReattest: boolean;
   attestedByUserId: string | null;
   attestedByName: string;
   attestedAt: Date;
@@ -121,8 +131,10 @@ export type AssessmentView = {
   attestations: AttestationView[];
   /** While it is not approved: the controls it covers. Empty once approved; its attestations stay. */
   controls: AssessedControl[];
-  /** Who took part (started, submitted or attested it): where independence is required, none of them approves it. */
+  /** Who took part (started, changed, attested, submitted or is named as responsible), kept for good. */
   participantUserIds: string[];
+  /** Who may not approve it: everyone who took part where independence is required, else whoever started or ever submitted it. */
+  ineligibleApproverUserIds: string[];
   gaps: AssessmentGap[];
   createdAt: Date;
   updatedAt: Date;
@@ -184,6 +196,22 @@ function person(actor: Actor): {userId: string; name: string} {
   return {userId: actor.userId, name: actor.name};
 }
 
+/** T06: who may not approve an assessment, from everyone who took part: all of them where independence is required, else whoever worked on it (all but those only named). */
+function ineligibleApprovers(parts: {userId: string; part: AssessmentPart}[], requiresIndependence: boolean): string[] {
+  return [...new Set(parts.filter((row) => requiresIndependence || ASSESSMENT_AUTHOR_PARTS.includes(row.part)).map((row) => row.userId))];
+}
+
+/** Keeps for good that these people took part in the assessment this way. Never cleared: a return or a new attestation leaves it. */
+async function addParticipants(tx: AppDatabase, row: Pick<AssessmentRow, 'id' | 'workspaceId' | 'entityId'>, userIds: string[], part: AssessmentPart, now: Date): Promise<void> {
+  if (userIds.length === 0) {
+    return;
+  }
+  await tx
+    .insert(cimaAssessmentParticipants)
+    .values(userIds.map((userId) => ({id: newId(), workspaceId: row.workspaceId, entityId: row.entityId, assessmentId: row.id, userId, part, createdAt: now})))
+    .onConflictDoNothing();
+}
+
 async function recordEvent(
   tx: AppDatabase,
   workspaceId: string,
@@ -214,6 +242,9 @@ async function openEntity(tx: AppDatabase, workspaceId: string, entityId: string
   }
   return entity;
 }
+
+/** The first day a cycle due on `dueOn` can be started: when it becomes due soon. */
+const startsFrom = (dueOn: string) => addDaysIso(dueOn, -UPCOMING_DAYS);
 
 function strictDate(value: unknown, label: string): string {
   if (typeof value !== 'string' || !isIsoDateOnly(value)) {
@@ -270,7 +301,7 @@ function assessmentGaps(view: Pick<AssessmentView, 'status' | 'documents' | 'per
   const isOpen = view.status !== ASSESSMENT_STATUS.approved;
   const gaps: [boolean, AssessmentGap][] = [
     [isOpen && view.controls.some((control) => !control.isApplicable), ASSESSMENT_GAP.pendingApplicability],
-    [isOpen && view.controls.some((control) => control.isApplicable && !control.attestation), ASSESSMENT_GAP.unattested],
+    [isOpen && view.controls.some((control) => control.isApplicable && (!control.attestation || control.attestation.needsReattest)), ASSESSMENT_GAP.unattested],
     [!has(policy), ASSESSMENT_GAP.policyDocument],
     [view.riskAppetite === null && !has(riskAppetite), ASSESSMENT_GAP.riskAppetite],
     [view.personnel.length === 0 || view.personnel.some((entry) => entry.user === null), ASSESSMENT_GAP.personnel],
@@ -334,7 +365,7 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
   ]);
   const ids = rows.map((row) => row.assessment.id);
   const isAnyOpen = rows.some((row) => row.assessment.status !== ASSESSMENT_STATUS.approved);
-  const [attestations, documents, personnel, controls] = await Promise.all([
+  const [attestations, documents, personnel, participants, controls] = await Promise.all([
     ids.length ? db.select().from(cimaAssessmentAttestations).where(and(eq(cimaAssessmentAttestations.workspaceId, workspaceId), inArray(cimaAssessmentAttestations.assessmentId, ids))).orderBy(asc(cimaAssessmentAttestations.controlRef)) : [],
     ids.length
       ? db
@@ -353,12 +384,24 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
           .where(and(eq(cimaAssessmentPersonnel.workspaceId, workspaceId), inArray(cimaAssessmentPersonnel.assessmentId, ids)))
           .orderBy(asc(cimaAssessmentPersonnel.createdAt))
       : [],
+    ids.length ? db.select().from(cimaAssessmentParticipants).where(and(eq(cimaAssessmentParticipants.workspaceId, workspaceId), inArray(cimaAssessmentParticipants.assessmentId, ids))) : [],
     isAnyOpen ? listEntityControls(db, workspaceId, entityId, undefined, now).then((view) => view.controls) : [],
   ]);
   const assessments = rows.map(({assessment, packVersion}) => {
     const own = attestations
       .filter((row) => row.assessmentId === assessment.id)
-      .map(({controlRef, result, note, evidenceState, isEvidenceReviewed, attestedByUserId, attestedByName, attestedAt}) => ({controlRef, result, note, evidenceState, isEvidenceReviewed, attestedByUserId, attestedByName, attestedAt}));
+      .map(({controlRef, result, note, evidenceState, isEvidenceReviewed, needsReattest, attestedByUserId, attestedByName, attestedAt}) => ({
+        controlRef,
+        result,
+        note,
+        evidenceState,
+        isEvidenceReviewed,
+        needsReattest,
+        attestedByUserId,
+        attestedByName,
+        attestedAt,
+      }));
+    const parts = participants.filter((row) => row.assessmentId === assessment.id);
     const view = {
       id: assessment.id,
       dueOn: assessment.dueOn,
@@ -381,7 +424,8 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
         .map((row) => ({user: row.entry.userId && row.name && row.isMember ? {id: row.entry.userId, name: row.name} : null, responsibility: row.entry.responsibility})),
       attestations: own,
       controls: assessment.status === ASSESSMENT_STATUS.approved ? [] : assessedControls(controls, assessment.packId, own),
-      participantUserIds: [...new Set([assessment.startedByUserId, assessment.submittedByUserId, ...own.map((row) => row.attestedByUserId)].filter((id): id is string => id !== null))],
+      participantUserIds: [...new Set(parts.map((row) => row.userId))],
+      ineligibleApproverUserIds: ineligibleApprovers(parts, assessment.requiresIndependence),
       createdAt: assessment.createdAt,
       updatedAt: assessment.updatedAt,
     };
@@ -417,7 +461,9 @@ export async function getAssessmentRegister(db: AppDatabase, workspaceId: string
  * T06, AC4: the compliance owner (or a tenant admin), signed in, sets and approves the assessment schedule: the first due
  * date (each later assessment is due on its anniversary), whether approval needs independence, and whether the monthly
  * board pack is on. Only the fields sent change; one audit event per changed field, with its earlier and new value.
- * Switching the monthly board pack off never touches the annual assessment.
+ * A change applies from the next cycle: an open assessment keeps its due date, and an overdue cycle keeps its due date
+ * until it is approved. Independence is fixed when an assessment starts: turning it on also applies to the open one,
+ * turning it off never does. Switching the monthly board pack off never touches the annual assessment.
  */
 export async function setAssessmentSchedule(db: AppDatabase, workspaceId: string, entityId: string, input: ScheduleInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AssessmentRegister> {
   const approver = person(actor);
@@ -427,8 +473,9 @@ export async function setAssessmentSchedule(db: AppDatabase, workspaceId: string
     hasMonthlyBoardPack: input.hasMonthlyBoardPack === undefined ? undefined : flag(input.hasMonthlyBoardPack, 'hasMonthlyBoardPack'),
   };
   await db.transaction(async (tx) => {
-    await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.manage);
+    const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.manage);
     const [current] = await tx.select().from(cimaAssessmentSchedules).where(eq(cimaAssessmentSchedules.entityId, entityId)).for('update');
+    const cycle = await assessmentCycle(tx, workspaceId, entityId, todayIn(entity.timeZone, now));
     const firstDueOn = sent.firstDueOn ?? current?.firstDueOn;
     if (!firstDueOn) {
       throw new ValidationError('firstDueOn: say when the first annual assessment is due');
@@ -441,9 +488,17 @@ export async function setAssessmentSchedule(db: AppDatabase, workspaceId: string
     }
     const approval = {approvedByUserId: approver.userId, approvedByName: approver.name, approvedAt: now, updatedAt: now};
     if (current) {
-      await tx.update(cimaAssessmentSchedules).set({...next, ...approval}).where(eq(cimaAssessmentSchedules.id, current.id));
+      // An overdue cycle stays due when it was: the new first date applies from the cycle after it.
+      const heldDueOn = changed.includes('firstDueOn') && cycle.state === ASSESSMENT_CYCLE_STATE.overdue ? cycle.dueOn : current.heldDueOn;
+      await tx.update(cimaAssessmentSchedules).set({...next, heldDueOn, ...approval}).where(eq(cimaAssessmentSchedules.id, current.id));
     } else {
       await tx.insert(cimaAssessmentSchedules).values({id: newId(), workspaceId, entityId, ...next, ...approval, createdAt: now});
+    }
+    if (next.requiresIndependence) {
+      await tx
+        .update(cimaAssessments)
+        .set({requiresIndependence: true})
+        .where(and(eq(cimaAssessments.workspaceId, workspaceId), eq(cimaAssessments.entityId, entityId), ne(cimaAssessments.status, ASSESSMENT_STATUS.approved)));
     }
     for (const key of changed) {
       await recordEvent(
@@ -459,15 +514,27 @@ export async function setAssessmentSchedule(db: AppDatabase, workspaceId: string
 }
 
 /**
- * AC1, T06: the compliance owner or a contributor starts the assessment due next on the approved schedule, against the
- * entity's active pack version. Refused without an approved schedule or an active pack, and for a cycle already started.
+ * AC1, T06: the compliance owner or a contributor, signed in, starts the assessment due next on the approved schedule,
+ * against the entity's active pack version. Refused without an approved schedule or an active pack, before the cycle is
+ * due soon (an annual assessment is not made a year ahead), and while another cycle is still open.
  */
 export async function startAssessment(db: AppDatabase, workspaceId: string, entityId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AssessmentRegister> {
+  const starter = person(actor);
   await db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const cycle = await assessmentCycle(tx, workspaceId, entityId, todayIn(entity.timeZone, now));
     if (!cycle.schedule || !cycle.dueOn) {
       throw new ValidationError('Set and approve the assessment schedule first');
+    }
+    const [open] = await tx
+      .select({dueOn: cimaAssessments.dueOn})
+      .from(cimaAssessments)
+      .where(and(eq(cimaAssessments.workspaceId, workspaceId), eq(cimaAssessments.entityId, entityId), ne(cimaAssessments.status, ASSESSMENT_STATUS.approved)));
+    if (open) {
+      throw new ValidationError(`The assessment due on ${open.dueOn} has already been started: approve it before the next one starts`);
+    }
+    if (cycle.state === ASSESSMENT_CYCLE_STATE.scheduled) {
+      throw new ValidationError(`The assessment due on ${cycle.dueOn} can be started from ${startsFrom(cycle.dueOn)}, ${UPCOMING_DAYS} days before it is due`);
     }
     const [pack] = await tx
       .select({id: controlPacks.id})
@@ -488,11 +555,12 @@ export async function startAssessment(db: AppDatabase, workspaceId: string, enti
       packId: pack.id,
       dueOn: cycle.dueOn,
       requiresIndependence: cycle.schedule.requiresIndependence,
-      startedByUserId: actor.userId ?? null,
-      startedByName: actor.name,
+      startedByUserId: starter.userId,
+      startedByName: starter.name,
       createdAt: now,
       updatedAt: now,
     });
+    await addParticipants(tx, {id, workspaceId, entityId}, [starter.userId], ASSESSMENT_PART.started, now);
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.assessmentStarted, subjectKind: AUDIT_SUBJECT.cimaAssessment, subjectId: id, toValue: cycle.dueOn}, actor, now);
   });
   return getAssessmentRegister(db, workspaceId, entityId, now);
@@ -569,16 +637,18 @@ async function personnelOf(tx: AppDatabase, workspaceId: string, value: unknown)
 const historyOf = (values: string[]) => (values.length ? [...values].sort().join(' ') : null);
 
 /**
- * AC1: the compliance owner or a contributor changes a draft's risk appetite, its documents (evidence from the vault,
- * each a policy document, the risk appetite, independent assurance or an external assessment) and the people
+ * AC1: the compliance owner or a contributor, signed in, changes a draft's risk appetite, its documents (evidence from
+ * the vault, each a policy document, the risk appetite, independent assurance or an external assessment) and the people
  * responsible. Only the fields sent change. One audit event per changed field: documents and people by id, from and to;
- * free text (the risk appetite, a responsibility) by field name only.
+ * free text (the risk appetite, a responsibility) by field name only. The author, and everyone named, take part in it.
  */
 export async function updateAssessment(db: AppDatabase, workspaceId: string, entityId: string, assessmentId: string, input: AssessmentInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AssessmentRegister> {
+  const author = person(actor);
   const riskAppetite = input.riskAppetite === undefined ? undefined : longText(input.riskAppetite, 'riskAppetite');
   await db.transaction(async (tx) => {
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const row = await assessmentRow(tx, workspaceId, entityId, assessmentId);
+    await addParticipants(tx, row, [author.userId], ASSESSMENT_PART.changed, now);
     const owner = {workspaceId, entityId, assessmentId};
     if (riskAppetite !== undefined && riskAppetite !== row.riskAppetite) {
       await tx.update(cimaAssessments).set({riskAppetite, updatedAt: now}).where(eq(cimaAssessments.id, assessmentId));
@@ -598,6 +668,7 @@ export async function updateAssessment(db: AppDatabase, workspaceId: string, ent
     }
     if (input.personnel !== undefined) {
       const personnel = await personnelOf(tx, workspaceId, input.personnel);
+      await addParticipants(tx, row, personnel.map((entry) => entry.userId), ASSESSMENT_PART.named, now);
       const before = await tx.select().from(cimaAssessmentPersonnel).where(eq(cimaAssessmentPersonnel.assessmentId, assessmentId));
       const isSame = before.length === personnel.length && personnel.every((entry) => before.some((was) => was.userId === entry.userId && was.responsibility === entry.responsibility));
       if (!isSame) {
@@ -618,6 +689,8 @@ export async function updateAssessment(db: AppDatabase, workspaceId: string, ent
  * AC1, T06: the compliance owner or a contributor, signed in, attests one applicable control of a draft: satisfied,
  * partly or not, with a note (required unless satisfied). Satisfied needs current evidence a person reviewed and no open
  * finding about the control: an uploaded file alone never satisfies it. The evidence's state is kept with the attestation.
+ * Attesting again replaces the result, clears a "changed in the new pack version" flag, and adds the attester to its
+ * participants; whoever attested it before stays one.
  */
 export async function attestControl(
   db: AppDatabase,
@@ -658,10 +731,11 @@ export async function attestControl(
       .from(cimaAssessmentAttestations)
       .where(and(eq(cimaAssessmentAttestations.assessmentId, assessmentId), eq(cimaAssessmentAttestations.controlRef, control.controlRef)))
       .for('update');
-    if (current && current.result === result && current.note === note && current.attestedByUserId === attester.userId) {
+    await addParticipants(tx, row, [attester.userId], ASSESSMENT_PART.attested, now);
+    if (current && !current.needsReattest && current.result === result && current.note === note && current.attestedByUserId === attester.userId) {
       return;
     }
-    const values = {result, note, evidenceState: control.evidence, isEvidenceReviewed: isReviewed, attestedByUserId: attester.userId, attestedByName: attester.name, attestedAt: now};
+    const values = {result, note, evidenceState: control.evidence, isEvidenceReviewed: isReviewed, needsReattest: false, attestedByUserId: attester.userId, attestedByName: attester.name, attestedAt: now};
     if (current) {
       await tx.update(cimaAssessmentAttestations).set(values).where(eq(cimaAssessmentAttestations.id, current.id));
     } else {
@@ -679,15 +753,25 @@ export async function attestControl(
   return getAssessmentRegister(db, workspaceId, entityId, now);
 }
 
-/** Refuses an assessment that still has controls whose applicability is unknown, or applicable controls not attested. */
+/**
+ * Refuses an assessment that still has controls whose applicability is unknown, applicable controls not attested (or
+ * changed in a new pack version since), or a control attested satisfied whose evidence is no longer current and reviewed
+ * or that now has an open finding: those are named, to attest again.
+ */
 async function assertComplete(tx: AppDatabase, workspaceId: string, entityId: string, row: AssessmentRow, now: Date): Promise<void> {
   const controls = (await listEntityControls(tx, workspaceId, entityId, undefined, now)).controls;
-  const attested = new Set((await tx.select({ref: cimaAssessmentAttestations.controlRef}).from(cimaAssessmentAttestations).where(eq(cimaAssessmentAttestations.assessmentId, row.id))).map((entry) => entry.ref));
-  const covered = assessedControls(controls, row.packId, []);
-  const undecided = covered.filter((control) => !control.isApplicable).length;
-  const unattested = covered.filter((control) => control.isApplicable && !attested.has(control.controlRef)).length;
-  if (undecided > 0 || unattested > 0) {
-    throw new ValidationError(`Not complete: ${undecided} controls still to decide whether they apply, ${unattested} applicable controls not attested`);
+  const attestations = await tx.select().from(cimaAssessmentAttestations).where(eq(cimaAssessmentAttestations.assessmentId, row.id));
+  const byRef = new Map(attestations.filter((attestation) => !attestation.needsReattest).map((attestation) => [attestation.controlRef, attestation.result]));
+  const covered = controls.filter((control) => control.packId === row.packId && control.status !== CONTROL_STATUS.notApplicable);
+  const undecided = covered.filter((control) => control.applicability !== APPLICABILITY.applicable);
+  const applicable = covered.filter((control) => control.applicability === APPLICABILITY.applicable);
+  const unattested = applicable.filter((control) => !byRef.has(control.controlRef));
+  if (undecided.length > 0 || unattested.length > 0) {
+    throw new ValidationError(`Not complete: ${undecided.length} controls still to decide whether they apply, ${unattested.length} applicable controls not attested`);
+  }
+  const stale = applicable.filter((control) => byRef.get(control.controlRef) === ATTESTATION_RESULT.satisfied && (!isCurrentAndReviewed(control) || control.openFindings.length > 0));
+  if (stale.length > 0) {
+    throw new ValidationError(`Attest again: ${stale.map((control) => control.controlRef).join(', ')} no longer has current evidence a person has reviewed, or has an open finding, so it cannot stay satisfied`);
   }
 }
 
@@ -698,6 +782,7 @@ export async function submitAssessment(db: AppDatabase, workspaceId: string, ent
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const row = await assessmentRow(tx, workspaceId, entityId, assessmentId);
     await assertComplete(tx, workspaceId, entityId, row, now);
+    await addParticipants(tx, row, [submitter.userId], ASSESSMENT_PART.submitted, now);
     await tx
       .update(cimaAssessments)
       .set({status: ASSESSMENT_STATUS.submitted, submittedByUserId: submitter.userId, submittedByName: submitter.name, submittedAt: now, updatedAt: now})
@@ -728,26 +813,21 @@ export async function returnAssessment(db: AppDatabase, workspaceId: string, ent
 
 /**
  * AC1, T06: the compliance owner or an independent reviewer (or a tenant admin), signed in, approves a submitted
- * assessment: the sign-off. Never someone who started or submitted it; where independence is required, never someone who
- * attested any of its controls either, whatever their role is now. Still refused while it is not complete.
+ * assessment: the sign-off. Never someone who took part in it (started, changed, attested or ever submitted it); where
+ * independence is required, never someone named as responsible in it either, whatever their role is now. Still refused
+ * while it is not complete.
  */
 export async function approveAssessment(db: AppDatabase, workspaceId: string, entityId: string, assessmentId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AssessmentRegister> {
   const approver = person(actor);
   await db.transaction(async (tx) => {
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.approve);
     const row = await assessmentRow(tx, workspaceId, entityId, assessmentId, [ASSESSMENT_STATUS.submitted]);
-    if (row.startedByUserId === approver.userId || row.submittedByUserId === approver.userId) {
-      throw new ForbiddenError('You started or submitted this assessment: someone else must approve it');
-    }
-    if (row.requiresIndependence) {
-      const [attested] = await tx
-        .select({id: cimaAssessmentAttestations.id})
-        .from(cimaAssessmentAttestations)
-        .where(and(eq(cimaAssessmentAttestations.assessmentId, assessmentId), eq(cimaAssessmentAttestations.attestedByUserId, approver.userId)))
-        .limit(1);
-      if (attested) {
-        throw new ForbiddenError('Independence is required: you attested controls in this assessment, so someone who took no part must approve it');
-      }
+    const parts = await tx
+      .select({userId: cimaAssessmentParticipants.userId, part: cimaAssessmentParticipants.part})
+      .from(cimaAssessmentParticipants)
+      .where(and(eq(cimaAssessmentParticipants.assessmentId, assessmentId), eq(cimaAssessmentParticipants.userId, approver.userId)));
+    if (ineligibleApprovers(parts, row.requiresIndependence).includes(approver.userId)) {
+      throw new ForbiddenError('You took part in this assessment: someone who took no part must approve it');
     }
     await assertComplete(tx, workspaceId, entityId, row, now);
     await tx
@@ -799,7 +879,7 @@ export async function recordBoardDecision(
   return getAssessmentRegister(db, workspaceId, entityId, now);
 }
 
-/** The compliance owner or a contributor adds a follow-up action to a board decision: a title, an owner (a member) and a due date not before the decision. */
+/** The compliance owner or a contributor, signed in, adds a follow-up action to a board decision: a title, an owner (a member) and a due date not before the decision. */
 export async function addBoardAction(
   db: AppDatabase,
   workspaceId: string,
@@ -810,6 +890,7 @@ export async function addBoardAction(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<AssessmentRegister> {
+  person(actor);
   const title = requiredLine(input.title, 'title');
   const dueOn = input.dueOn === undefined || input.dueOn === null ? null : strictDate(input.dueOn, 'dueOn');
   await db.transaction(async (tx) => {
@@ -867,7 +948,7 @@ export async function completeBoardAction(db: AppDatabase, workspaceId: string, 
   return getAssessmentRegister(db, workspaceId, entityId, now);
 }
 
-/** T06: the compliance owner or an independent reviewer (or a tenant admin), signed in, verifies a completed action, closing it. Never the person who completed it. */
+/** T06: the compliance owner or an independent reviewer (or a tenant admin), signed in, verifies a completed action, closing it. Never the action's owner or the person who completed it. */
 export async function verifyBoardAction(db: AppDatabase, workspaceId: string, entityId: string, actionId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AssessmentRegister> {
   const verifier = person(actor);
   await db.transaction(async (tx) => {
@@ -876,8 +957,8 @@ export async function verifyBoardAction(db: AppDatabase, workspaceId: string, en
     if (row.status !== BOARD_ACTION_STATUS.completed) {
       throw new ValidationError('Mark this board action completed before it can be verified');
     }
-    if (row.completedByUserId === verifier.userId) {
-      throw new ForbiddenError('You completed this action: someone else must verify it');
+    if (row.completedByUserId === verifier.userId || row.ownerUserId === verifier.userId) {
+      throw new ForbiddenError('You own or completed this action: someone else must verify it');
     }
     await tx
       .update(cimaBoardActions)

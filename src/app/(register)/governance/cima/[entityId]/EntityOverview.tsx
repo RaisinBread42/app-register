@@ -16,7 +16,18 @@ import {CIMA_TAB, ENTITY_ACTION, MEMBER_ROLE, cimaEntityRoute, cimaIncidentRoute
 import {readinessLevel} from '@/lib/cima/readiness';
 import type {AssessmentRegister, CimaIncidentSummary, ControlReadiness, LegalEntity} from '@/lib/ui/api-client';
 import {CONTROL_STATUS_LABEL, READINESS_BREAKDOWN, profileGaps, readinessFigure, readinessLine} from '@/lib/ui/cima';
-import {ATTENTION_REASON_LABEL, READINESS_LEVEL_LABEL, READINESS_LEVEL_TONE, attentionItems, comingUp, type AttentionItem} from '@/lib/ui/cima-assessments';
+import {
+  ATTENTION_REASON_LABEL,
+  READINESS_LEVEL_LABEL,
+  READINESS_LEVEL_TONE,
+  assessmentSignals,
+  attentionItems,
+  comingUp,
+  cycleLine,
+  nextAssessmentStep,
+  type AssessmentStep,
+  type AttentionItem,
+} from '@/lib/ui/cima-assessments';
 import {formatDate} from '@/lib/ui/register-view';
 import {clockSentence, clockTag, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
 import {KeyValueRows, PanelCard} from '../../../_components/Cards';
@@ -24,13 +35,14 @@ import {useCurrentUser} from '../../../_components/current-user';
 import {CimaEmptyTab} from './CimaEmptyTab';
 
 /**
- * [93] Overview: the profile details nobody has recorded yet come first, with where to add them for those who may;
- * then what the overview will show once the entity's records exist.
  * [100] An overdue incident, or one to notify CIMA about now, comes first and overrides any positive summary: while one
- * is there, neither "The profile is filled in" nor a fully ready readiness is shown.
+ * is there, neither "The profile is filled in" nor a fully ready readiness is shown, and its step is the page's primary.
  * [101] Then what needs attention (an overdue assessment, overdue board actions, missing evidence), each with its one
- * step (the first is the page's primary); readiness with its colour; what is coming up and the latest approved
- * assessment; and application health, kept apart from regulatory readiness.
+ * step (the first is the primary when no incident is); with nothing needing attention, the annual assessment's next step
+ * is. Then readiness with its colour; what is coming up and the latest approved assessment; and application health,
+ * kept apart from regulatory readiness.
+ * [93] Last, the profile details nobody has recorded yet, with where to add them for those who may, and what the
+ * overview will show once the entity's records exist.
  */
 export function EntityOverview({
   entity,
@@ -53,19 +65,27 @@ export function EntityOverview({
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
   const gaps = profileGaps(entity);
   const mayChange = !entity.archivedAt && mayOnEntity(ENTITY_ACTION.manage, entity.myRole, isAdmin);
+  const mayRecord = !entity.archivedAt && mayOnEntity(ENTITY_ACTION.record, entity.myRole, isAdmin);
+  const step = attention.length === 0 && items.length === 0 && mayRecord ? nextAssessmentStep(entity.id, register) : null;
   return (
     <VStack gap={6}>
-      {attention.map((incident) => (
+      {attention.map((incident, index) => (
         <Banner
           key={incident.id}
           status="error"
           title={`${clockTag(incident).label}: regulator notification for ${incident.title}`}
           description={`${clockSentence(incident.clock, new Date(incident.deadline), new Date(now))} Limit: ${formatInZone(incident.deadline, entity.timeZone)} (${entity.timeZone}).`}
-          endContent={<Link href={cimaIncidentRoute(entity.id, incident.id)}>Open incident</Link>}
+          endContent={
+            <Button label="Open incident" aria-label={`Open incident: ${incident.title}`} variant={index === 0 ? 'primary' : 'secondary'} size="sm" href={cimaIncidentRoute(entity.id, incident.id)} />
+          }
           collapsible={false}
         />
       ))}
-      {items.length > 0 && <AttentionPanel items={items} />}
+      {items.length > 0 && <AttentionPanel items={items} hasPrimary={attention.length === 0} />}
+      {step && <NextStepCard step={step} line={cycleLine(register)} />}
+      {(attention.length === 0 || !readiness.isFullyReady) && <ReadinessCards entityId={entity.id} readiness={readiness} hasActivePack={hasActivePack} register={register} />}
+      {hasRecords && <ComingUpCards entityId={entity.id} register={register} />}
+      <AppHealthCard entityId={entity.id} />
       {(gaps.length > 0 || attention.length === 0) && (
         <Card padding={5}>
           <VStack gap={2}>
@@ -75,16 +95,28 @@ export function EntityOverview({
           </VStack>
         </Card>
       )}
-      {(attention.length === 0 || !readiness.isFullyReady) && <ReadinessCards entityId={entity.id} readiness={readiness} hasActivePack={hasActivePack} register={register} />}
-      {hasRecords && <ComingUpCards entityId={entity.id} register={register} />}
-      <AppHealthCard entityId={entity.id} />
       {!hasRecords && <CimaEmptyTab tab={CIMA_TAB.overview} />}
     </VStack>
   );
 }
 
-/** [101] What needs attention (Figma "need attention"): each row its reason, what and why, and one step; only the first is primary. */
-function AttentionPanel({items}: {items: AttentionItem[]}) {
+/** [101] With nothing needing attention, the annual assessment's next step (start or continue) is the page's one primary. */
+function NextStepCard({step, line}: {step: AssessmentStep; line: string}) {
+  return (
+    <Card padding={5}>
+      <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+        <VStack gap={0.5} style={{flex: '1 1 16rem', minWidth: 0}}>
+          <Heading level={2}>Annual assessment</Heading>
+          <Text color="secondary">{line}</Text>
+        </VStack>
+        <Button label={step.label} variant="primary" href={step.href} />
+      </HStack>
+    </Card>
+  );
+}
+
+/** [101] What needs attention (Figma "need attention"): each row its reason, what and why, and one step; the first is primary unless an urgent incident is. */
+function AttentionPanel({items, hasPrimary}: {items: AttentionItem[]; hasPrimary: boolean}) {
   return (
     <PanelCard title={`${items.length} ${items.length === 1 ? 'needs' : 'need'} attention`} subtitle="Overdue first, then what is missing." isFlush>
       <List aria-label="Needs attention">
@@ -105,7 +137,7 @@ function AttentionPanel({items}: {items: AttentionItem[]}) {
                       {item.detail}
                     </Text>
                   </VStack>
-                  <Button label={item.step} aria-label={`${item.step}: ${item.title}`} variant={index === 0 ? 'primary' : 'secondary'} size="sm" href={item.href} />
+                  <Button label={item.step} aria-label={`${item.step}: ${item.title}`} variant={index === 0 && hasPrimary ? 'primary' : 'secondary'} size="sm" href={item.href} />
                 </HStack>
               }
             />
@@ -176,7 +208,7 @@ function AppHealthCard({entityId}: {entityId: string}) {
  */
 function ReadinessCards({entityId, readiness, hasActivePack, register}: {entityId: string; readiness: ControlReadiness; hasActivePack: boolean; register: AssessmentRegister}) {
   const notVerified = readiness.applicable - readiness.verified;
-  const level = readinessLevel(readiness, register.cycle.state);
+  const level = readinessLevel(readiness, assessmentSignals(register));
   return (
     <VStack gap={2}>
       <Grid columns={{minWidth: 320, max: 2}} gap={4} align="start">

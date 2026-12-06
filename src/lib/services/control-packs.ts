@@ -32,7 +32,7 @@ import {todayIn} from '@/lib/contract-dates';
 import {controlStatus, hasSourceMetadata, hasTests, readiness, type Readiness} from '@/lib/cima/readiness';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {auditEvents, cimaAssessments, controlPacks, entityControls, legalEntities, memberships, packChanges, packControls, users} from '@/lib/db/schema';
+import {auditEvents, cimaAssessmentAttestations, cimaAssessments, controlPacks, entityControls, legalEntities, memberships, packChanges, packControls, users} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
 import {assessmentCycle} from './cima-assessment-cycle';
 import {controlSignals, NO_SIGNALS, type ControlSignals, type LinkedEvidence, type LinkedFinding} from './cima-control-signals';
@@ -479,13 +479,22 @@ export async function publishControlPack(
       .update(controlPacks)
       .set({status: PACK_STATUS.active, publishedByUserId: publisher.userId, publishedByName: publisher.name, publishedAt: now, changeSummary: summary})
       .where(eq(controlPacks.id, packId));
-    // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale.
+    // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale, and [101] attesting
+    // again in an assessment not yet approved: its earlier attestation no longer counts.
     const changedRefs = changes.filter((change) => change.change === PACK_CHANGE.changed).map((change) => change.controlRef);
     if (changedRefs.length > 0) {
       await tx
         .update(entityControls)
         .set({approvedByUserId: null, approvedByName: null, approvedAt: null, updatedAt: now})
         .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, changedRefs)));
+      const openAssessments = tx
+        .select({id: cimaAssessments.id})
+        .from(cimaAssessments)
+        .where(and(eq(cimaAssessments.entityId, entityId), eq(cimaAssessments.packId, packId), ne(cimaAssessments.status, ASSESSMENT_STATUS.approved)));
+      await tx
+        .update(cimaAssessmentAttestations)
+        .set({needsReattest: true})
+        .where(and(eq(cimaAssessmentAttestations.entityId, entityId), inArray(cimaAssessmentAttestations.assessmentId, openAssessments), inArray(cimaAssessmentAttestations.controlRef, changedRefs)));
     }
     if (changes.length > 0) {
       await tx.insert(packChanges).values(changes.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));

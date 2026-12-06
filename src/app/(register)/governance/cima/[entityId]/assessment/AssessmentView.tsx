@@ -25,6 +25,7 @@ import {
   BOARD_ACTION_GAP,
   BOARD_ACTION_STATUS,
   CIMA_TAB,
+  UPCOMING_DAYS,
   type AssessmentDocumentPurpose,
   type AttestationResult,
 } from '@/lib/constants';
@@ -43,6 +44,7 @@ import {
   type AssessmentKeys,
   type BoardActionKeys,
 } from '@/lib/ui/cima-assessments';
+import {addDaysIso} from '@/lib/notice-alerts';
 import {formatDate} from '@/lib/ui/register-view';
 import {PanelCard} from '../../../../_components/Cards';
 import {EditDialog} from '../../../../_components/EditDialog';
@@ -111,13 +113,9 @@ function GapList({labels, tone = 'warning'}: {labels: string[]; tone?: Tone}) {
   );
 }
 
-/** Whether this person may approve: never who started or submitted it; where independence is required, nobody who took part. */
-function mayApproveThis(assessment: Assessment, userId: string | null): boolean {
-  if (userId === null || assessment.startedByUserId === userId || assessment.submittedByUserId === userId) {
-    return false;
-  }
-  return !assessment.requiresIndependence || !assessment.participantUserIds.includes(userId);
-}
+/** Whether this person may approve: nobody who worked on it; where independence is required, nobody named in it either. */
+const mayApproveThis = (assessment: Assessment, userId: string | null) => userId !== null && !assessment.ineligibleApproverUserIds.includes(userId);
+const APPROVAL_LINE = {independent: 'Independent: nobody who took part or is named in it approves it', standard: 'Anyone who did not work on it'};
 
 /**
  * [101] The Assessment & board tab (spec F06, T06): where the entity stands against its schedule first, then the assessment
@@ -155,6 +153,7 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
     ...(values.hasMonthlyBoardPack !== before.hasMonthlyBoardPack || !schedule ? {hasMonthlyBoardPack: values.hasMonthlyBoardPack} : {}),
   };
   const isOverdue = register.cycle.state === ASSESSMENT_CYCLE_STATE.overdue;
+  const isDue = isOverdue || register.cycle.state === ASSESSMENT_CYCLE_STATE.dueSoon;
   const mayStart = mayRecord && canStart && schedule !== null && register.cycle.dueOn !== null;
   return (
     <PanelCard
@@ -172,7 +171,7 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
             <MetadataListItem label="Next due">
               {register.cycle.dueOn ? <Dot tone={isOverdue ? 'error' : register.cycle.state === ASSESSMENT_CYCLE_STATE.dueSoon ? 'warning' : 'neutral'} label={formatDate(register.cycle.dueOn)} /> : 'Not set'}
             </MetadataListItem>
-            <MetadataListItem label="Approval">{schedule.requiresIndependence ? 'Independent: nobody who took part approves it' : 'Anyone but who started or submitted it'}</MetadataListItem>
+            <MetadataListItem label="Approval">{schedule.requiresIndependence ? APPROVAL_LINE.independent : APPROVAL_LINE.standard}</MetadataListItem>
             <MetadataListItem label="Monthly board pack">
               {register.monthlyBoardPackDueOn ? `On (a product default, not a CIMA filing): next due ${formatDate(register.monthlyBoardPackDueOn)}` : 'Off'}
             </MetadataListItem>
@@ -181,7 +180,8 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
         ) : (
           <Text color="secondary">{mayManage ? 'Set when the first annual assessment is due; each later one is due on its anniversary.' : 'The compliance owner sets when the first annual assessment is due.'}</Text>
         )}
-        {mayStart && (
+        {mayStart && !isDue && <Text color="secondary">{`It can be started from ${formatDate(addDaysIso(register.cycle.dueOn ?? '', -UPCOMING_DAYS))}, ${UPCOMING_DAYS} days before it is due.`}</Text>}
+        {mayStart && isDue && (
           <HStack>
             <Button label={`Start the assessment due ${formatDate(register.cycle.dueOn ?? '')}`} variant="primary" isLoading={start.isPending} onClick={() => start.run(() => startAssessmentAction(keys.start, entity.id))} />
           </HStack>
@@ -197,11 +197,11 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
         error={save.error}
         saveLabel="Approve schedule"
         isSaveDisabled={values.firstDueOn === '' || Object.keys(changes).length === 0}>
-        <Text display="block">Saving approves the schedule in your name.</Text>
+        <Text display="block">Saving approves the schedule in your name. A change applies from the next cycle: an assessment already started, or overdue, keeps its due date.</Text>
         <DateInput label="First assessment due" description="Each later assessment is due on its anniversary." value={isoDate(values.firstDueOn)} onChange={(value) => setValues({...values, firstDueOn: value ?? ''})} isRequired />
         <CheckboxInput
           label="Independent approval"
-          description="Nobody who started, submitted or attested an assessment approves it."
+          description="Nobody who took part in an assessment, or is named among its responsible personnel, approves it. Switching it off applies from the next assessment."
           value={values.requiresIndependence}
           onChange={(value) => setValues({...values, requiresIndependence: value})}
         />
@@ -304,7 +304,7 @@ function CurrentAssessment({entity, assessment, evidence, people, userId, mayRec
           <MetadataListItem label="Responsible personnel">
             {assessment.personnel.length > 0 ? assessment.personnel.map((row) => `${row.user?.name ?? 'No accountable owner'} (${row.responsibility})`).join('; ') : ASSESSMENT_GAP_LABEL[ASSESSMENT_GAP.personnel]}
           </MetadataListItem>
-          <MetadataListItem label="Approval">{assessment.requiresIndependence ? 'Independent: nobody who took part approves it' : 'Anyone but who started or submitted it'}</MetadataListItem>
+          <MetadataListItem label="Approval">{assessment.requiresIndependence ? APPROVAL_LINE.independent : APPROVAL_LINE.standard}</MetadataListItem>
         </MetadataList>
       </VStack>
       <Table
@@ -334,7 +334,11 @@ function CurrentAssessment({entity, assessment, evidence, people, userId, mayRec
             renderCell: (row: AssessedControl) =>
               row.attestation ? (
                 <VStack gap={0.5}>
-                  <Dot tone={ATTESTATION_RESULT_TONE[row.attestation.result]} label={ATTESTATION_RESULT_LABEL[row.attestation.result]} />
+                  {row.attestation.needsReattest ? (
+                    <Dot tone="warning" label="Changed in the new pack version: attest it again" />
+                  ) : (
+                    <Dot tone={ATTESTATION_RESULT_TONE[row.attestation.result]} label={ATTESTATION_RESULT_LABEL[row.attestation.result]} />
+                  )}
                   <Text type="supporting" color="secondary">
                     {`${row.attestation.attestedByName}${row.attestation.note ? ` · ${row.attestation.note}` : ''}`}
                   </Text>
@@ -414,6 +418,11 @@ function CurrentAssessment({entity, assessment, evidence, people, userId, mayRec
             <Button label="Remove" aria-label={`Remove person ${index + 1}`} variant="ghost" size="sm" onClick={() => setValues({...values, personnel: values.personnel.filter((_, at) => at !== index)})} />
           </HStack>
         ))}
+        {assessment.requiresIndependence && (
+          <Text type="supporting" color="secondary">
+            Independence is required: anyone named here, now or before, cannot approve this assessment.
+          </Text>
+        )}
         <HStack>
           <Button label="Add a responsible person" variant="secondary" size="sm" onClick={() => setValues({...values, personnel: [...values.personnel, {userId: null, responsibility: ''}]})} />
         </HStack>
@@ -545,7 +554,7 @@ function BoardPanel({entity, register, people, userId, mayRecord, mayApprove, ke
                 if (row.status === BOARD_ACTION_STATUS.open && mayRecord) {
                   return <Button label="Complete" aria-label={`Complete ${row.title}`} variant="secondary" size="sm" onClick={() => (setAction(row), setForm({...form, note: ''}), show(ACTION_DIALOG.complete))} />;
                 }
-                if (row.status === BOARD_ACTION_STATUS.completed && mayApprove && row.completedByUserId !== userId) {
+                if (row.status === BOARD_ACTION_STATUS.completed && mayApprove && row.completedByUserId !== userId && row.owner?.id !== userId) {
                   return <Button label="Verify" aria-label={`Verify ${row.title}`} variant="secondary" size="sm" isLoading={step.isPending} onClick={() => step.run(() => verifyBoardActionAction(keys.actions[row.id]?.verify ?? crypto.randomUUID(), entity.id, row.id))} />;
                 }
                 return null;

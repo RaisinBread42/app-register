@@ -20,6 +20,7 @@ import {
   type BoardActionStatus,
   type ReadinessLevel,
 } from '@/lib/constants';
+import type {AssessmentSignals} from '@/lib/cima/readiness';
 import {daysBetween} from '@/lib/contract-dates';
 import type {AssessmentRegister, BoardAction, ControlReadiness} from './api-client';
 import {formatDate} from './register-view';
@@ -109,6 +110,29 @@ export function openBoardActions(register: AssessmentRegister): (BoardAction & {
   const actions = register.decisions.flatMap((decision) => decision.actions.filter((action) => action.isOpen).map((action) => ({...action, decisionTitle: decision.title})));
   const isOverdue = (action: BoardAction) => action.gaps.includes(BOARD_ACTION_GAP.overdue);
   return [...actions.filter(isOverdue), ...actions.filter((action) => !isOverdue(action))];
+}
+
+/** T06: what the annual assessment and the board add to the readiness colour: the cycle, the latest approved assessment's results and any board action past due. */
+export function assessmentSignals(register: AssessmentRegister): AssessmentSignals {
+  const latest = register.assessments.find((assessment) => assessment.id === register.latestApproved?.id);
+  return {
+    cycle: register.cycle.state,
+    latestResults: latest?.attestations.map((attestation) => attestation.result) ?? [],
+    hasOverdueBoardAction: openBoardActions(register).some((action) => action.gaps.includes(BOARD_ACTION_GAP.overdue)),
+  };
+}
+
+export type AssessmentStep = {label: string; href: string};
+
+/** The next step on the annual assessment for someone who records it: continue the draft in hand, or start the cycle once it is due soon. None otherwise. */
+export function nextAssessmentStep(entityId: string, register: AssessmentRegister): AssessmentStep | null {
+  const href = cimaEntityRoute(entityId, CIMA_TAB.assessment);
+  const open = register.assessments.find((assessment) => assessment.status !== ASSESSMENT_STATUS.approved);
+  if (open) {
+    return open.status === ASSESSMENT_STATUS.draft ? {label: 'Continue the assessment', href} : null;
+  }
+  const isDue = register.cycle.state === ASSESSMENT_CYCLE_STATE.dueSoon || register.cycle.state === ASSESSMENT_CYCLE_STATE.overdue;
+  return isDue ? {label: 'Start the assessment', href} : null;
 }
 
 export const ATTENTION_REASON = {assessmentOverdue: 'assessment_overdue', actionOverdue: 'action_overdue', missingEvidence: 'missing_evidence', noSchedule: 'no_schedule'} as const;

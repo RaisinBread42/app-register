@@ -8,6 +8,7 @@ CREATE TABLE "cima_assessment_attestations" (
 	"note" text,
 	"evidence_state" text DEFAULT 'missing' NOT NULL,
 	"is_evidence_reviewed" boolean DEFAULT false NOT NULL,
+	"needs_reattest" boolean DEFAULT false NOT NULL,
 	"attested_by_user_id" uuid,
 	"attested_by_name" text NOT NULL,
 	"attested_at" timestamp with time zone NOT NULL,
@@ -29,6 +30,18 @@ CREATE TABLE "cima_assessment_documents" (
 	CONSTRAINT "cima_assessment_documents_purpose_allowed" CHECK ("cima_assessment_documents"."purpose" in ('policy_document', 'risk_appetite', 'independent_assurance', 'external_assessment'))
 );
 --> statement-breakpoint
+CREATE TABLE "cima_assessment_participants" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"workspace_id" uuid NOT NULL,
+	"entity_id" uuid NOT NULL,
+	"assessment_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"part" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "cima_assessment_participants_unique" UNIQUE("assessment_id","user_id","part"),
+	CONSTRAINT "cima_assessment_participants_part_allowed" CHECK ("cima_assessment_participants"."part" in ('started', 'changed', 'attested', 'submitted', 'named'))
+);
+--> statement-breakpoint
 CREATE TABLE "cima_assessment_personnel" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"workspace_id" uuid NOT NULL,
@@ -48,6 +61,7 @@ CREATE TABLE "cima_assessment_schedules" (
 	"first_due_on" date NOT NULL,
 	"requires_independence" boolean DEFAULT true NOT NULL,
 	"has_monthly_board_pack" boolean DEFAULT true NOT NULL,
+	"held_due_on" date,
 	"approved_by_user_id" uuid,
 	"approved_by_name" text NOT NULL,
 	"approved_at" timestamp with time zone NOT NULL,
@@ -134,6 +148,9 @@ ALTER TABLE "cima_assessment_attestations" ADD CONSTRAINT "cima_assessment_attes
 ALTER TABLE "cima_assessment_documents" ADD CONSTRAINT "cima_assessment_documents_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_assessment_documents" ADD CONSTRAINT "cima_assessment_documents_assessment_fk" FOREIGN KEY ("assessment_id","entity_id","workspace_id") REFERENCES "public"."cima_assessments"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_assessment_documents" ADD CONSTRAINT "cima_assessment_documents_evidence_fk" FOREIGN KEY ("evidence_id","entity_id","workspace_id") REFERENCES "public"."evidence_items"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_assessment_participants" ADD CONSTRAINT "cima_assessment_participants_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_assessment_participants" ADD CONSTRAINT "cima_assessment_participants_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_assessment_participants" ADD CONSTRAINT "cima_assessment_participants_assessment_fk" FOREIGN KEY ("assessment_id","entity_id","workspace_id") REFERENCES "public"."cima_assessments"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_assessment_personnel" ADD CONSTRAINT "cima_assessment_personnel_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_assessment_personnel" ADD CONSTRAINT "cima_assessment_personnel_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_assessment_personnel" ADD CONSTRAINT "cima_assessment_personnel_assessment_fk" FOREIGN KEY ("assessment_id","entity_id","workspace_id") REFERENCES "public"."cima_assessments"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -155,6 +172,7 @@ ALTER TABLE "cima_board_decisions" ADD CONSTRAINT "cima_board_decisions_workspac
 ALTER TABLE "cima_board_decisions" ADD CONSTRAINT "cima_board_decisions_recorded_by_user_id_users_id_fk" FOREIGN KEY ("recorded_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_board_decisions" ADD CONSTRAINT "cima_board_decisions_entity_fk" FOREIGN KEY ("entity_id","workspace_id") REFERENCES "public"."legal_entities"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_board_decisions" ADD CONSTRAINT "cima_board_decisions_assessment_fk" FOREIGN KEY ("assessment_id","entity_id","workspace_id") REFERENCES "public"."cima_assessments"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "cima_assessments_one_open" ON "cima_assessments" USING btree ("entity_id") WHERE "cima_assessments"."status" <> 'approved';--> statement-breakpoint
 CREATE INDEX "cima_assessments_entity_idx" ON "cima_assessments" USING btree ("workspace_id","entity_id");--> statement-breakpoint
 CREATE INDEX "cima_board_actions_entity_idx" ON "cima_board_actions" USING btree ("workspace_id","entity_id");--> statement-breakpoint
 CREATE INDEX "cima_board_decisions_entity_idx" ON "cima_board_decisions" USING btree ("workspace_id","entity_id");--> statement-breakpoint

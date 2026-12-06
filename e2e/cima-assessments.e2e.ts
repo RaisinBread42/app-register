@@ -13,6 +13,9 @@ const PACK = 'CIMA cybersecurity: Rule and Statement of Guidance (April 2023)';
 /** A date this many days from today, as the date fields take it. A few days either side keeps it clear of the entity's time zone. */
 const isoFromToday = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
+/** An ISO date as the register writes it, "31 Mar 2030". */
+const shown = (iso: string) => new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'}).format(new Date(`${iso}T00:00:00Z`));
+
 /** Types an ISO date into a date field, as cima-contracts.e2e.ts does. */
 async function typeDate(page: Page, field: ReturnType<Page['getByRole']>, iso: string) {
   await field.click();
@@ -64,17 +67,19 @@ test('an Admin approves the schedule, starts the annual assessment and attests a
   await expect(page.getByRole('heading', {name: 'No assessment yet', exact: true})).toBeVisible();
   await expectNoAxeViolations(page);
 
-  // Saving the schedule approves it in the Admin's name; each later assessment is due on its anniversary.
+  // Saving the schedule approves it in the Admin's name; each later assessment is due on its anniversary. Due in 20
+  // days, it is due soon, so it can be started now.
+  const due = isoFromToday(20);
   await page.getByRole('button', {name: 'Set schedule'}).click();
   let dialog = page.getByRole('dialog');
-  await typeDate(page, dialog.getByRole('combobox', {name: /^First assessment due/}), '2030-03-31');
+  await typeDate(page, dialog.getByRole('combobox', {name: /^First assessment due/}), due);
   await expectNoAxeViolations(page);
   await dialog.getByRole('button', {name: 'Approve schedule'}).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('The next annual assessment is due on 31 Mar 2030.')).toBeVisible();
+  await expect(page.getByText(`The next annual assessment is due on ${shown(due)}`)).toBeVisible();
 
-  await page.getByRole('button', {name: 'Start the assessment due 31 Mar 2030'}).click();
-  await expect(page.getByRole('heading', {level: 2, name: 'Assessment due 31 Mar 2030'})).toBeVisible();
+  await page.getByRole('button', {name: `Start the assessment due ${shown(due)}`}).click();
+  await expect(page.getByRole('heading', {level: 2, name: `Assessment due ${shown(due)}`})).toBeVisible();
   // Not every applicable control is attested, so it cannot be submitted yet.
   await expect(page.getByText('Applicable controls not attested')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Submit for approval'})).toHaveCount(0);
@@ -110,7 +115,7 @@ test('an Admin approves the schedule, starts the annual assessment and attests a
   // The Overview leads with the overdue action; its one primary step opens the board actions.
   await page.goto(overview);
   await expect(page.getByText('Overdue: Board action overdue: Price two backup sites')).toBeVisible();
-  await expect(page.getByText('31 Mar 2030 · Annual cybersecurity assessment')).toBeVisible();
+  await expect(page.getByText(`${shown(due)} · Annual cybersecurity assessment`)).toBeVisible();
   await expect(page.getByRole('heading', {level: 2, name: 'Latest approved assessment'})).toBeVisible();
   await expect(page.getByText('None approved yet.')).toBeVisible();
   await page.getByRole('link', {name: 'Review board actions: Board action overdue: Price two backup sites'}).click();

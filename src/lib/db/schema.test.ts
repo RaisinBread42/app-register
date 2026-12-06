@@ -75,6 +75,7 @@ const ALL_TABLES = [
   'cima_arrangements',
   'cima_assessment_attestations',
   'cima_assessment_documents',
+  'cima_assessment_participants',
   'cima_assessment_personnel',
   'cima_assessment_schedules',
   'cima_assessments',
@@ -205,7 +206,7 @@ const TABLES_0047 = ['cima_agreement_arrangements', 'cima_agreement_clauses', 'c
 /** [99] The CIMA risk register and due diligence. */
 const TABLES_0048 = ['cima_due_diligence_checks', 'cima_due_diligence_exceptions', 'cima_exception_gaps', 'cima_risk_assessors', 'cima_risk_policies', 'cima_risks'];
 /** [101] CIMA annual self-assessment schedules, assessments, their attestations, documents and people, board decisions and actions. */
-const TABLES_0049 = ['cima_assessment_attestations', 'cima_assessment_documents', 'cima_assessment_personnel', 'cima_assessment_schedules', 'cima_assessments', 'cima_board_actions', 'cima_board_decisions'];
+const TABLES_0049 = ['cima_assessment_attestations', 'cima_assessment_documents', 'cima_assessment_participants', 'cima_assessment_personnel', 'cima_assessment_schedules', 'cima_assessments', 'cima_board_actions', 'cima_board_decisions'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -1028,13 +1029,13 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0049));
     // The widened checks keep every value [99]'s 0048 and [98]'s 0047 added, with the assessment ones.
     expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'agreement_clause'"));
-    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_risk_policy'"));
+    expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_risk'"));
     expect(await check('audit_events_subject_kind_allowed')).toEqual(expect.stringContaining("'cima_board_action'"));
     expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.contract_reminders_changed'"));
     expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.dd_exception_approved'"));
     expect(await check('audit_events_action_allowed')).toEqual(expect.stringContaining("'cima.assessment_approved'"));
     expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'contract_reminders'"));
-    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_risk'"));
+    expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_risk_policy'"));
     expect(await check('idempotency_keys_resource_kind_allowed')).toEqual(expect.stringContaining("'cima_assessments'"));
     const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
     const [entityId, packId, assessmentId, decisionId] = [newId(), newId(), newId(), newId()];
@@ -1043,6 +1044,10 @@ describe('database schema', () => {
     await t.client.query(`insert into cima_assessments (id, workspace_id, entity_id, pack_id, due_on, requires_independence, started_by_name) values ($1, $2, $3, $4, '2027-03-31', true, 'Olive Owner')`, [assessmentId, workspaceId, entityId, packId]);
     await t.client.query(`insert into cima_board_decisions (id, workspace_id, entity_id, assessment_id, decided_on, title, recorded_by_name) values ($1, $2, $3, $4, '2027-04-10', 'Fund the second backup site', 'Olive Owner')`, [decisionId, workspaceId, entityId, assessmentId]);
     await t.client.query(`insert into cima_board_actions (id, workspace_id, entity_id, decision_id, title) values ($1, $2, $3, $4, 'Price two sites')`, [newId(), workspaceId, entityId, decisionId]);
+    // One open assessment per entity at a time: a hidden second draft cannot exist beside it.
+    await expect(
+      t.client.query(`insert into cima_assessments (id, workspace_id, entity_id, pack_id, due_on, requires_independence, started_by_name) values ($1, $2, $3, $4, '2028-03-31', true, 'Olive Owner')`, [newId(), workspaceId, entityId, packId]),
+    ).rejects.toThrow(/cima_assessments_one_open/);
     // A new assessment is a draft and a new board action is open: neither is approved or verified until a person says so.
     expect((await t.client.query(`select status, approved_at from cima_assessments`)).rows).toEqual([{status: 'draft', approved_at: null}]);
     expect((await t.client.query(`select status, owner_user_id, due_on, verified_at from cima_board_actions`)).rows).toEqual([{status: 'open', owner_user_id: null, due_on: null, verified_at: null}]);

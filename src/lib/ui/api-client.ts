@@ -1227,7 +1227,7 @@ export type Finding = {
 export type FindingInput = {title?: string; severity?: FindingSeverity; source?: string; action?: string | null; ownerUserId?: string | null; dueOn?: string | null; controlIds?: string[]; closureRationale?: string | null};
 export type RetestInput = {result: RetestResult; testedOn: string; note?: string | null};
 /** [101] One control attested in an annual self-assessment (`AssessmentRegister`). */
-export type Attestation = {controlRef: string; result: AttestationResult; note: string | null; evidenceState: EvidenceState; isEvidenceReviewed: boolean; attestedByUserId: string | null; attestedByName: string; attestedAt: string};
+export type Attestation = {controlRef: string; result: AttestationResult; note: string | null; evidenceState: EvidenceState; isEvidenceReviewed: boolean; needsReattest: boolean; attestedByUserId: string | null; attestedByName: string; attestedAt: string};
 /** [101] An applicable or undecided control of an open assessment's pack version, with its attestation if any. */
 export type AssessedControl = {
   id: string;
@@ -1264,6 +1264,7 @@ export type Assessment = {
   attestations: Attestation[];
   controls: AssessedControl[];
   participantUserIds: string[];
+  ineligibleApproverUserIds: string[];
   gaps: AssessmentGap[];
   createdAt: string;
   updatedAt: string;

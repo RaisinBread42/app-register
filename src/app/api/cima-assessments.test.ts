@@ -25,17 +25,20 @@ import {
   READINESS_LEVEL,
   REMOVED_PERSON_NAME,
   SCAN_STATUS,
+  type AssessmentCycleState,
+  type AttestationResult,
   type EntityRole,
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
 import {cycleState, nextDueOn} from '@/lib/cima/assessment-cycle';
-import {readiness as readinessOf, readinessLevel} from '@/lib/cima/readiness';
+import {readiness as readinessOf, readinessLevel, type AssessmentSignals} from '@/lib/cima/readiness';
 import {CIMA_CYBER_2023, type PackDefinition} from '@/lib/cima/packs';
 import {todayIn} from '@/lib/contract-dates';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, cimaAssessmentAttestations, cimaAssessmentSchedules, cimaAssessments, cimaBoardActions, evidenceVersions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {addDaysIso} from '@/lib/notice-alerts';
+import {assessmentSignals} from '@/lib/ui/cima-assessments';
 import {formatDate} from '@/lib/ui/register-view';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -79,7 +82,18 @@ const HOLDERS: [Holder, EntityRole, string, string][] = [
 ];
 
 type Control = {id: string; controlRef: string; status: string; isApplicable: boolean};
-type Assessment = {id: string; status: string; dueOn: string; controls: Control[]; gaps: string[]; participantUserIds: string[]; attestations: {controlRef: string; result: string}[]};
+type Assessment = {
+  id: string;
+  status: string;
+  dueOn: string;
+  controls: Control[];
+  gaps: string[];
+  participantUserIds: string[];
+  ineligibleApproverUserIds: string[];
+  attestations: {controlRef: string; result: string; needsReattest: boolean}[];
+};
+/** What the assessment cycle and the board add to the readiness colour. */
+const signals = (cycle: AssessmentCycleState, latestResults: AttestationResult[] = [], hasOverdueBoardAction = false): AssessmentSignals => ({cycle, latestResults, hasOverdueBoardAction});
 
 describe('[101] CIMA assessments, attestations and the board', () => {
   let workspaceA: string;
@@ -126,11 +140,11 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     const undecided = await controlOf(UNDECIDED_REF);
     expect((await callApi(tokens.contributor, 'PATCH', `${base()}/controls/${undecided.id}`, {body: {applicability: APPLICABILITY.applicable}})).status).toBe(200);
   };
-  /** An approved schedule, an active pack with every control decided, and a started assessment. */
+  /** An approved schedule due soon, an active pack with every control decided, and a started assessment. */
   const started = async (schedule: object = {}) => {
     await activate();
     await decideAll();
-    expect((await setSchedule({firstDueOn: addDaysIso(today, 60), ...schedule})).status).toBe(200);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20), ...schedule})).status).toBe(200);
     expect((await start()).status).toBe(201);
     return current();
   };
@@ -171,7 +185,7 @@ describe('[101] CIMA assessments, attestations and the board', () => {
 
   it('AC1: an assessment holds policy documents, risk appetite, responsible personnel, control evidence, independent assurance and board decisions, with per-control attestations, an external assessment upload, findings and approval', async () => {
     const assessment = await started();
-    expect(assessment).toMatchObject({status: ASSESSMENT_STATUS.draft, dueOn: addDaysIso(today, 60), packVersion: 1, requiresIndependence: true, startedByName: 'Casey Contributor'});
+    expect(assessment).toMatchObject({status: ASSESSMENT_STATUS.draft, dueOn: addDaysIso(today, 20), packVersion: 1, requiresIndependence: true, startedByName: 'Casey Contributor'});
     // Nothing is recorded yet, and every missing part is a gap.
     expect(assessment.gaps).toEqual(
       expect.arrayContaining([ASSESSMENT_GAP.policyDocument, ASSESSMENT_GAP.riskAppetite, ASSESSMENT_GAP.personnel, ASSESSMENT_GAP.independentAssurance, ASSESSMENT_GAP.unattested]),
@@ -240,7 +254,7 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect(JSON.stringify(view)).not.toMatch(VERDICTS);
   });
 
-  it('T06: the annual assessment recurs from the approved schedule: once one is approved the next is due on its anniversary, and a cycle cannot be started twice', async () => {
+  it('T06: the annual assessment recurs from the approved schedule: once one is approved the next is due on its anniversary, it starts only once it is due soon (never a year ahead), and only one cycle is open at a time', async () => {
     const assessment = await started({firstDueOn: addDaysIso(today, 10)});
     expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.dueSoon, dueOn: addDaysIso(today, 10)});
     // Due soon from 30 days before the due day, overdue the day after it.
@@ -255,25 +269,29 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     const again = await start();
     expect(again.status).toBe(400);
     expect(again.body.error).toContain('already been started');
+    // A schedule moved while a cycle is open cannot open a hidden second one beside it.
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 5)})).status).toBe(200);
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.dueSoon, dueOn: addDaysIso(today, 10)});
+    expect((await start()).body.error).toContain(`The assessment due on ${addDaysIso(today, 10)} has already been started`);
+    expect((await register()).assessments).toHaveLength(1);
     await attestAll(assessment);
     expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
     expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
-    const nextYear = `${Number(addDaysIso(today, 10).slice(0, 4)) + 1}${addDaysIso(today, 10).slice(4)}`;
+    const nextYear = `${Number(addDaysIso(today, 5).slice(0, 4)) + 1}${addDaysIso(today, 5).slice(4)}`;
     expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: nextYear});
-    const next = await start();
-    expect(next.status).toBe(201);
-    expect(next.body.register.assessments.map((row: Assessment) => [row.dueOn, row.status])).toEqual([
-      [nextYear, ASSESSMENT_STATUS.draft],
-      [addDaysIso(today, 10), ASSESSMENT_STATUS.approved],
-    ]);
+    // Next year's cycle is not started a year ahead: only from 30 days before it is due.
+    const early = await start();
+    expect(early.status).toBe(400);
+    expect(early.body.error).toContain(`can be started from ${addDaysIso(nextYear, -30)}`);
+    expect((await register()).assessments.map((row: Assessment) => [row.dueOn, row.status])).toEqual([[addDaysIso(today, 10), ASSESSMENT_STATUS.approved]]);
     // An assessment can only start once a person has approved a schedule.
-    expect((await eventsOf(AUDIT_ACTION.assessmentScheduleSet)).map((event) => event.note).sort()).toEqual(['firstDueOn', 'hasMonthlyBoardPack', 'requiresIndependence']);
+    expect((await eventsOf(AUDIT_ACTION.assessmentScheduleSet)).map((event) => event.note).sort()).toEqual(['firstDueOn', 'firstDueOn', 'hasMonthlyBoardPack', 'requiresIndependence']);
   });
 
   it('T06: an overdue assessment turns readiness red: its annual controls read overdue until the cycle is approved, while a per-event control does not', async () => {
     await activate();
     const before = await controls();
-    expect(readinessLevel(before.readiness, ASSESSMENT_CYCLE_STATE.notScheduled)).toBe(READINESS_LEVEL.amber);
+    expect(readinessLevel(before.readiness, signals(ASSESSMENT_CYCLE_STATE.notScheduled))).toBe(READINESS_LEVEL.amber);
     expect((await setSchedule({firstDueOn: addDaysIso(today, -1)})).status).toBe(200);
     const view = await register();
     expect(view.cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.overdue, dueOn: addDaysIso(today, -1)});
@@ -281,13 +299,13 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     const statusOf = (ref: string) => after.controls.find((row: {controlRef: string}) => row.controlRef === ref).status;
     expect([statusOf(ANNUAL_REF), statusOf(EVENT_REF)]).toEqual([CONTROL_STATUS.overdue, CONTROL_STATUS.missingEvidence]);
     expect(after.readiness.byStatus[CONTROL_STATUS.overdue]).toBe(1);
-    expect(readinessLevel(after.readiness, view.cycle.state)).toBe(READINESS_LEVEL.red);
+    expect(readinessLevel(after.readiness, assessmentSignals(view))).toBe(READINESS_LEVEL.red);
     // Green only when every applicable control is verified and the cycle is on schedule; a control still to decide, or nothing applicable, is amber.
     const allVerified = readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.notApplicable]);
-    expect(readinessLevel(allVerified, ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.green);
-    expect(readinessLevel(allVerified, ASSESSMENT_CYCLE_STATE.overdue)).toBe(READINESS_LEVEL.red);
-    expect(readinessLevel(readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.pendingApplicability]), ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.amber);
-    expect(readinessLevel(readinessOf([CONTROL_STATUS.notApplicable]), ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.amber);
+    expect(readinessLevel(allVerified, signals(ASSESSMENT_CYCLE_STATE.scheduled))).toBe(READINESS_LEVEL.green);
+    expect(readinessLevel(allVerified, signals(ASSESSMENT_CYCLE_STATE.overdue))).toBe(READINESS_LEVEL.red);
+    expect(readinessLevel(readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.pendingApplicability]), signals(ASSESSMENT_CYCLE_STATE.scheduled))).toBe(READINESS_LEVEL.amber);
+    expect(readinessLevel(readinessOf([CONTROL_STATUS.notApplicable]), signals(ASSESSMENT_CYCLE_STATE.scheduled))).toBe(READINESS_LEVEL.amber);
 
     // Approving the overdue cycle moves the next one a year on, and the annual control reads its evidence again.
     await decideAll();
@@ -319,24 +337,31 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect((await current()).attestations).toMatchObject([{controlRef: ANNUAL_REF, result: ATTESTATION_RESULT.satisfied, evidenceState: EVIDENCE_STATE.current, isEvidenceReviewed: true}]);
   });
 
-  it('T06: where independence is required nobody approves an assessment they took part in: not who started or submitted it, nor anyone who attested a control; an API key never approves', async () => {
+  it('T06: nobody approves an assessment they worked on, whatever happened since: not the submitter after a return and a new submit, an attester after someone else attested again, nor the author of a change; an API key never approves', async () => {
+    // Independence is not required: working on it is enough to be refused.
     await activate();
     await decideAll();
-    expect((await setSchedule({firstDueOn: addDaysIso(today, 60), requiresIndependence: true})).status).toBe(200);
-    expect((await start(tokens.admin)).status).toBe(201);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20), requiresIndependence: false})).status).toBe(200);
+    const samId = await addUser(t.db, workspaceA, {name: 'Sam Second-Admin', email: 'sam@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    const sam = (await signIn(t.db, {email: 'sam@example.test', password: PASSWORD})).token;
+    expect((await start()).status).toBe(201);
     const assessment = await current();
-    const [first, ...rest] = assessment.controls;
-    expect((await attest(assessment.id, first.id, ATTESTATION_RESULT.notSatisfied, 'Not tested', tokens.owner)).status).toBe(200);
-    await attestAll({...assessment, controls: rest});
+    const annual = assessment.controls.find((row) => row.controlRef === ANNUAL_REF)!;
+    expect((await attest(assessment.id, annual.id, ATTESTATION_RESULT.notSatisfied, 'Not tested', sam)).status).toBe(200);
+    expect((await callApi(tokens.admin, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {riskAppetite: 'Low appetite for client data loss.'}})).status).toBe(200);
+    // The contributor attests every control again, the annual one included: Sam is no longer its attester.
+    await attestAll(assessment);
+    expect((await current()).attestations.find((row) => row.controlRef === ANNUAL_REF)).toMatchObject({result: ATTESTATION_RESULT.notSatisfied});
+    expect((await step(assessment.id, 'submit', tokens.owner)).status).toBe(200);
+    expect((await step(assessment.id, 'return', tokens.reviewer, {note: 'Say who ran the restore test'})).status).toBe(200);
     expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
-    expect((await current()).participantUserIds.sort()).toEqual([adminId, userIds.owner, userIds.contributor].sort());
+    expect((await current()).participantUserIds.sort()).toEqual([userIds.contributor, samId, adminId, userIds.owner].sort());
 
-    const startedIt = await step(assessment.id, 'approve', tokens.admin);
-    expect(startedIt.status).toBe(403);
-    expect(startedIt.body.error).toContain('You started or submitted this assessment');
-    const attestedIt = await step(assessment.id, 'approve', tokens.owner);
-    expect(attestedIt.status).toBe(403);
-    expect(attestedIt.body.error).toContain('Independence is required');
+    for (const token of [tokens.owner, sam, tokens.admin]) {
+      const refused = await step(assessment.id, 'approve', token);
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toContain('You took part in this assessment');
+    }
     expect((await step(assessment.id, 'approve', keyA)).status).toBe(403);
     expect((await current()).status).toBe(ASSESSMENT_STATUS.submitted);
     // The page hides Approve from everyone who took part; the reviewer's one primary step is Approve.
@@ -355,7 +380,23 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(400);
   });
 
-  it('T06: a board action stays open until someone other than whoever completed it verifies it', async () => {
+  it('T06: where independence is required nobody named as responsible approves either, and switching independence off is audited and never applies to an assessment already in hand', async () => {
+    const assessment = await started();
+    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {personnel: [{userId: userIds.reviewer, responsibility: 'Prepared the control evidence'}]}})).status).toBe(200);
+    // Taking someone off the list later does not make them independent.
+    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {personnel: [{userId: userIds.contributor, responsibility: 'Ran the assessment'}]}})).status).toBe(200);
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await setSchedule({requiresIndependence: false})).status).toBe(200);
+    expect(await eventsOf(AUDIT_ACTION.assessmentScheduleSet)).toContainEqual({fromValue: 'true', toValue: 'false', note: 'requiresIndependence', actor: 'Olive Owner'});
+    expect(await current()).toMatchObject({requiresIndependence: true, ineligibleApproverUserIds: expect.arrayContaining([userIds.reviewer, userIds.contributor])});
+    const named = await step(assessment.id, 'approve', tokens.reviewer);
+    expect(named.status).toBe(403);
+    expect(named.body.error).toContain('You took part in this assessment');
+    expect((await step(assessment.id, 'approve', tokens.owner)).status).toBe(200);
+  });
+
+  it('T06: a board action stays open until someone other than its owner or whoever completed it verifies it', async () => {
     const decision = (await recordDecision({decidedOn: addDaysIso(today, -10)})).body.register.decisions[0];
     const added = await callApi(tokens.contributor, 'POST', `${base()}/board-decisions/${decision.id}/actions`, {body: {title: 'Price two backup sites', ownerUserId: userIds.owner, dueOn: addDaysIso(today, -1)}});
     expect(added.status).toBe(201);
@@ -364,8 +405,9 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect(action).toMatchObject({status: BOARD_ACTION_STATUS.open, isOpen: true, owner: {id: userIds.owner, name: 'Olive Owner'}, gaps: [BOARD_ACTION_GAP.overdue]});
 
     expect((await callApi(tokens.reviewer, 'POST', `${base()}/board-actions/${action.id}/verify`)).status).toBe(400);
-    expect((await callApi(tokens.owner, 'POST', `${base()}/board-actions/${action.id}/complete`, {body: {note: 'Two quotes received'}})).status).toBe(200);
-    expect(await actionOf()).toMatchObject({status: BOARD_ACTION_STATUS.completed, isOpen: true, completedByName: 'Olive Owner'});
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/board-actions/${action.id}/complete`, {body: {note: 'Two quotes received'}})).status).toBe(200);
+    expect(await actionOf()).toMatchObject({status: BOARD_ACTION_STATUS.completed, isOpen: true, completedByName: 'Casey Contributor'});
+    // Its owner may verify actions, but not their own: someone else completed it, and it is still theirs.
     const own = await callApi(tokens.owner, 'POST', `${base()}/board-actions/${action.id}/verify`);
     expect(own.status).toBe(403);
     expect(own.body.error).toContain('someone else must verify it');
@@ -376,18 +418,18 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect(await actionOf()).toMatchObject({status: BOARD_ACTION_STATUS.verified, isOpen: false, verifiedByName: 'Ivy Reviewer', gaps: []});
     // Closed means closed.
     expect((await callApi(tokens.reviewer, 'POST', `${base()}/board-actions/${action.id}/verify`)).status).toBe(400);
-    expect((await callApi(tokens.owner, 'POST', `${base()}/board-actions/${action.id}/complete`, {body: {}})).status).toBe(400);
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/board-actions/${action.id}/complete`, {body: {}})).status).toBe(400);
     expect(await eventsOf(AUDIT_ACTION.boardActionVerified)).toEqual([{fromValue: BOARD_ACTION_STATUS.completed, toValue: BOARD_ACTION_STATUS.verified, note: null, actor: 'Ivy Reviewer'}]);
   });
 
   it('AC4: the monthly board pack is an optional product default; switching it off does not remove the annual assessment', async () => {
-    expect((await setSchedule({firstDueOn: addDaysIso(today, 60)})).status).toBe(200);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20)})).status).toBe(200);
     const on = await register();
     expect(on.schedule).toMatchObject({hasMonthlyBoardPack: true, approvedByName: 'Olive Owner'});
     expect(on.monthlyBoardPackDueOn).not.toBeNull();
     const off = await setSchedule({hasMonthlyBoardPack: false});
     expect(off.status).toBe(200);
-    expect(off.body.register).toMatchObject({schedule: {hasMonthlyBoardPack: false, firstDueOn: addDaysIso(today, 60)}, monthlyBoardPackDueOn: null, cycle: {state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: addDaysIso(today, 60)}});
+    expect(off.body.register).toMatchObject({schedule: {hasMonthlyBoardPack: false, firstDueOn: addDaysIso(today, 20)}, monthlyBoardPackDueOn: null, cycle: {state: ASSESSMENT_CYCLE_STATE.dueSoon, dueOn: addDaysIso(today, 20)}});
     await activate();
     await decideAll();
     expect((await start()).status).toBe(201);
@@ -409,7 +451,7 @@ describe('[101] CIMA assessments, attestations and the board', () => {
 
     signInPagesAs(tokens.auditor);
     const calm = renderToStaticMarkup(await CimaEntityOverviewPage({params: Promise.resolve({entityId: harbour})}));
-    const order = ['need attention', 'Overdue: Board action overdue: Price two backup sites', 'missing or stale evidence', 'Regulatory readiness', 'Coming up', 'Latest approved assessment', 'Application health'];
+    const order = ['need attention', 'Overdue: Board action overdue: Price two backup sites', 'missing or stale evidence', 'Regulatory readiness', 'Coming up', 'Latest approved assessment', 'Application health', 'profile details are missing'];
     expect(order.map((text) => calm.indexOf(text)).every((at, index, all) => at > -1 && (index === 0 || at > all[index - 1]))).toBe(true);
     expect(calm).toContain('1 still to decide whether they apply');
     expect(calm).toContain(`Annual assessment due ${formatDate(addDaysIso(today, 10))}`);
@@ -424,15 +466,41 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     const urgent = renderToStaticMarkup(await CimaEntityOverviewPage({params: Promise.resolve({entityId: harbour})}));
     expect(urgent.indexOf('regulator notification for Ransomware on the file server')).toBeGreaterThan(-1);
     expect(urgent.indexOf('regulator notification for Ransomware on the file server')).toBeLessThan(urgent.indexOf('need attention'));
+    // The incident's next step is then the one primary; the attention rows' steps are secondary.
+    expect(primaries(urgent)).toEqual(['Open incident']);
   });
 
-  it('S02: attesting, signing off and setting the schedule need a signed-in person: an Admin API key gets 403 and changes nothing', async () => {
+  it('AC3: with nothing needing attention, the next step on the annual assessment is the one primary: start the cycle once due soon, then continue it', async () => {
+    await activate();
+    await decideAll();
+    const ids = (await controls()).controls.map((row: {id: string}) => row.id);
+    const evidence = (await addEvidence({title: 'Annual control testing pack', url: 'https://intranet.example.test/controls/2026', controlIds: ids})).body.evidence.id;
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/evidence/${evidence}/review`, {body: {version: 1}})).status).toBe(200);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20)})).status).toBe(200);
+    const overview = async () => {
+      signInPagesAs(tokens.contributor);
+      return renderToStaticMarkup(await CimaEntityOverviewPage({params: Promise.resolve({entityId: harbour})}));
+    };
+    const due = await overview();
+    expect(due).not.toContain('need attention');
+    expect(primaries(due)).toEqual(['Start the assessment']);
+    expect((await start()).status).toBe(201);
+    expect(primaries(await overview())).toEqual(['Continue the assessment']);
+  });
+
+  it('S02: starting, changing, attesting, signing off, setting the schedule and adding a board action need a signed-in person: an Admin API key gets 403 and changes nothing', async () => {
     const assessment = await started();
     const control = assessment.controls[0];
+    expect((await start(keyA)).status).toBe(403);
+    expect((await callApi(keyA, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {riskAppetite: 'Set by a script'}})).status).toBe(403);
     expect((await attest(assessment.id, control.id, ATTESTATION_RESULT.notSatisfied, 'Not tested', keyA)).status).toBe(403);
     expect((await setSchedule({hasMonthlyBoardPack: false}, keyA)).status).toBe(403);
     expect((await step(assessment.id, 'submit', keyA)).status).toBe(403);
     expect((await recordDecision({}, keyA)).status).toBe(403);
+    const decision = (await recordDecision({})).body.register.decisions[0];
+    expect((await callApi(keyA, 'POST', `${base()}/board-decisions/${decision.id}/actions`, {body: {title: 'Added by a script'}})).status).toBe(403);
+    expect((await register()).decisions[0].actions).toEqual([]);
+    expect(await current()).toMatchObject({riskAppetite: null, participantUserIds: [userIds.contributor]});
     expect((await current()).attestations).toEqual([]);
     expect((await register()).schedule.hasMonthlyBoardPack).toBe(true);
     // A read-only auditor reads it all and changes nothing.
@@ -442,7 +510,7 @@ describe('[101] CIMA assessments, attestations and the board', () => {
 
   it('edge: an assessment with a control still to decide, or an applicable control not attested, cannot be submitted; a returned one goes back to draft with the reviewer’s note', async () => {
     await activate();
-    expect((await setSchedule({firstDueOn: addDaysIso(today, 60)})).status).toBe(200);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20)})).status).toBe(200);
     expect((await start()).status).toBe(201);
     let assessment = await current();
     expect(assessment.gaps).toContain(ASSESSMENT_GAP.pendingApplicability);
@@ -471,6 +539,86 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     await removeUser(t.db, workspaceA, userIds.auditor, SYSTEM_ACTOR);
     const [action] = (await register(tokens.owner)).decisions[0].actions;
     expect(action).toMatchObject({owner: null, gaps: [BOARD_ACTION_GAP.owner]});
+  });
+
+  it('T06: a schedule change applies from the next cycle: an overdue cycle keeps its due date until it is approved', async () => {
+    await activate();
+    await decideAll();
+    expect((await setSchedule({firstDueOn: addDaysIso(today, -5)})).status).toBe(200);
+    const later = addDaysIso(today, 200);
+    expect((await setSchedule({firstDueOn: later})).status).toBe(200);
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.overdue, dueOn: addDaysIso(today, -5)});
+    expect((await start()).status).toBe(201);
+    const assessment = await current();
+    expect(assessment.dueOn).toBe(addDaysIso(today, -5));
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
+    // Once approved, the new schedule applies.
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: later});
+  });
+
+  it('T06: readiness is never green while the latest approved assessment found a control not satisfied (red) or only partly satisfied (amber), or a board action is past due (amber)', async () => {
+    const allVerified = readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.verified]);
+    const {scheduled} = ASSESSMENT_CYCLE_STATE;
+    const {satisfied, partiallySatisfied, notSatisfied} = ATTESTATION_RESULT;
+    expect(readinessLevel(allVerified, signals(scheduled, [satisfied, satisfied]))).toBe(READINESS_LEVEL.green);
+    expect(readinessLevel(allVerified, signals(scheduled, [satisfied, notSatisfied]))).toBe(READINESS_LEVEL.red);
+    expect(readinessLevel(allVerified, signals(scheduled, [satisfied, partiallySatisfied]))).toBe(READINESS_LEVEL.amber);
+    expect(readinessLevel(allVerified, signals(scheduled, [satisfied], true))).toBe(READINESS_LEVEL.amber);
+    // From the register: the latest approved assessment's results and the board's overdue action.
+    const assessment = await started();
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
+    const decision = (await recordDecision({decidedOn: addDaysIso(today, -10)})).body.register.decisions[0];
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/board-decisions/${decision.id}/actions`, {body: {title: 'Price two backup sites', dueOn: addDaysIso(today, -1)}})).status).toBe(201);
+    expect(assessmentSignals(await register())).toEqual({cycle: scheduled, latestResults: [notSatisfied, notSatisfied, notSatisfied], hasOverdueBoardAction: true});
+    expect(readinessLevel(allVerified, assessmentSignals(await register()))).toBe(READINESS_LEVEL.red);
+  });
+
+  it('T06: at submit and at approve a control attested satisfied must still have current evidence a person reviewed and no open finding: otherwise both are refused, naming the control', async () => {
+    const assessment = await started();
+    const annual = assessment.controls.find((row) => row.controlRef === ANNUAL_REF)!;
+    const evidence = (await addEvidence({title: 'Quarterly restore test', url: 'https://backup.example.test/reports/q4', controlIds: [annual.id]})).body.evidence.id;
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/evidence/${evidence}/review`, {body: {version: 1}})).status).toBe(200);
+    await attestAll({...assessment, controls: assessment.controls.filter((row) => row.controlRef !== ANNUAL_REF)});
+    expect((await attest(assessment.id, annual.id, ATTESTATION_RESULT.satisfied)).status).toBe(200);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    // A finding about the control opens after it was attested satisfied.
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/findings`, {body: {title: 'Restore took nine hours', severity: FINDING_SEVERITY.high, source: 'Restore test', controlIds: [annual.id]}})).status).toBe(201);
+    const approve = await step(assessment.id, 'approve', tokens.reviewer);
+    expect(approve.status).toBe(400);
+    expect(approve.body.error).toContain(`Attest again: ${ANNUAL_REF}`);
+    expect((await current()).status).toBe(ASSESSMENT_STATUS.submitted);
+    expect((await step(assessment.id, 'return', tokens.reviewer, {note: 'A finding is open on the restore test'})).status).toBe(200);
+    const submit = await step(assessment.id, 'submit', tokens.contributor);
+    expect(submit.status).toBe(400);
+    expect(submit.body.error).toContain(`Attest again: ${ANNUAL_REF}`);
+  });
+
+  it('T06: a control a new pack version changed must be attested again: its carried-over attestation no longer counts', async () => {
+    const assessment = await started();
+    await attestAll(assessment);
+    const owner = {userId: userIds.owner, isTenantAdmin: false};
+    const actor = userActor('Olive Owner', userIds.owner);
+    const amended = {...SMALL_PACK, version: 2, controls: SMALL_PACK.controls.map((control) => (control.controlRef === ANNUAL_REF ? {...control, clauseText: `${control.clauseText} Tested at least once a year.`} : control))};
+    const definitions = {[PACK_KEY.cimaCyber2023]: amended};
+    const loaded = await loadControlPack(t.db, workspaceA, harbour, {packKey: PACK_KEY.cimaCyber2023}, actor, owner, new Date(), definitions);
+    await reviewControlPack(t.db, workspaceA, harbour, loaded.id, {note: REVIEW_NOTE}, actor, owner);
+    await publishControlPack(t.db, workspaceA, harbour, loaded.id, {}, actor, owner, new Date(), definitions);
+    const carried = await current();
+    expect(carried.attestations.map((row) => [row.controlRef, row.needsReattest])).toEqual([
+      [UNDECIDED_REF, false],
+      [ANNUAL_REF, true],
+      [EVENT_REF, false],
+    ]);
+    expect(carried.gaps).toContain(ASSESSMENT_GAP.unattested);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).body.error).toContain('1 applicable controls not attested');
+    const annual = carried.controls.find((row) => row.controlRef === ANNUAL_REF)!;
+    expect((await attest(assessment.id, annual.id, ATTESTATION_RESULT.notSatisfied, 'Not tested against the amended clause')).status).toBe(200);
+    expect((await current()).attestations.find((row) => row.controlRef === ANNUAL_REF)?.needsReattest).toBe(false);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
   });
 
   it("[41] removing a person's personal data replaces their copied name on the schedule, assessments, attestations and board records, and keeps the user ids", async () => {

@@ -54,7 +54,8 @@ test('Governance › CIMA opens from the nav; an Admin adds a legal entity, and 
   await expectNoAxeViolations(page);
 
   await addEntity(page);
-  // Overview: what is missing from the profile comes first; nothing is filled in because the entity is in Cayman.
+  // Overview: with nothing recorded, what is missing from the profile comes last, before the empty state ([101]); nothing
+  // is filled in because the entity is in Cayman.
   await expect(page.getByRole('heading', {level: 2, name: '5 profile details are missing'})).toBeVisible();
   await expect(page.getByText('Investment fund (mutual) · America/Cayman · Your role: Tenant admin')).toBeVisible();
   await expect(emptyState(page, 'Nothing recorded for this entity yet')).toBeVisible();

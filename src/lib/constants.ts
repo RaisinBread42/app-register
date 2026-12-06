@@ -3056,6 +3056,16 @@ export const UPCOMING_DAYS = 30;
 export const ATTESTATION_RESULT = {satisfied: 'satisfied', partiallySatisfied: 'partially_satisfied', notSatisfied: 'not_satisfied'} as const;
 export const ATTESTATION_RESULTS = Object.values(ATTESTATION_RESULT);
 export type AttestationResult = (typeof ATTESTATION_RESULTS)[number];
+/**
+ * T06: how someone took part in an assessment. Kept for good, never cleared by a return or a new attestation. Nobody who
+ * started, changed, attested or ever submitted it approves it; where independence is required, nobody named among its
+ * responsible personnel (who prepared it) does either.
+ */
+export const ASSESSMENT_PART = {started: 'started', changed: 'changed', attested: 'attested', submitted: 'submitted', named: 'named'} as const;
+export const ASSESSMENT_PARTS = Object.values(ASSESSMENT_PART);
+export type AssessmentPart = (typeof ASSESSMENT_PARTS)[number];
+/** The parts that bar someone from approving an assessment even where independence is not required: they worked on it. */
+export const ASSESSMENT_AUTHOR_PARTS: readonly AssessmentPart[] = [ASSESSMENT_PART.started, ASSESSMENT_PART.changed, ASSESSMENT_PART.attested, ASSESSMENT_PART.submitted];
 /** AC1: what a document linked to an assessment is. Each is an evidence record of the entity's vault ([95]). */
 export const ASSESSMENT_DOCUMENT_PURPOSE = {
   policy: 'policy_document',

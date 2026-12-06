@@ -1,5 +1,5 @@
 {
-  "id": "682c6111-5e20-4a58-919e-c0287724579a",
+  "id": "b141d4dc-950d-43c7-bf3c-4db956ef72fa",
   "prevId": "608e3a6f-d69b-4efb-a0ed-f1bbe3e87900",
   "version": "7",
   "dialect": "postgresql",
@@ -4719,6 +4719,13 @@
           "notNull": true,
           "default": false
         },
+        "needs_reattest": {
+          "name": "needs_reattest",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "attested_by_user_id": {
           "name": "attested_by_user_id",
           "type": "uuid",
@@ -4934,6 +4941,121 @@
       },
       "isRLSEnabled": false
     },
+    "public.cima_assessment_participants": {
+      "name": "cima_assessment_participants",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "assessment_id": {
+          "name": "assessment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "part": {
+          "name": "part",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cima_assessment_participants_workspace_id_workspaces_id_fk": {
+          "name": "cima_assessment_participants_workspace_id_workspaces_id_fk",
+          "tableFrom": "cima_assessment_participants",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_assessment_participants_user_id_users_id_fk": {
+          "name": "cima_assessment_participants_user_id_users_id_fk",
+          "tableFrom": "cima_assessment_participants",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_assessment_participants_assessment_fk": {
+          "name": "cima_assessment_participants_assessment_fk",
+          "tableFrom": "cima_assessment_participants",
+          "tableTo": "cima_assessments",
+          "columnsFrom": [
+            "assessment_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cima_assessment_participants_unique": {
+          "name": "cima_assessment_participants_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "assessment_id",
+            "user_id",
+            "part"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cima_assessment_participants_part_allowed": {
+          "name": "cima_assessment_participants_part_allowed",
+          "value": "\"cima_assessment_participants\".\"part\" in ('started', 'changed', 'attested', 'submitted', 'named')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.cima_assessment_personnel": {
       "name": "cima_assessment_personnel",
       "schema": "",
@@ -5089,6 +5211,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": true
+        },
+        "held_due_on": {
+          "name": "held_due_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
         },
         "approved_by_user_id": {
           "name": "approved_by_user_id",
@@ -5305,6 +5433,22 @@
         }
       },
       "indexes": {
+        "cima_assessments_one_open": {
+          "name": "cima_assessments_one_open",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"cima_assessments\".\"status\" <> 'approved'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "cima_assessments_entity_idx": {
           "name": "cima_assessments_entity_idx",
           "columns": [

@@ -41,6 +41,7 @@ import {
 } from '../constants';
 import {
   ASSESSMENT_DOCUMENT_PURPOSES,
+  ASSESSMENT_PARTS,
   ASSESSMENT_STATUS,
   ASSESSMENT_STATUSES,
   ATTESTATION_RESULTS,
@@ -48,6 +49,7 @@ import {
   BOARD_ACTION_STATUSES,
   EVIDENCE_STATE,
   type AssessmentDocumentPurpose,
+  type AssessmentPart,
   type AssessmentStatus,
   type AttestationResult,
   type BoardActionStatus,
@@ -3163,6 +3165,11 @@ export const cimaAssessmentSchedules = pgTable(
     firstDueOn: date('first_due_on', {mode: 'string'}).notNull(),
     requiresIndependence: boolean('requires_independence').notNull().default(true),
     hasMonthlyBoardPack: boolean('has_monthly_board_pack').notNull().default(true),
+    /**
+     * The due date of the cycle that was overdue when the first due date last changed: it stands until an assessment of
+     * it is approved, so a schedule change applies from the next cycle and never moves an overdue one.
+     */
+    heldDueOn: date('held_due_on', {mode: 'string'}),
     approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     approvedByName: text('approved_by_name').notNull(),
     approvedAt: timestamp('approved_at', {withTimezone: true}).notNull(),
@@ -3212,6 +3219,8 @@ export const cimaAssessments = pgTable(
     foreignKey({name: 'cima_assessments_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
     foreignKey({name: 'cima_assessments_pack_fk', columns: [t.packId, t.entityId, t.workspaceId], foreignColumns: [controlPacks.id, controlPacks.entityId, controlPacks.workspaceId]}).onDelete('cascade'),
     unique('cima_assessments_entity_due_unique').on(t.entityId, t.dueOn),
+    // One open cycle per entity: never a second draft beside the one in progress.
+    uniqueIndex('cima_assessments_one_open').on(t.entityId).where(sql`${t.status} <> ${sql.raw(`'${ASSESSMENT_STATUS.approved}'`)}`),
     check('cima_assessments_status_allowed', oneOf(t.status, ASSESSMENT_STATUSES)),
     check('cima_assessments_approved_has_approver', sql`(${t.status} = ${sql.raw(`'${ASSESSMENT_STATUS.approved}'`)}) = (${t.approvedAt} is not null and ${t.approvedByName} is not null)`),
     index('cima_assessments_entity_idx').on(t.workspaceId, t.entityId),
@@ -3235,6 +3244,8 @@ export const cimaAssessmentAttestations = pgTable(
     note: text('note'),
     evidenceState: text('evidence_state').$type<EvidenceState>().notNull().default(EVIDENCE_STATE.missing),
     isEvidenceReviewed: boolean('is_evidence_reviewed').notNull().default(false),
+    /** Its clause changed in a newer pack version published since: it must be attested again, and counts as not attested until then. */
+    needsReattest: boolean('needs_reattest').notNull().default(false),
     attestedByUserId: uuid('attested_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     attestedByName: text('attested_by_name').notNull(),
     attestedAt: timestamp('attested_at', {withTimezone: true}).notNull(),
@@ -3284,6 +3295,31 @@ export const cimaAssessmentPersonnel = pgTable(
     foreignKey({name: 'cima_assessment_personnel_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
     unique('cima_assessment_personnel_assessment_user_unique').on(t.assessmentId, t.userId),
     check('cima_assessment_personnel_responsibility_not_blank', sql`btrim(${t.responsibility}) <> ''`),
+  ],
+);
+
+/**
+ * [101] T06: who took part in an assessment, and how (started, changed, attested, submitted, or named among its
+ * responsible personnel). Append-only: a return to draft or a new attestation never clears a row, so whoever took part
+ * can never approve it where independence is required. User ids only, no names.
+ */
+export const cimaAssessmentParticipants = pgTable(
+  'cima_assessment_participants',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assessmentId: uuid('assessment_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    part: text('part').$type<AssessmentPart>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_assessment_participants_assessment_fk', columns: [t.assessmentId, t.entityId, t.workspaceId], foreignColumns: [cimaAssessments.id, cimaAssessments.entityId, cimaAssessments.workspaceId]}).onDelete('cascade'),
+    unique('cima_assessment_participants_unique').on(t.assessmentId, t.userId, t.part),
+    check('cima_assessment_participants_part_allowed', oneOf(t.part, ASSESSMENT_PARTS)),
   ],
 );
 
