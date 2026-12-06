@@ -1,5 +1,5 @@
 import {setTimeout as sleep} from 'node:timers/promises';
-import {clamdScanner, clamdVersion, ClamdTimeoutError, type ClamdAddress} from '@/lib/clamav';
+import {clamdReload, clamdScanner, clamdVersion, ClamdTimeoutError, type ClamdAddress} from '@/lib/clamav';
 import {
   CONNECTION_REFUSED,
   MS_PER_DAY,
@@ -9,6 +9,8 @@ import {
   SCANNER_CHECK_STARTUP_WAIT_MS,
   SCANNER_CHECK_STATUS,
   SCANNER_CHECK_TIMEOUT_MS,
+  SCANNER_RELOAD_INTERVAL_MS,
+  SCANNER_SIGNATURES_RELOAD_DAYS,
   SCANNER_SIGNATURES_STALE_DAYS,
   type ScannerCheckStatus,
 } from '@/lib/constants';
@@ -24,6 +26,12 @@ import {errorCode} from '@/lib/services/errors';
 
 export type ScannerSignatures = {version: number; date: string; isStale: boolean};
 
+/** One count for the whole server: the limits are on clamd, not on a visitor. */
+const WHOLE_SERVER = 'scanner-check';
+
+/** [142] Reloads are limited for the whole server too: a reload briefly doubles clamd's memory. */
+const allowReload = createRateLimiter(1, SCANNER_RELOAD_INTERVAL_MS);
+
 export type ScannerCheck = {
   status: ScannerCheckStatus;
   isPassed: boolean;
@@ -36,6 +44,11 @@ export type ScannerCheck = {
   startupWaitMs: number;
   /** How long the scan itself took once clamd took the connection (VERSION, then INSTREAM), in milliseconds. */
   scanMs: number;
+  /**
+   * [142] The signatures were more than SCANNER_SIGNATURES_RELOAD_DAYS old, so clamd was asked to load its database again
+   * after the scan (it answered RELOADING). Ask again in a few minutes to see what it loaded.
+   */
+  isReloadRequested: boolean;
   checkedAt: string;
 };
 
@@ -116,7 +129,7 @@ async function versionOnceListening(address: ClamdAddress, timeoutMs: number, st
   }
 }
 
-function answer(status: ScannerCheckStatus, clock: Clock, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures'>> = {}): ScannerCheck {
+function answer(status: ScannerCheckStatus, clock: Clock, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures' | 'isReloadRequested'>> = {}): ScannerCheck {
   return {
     status,
     isPassed: status === SCANNER_CHECK_STATUS.detected,
@@ -125,11 +138,30 @@ function answer(status: ScannerCheckStatus, clock: Clock, found: Partial<Pick<Sc
     signatures: found.signatures ?? null,
     startupWaitMs: Math.round(clock.attemptAt - clock.startedAt),
     scanMs: Math.round(performance.now() - clock.attemptAt),
+    isReloadRequested: found.isReloadRequested ?? false,
     checkedAt: new Date().toISOString(),
   };
 }
 
-export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number};
+export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number; isReloadAllowed?: () => boolean};
+
+/**
+ * [142] When clamd's signatures are more than SCANNER_SIGNATURES_RELOAD_DAYS old, asks it to load its database again, if
+ * allowed: true once it answered RELOADING. A failure leaves the check's verdict as it is and is logged by code only.
+ */
+async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures, timeoutMs: number, isReloadAllowed: () => boolean, now: Date): Promise<boolean> {
+  const isOld = now.getTime() - new Date(signatures.date).getTime() > SCANNER_SIGNATURES_RELOAD_DAYS * MS_PER_DAY;
+  if (!isOld || !isReloadAllowed()) {
+    return false;
+  }
+  try {
+    await clamdReload(address, timeoutMs);
+    return true;
+  } catch (error) {
+    console.error('Scanner reload failed', {code: errorCode(error)});
+    return false;
+  }
+}
 
 /**
  * One real check of clamd at `address` (null: none is set up, which reads as unreachable). It never throws: a failure is
@@ -137,7 +169,7 @@ export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number};
  */
 export async function checkScanner(
   address: ClamdAddress | null,
-  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS}: ScannerCheckOptions = {},
+  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS, isReloadAllowed = () => allowReload(WHOLE_SERVER).isAllowed}: ScannerCheckOptions = {},
 ): Promise<ScannerCheck> {
   const startedAt = performance.now();
   const clock: Clock = {startedAt, attemptAt: startedAt};
@@ -150,18 +182,16 @@ export async function checkScanner(
       return answer(SCANNER_CHECK_STATUS.noSignatures, clock);
     }
     const verdict = await clamdScanner(address, timeoutMs)(eicarTestFile());
-    return verdict.isClean
+    const scanned = verdict.isClean
       ? answer(SCANNER_CHECK_STATUS.notDetected, clock, {signatures})
       : answer(SCANNER_CHECK_STATUS.detected, clock, {signatures, detectedAs: verdict.signature});
+    return {...scanned, isReloadRequested: await reloadIfOld(address, signatures, timeoutMs, isReloadAllowed, new Date())};
   } catch (error) {
     const status = error instanceof ClamdTimeoutError ? SCANNER_CHECK_STATUS.timeout : SCANNER_CHECK_STATUS.unreachable;
     console.error('Scanner check failed', {status, code: errorCode(error)});
     return answer(status, clock);
   }
 }
-
-/** One count for the whole server: the limit is on clamd, not on a visitor. */
-const WHOLE_SERVER = 'scanner-check';
 
 /**
  * [139] `run` at most SCANNER_CHECK_RATE_LIMIT times in each SCANNER_CHECK_RATE_WINDOW_MS, so the public route cannot be

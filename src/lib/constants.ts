@@ -3195,6 +3195,13 @@ export const SCANNER_CHECK_STARTUP_WAIT_MS = 90_000;
 export const SCANNER_CHECK_RETRY_MS = 1000;
 /** [139] Signatures older than this many days are reported as stale: a warning in the deploy log, not a failure. */
 export const SCANNER_SIGNATURES_STALE_DAYS = 3;
+/**
+ * [142] Signatures older than this many days make the check ask clamd to load its database again (RELOAD): freshclam may
+ * have fetched newer ones before clamd was listening, so clamd was never told. At most once per SCANNER_RELOAD_INTERVAL_MS
+ * for the whole server, because a reload briefly doubles clamd's memory.
+ */
+export const SCANNER_SIGNATURES_RELOAD_DAYS = 1;
+export const SCANNER_RELOAD_INTERVAL_MS = 60 * 60 * 1000;
 /** Most files one scan request scans; the rest wait for the next one. */
 export const EVIDENCE_SCAN_BATCH = 20;
 /**

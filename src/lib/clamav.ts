@@ -15,6 +15,9 @@ export type ClamdAddress = {host: string; port: number};
 
 const INSTREAM = 'zINSTREAM\0';
 const VERSION = 'zVERSION\0';
+const RELOAD = 'zRELOAD\0';
+/** clamd's answer to RELOAD: it loads the database again in the background, serving scans with the old one meanwhile. */
+const RELOADING = 'RELOADING';
 const CLEAN_REPLY = /^stream: OK$/;
 const FOUND_REPLY = /^stream: (.+) FOUND$/;
 const LENGTH_BYTES = 4;
@@ -104,6 +107,14 @@ export function clamdScanner(address: ClamdAddress, timeoutMs = CLAMAV_TIMEOUT_M
  */
 export async function clamdVersion(address: ClamdAddress, timeoutMs = CLAMAV_TIMEOUT_MS): Promise<string> {
   return (await askClamd(address, [Buffer.from(VERSION, 'latin1')], timeoutMs)).replace(/\0/g, '').trim();
+}
+
+/** [142] Asks clamd to load its signature database again (RELOAD). It answers RELOADING at once and reloads in the background. */
+export async function clamdReload(address: ClamdAddress, timeoutMs = CLAMAV_TIMEOUT_MS): Promise<void> {
+  const reply = (await askClamd(address, [Buffer.from(RELOAD, 'latin1')], timeoutMs)).replace(/\0/g, '').trim();
+  if (reply !== RELOADING) {
+    throw new Error('The malware scanner did not answer RELOAD as clamd does');
+  }
 }
 
 /** The scanner CLAMAV_ADDRESS points at, or null while none is set up (every upload then waits for its scan). */

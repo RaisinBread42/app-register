@@ -26,6 +26,7 @@ function scannerCheck(status: ScannerCheckStatus, found: Partial<ScannerCheck> =
     signatures: isPassed ? SIGNATURES : null,
     startupWaitMs: 42_340,
     scanMs: 180,
+    isReloadRequested: false,
     checkedAt: '2026-12-06T13:00:00.000Z',
     ...found,
   };
@@ -95,6 +96,15 @@ describe('[139] Deploy UAT: prove a real ClamAV scan', () => {
     expect(result.code).toBe(0);
     expect(result.lines.at(-1)).toBe(
       '::warning::The signatures ClamAV loaded at start-up (version 27480) are from 2026-12-05T09:24:02.000Z, more than 3 days old. They come with the clamav image, fixed at its upstream build (copied once into the registry): check the clamav container\'s log for "Database correctly reloaded" (freshclam\'s update loaded; run the UAT ClamAV log workflow), or import the image again.',
+    );
+  });
+
+  it('[142] a check that asked ClamAV to reload its signatures says so in the deploy log, and still passes', async () => {
+    const reloading = scannerCheck(SCANNER_CHECK_STATUS.detected, {isReloadRequested: true});
+    const result = await runStep(answer(HTTP_STATUS.ok, reloading));
+    expect(result.code).toBe(0);
+    expect(result.lines.at(-1)).toMatch(
+      /^The signatures are more than a day old, so ClamAV was asked to load the ones freshclam has fetched since it started\. Ask http:\/\/127\.0\.0\.1:\d+\/api\/health\/scanner again in a few minutes to see them\.$/,
     );
   });
 

@@ -330,6 +330,7 @@ import {
   SCANNER_CHECK_RATE_WINDOW_MS,
   SCANNER_CHECK_RUNNING_RETRY_SECONDS,
   SCANNER_CHECK_STATUSES,
+  SCANNER_SIGNATURES_RELOAD_DAYS,
   SCANNER_SIGNATURES_STALE_DAYS,
 } from '@/lib/constants';
 
@@ -961,6 +962,10 @@ const schemas = {
     },
     startupWaitMs: {type: 'integer', minimum: 0, description: 'How long the check waited for ClamAV to open its port (it loads its signatures first), in ms'},
     scanMs: {type: 'integer', minimum: 0, description: 'How long the scan took once ClamAV took the connection (VERSION, then INSTREAM), in ms'},
+    isReloadRequested: {
+      type: 'boolean',
+      description: `[142] true when the signatures were more than ${SCANNER_SIGNATURES_RELOAD_DAYS} day old and ClamAV was asked to load its database again after the scan (at most once an hour): ask again in a few minutes to see what it loaded`,
+    },
     checkedAt: {...timestamp, description: 'When the real check finished: a call within the rate limit gets an earlier one'},
   }),
   /** [139] The answer to a call made while a scanner check is running. */
