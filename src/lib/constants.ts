@@ -598,6 +598,9 @@ export const API_SUB_ROUTE = {
   exercises: 'exercises',
   result: 'result',
   exitTasks: 'exit-tasks',
+  /** [102] `/api/cima/entities/:id/calendar` (`/reminders`, `/deliveries/:deliveryId/retry`). */
+  calendar: 'calendar',
+  reminders: 'reminders',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -1064,6 +1067,13 @@ export const AUDIT_ACTION = {
   /** [104] An exit task of an arrangement (subject: the task): added (to: its kind; by a person, or on termination) and completed (to: done; note: the disposal method). */
   exitTaskAdded: 'cima.exit_task_added',
   exitTaskCompleted: 'cima.exit_task_completed',
+  /**
+   * [102] The calendar: the entity's reminder offsets changed (subject: the entity; from, to: the days before the due day,
+   * largest first), and a failed or interrupted reminder put back in the queue by a person (subject: the entity; note: the
+   * delivery id; from, to: its status).
+   */
+  calendarRemindersChanged: 'cima.calendar_reminders_changed',
+  calendarReminderRetried: 'cima.calendar_reminder_retried',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1831,6 +1841,9 @@ export const RESOURCE_KIND = {
   continuityPlan: 'continuity_plan',
   recoveryExercise: 'recovery_exercise',
   exitTask: 'exit_task',
+  /** [102] An entity's calendar reminder offsets (its id is the entity's), and one calendar reminder delivery. */
+  calendarReminders: 'calendar_reminders',
+  calendarDelivery: 'calendar_delivery',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -3200,7 +3213,7 @@ export const SECURITY_AREA_CONTROL: Record<SecurityArea, string> = {
  * be carried out annually" (catalog-r2.csv, retrieved 2026-12-05; a test fails if the clause stops saying so). Every other
  * area's cadence is the entity's own policy, which counts only once a second person approves it.
  */
-export const SECURITY_CLAUSE_CADENCE: Partial<Record<SecurityArea, {sourceId: string; clauseRef: string; months: number}>> = {
+export const SECURITY_CLAUSE_CADENCE: Partial<Record<SecurityArea, CadenceClause & {months: number}>> = {
   [SECURITY_AREA.vulnerabilityAssessment]: {sourceId: CIMA_SOURCE.guidance, clauseRef: '9.1(h)', months: 12},
   [SECURITY_AREA.penetrationTest]: {sourceId: CIMA_SOURCE.guidance, clauseRef: '9.1(h)', months: 12},
 };
@@ -3315,3 +3328,73 @@ export const EXIT_TASK_PROMPT = {
   dataDisposal: 'Return or destroy the entity’s data',
   exitPlan: 'Carry out the exit plan',
 } as const;
+
+// [102] The CIMA calendar: scheduling and notifications (spec F11, T11, S06)
+/** AC1: what a dated task on an entity's calendar is about. */
+export const CALENDAR_KIND = {
+  assessment: 'assessment',
+  vendorReview: 'vendor_review',
+  contractNotice: 'contract_notice',
+  testing: 'testing',
+  boardReporting: 'board_reporting',
+  remediation: 'remediation',
+} as const;
+export const CALENDAR_KINDS = Object.values(CALENDAR_KIND);
+export type CalendarKind = (typeof CALENDAR_KINDS)[number];
+/** The register record a task's date is read from. A task points back to it and never copies its other facts. */
+export const CALENDAR_SOURCE = {
+  /** [101] The annual self-assessment's schedule: the cycle in hand. */
+  assessmentSchedule: 'assessment_schedule',
+  /** [101] The monthly board pack (its id is the entity's): due on the last day of the month until a board decision is recorded in it. */
+  boardPack: 'board_pack',
+  /** [97] An outsourcing arrangement's next review date. */
+  arrangement: 'arrangement',
+  /** [98] An agreement's notice deadline (its current version), and a contract obligation's due date. */
+  agreement: 'agreement',
+  obligation: 'obligation',
+  /** [103] A technical security evidence task (due once its cadence has run from the last evidence), and [104] a recovery exercise's day. */
+  securityTask: 'security_task',
+  recoveryExercise: 'recovery_exercise',
+  /** [95] An open finding's remediation date, and [101] an open board action's due date. */
+  finding: 'finding',
+  boardAction: 'board_action',
+} as const;
+export const CALENDAR_SOURCES = Object.values(CALENDAR_SOURCE);
+export type CalendarSource = (typeof CALENDAR_SOURCES)[number];
+/** AC1: how a task comes round: on a cadence (every year, every month, every so many months) or once, when its record sets a date. */
+export const CALENDAR_RECURRENCE = {annual: 'annual', monthly: 'monthly', months: 'months', event: 'event'} as const;
+export const CALENDAR_RECURRENCES = Object.values(CALENDAR_RECURRENCE);
+export type CalendarRecurrence = (typeof CALENDAR_RECURRENCES)[number];
+/** AC1: where a task stands on the entity's today. Overdue once its day is over; no date is a gap, never a pass. */
+export const CALENDAR_STATE = {overdue: 'overdue', dueSoon: 'due_soon', upcoming: 'upcoming', noDate: 'no_date'} as const;
+export const CALENDAR_STATES = Object.values(CALENDAR_STATE);
+export type CalendarState = (typeof CALENDAR_STATES)[number];
+/** The verified clause a cadence rests on. */
+export type CadenceClause = {sourceId: CimaSource; clauseRef: string};
+/**
+ * AC3: the clause each source's cadence cites, from the verified catalogs in docs/research/cima/; null is labelled
+ * policy (the entity's own or the product's default). Security tasks cite their own area's clause ([103]
+ * SECURITY_CLAUSE_CADENCE) while their cadence rests on it. Never a clause that is not in the catalogs.
+ */
+export const CALENDAR_CADENCE_CLAUSE: Record<CalendarSource, CadenceClause | null> = {
+  [CALENDAR_SOURCE.assessmentSchedule]: {sourceId: CIMA_SOURCE.guidance, clauseRef: '5.3'},
+  [CALENDAR_SOURCE.boardPack]: null,
+  [CALENDAR_SOURCE.arrangement]: null,
+  [CALENDAR_SOURCE.agreement]: null,
+  [CALENDAR_SOURCE.obligation]: null,
+  [CALENDAR_SOURCE.securityTask]: null,
+  [CALENDAR_SOURCE.recoveryExercise]: null,
+  [CALENDAR_SOURCE.finding]: null,
+  [CALENDAR_SOURCE.boardAction]: null,
+};
+/** AC4: a reminder before the due day, or the one escalation once the task is overdue. */
+export const CALENDAR_REMINDER_KIND = {reminder: 'reminder', escalation: 'escalation'} as const;
+export const CALENDAR_REMINDER_KINDS = Object.values(CALENDAR_REMINDER_KIND);
+export type CalendarReminderKind = (typeof CALENDAR_REMINDER_KINDS)[number];
+/** The escalation's offset: it falls the day after the due day. A reminder's offset is the days before it, always above 0. */
+export const CALENDAR_ESCALATION_OFFSET_DAYS = -1;
+/** An entity's own reminder offsets: at most this many, each from 1 to CALENDAR_REMINDER_MAX_DAYS. None: NOTICE_ALERT_OFFSET_DAYS. */
+export const CALENDAR_REMINDERS_MAX = CONTRACT_REMINDERS_MAX;
+export const CALENDAR_REMINDER_MAX_DAYS = CONTRACT_REMINDER_MAX_DAYS;
+/** The latest deliveries the calendar lists. */
+export const CALENDAR_DELIVERY_LIST_LIMIT = 50;

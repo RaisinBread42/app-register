@@ -18,6 +18,16 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
+  CALENDAR_KINDS,
+  CALENDAR_REMINDER_KIND,
+  CALENDAR_REMINDER_KINDS,
+  CALENDAR_REMINDER_MAX_DAYS,
+  CALENDAR_SOURCES,
+  type CalendarKind,
+  type CalendarReminderKind,
+  type CalendarSource,
+} from '../constants';
+import {
   DISPOSAL_METHODS,
   EXERCISE_RESULTS,
   EXIT_TASK_KIND,
@@ -3681,5 +3691,96 @@ export const exitTasks = pgTable(
     ),
     uniqueIndex('exit_tasks_one_data_disposal').on(t.arrangementId).where(sql`${t.kind} = ${sql.raw(`'${EXIT_TASK_KIND.dataDisposal}'`)}`),
     index('exit_tasks_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [102] One dated task on a legal entity's CIMA calendar (spec F11): the record its date is read from (kind, source and
+ * id; nothing else is copied) and the time zone its days are counted in. One row per record and due date, so concurrent
+ * runs never make a second (S06); a date that moves closes this task and opens another. Escalated once overdue.
+ */
+export const cimaCalendarTasks = pgTable(
+  'cima_calendar_tasks',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    kind: text('kind').$type<CalendarKind>().notNull(),
+    sourceKind: text('source_kind').$type<CalendarSource>().notNull(),
+    sourceId: uuid('source_id').notNull(),
+    dueOn: date('due_on', {mode: 'string'}).notNull(),
+    /** The entity's IANA time zone when the task was made: its due day and reminders are counted there. */
+    timeZone: text('time_zone').notNull(),
+    escalatedAt: timestamp('escalated_at', {withTimezone: true}),
+    /** Set when its record no longer has this date: done, moved, removed or switched off. */
+    closedAt: timestamp('closed_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_calendar_tasks_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    unique('cima_calendar_tasks_source_due_unique').on(t.entityId, t.sourceKind, t.sourceId, t.dueOn),
+    foreignKey({name: 'cima_calendar_tasks_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('cima_calendar_tasks_kind_allowed', oneOf(t.kind, CALENDAR_KINDS)),
+    check('cima_calendar_tasks_source_kind_allowed', oneOf(t.sourceKind, CALENDAR_SOURCES)),
+    check('cima_calendar_tasks_time_zone_not_blank', sql`btrim(${t.timeZone}) <> ''`),
+    index('cima_calendar_tasks_open_idx').on(t.workspaceId, t.entityId, t.closedAt),
+  ],
+);
+
+/**
+ * [102] AC4: one reminder (days before the due day) or escalation (the day after it) of a calendar task to one person,
+ * and its delivery log: claimed, sent, failed with the error's name and a wait (1, 2, 4, 8 hours, as notice alerts), or
+ * skipped with the reason. Unique per task, recipient and offset, so retries and concurrent runs never send it twice.
+ */
+export const cimaCalendarReminders = pgTable(
+  'cima_calendar_reminders',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    recipientUserId: uuid('recipient_user_id').references(() => users.id, {onDelete: 'set null'}),
+    kind: text('kind').$type<CalendarReminderKind>().notNull(),
+    offsetDays: integer('offset_days').notNull(),
+    status: text('status').$type<DeliveryStatus>().notNull().default(DELIVERY_STATUS.pending),
+    attempts: integer('attempts').notNull().default(0),
+    claimedAt: timestamp('claimed_at', {withTimezone: true}),
+    nextAttemptAt: timestamp('next_attempt_at', {withTimezone: true}),
+    lastError: text('last_error'),
+    sentAt: timestamp('sent_at', {withTimezone: true}),
+    /** Which email backend took it: `sink` means recorded only, never delivered (no provider set up yet). */
+    provider: text('provider').$type<EmailProvider>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_calendar_reminders_task_recipient_offset_unique').on(t.taskId, t.recipientUserId, t.offsetDays),
+    foreignKey({name: 'cima_calendar_reminders_task_fk', columns: [t.taskId, t.entityId, t.workspaceId], foreignColumns: [cimaCalendarTasks.id, cimaCalendarTasks.entityId, cimaCalendarTasks.workspaceId]}).onDelete('cascade'),
+    check('cima_calendar_reminders_kind_allowed', oneOf(t.kind, CALENDAR_REMINDER_KINDS)),
+    check('cima_calendar_reminders_kind_offset', sql`(${t.kind} = ${sql.raw(`'${CALENDAR_REMINDER_KIND.escalation}'`)}) = (${t.offsetDays} < 0)`),
+    check('cima_calendar_reminders_status_allowed', oneOf(t.status, DELIVERY_STATUSES)),
+    check('cima_calendar_reminders_error_length', sql`char_length(${t.lastError}) <= ${sql.raw(String(DELIVERY_ERROR_MAX_LENGTH))}`),
+    check('cima_calendar_reminders_provider_allowed', oneOf(t.provider, EMAIL_PROVIDERS)),
+    index('cima_calendar_reminders_status_idx').on(t.workspaceId, t.status),
+  ],
+);
+
+/**
+ * [102] How many days before a calendar task's due day its reminders fall, per legal entity (F11: configurable). No rows:
+ * the notice alerts' 90/60/30. Contract notices keep [98]'s own offsets (`cimaContractReminderOffsets`). One row per offset.
+ */
+export const cimaCalendarReminderOffsets = pgTable(
+  'cima_calendar_reminder_offsets',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    offsetDays: integer('offset_days').notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_calendar_reminder_offsets_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('cima_calendar_reminder_offsets_unique').on(t.entityId, t.offsetDays),
+    check('cima_calendar_reminder_offsets_range', between(t.offsetDays, 1, CALENDAR_REMINDER_MAX_DAYS)),
   ],
 );

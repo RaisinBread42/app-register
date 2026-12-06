@@ -21,6 +21,7 @@ import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
 import {getArrangement, getProvider} from '@/lib/services/cima-providers';
 import {getRiskById, riskPolicyOf} from '@/lib/services/cima-risks';
 import {contractReminders, getAgreement} from '@/lib/services/cima-contracts';
+import {calendarReminders, getCalendarDelivery} from '@/lib/services/cima-calendar';
 import {getControlPackById, getEntityControlById} from '@/lib/services/control-packs';
 import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
@@ -94,6 +95,10 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {agreement: await getAgreement(db, workspaceId, resource.id)};
     case RESOURCE_KIND.contractReminders:
       return {reminders: await contractReminders(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.calendarReminders:
+      return {reminders: await calendarReminders(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.calendarDelivery:
+      return {delivery: await getCalendarDelivery(db, workspaceId, resource.id)};
     case RESOURCE_KIND.controlPack:
       return {pack: await getControlPackById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.entityControl:

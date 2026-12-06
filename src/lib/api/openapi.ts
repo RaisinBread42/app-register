@@ -1,4 +1,14 @@
 import {
+  CALENDAR_KINDS,
+  CALENDAR_RECURRENCES,
+  CALENDAR_REMINDER_KINDS,
+  CALENDAR_REMINDER_MAX_DAYS,
+  CALENDAR_REMINDERS_MAX,
+  CALENDAR_SOURCES,
+  CALENDAR_STATES,
+  CIMA_SOURCE,
+} from '@/lib/constants';
+import {
   CIMA_INCIDENT_AFFECTED_KINDS,
   CIMA_INCIDENT_CHECK_STATUSES,
   CIMA_INCIDENT_CHECKS,
@@ -1187,6 +1197,48 @@ const schemas = {
       description: 'Every change to the agreement, its clauses and obligations, newest first: one event per field with its earlier and new value; free text is named, never quoted',
       items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, clauseId: nullable('string', {format: 'uuid'}), obligationId: nullable('string', {format: 'uuid'}), note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
     },
+  }),
+  CimaCalendarReminders: strict({offsetDays: {type: 'array', items: {type: 'integer'}, description: 'Days before each due day, largest first'}, isDefault: {type: 'boolean', description: "The notice alerts' 90/60/30, until the entity sets its own"}}),
+  CimaCalendarItem: strict({
+    kind: {type: 'string', enum: [...CALENDAR_KINDS]},
+    source: {type: 'string', enum: [...CALENDAR_SOURCES], description: 'The register record the date is read from'},
+    sourceId: id,
+    title: {...nullable('string'), description: "The record's own words; null where the source names it (the assessment, the board pack, a security area)"},
+    area: {...nullable('string', {enum: [...SECURITY_AREAS, null]}), description: 'A testing task\'s security area'},
+    dueOn: {...nullable('string', {format: 'date'}), description: 'Null is a gap: no schedule, or never evidenced'},
+    state: {type: 'string', enum: [...CALENDAR_STATES], description: "In the entity's time zone: overdue once the due day is over"},
+    recurrence: {type: 'string', enum: [...CALENDAR_RECURRENCES], description: 'event: once, when its record sets the date'},
+    cadenceMonths: {...nullable('integer'), description: 'Months between occurrences of a months recurrence'},
+    clause: {
+      oneOf: [strict({sourceId: {type: 'string', enum: Object.values(CIMA_SOURCE)}, clauseRef: text}), {type: 'null'}],
+      description: 'The verified clause its cadence cites; null is policy',
+    },
+    taskId: {...nullable('string', {format: 'uuid'}), description: 'The task the daily run made for this date'},
+    escalatedAt: {...nullable('string', {format: 'date-time'}), description: 'When the overdue task escalated'},
+  }),
+  CimaCalendarDelivery: strict({
+    id,
+    taskId: id,
+    taskKind: {type: 'string', enum: [...CALENDAR_KINDS]},
+    dueOn: day,
+    kind: {type: 'string', enum: [...CALENDAR_REMINDER_KINDS], description: 'escalation: the overdue task, the day after its due day (offsetDays -1)'},
+    offsetDays: {type: 'integer'},
+    recipient: {...nullable('string'), description: 'Name (never an address); null once their account was removed'},
+    status: {type: 'string', enum: [...DELIVERY_STATUSES], description: 'skipped: no longer right to send (the reason is in lastError); never sent'},
+    attempts: {type: 'integer', minimum: 0},
+    lastError: {...nullable('string'), description: "The error's name only, or why it was skipped"},
+    nextAttemptAt: {...nullable('string', {format: 'date-time'}), description: 'Null once no tries are left'},
+    sentAt: nullable('string', {format: 'date-time'}),
+    provider: {...nullable('string', {enum: [...EMAIL_PROVIDERS, null]}), description: 'The email backend that took it; sink means recorded only, never delivered'},
+    createdAt: timestamp,
+  }),
+  CimaCalendar: strict({
+    timeZone: text,
+    today: day,
+    items: {type: 'array', items: ref('CimaCalendarItem')},
+    reminders: ref('CimaCalendarReminders'),
+    hasNoRecipient: {type: 'boolean', description: 'Nobody holds the compliance owner role: reminders go to nobody'},
+    deliveries: {type: 'array', items: ref('CimaCalendarDelivery')},
   }),
   CimaContractReminders: strict({offsetDays: {type: 'array', items: {type: 'integer'}, description: 'Days before each notice deadline, largest first'}, isDefault: {type: 'boolean', description: "The notice alerts' default, until the entity sets its own"}}),
   CimaProviderRegister: strict({
@@ -2875,7 +2927,8 @@ export const openApiSpec = {
           'Does nothing while sending is off (Settings › Notifications). Queues one delivery per recipient for the latest checkpoint due per deadline in its contract time zone (earlier ones still waiting are skipped; a passed deadline sends nothing), ' +
           'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
           'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key. ' +
-          '[100] It also emails each CIMA incident alert still due to the entity\'s compliance owners; an alert is marked sent only once its email has gone.',
+          '[100] It also emails each CIMA incident alert still due to the entity\'s compliance owners; an alert is marked sent only once its email has gone. ' +
+          '[102] And it runs every open legal entity\'s CIMA calendar: tasks follow the registers\' dates, reminders whose day has come go to the compliance owners and an overdue task escalates once (to them and the workspace\'s admins), each once per task, recipient and offset.',
         responses: {
           ...dailyJob(
             strict({
@@ -2886,6 +2939,17 @@ export const openApiSpec = {
                 failed: {type: 'integer', minimum: 0},
                 interrupted: {type: 'integer', minimum: 0, description: 'Claims a run never finished: they may have gone out, so they wait for a person to retry'},
                 skipped: {type: 'integer', minimum: 0, description: 'Deliveries checked just before sending and no longer right to send'},
+              }),
+              calendar: strict({
+                entities: count,
+                tasksOpened: count,
+                tasksClosed: count,
+                queued: count,
+                escalated: count,
+                sent: count,
+                failed: count,
+                skipped: count,
+                interrupted: count,
               }),
             }),
             'Sent',
@@ -3775,6 +3839,32 @@ export const openApiSpec = {
         parameters: [pathId('id', 'Legal entity id'), pathId('obligationId', 'Obligation id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({description: {type: 'string', minLength: 1, maxLength: AGREEMENT_TEXT_MAX_LENGTH}, ownerId: id, dueOn: day, status: {type: 'string', enum: [OBLIGATION_STATUS.met]}, metOn: day})}}},
         responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/calendar': {
+      get: {
+        summary: "[102] The entity's CIMA calendar: every dated thing it owes, read from its registers (assessment, vendor reviews, contract notices, testing, board reporting, remediation), each with its recurrence, the clause its cadence cites or policy, and its state in the entity's time zone; the reminder offsets and the latest deliveries. Anyone with a role on it",
+        parameters: [
+          pathId('id', 'Legal entity id'),
+          {name: 'kind', in: 'query', schema: {type: 'string', enum: [...CALENDAR_KINDS]}},
+          {name: 'state', in: 'query', schema: {type: 'string', enum: [...CALENDAR_STATES]}},
+        ],
+        responses: {200: json(strict({calendar: ref('CimaCalendar')}), 'The calendar'), 400: errors[400], 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+    },
+    '/api/cima/entities/{id}/calendar/reminders': {
+      patch: {
+        summary: "[102] How many days before each calendar task's due day its reminders fall (90/60/30 until set; contract notices keep the contract reminders). The compliance owner or a tenant admin; an audit event with the earlier and new offsets",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({offsetDays: {type: 'array', items: {type: 'integer', minimum: 1, maximum: CALENDAR_REMINDER_MAX_DAYS}, minItems: 1, maxItems: CALENDAR_REMINDERS_MAX}}, ['offsetDays'])}}},
+        responses: {200: json(strict({reminders: ref('CimaCalendarReminders')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/calendar/deliveries/{deliveryId}/retry': {
+      post: {
+        summary: '[102] Put a failed or interrupted calendar reminder back in the queue for the next daily run (anything else is a 400). The compliance owner or a tenant admin; an audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('deliveryId', 'Calendar reminder id'), idempotencyKey],
+        responses: {200: json(strict({delivery: ref('CimaCalendarDelivery')}), 'Queued'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/contract-reminders': {

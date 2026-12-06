@@ -135,6 +135,10 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.securityTasks,
   schema.securityTaskEvidence,
   schema.securityResults,
+  // [102] The calendar: each task (the record its date is read from), its reminders and their delivery log, and the offsets.
+  schema.cimaCalendarTasks,
+  schema.cimaCalendarReminders,
+  schema.cimaCalendarReminderOffsets,
 ];
 
 /**

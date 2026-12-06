@@ -150,6 +150,12 @@ import {
   type ContractClause,
   type ObligationStatus,
   type RenewalType,
+  type CadenceClause,
+  type CalendarKind,
+  type CalendarRecurrence,
+  type CalendarReminderKind,
+  type CalendarSource,
+  type CalendarState,
 } from '@/lib/constants';
 
 /**
@@ -1069,6 +1075,39 @@ export type AgreementHistoryEvent = {id: string; occurredAt: string; actor: stri
 export type CimaAgreementDetail = CimaAgreement & {versions: AgreementVersion[]; history: AgreementHistoryEvent[]};
 export type ContractReminders = {offsetDays: number[]; isDefault: boolean};
 export type ContractRegister = {agreements: CimaAgreement[]; reminders: ContractReminders};
+/** [102] One dated thing an entity owes, read from its register; a null date is a gap. Mirrors the CimaCalendarItem schema. */
+export type CimaCalendarItem = {
+  kind: CalendarKind;
+  source: CalendarSource;
+  sourceId: string;
+  title: string | null;
+  area: SecurityArea | null;
+  dueOn: string | null;
+  state: CalendarState;
+  recurrence: CalendarRecurrence;
+  cadenceMonths: number | null;
+  clause: CadenceClause | null;
+  taskId: string | null;
+  escalatedAt: string | null;
+};
+/** [102] One reminder or escalation of a calendar task to one person, and how its delivery went (names, never addresses). */
+export type CimaCalendarDelivery = {
+  id: string;
+  taskId: string;
+  taskKind: CalendarKind;
+  dueOn: string;
+  kind: CalendarReminderKind;
+  offsetDays: number;
+  recipient: string | null;
+  status: DeliveryStatus;
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: string | null;
+  sentAt: string | null;
+  provider: EmailProvider | null;
+  createdAt: string;
+};
+export type CimaCalendar = {timeZone: string; today: string; items: CimaCalendarItem[]; reminders: ContractReminders; hasNoRecipient: boolean; deliveries: CimaCalendarDelivery[]};
 /** [104] Evidence of the entity by its title; null where none is linked: a gap. A recorded exercise or a done exit task keeps an archived link, marked. */
 export type EvidenceRef = {id: string; title: string; isArchived: boolean};
 /** [104] A critical app a plan covers, with its objectives from the asset (null is a gap) and its latest recorded test. */
@@ -1986,6 +2025,16 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [98] A signed-in person, not the one who recorded it, approves a clause's reading. */
     async approveClause(idempotencyKey: string, id: string, clauseId: string): Promise<CimaAgreementDetail> {
       return (await post<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.clauses}/${segment(clauseId)}/${API_SUB_ROUTE.approve}`, idempotencyKey, {})).agreement;
+    },
+    /** [102] The entity's CIMA calendar, its reminder offsets and latest deliveries. */
+    async getCalendar(entityId: string): Promise<CimaCalendar> {
+      return (await get<{calendar: CimaCalendar}>(cimaEntityPath(entityId, API_SUB_ROUTE.calendar))).calendar;
+    },
+    async setCalendarReminders(idempotencyKey: string, entityId: string, offsetDays: number[]): Promise<ContractReminders> {
+      return (await patch<{reminders: ContractReminders}>(cimaEntityPath(entityId, API_SUB_ROUTE.calendar, API_SUB_ROUTE.reminders), idempotencyKey, {offsetDays})).reminders;
+    },
+    async retryCalendarDelivery(idempotencyKey: string, entityId: string, deliveryId: string): Promise<CimaCalendarDelivery> {
+      return (await post<{delivery: CimaCalendarDelivery}>(cimaEntityPath(entityId, API_SUB_ROUTE.calendar, API_SUB_ROUTE.deliveries, segment(deliveryId), API_SUB_ROUTE.retry), idempotencyKey)).delivery;
     },
     async setContractReminders(idempotencyKey: string, id: string, offsetDays: number[]): Promise<ContractReminders> {
       return (await patch<{reminders: ContractReminders}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.contractReminders}`, idempotencyKey, {offsetDays})).reminders;

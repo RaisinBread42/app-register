@@ -126,7 +126,7 @@ export const CIMA_TAB_EMPTY: Record<Exclude<CimaTab, typeof CIMA_TAB.settings>, 
   },
   [CIMA_TAB.calendar]: {
     title: 'No dates yet',
-    description: 'The dates this entity owes something by, such as CIMA returns, reviews and renewals, each with who prepares it.',
+    description: 'The dates this entity owes something by, read from its registers: the annual assessment, provider reviews, contract notice deadlines, security testing, board reporting and remediation.',
   },
   [CIMA_TAB.incidents]: {
     title: 'No incidents yet',
