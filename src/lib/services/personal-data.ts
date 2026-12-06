@@ -22,9 +22,11 @@ import {
   evidenceItems,
   evidenceRetention,
   evidenceVersions,
+  exitTasks,
   findingRetests,
   findings,
   people,
+  recoveryExercises,
   securityResults,
   securityTasks,
   users,
@@ -151,6 +153,9 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);
   await tx.update(cimaAgreementClauses).set({recordedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.recordedByUserId, user.id)));
   await tx.update(cimaAgreementClauses).set({approvedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.approvedByUserId, user.id)));
+  // [104] Who recorded a recovery exercise's result or completed an exit task.
+  await tx.update(recoveryExercises).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.recordedByUserId, user.id)));
+  await tx.update(exitTasks).set({doneByName: REMOVED_PERSON_NAME}).where(and(eq(exitTasks.workspaceId, workspaceId), eq(exitTasks.doneByUserId, user.id)));
   // [103] Who set or approved a task's policy cadence, and who imported an outside result.
   const tasks = eq(securityTasks.workspaceId, workspaceId);
   await tx.update(securityTasks).set({cadenceSetByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceSetByUserId, user.id)));

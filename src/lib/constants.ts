@@ -575,6 +575,15 @@ export const API_SUB_ROUTE = {
   security: 'security',
   tasks: 'tasks',
   results: 'results',
+  /**
+   * [104] `/api/cima/entities/:id/continuity-plans` (`/:planId`, `/:planId/providers/:providerId`, `/:planId/exercises`),
+   * `/exercises/:exerciseId/result`, `/arrangements/:arrangementId/exit-tasks` and `/exit-tasks/:taskId/complete`.
+   */
+  continuityPlans: 'continuity-plans',
+  exercises: 'exercises',
+  result: 'result',
+  exitTasks: 'exit-tasks',
+  complete: 'complete',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -1006,6 +1015,20 @@ export const AUDIT_ACTION = {
   securityTaskChanged: 'cima.security_task_changed',
   securityCadenceApproved: 'cima.security_cadence_approved',
   securityResultsImported: 'cima.security_results_imported',
+  /**
+   * [104] A continuity plan (subject: the plan): added, a field changed (one event per field: note the field, from and to
+   * its values; free text by field name only; linked assets and providers as their ids), and one provider's continuity
+   * facts changed (note: the provider id and the fields changed, without free text).
+   */
+  continuityPlanAdded: 'cima.continuity_plan_added',
+  continuityPlanChanged: 'cima.continuity_plan_changed',
+  continuityProviderChanged: 'cima.continuity_provider_changed',
+  /** [104] A recovery exercise (subject: the exercise): scheduled (to: its date), and its result recorded (to: pass, fail or unknown). */
+  exerciseScheduled: 'cima.exercise_scheduled',
+  exerciseRecorded: 'cima.exercise_recorded',
+  /** [104] An exit task of an arrangement (subject: the task): added (to: its kind; by a person, or on termination) and completed (to: done; note: the disposal method). */
+  exitTaskAdded: 'cima.exit_task_added',
+  exitTaskCompleted: 'cima.exit_task_completed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1044,6 +1067,10 @@ export const AUDIT_SUBJECT = {
   agreementObligation: 'agreement_obligation',
   /** [103] A technical security evidence task of a legal entity. */
   securityTask: 'cima_security_task',
+  /** [104] A continuity plan, a recovery exercise, and an exit task of an outsourcing arrangement. */
+  continuityPlan: 'continuity_plan',
+  recoveryExercise: 'recovery_exercise',
+  exitTask: 'exit_task',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1759,6 +1786,10 @@ export const RESOURCE_KIND = {
   securityTask: 'cima_security_task',
   securityTasks: 'cima_security_tasks',
   securityImport: 'cima_security_import',
+  /** [104] A continuity plan, a recovery exercise and an exit task: each write answers with the record as it is now. */
+  continuityPlan: 'continuity_plan',
+  recoveryExercise: 'recovery_exercise',
+  exitTask: 'exit_task',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2401,6 +2432,10 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   AUDIT_SUBJECT.cimaAgreement,
   AUDIT_SUBJECT.agreementClause,
   AUDIT_SUBJECT.agreementObligation,
+  // [104]
+  AUDIT_SUBJECT.continuityPlan,
+  AUDIT_SUBJECT.recoveryExercise,
+  AUDIT_SUBJECT.exitTask,
 ];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
@@ -2413,6 +2448,7 @@ export const CIMA_TAB = {
   risks: 'risks',
   calendar: 'calendar',
   incidents: 'incidents',
+  continuity: 'continuity',
   evidence: 'evidence',
   reports: 'reports',
   settings: 'settings',
@@ -3111,3 +3147,65 @@ export type NoticeRemediationGap = (typeof NOTICE_REMEDIATION_GAPS)[number];
 export function cimaSecurityRoute(entityId: string): string {
   return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}/${API_SUB_ROUTE.security}`;
 }
+// [104] CIMA continuity, recovery and exit (spec F08; R2 §7.2.5, outsourcing guidance)
+export const CONTINUITY_TITLE_MAX_LENGTH = 200;
+/** Free text on a plan, an exercise or an exit task: its scope, backups, exceptions, follow-up, an alternative provider. */
+export const CONTINUITY_TEXT_MAX_LENGTH = 2000;
+/** Most assets, or providers, one continuity plan links to. */
+export const CONTINUITY_LINKS_MAX = 50;
+export const MINUTES_PER_HOUR = 60;
+/** The longest recovery, or data loss, an exercise records, in minutes: the longest recovery objective (a year). */
+export const RECOVERY_MINUTES_MAX = RECOVERY_HOURS_MAX * MINUTES_PER_HOUR;
+/**
+ * [104] T08: how a recorded exercise went against its app's objectives. Pass only when the app was recovered within its
+ * RTO and lost no more data than its RPO allows; a measure or an objective nobody recorded is unknown, never a pass.
+ */
+export const EXERCISE_RESULT = {pass: 'pass', fail: 'fail', unknown: 'unknown'} as const;
+export const EXERCISE_RESULTS = Object.values(EXERCISE_RESULT);
+export type ExerciseResult = (typeof EXERCISE_RESULTS)[number];
+/** [104] What a continuity plan still lacks. Each is shown as a gap; a missing recovery test or exit plan is never a pass. */
+export const CONTINUITY_GAP = {
+  /** Nobody accountable: no owner, or one who is no longer a member of the workspace. */
+  owner: 'owner',
+  planDocument: 'plan_document',
+  /** No critical app linked to the plan. */
+  noApps: 'no_apps',
+  /** A linked app without an RTO or an RPO. */
+  objectives: 'objectives',
+  backups: 'backups',
+  backupEvidence: 'backup_evidence',
+  /** A linked provider without evidence of its recovery commitments (a SOC report, a DR test). */
+  providerRecovery: 'provider_recovery',
+  /** A linked provider with no alternative named. */
+  alternative: 'alternative',
+  /** A linked provider without an exit plan. */
+  exitPlan: 'exit_plan',
+  /** A linked app with no recorded recovery test. */
+  untested: 'untested',
+  /** A linked app whose latest recorded test failed, or whose result is unknown. */
+  testFailed: 'test_failed',
+  testUnknown: 'test_unknown',
+  /** A scheduled exercise whose day has passed without a result. */
+  exerciseOverdue: 'exercise_overdue',
+  /** Data returned or destroyed, whose evidence was archived since: no longer evidenced. */
+  disposalEvidence: 'disposal_evidence',
+} as const;
+export const CONTINUITY_GAPS = Object.values(CONTINUITY_GAP);
+export type ContinuityGap = (typeof CONTINUITY_GAPS)[number];
+/** [104] An exit task of an outsourcing arrangement: one exit step, or returning or destroying the entity's data. */
+export const EXIT_TASK_KIND = {exitStep: 'exit_step', dataDisposal: 'data_disposal'} as const;
+export const EXIT_TASK_KINDS = Object.values(EXIT_TASK_KIND);
+export type ExitTaskKind = (typeof EXIT_TASK_KINDS)[number];
+/** Open until a person records it done. Done means done. */
+export const EXIT_TASK_STATUS = {open: 'open', done: 'done'} as const;
+export const EXIT_TASK_STATUSES = Object.values(EXIT_TASK_STATUS);
+export type ExitTaskStatus = (typeof EXIT_TASK_STATUSES)[number];
+/** How the provider dealt with the entity's data at exit: returned to the entity, or destroyed. */
+export const DISPOSAL_METHOD = {returned: 'returned', destroyed: 'destroyed'} as const;
+export const DISPOSAL_METHODS = Object.values(DISPOSAL_METHOD);
+export type DisposalMethod = (typeof DISPOSAL_METHODS)[number];
+/** T08: the tasks terminating an arrangement adds, as their titles are stored. */
+export const EXIT_TASK_PROMPT = {
+  dataDisposal: 'Return or destroy the entity’s data',
+  exitPlan: 'Carry out the exit plan',
+} as const;

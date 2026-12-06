@@ -69,6 +69,8 @@ type Props = {
 type Terminating = {arrangement: Arrangement; terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null};
 
 const dateOrGap = (value: string | null) => (value ? formatDate(value) : NOT_SET);
+/** [104] Once an arrangement has exit tasks, they decide its exit evidence, and the free text is a note only. */
+const EXIT_NOTE_HINT = 'A note only once the arrangement has exit tasks: those, completed with evidence on the Continuity tab, close this gap.';
 
 /**
  * [97] One provider: its arrangements with what each is missing come first, then its details, linked applications and
@@ -295,13 +297,13 @@ export function ProviderView({entity, provider, mayRecord, mayApprove, userId, p
         {terminating && (
           <>
             <Text color="secondary" display="block">
-              The arrangement and its history stay. Until the exit and the return or destruction of data are evidenced, each shows as missing.
+              The arrangement and its history stay. Terminating adds its exit tasks on the Continuity tab, and until a person completes them there with evidence, the exit and the return or destruction of data each show as missing.
             </Text>
             <DateInput label="Terminated on" description="Today when left empty." value={isoDate(terminating.terminatedOn ?? '')} onChange={(value) => setTerminating({...terminating, terminatedOn: value ?? null})} hasClear isOptional />
-            <TextArea label="Exit evidence" description="Where the completed exit steps are recorded." value={terminating.exitEvidence ?? ''} onChange={(value) => setTerminating({...terminating, exitEvidence: value || null})} isOptional />
+            <TextArea label="Exit evidence" description={EXIT_NOTE_HINT} value={terminating.exitEvidence ?? ''} onChange={(value) => setTerminating({...terminating, exitEvidence: value || null})} isOptional />
             <TextArea
               label="Data-return evidence"
-              description="Where the return or destruction of the entity's data is evidenced."
+              description={EXIT_NOTE_HINT}
               value={terminating.dataReturnEvidence ?? ''}
               onChange={(value) => setTerminating({...terminating, dataReturnEvidence: value || null})}
               isOptional
@@ -367,8 +369,8 @@ function ArrangementFields({values, onChange, people, isTerminated}: {values: Ar
       <TextInput label="Contract link" description="Where the contract is kept (https://…)." value={values.contractUrl ?? ''} onChange={(value) => set('contractUrl')(value || null)} isOptional />
       {isTerminated && (
         <>
-          <TextArea label="Exit evidence" value={values.exitEvidence ?? ''} onChange={note('exitEvidence')} isOptional />
-          <TextArea label="Data-return evidence" value={values.dataReturnEvidence ?? ''} onChange={note('dataReturnEvidence')} isOptional />
+          <TextArea label="Exit evidence" description={EXIT_NOTE_HINT} value={values.exitEvidence ?? ''} onChange={note('exitEvidence')} isOptional />
+          <TextArea label="Data-return evidence" description={EXIT_NOTE_HINT} value={values.dataReturnEvidence ?? ''} onChange={note('dataReturnEvidence')} isOptional />
         </>
       )}
     </>
