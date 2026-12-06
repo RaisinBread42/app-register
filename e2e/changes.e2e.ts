@@ -1,5 +1,5 @@
 import {expect, test} from '@playwright/test';
-import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
+import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /**
  * [85] New this week (mockup 3): a deploy report is compared with the app's packages; what it changed is recorded,
@@ -37,4 +37,18 @@ test('a deploy report shows on New this week: the new service needs an OK first,
 
   await proposals.getByRole('button', {name: 'Add Twilio'}).click();
   await expect(page.getByText(/Add Twilio \(SMS and voice\)/)).toHaveCount(0);
+});
+
+test('[118] ADV118-E2 New this week fits 360, 768 and 1280 px with no sideways scroll and passes axe in light and dark', async ({page}) => {
+  await page.goto('/changes');
+  await expect(page.getByRole('heading', {level: 1, name: 'New this week'})).toBeVisible();
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({colorScheme: scheme});
+    for (const width of [360, 768, 1280]) {
+      await page.setViewportSize({width, height: 900});
+      await expectNoHorizontalScroll(page);
+      await expect(page.getByRole('link', {name: /Monitoring sources/}), `${scheme} ${width}: the header link`).toBeInViewport();
+      await expectNoAxeViolations(page);
+    }
+  }
 });

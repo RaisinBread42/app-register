@@ -7,7 +7,7 @@ Target: **WCAG 2.2 AA** (spec §11 Accessibility and Responsive). This page list
 - **axe on every primary screen**, at a desktop width and again at 360 px. It uses the WCAG 2 A/AA, 2.1 A/AA and 2.2 AA rules (`e2e/e2e-config.ts` `AXE_TAGS`), and any violation fails the build. The screens are in `e2e/screens.e2e.ts`:
   - Overview, Applications, Notices, application detail;
   - Governance and Governance › History;
-  - every Settings section: Monitoring sources, People, API keys, Health scoring, Notifications, Users, Data;
+  - every Settings section: Sources and syncing, People, API keys, Health scoring, Notifications, Users, Data;
   - Page not found.
 - **axe in context.** These flows run axe with their dialog or drawer open:
   - add and archive (`add-archive.e2e.ts`);

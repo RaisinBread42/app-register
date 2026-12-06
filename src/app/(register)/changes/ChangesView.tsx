@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Code} from '@astryxdesign/core/Code';
+import {Divider} from '@astryxdesign/core/Divider';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
@@ -12,14 +13,14 @@ import {List, ListItem} from '@astryxdesign/core/List';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, PROPOSAL_KIND, ROUTES, UI_QUERY, UI_QUERY_ON, appRoute, type ProposalDecision} from '@/lib/constants';
+import {CHANGES_WINDOW_DAYS, PROPOSAL_DECISION, PROPOSAL_KIND, ROUTES, SETTINGS_SECTION, UI_QUERY, UI_QUERY_ON, appRoute, settingsRoute, type ProposalDecision} from '@/lib/constants';
 import type {Changes, Proposal} from '@/lib/ui/api-client';
 import {FACT_GROUPS_SHOWN, factWords, groupFacts, groupHeadline, groupMeta, proposalMeta, proposalWords, resolvedMeta, resolvedWords, sourcesLine, type FactGroup} from '@/lib/ui/changes';
 import {timeAgo} from '@/lib/ui/register-view';
 import {decideProposalAction} from '../actions';
 import type {PersonOption} from '../applications/AppForm';
 import {AppIcon} from '../_components/AppIdentity';
-import {PanelCard} from '../_components/Cards';
+import {CardLink, PanelCard} from '../_components/Cards';
 import {EditDialog} from '../_components/EditDialog';
 import {FormError} from '../_components/FormError';
 import {PageFrame} from '../_components/PageFrame';
@@ -30,7 +31,7 @@ type Props = {changes: Changes; isAll: boolean; now: string; people: PersonOptio
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-/** [85] New this week (mockup 3): the proposals that need an OK first, then what was recorded, then what a deploy closed. */
+/** [85] New this week ([118], Figma 30:3480 / 30:3508): the proposals that need an OK first, then what was recorded, then what a deploy closed. */
 export function ChangesView({changes, isAll, now, people, keys}: Props) {
   const at = new Date(now);
   const ago = (iso: string) => timeAgo(iso, at);
@@ -42,13 +43,13 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
   const shown = isAll ? groups : groups.slice(0, FACT_GROUPS_SHOWN);
   return (
     <PageFrame crumbs={[{label: 'Changes'}, {label: 'New this week'}]}>
-      <PageHeader title="New this week" description={description} />
+      <PageHeader title="New this week" description={description} actions={<CardLink label="Monitoring sources" href={settingsRoute(SETTINGS_SECTION.sources)} />} />
 
-      <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
+      <Card padding={0} style={{overflow: 'hidden'}}>
         <HStack gap={0} wrap="wrap">
-          <VStack gap={2} padding={6} style={{flex: '1 1 14rem', background: 'var(--color-background-muted)'}}>
-            <Heading level={2} style={{fontSize: 'var(--font-size-xl)'}}>
-              <Text type="display-1" display="block" hasTabularNumbers style={{fontSize: 'calc(var(--text-display-1-size) * 1.5)'}}>
+          <VStack gap={2} padding={5} style={{flex: '1 1 14rem', background: 'var(--color-background-muted)'}}>
+            <Heading level={2} style={{fontSize: 'var(--font-size-lg)'}}>
+              <Text type="display-1" display="block" hasTabularNumbers>
                 {changes.proposals.length}
               </Text>{' '}
               need your OK
@@ -58,10 +59,15 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
               {plural(changes.factCount, 'fact was', 'facts were')} recorded automatically and {plural(changes.resolved.length, 'notice was', 'notices were')} resolved by a deploy.
             </Text>
           </VStack>
+          {/* [118] Figma: a hairline between the count and the proposals. */}
+          <Divider orientation="vertical" />
           <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
             {changes.proposals.length === 0 ? (
-              <VStack padding={6}>
-                <Text color="secondary">Nothing needs your OK. A new service, app or environment a source finds will wait here for you.</Text>
+              <VStack gap={2} padding={6}>
+                <Heading level={3} style={{fontSize: 'var(--font-size-lg)'}}>
+                  You’re up to date
+                </Heading>
+                <Text color="secondary">A new service, app or environment a source finds will wait here for you.</Text>
               </VStack>
             ) : (
               <List aria-label="Needs your OK" hasDividers density="spacious">
@@ -75,6 +81,7 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
       </Card>
 
       <PanelCard title="Recorded automatically" subtitle="Facts from builds and sources. Nothing to decide." isFlush>
+        <SectionRule />
         {groups.length === 0 ? (
           <VStack paddingInline={5} paddingBlockEnd={5}>
             <Text color="secondary">Nothing recorded in the last {CHANGES_WINDOW_DAYS} days.</Text>
@@ -96,6 +103,7 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
       </PanelCard>
 
       <PanelCard title="Resolved by a deploy" subtitle="Closed for you when a build shipped the fix." isFlush>
+        <SectionRule />
         {changes.resolved.length === 0 ? (
           <VStack paddingInline={5} paddingBlockEnd={5}>
             <Text color="secondary">No notice was closed by a deploy this week.</Text>
@@ -126,6 +134,15 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
         )}
       </PanelCard>
     </PageFrame>
+  );
+}
+
+/** [118] Figma: a hairline under each card's title, inset to the card's padding. */
+function SectionRule() {
+  return (
+    <VStack paddingInline={5} paddingBlockEnd={4}>
+      <Divider />
+    </VStack>
   );
 }
 

@@ -43,7 +43,7 @@ export function textParam(params: SearchParams, name: string): string {
   return first(params[name]) ?? "";
 }
 
-/** `/settings?section=` → the section to open; anything unknown opens Monitoring sources. */
+/** `/settings?section=` → the section to open; anything unknown opens Sources and syncing. */
 export function settingsSection(value: string | string[] | undefined): SettingsSection {
   return oneOf(SETTINGS_SECTIONS, first(value)) ?? SETTINGS_SECTION.sources;
 }
