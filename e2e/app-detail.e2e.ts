@@ -14,12 +14,12 @@ test('the detail page leads with health drivers: header facts, open notices, wha
   }
   // [77] How fresh it is sits in the identity line ("… · checked 4 min ago"), where "Last checked" was.
   await expect(page.getByText(/ · checked /).first()).toBeVisible();
-  await expect(page.getByRole('heading', {name: 'Needs attention'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'Open notices'})).toBeVisible();
   await expect(page.getByRole('link', {name: 'Review notice'}).first()).toBeVisible();
   await expect(page.getByText('Runs on', {exact: true})).toBeVisible();
   await expect(page.getByText('Azure App Service, UK South')).toBeVisible();
 
-  // [77] "What lowers it" shows the top three deductions and how many more; "How the score works" shows every one.
+  // [77] "Contributing findings" (what lowers it) shows the top three deductions and how many more; "How the score works" shows every one.
   const score = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(score.getByText(/^\d+ more deductions?$/)).toBeVisible();
   await expect(score.getByText(/^−\d+$/)).toHaveCount(4);

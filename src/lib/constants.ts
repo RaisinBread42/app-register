@@ -168,6 +168,14 @@ export const APP_TAB = {
 export const APP_TABS = Object.values(APP_TAB);
 export type AppTab = (typeof APP_TABS)[number];
 
+/** [119] The edit application form's sections, as in-page anchors that "On this page" links to. */
+export const APP_FORM_SECTION = {
+  identity: 'identity-and-ownership',
+  licence: 'licence-and-dates',
+  runtime: 'runtime',
+} as const;
+export type AppFormSection = (typeof APP_FORM_SECTION)[keyof typeof APP_FORM_SECTION];
+
 /** Health filter of the applications list. */
 export const APP_HEALTH_FILTER = {
   /** Any score below healthy, or resting on out-of-date data. */

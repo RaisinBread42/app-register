@@ -39,10 +39,10 @@ async function appId(request: APIRequestContext, name: string): Promise<string> 
   return app.id;
 }
 
-/** [71][77] The score has its own card beside About (counts lead the hero); this reads that card. */
+/** [71][77] The score has its own card beside Business context (counts lead the hero); this reads that card. */
 const hero = (page: Page) => page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
-/** [77] The hero card, with Needs attention on its right. */
-const attention = (page: Page) => page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+/** [77][119] The hero card, "Open notices", with the notices as rows on its right. */
+const attention = (page: Page) => page.getByRole('heading', {level: 2, name: /^Open notices/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
 /** [77] The breadcrumb's "Applications", which replaced the "All applications" link and keeps the list as it was left. */
 const backToList = (page: Page) => page.getByRole('navigation', {name: 'Breadcrumb'}).getByRole('link', {name: 'Applications'});
 
@@ -76,7 +76,7 @@ test('ADV-E2 AC6: arrow keys, Home and End move between tabs; Enter opens one an
   await expect(page.getByRole('tab', {name: /^Dependencies/})).toBeFocused();
 });
 
-test('ADV-E3 AC6: at 360 px About and the Health score stack and nothing overflows its card', async ({page, request}) => {
+test('ADV-E3 AC6: at 360 px Business context and the Health score stack and nothing overflows its card', async ({page, request}) => {
   const id = await appId(request, 'Northwind Portal');
   await page.setViewportSize({width: 1280, height: 900});
   await page.goto(`/applications/${id}`);
@@ -86,9 +86,9 @@ test('ADV-E3 AC6: at 360 px About and the Health score stack and nothing overflo
   await page.screenshot({path: `${SHOTS}/adv29-detail-360.png`, fullPage: true});
   await expectNoHorizontalScroll(page);
 
-  // [77] The cards side by side at 1280 px are About and the Health score (the "Current status" card is gone).
+  // [77] The cards side by side at 1280 px are Business context and the Health score (the "Current status" card is gone).
   const box = async (locator: Locator) => (await locator.boundingBox())!;
-  const about = await box(page.getByRole('heading', {level: 2, name: 'About this application'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]'));
+  const about = await box(page.getByRole('heading', {level: 2, name: 'Business context'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]'));
   const score = await box(hero(page));
   const needs = await box(attention(page));
   const review = await box(attention(page).getByRole('link', {name: 'Review notice'}).first());
@@ -104,15 +104,15 @@ test('ADV-E3 AC6: at 360 px About and the Health score stack and nothing overflo
     scoreLabelRight: Math.round(scoreLabel.x + scoreLabel.width),
   };
   console.log('ADV-E3 360px layout:', JSON.stringify(layout));
-  expect.soft(layout.scoreLeft, '"Health score" sits below "About this application", not beside it').toBe(layout.aboutLeft);
-  expect.soft(layout.scoreTop, '"Health score" comes after "About this application"').toBeGreaterThanOrEqual(layout.aboutBottom);
-  expect.soft(layout.needsWidth, '"Needs attention" uses the phone width').toBeGreaterThan(280);
+  expect.soft(layout.scoreLeft, '"Health score" sits below "Business context", not beside it').toBe(layout.aboutLeft);
+  expect.soft(layout.scoreTop, '"Health score" comes after "Business context"').toBeGreaterThanOrEqual(layout.aboutBottom);
+  expect.soft(layout.needsWidth, '"Open notices" uses the phone width').toBeGreaterThan(280);
   expect.soft(layout.reviewRight, '"Review notice" stays inside its card').toBeLessThanOrEqual(layout.needsRight);
   expect.soft(layout.scoreLabelRight, 'the health score is on screen, not clipped past the right edge').toBeLessThanOrEqual(360);
   await expectNoAxeViolations(page);
 });
 
-test('ADV-E4 Verification: open a notice from "Needs attention", then Back returns to the application', async ({page}) => {
+test('ADV-E4 Verification: open a notice from "Open notices", then Back returns to the application', async ({page}) => {
   await page.goto('/applications');
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await expect(page.getByRole('heading', {level: 1, name: 'Northwind Portal'})).toBeVisible();
@@ -126,7 +126,7 @@ test('ADV-E4 Verification: open a notice from "Needs attention", then Back retur
   await expect(page.getByRole('tab', {name: /^Dependencies/, selected: true})).toBeVisible();
 });
 
-test('ADV-E5 acting on a notice, then Back: "Needs attention" shows the new status, not the old one', async ({page}) => {
+test('ADV-E5 acting on a notice, then Back: "Open notices" shows the new status, not the old one', async ({page}) => {
   await page.goto('/applications');
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   // [77] A row's meta line ("GHSA-… · OSV · found 20 min ago") says "Reviewing" once someone is on it; the title names the row.
@@ -216,7 +216,7 @@ test('ADV-E10 AC4: an unknown or repeated tab in the URL falls back safely', asy
 
 test('ADV-E11 AC5: "How the score works" toggles all deductions and says it is expanded; copy fits the count', async ({page, request}) => {
   await page.goto(`/applications/${await appId(request, 'Northwind Portal')}`);
-  // [77] "What lowers it" shows the top three as label and points (no "pts"); the toggle opens the full breakdown.
+  // [77] "Contributing findings" (what lowers it) shows the top three as label and points (no "pts"); the toggle opens the full breakdown.
   const card = hero(page);
   const toggle = card.getByRole('button', {name: 'How the score works'});
   const summary = card.getByText(/^−\d+$/);
@@ -284,7 +284,7 @@ test('ADV-E12 AC6: long names and values do not overflow at 360 px', async ({pag
   expect(overflowing, 'nothing is cut off past the right edge').toEqual([]);
 });
 
-test('ADV-E13 archived application: read-only, Activity shows the archive, Needs attention does not send you to the inbox', async ({page, request}) => {
+test('ADV-E13 archived application: read-only, Activity shows the archive, Open notices does not send you to the inbox', async ({page, request}) => {
   const id = await appId(request, 'Fleet Tracker');
   const before = (await allMatches(request)).filter((match) => match.app.id === id).length;
   await post(request, `/api/apps/${id}/archive`);
@@ -296,7 +296,7 @@ test('ADV-E13 archived application: read-only, Activity shows the archive, Needs
   await expect(page.getByRole('link', {name: 'Edit details'})).toHaveCount(0);
   const needs = await attention(page).innerText();
   const inbox = (await allMatches(request)).filter((match) => match.app.id === id).length;
-  console.log('ADV-E13 matches before archive:', before, '| in inbox after:', inbox, '| Needs attention:', needs.replace(/\n+/g, ' / '));
+  console.log('ADV-E13 matches before archive:', before, '| in inbox after:', inbox, '| Open notices:', needs.replace(/\n+/g, ' / '));
   await page.getByRole('tab', {name: 'Activity'}).click();
   await expect(page.getByText(/archived Fleet Tracker/)).toBeVisible();
   await expectNoAxeViolations(page);

@@ -195,8 +195,8 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, '
 
 /** The page's pressable elements filled in the primary style, by their text. */
 const primaries = (html: string) => (html.match(/<(a|button)[^>]*data-variant="primary"[^>]*data-astryx-pressable[^>]*>[\s\S]*?<\/(a|button)>/g) ?? []).map((button) => textOf(button).trim());
-/** [77] The text of the "Health score" card's summary: from its heading to "What lowers it". */
-const scoreCard = (text: string) => text.slice(text.indexOf('Health score'), text.indexOf('What lowers it'));
+/** [77][119] The text of the "Health score" card's summary: from its heading to "Contributing findings" (what lowers it). */
+const scoreCard = (text: string) => text.slice(text.indexOf('Health score'), text.indexOf('Contributing findings'));
 /** A severity breakdown badge's colour, found by its words (e.g. "Low and info 1"). */
 const badgeVariant = (html: string, label: string) => html.match(new RegExp(`data-variant="([a-z]+)" title="${label}"`))?.[1];
 
