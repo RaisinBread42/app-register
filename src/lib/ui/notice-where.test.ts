@@ -26,7 +26,7 @@ describe('[150] where it runs', () => {
     const repository = (fix: RepositoryFix, versions?: string[]) => whereItRunsLine({...where(fix, versions), deploy: null}, 'cross-spawn', NOW);
     expect(repository(REPOSITORY_FIX.same, ['7.0.6'])).toBe('develop has it too: fix it there.');
     expect(repository(REPOSITORY_FIX.gone, [])).toBe('develop no longer has cross-spawn: release develop to production to clear this.');
-    expect(repository(REPOSITORY_FIX.other, ['0.20.4'])).toBe('develop has cross-spawn 0.20.4, not known to fix this.');
+    expect(repository(REPOSITORY_FIX.other, ['0.20.4'])).toBe('develop has cross-spawn 0.20.4; App Register cannot confirm it fixes this: check before releasing.');
   });
 
   it('with no branch or a commit that is not a git commit, names neither; with nothing known, there is no line', () => {
@@ -39,7 +39,7 @@ describe('[150] where it runs', () => {
     expect(whereItRunsLine(null, 'xlsx', NOW)).toBeNull();
   });
 
-  it('AC5: the copied fix instructions say where each package runs, per notice when the repository fixes some advisories and not others', () => {
+  it('AC5: the copied fix instructions say where each package runs, per notice when the repository fixes some advisories and not others, and to release the branch rather than change code when it fixes them all', () => {
     const row = (id: string, whereItRuns: WhereItRuns) => {
       const match: NoticeMatch = {
         id: `m-${id}`,
@@ -66,8 +66,15 @@ describe('[150] where it runs', () => {
     const same = fixInstructions({app, rows: [row('GHSA-1', where(REPOSITORY_FIX.fixed, ['8.1.3'])), row('GHSA-2', where(REPOSITORY_FIX.fixed, ['8.1.3']))], now: NOW});
     expect(same).toContain('- Where: In production (release branch, commit 859c897), deployed 8 h ago. develop already has tar 8.1.3: release develop to production to clear this.');
     expect(same.match(/Where:/g)).toHaveLength(1);
+    // The fix is confirmed waiting on develop for every advisory: no code change, release develop instead.
+    expect(same).toContain('1. Do not change the code: develop already has a version at or above every fix the advisory feed lists for these advisories.');
+    expect(same).toContain('2. Release develop to production instead.');
+    expect(same).not.toContain('Open a pull request');
     const mixed = fixInstructions({app, rows: [row('GHSA-1', where(REPOSITORY_FIX.fixed, ['7.5.24'])), row('GHSA-2', where(REPOSITORY_FIX.other, ['7.5.24']))], now: NOW});
     expect(mixed).toContain('  - Where: In production (release branch, commit 859c897), deployed 8 h ago. develop already has tar 7.5.24: release develop to production to clear this.');
-    expect(mixed).toContain('  - Where: In production (release branch, commit 859c897), deployed 8 h ago. develop has tar 7.5.24, not known to fix this.');
+    expect(mixed).toContain('  - Where: In production (release branch, commit 859c897), deployed 8 h ago. develop has tar 7.5.24; App Register cannot confirm it fixes this: check before releasing.');
+    // Not confirmed for every advisory: the usual code-change steps.
+    expect(mixed).toContain('Open a pull request that changes nothing unrelated.');
+    expect(mixed).not.toContain('Do not change the code');
   });
 });

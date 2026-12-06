@@ -1,11 +1,9 @@
-import {and, desc, eq, gte, inArray, isNotNull, sql} from 'drizzle-orm';
+import {and, desc, eq, inArray, isNotNull, sql} from 'drizzle-orm';
 import {
   ADVISORY_SOURCE,
   BRANCH_NAME_PATTERN,
   DEPLOY_ENVIRONMENT_PRODUCTION,
-  DEPLOYS_ARE_TRUTH_DAYS,
   INDIRECT_VERSIONS_SEPARATOR,
-  MS_PER_DAY,
   REPOSITORY_FIX,
   type RepositoryFix,
 } from '@/lib/constants';
@@ -26,7 +24,7 @@ import {isAtLeast} from './package-versions';
  * worked out on read from the app's latest production deploy report and its repository's last read, never stored.
  */
 export type WhereItRuns = {
-  /** The latest production deploy report, while deploys say what runs (DEPLOYS_ARE_TRUTH_DAYS); null otherwise. */
+  /** The newest production deploy report of the package's deploy component when known, else the app's newest; null with none. */
   deploy: {environment: string; branch: string | null; commit: string; deployedAt: Date} | null;
   /** What the repository's last read has of the package; null when no read recorded its lockfile's versions. */
   repository: {branch: string | null; readAt: Date; versions: string[]; fix: RepositoryFix} | null;
@@ -37,7 +35,8 @@ export type WhereQuestion = {key: string; appId: string; component: string; vers
 
 /**
  * What the repository has against what is affected: the affected version itself (`same`), not the package (`gone`),
- * only versions at or above every fixed version known (`fixed`), or something else (`other`).
+ * only versions at or above the highest fixed version OSV lists over every affected range (`fixed`), or something
+ * App Register cannot confirm fixes it (`other`): a version past one range's fix can sit in a later range.
  */
 export function repositoryFix(affected: string[], inRepository: string[], fixedVersions: string[]): RepositoryFix {
   if (inRepository.length === 0) {
@@ -57,15 +56,16 @@ const nameKey = (appId: string, name: string) => `${appId}:${lower(name)}`;
 const advisoryKey = (appId: string, name: string, advisoryId: string) => `${nameKey(appId, name)}:${advisoryId}`;
 
 /** The answer for each question, by its key. */
-export async function whereItRuns(db: AppDatabase, workspaceId: string, questions: WhereQuestion[], now = new Date()): Promise<Map<string, WhereItRuns>> {
+export async function whereItRuns(db: AppDatabase, workspaceId: string, questions: WhereQuestion[]): Promise<Map<string, WhereItRuns>> {
   if (questions.length === 0) {
     return new Map();
   }
   const appIds = [...new Set(questions.map((question) => question.appId))];
   const names = [...new Set(questions.map((question) => lower(question.component)))];
   const advisoryIds = [...new Set(questions.map((question) => question.advisoryId))];
-  const [deploys, repositories, versions, fixes] = await Promise.all([
-    latestProductionDeploys(db, workspaceId, appIds, now),
+  const [deploys, components, repositories, versions, fixes] = await Promise.all([
+    latestProductionDeploys(db, workspaceId, appIds),
+    deployComponents(db, workspaceId, appIds, names),
     readRepositories(db, workspaceId, appIds),
     repositoryVersions(db, workspaceId, appIds, names),
     fixedVersions(db, workspaceId, appIds, advisoryIds),
@@ -79,7 +79,7 @@ export async function whereItRuns(db: AppDatabase, workspaceId: string, question
       return [
         question.key,
         {
-          deploy: deploys.get(question.appId) ?? null,
+          deploy: deploys.get(`${question.appId}:${components.get(nameKey(question.appId, question.component))}`) ?? deploys.get(question.appId) ?? null,
           repository: repository ? {...repository, versions: inRepository, fix: repositoryFix(affected, inRepository, fixed)} : null,
         },
       ];
@@ -87,21 +87,44 @@ export async function whereItRuns(db: AppDatabase, workspaceId: string, question
   );
 }
 
-/** Each app's latest production deploy report within DEPLOYS_ARE_TRUTH_DAYS. */
-async function latestProductionDeploys(db: AppDatabase, workspaceId: string, appIds: string[], now: Date): Promise<Map<string, NonNullable<WhereItRuns['deploy']>>> {
+/**
+ * The newest production deploy report of each app's deploy components, by `appId:component`, and each app's newest
+ * of all, by `appId`.
+ */
+async function latestProductionDeploys(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<Map<string, NonNullable<WhereItRuns['deploy']>>> {
   const rows = await db
-    .selectDistinctOn([deployReports.appId], {appId: deployReports.appId, environment: deployReports.environment, branch: deployReports.branch, commit: deployReports.commitSha, deployedAt: deployReports.receivedAt})
+    .selectDistinctOn([deployReports.appId, deployReports.component], {
+      appId: deployReports.appId,
+      component: deployReports.component,
+      environment: deployReports.environment,
+      branch: deployReports.branch,
+      commit: deployReports.commitSha,
+      deployedAt: deployReports.receivedAt,
+    })
     .from(deployReports)
-    .where(
-      and(
-        eq(deployReports.workspaceId, workspaceId),
-        inArray(deployReports.appId, appIds),
-        eq(deployReports.environment, DEPLOY_ENVIRONMENT_PRODUCTION),
-        gte(deployReports.receivedAt, new Date(now.getTime() - DEPLOYS_ARE_TRUTH_DAYS * MS_PER_DAY)),
-      ),
-    )
-    .orderBy(deployReports.appId, desc(deployReports.receivedAt));
-  return new Map(rows.map(({appId, ...deploy}) => [appId, {...deploy, branch: plainBranch(deploy.branch)}]));
+    .where(and(eq(deployReports.workspaceId, workspaceId), inArray(deployReports.appId, appIds), eq(deployReports.environment, DEPLOY_ENVIRONMENT_PRODUCTION)))
+    .orderBy(deployReports.appId, deployReports.component, desc(deployReports.receivedAt));
+  const deploys = new Map<string, NonNullable<WhereItRuns['deploy']>>();
+  for (const {appId, component, ...row} of rows) {
+    const deploy = {...row, branch: plainBranch(row.branch)};
+    deploys.set(`${appId}:${component}`, deploy);
+    const newest = deploys.get(appId);
+    if (!newest || newest.deployedAt < deploy.deployedAt) deploys.set(appId, deploy);
+  }
+  return deploys;
+}
+
+/** The deploy component whose production report last listed each asked-for package, direct or indirect, by app and name. */
+async function deployComponents(db: AppDatabase, workspaceId: string, appIds: string[], names: string[]): Promise<Map<string, string>> {
+  const [direct, indirect] = await Promise.all(
+    [appDependencies, appIndirectPackages].map((table) =>
+      db
+        .select({appId: table.appId, name: table.name, component: table.deployComponent})
+        .from(table)
+        .where(and(eq(table.workspaceId, workspaceId), inArray(table.appId, appIds), inArray(sql`lower(${table.name})`, names), isNotNull(table.deployComponent))),
+    ),
+  );
+  return new Map([...indirect, ...direct].map((row) => [nameKey(row.appId, row.name), row.component!]));
 }
 
 /** Each app whose repository's last read recorded its lockfile's versions: the branch read and when. */
@@ -130,11 +153,11 @@ async function repositoryVersions(db: AppDatabase, workspaceId: string, appIds: 
   return groupBy(rows.map((row) => [nameKey(row.appId, row.name), row.version]));
 }
 
-/** The fixed versions OSV gave for each advisory on the app's package (direct or indirect), by app, name and advisory. */
+/** The highest fixed version OSV gave for each advisory on the app's package (direct or indirect), by app, name and advisory. */
 async function fixedVersions(db: AppDatabase, workspaceId: string, appIds: string[], advisoryIds: string[]): Promise<Map<string, string[]>> {
   const [direct, indirect] = await Promise.all([
     db
-      .select({appId: appDependencies.appId, name: appDependencies.name, advisoryId: dependencyAdvisories.advisoryId, fixed: dependencyAdvisories.fixedVersion})
+      .select({appId: appDependencies.appId, name: appDependencies.name, advisoryId: dependencyAdvisories.advisoryId, fixed: dependencyAdvisories.highestFixedVersion})
       .from(dependencyAdvisories)
       .innerJoin(appDependencies, eq(appDependencies.id, dependencyAdvisories.dependencyId))
       .where(
@@ -143,11 +166,11 @@ async function fixedVersions(db: AppDatabase, workspaceId: string, appIds: strin
           inArray(appDependencies.appId, appIds),
           eq(dependencyAdvisories.source, ADVISORY_SOURCE.osv),
           inArray(dependencyAdvisories.advisoryId, advisoryIds),
-          isNotNull(dependencyAdvisories.fixedVersion),
+          isNotNull(dependencyAdvisories.highestFixedVersion),
         ),
       ),
     db
-      .select({appId: appIndirectPackages.appId, name: appIndirectPackages.name, advisoryId: indirectPackageAdvisories.advisoryId, fixed: indirectPackageAdvisories.fixedVersion})
+      .select({appId: appIndirectPackages.appId, name: appIndirectPackages.name, advisoryId: indirectPackageAdvisories.advisoryId, fixed: indirectPackageAdvisories.highestFixedVersion})
       .from(indirectPackageAdvisories)
       .innerJoin(appIndirectPackages, eq(appIndirectPackages.id, indirectPackageAdvisories.packageId))
       .where(
@@ -155,7 +178,7 @@ async function fixedVersions(db: AppDatabase, workspaceId: string, appIds: strin
           eq(indirectPackageAdvisories.workspaceId, workspaceId),
           inArray(appIndirectPackages.appId, appIds),
           inArray(indirectPackageAdvisories.advisoryId, advisoryIds),
-          isNotNull(indirectPackageAdvisories.fixedVersion),
+          isNotNull(indirectPackageAdvisories.highestFixedVersion),
         ),
       ),
   ]);

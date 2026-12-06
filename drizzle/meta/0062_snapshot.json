@@ -1,5 +1,5 @@
 {
-  "id": "b4d2754f-cf5c-4e3f-9a40-59e1f95db3bc",
+  "id": "cd44ea8c-dc96-4ac1-91a1-246f8bfe7f8d",
   "prevId": "38bdd4ba-d91b-4458-bd4b-c4e52d805b1f",
   "version": "7",
   "dialect": "postgresql",
@@ -10876,6 +10876,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "highest_fixed_version": {
+          "name": "highest_fixed_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "position": {
           "name": "position",
           "type": "integer",
@@ -15066,6 +15072,12 @@
         },
         "fixed_version": {
           "name": "fixed_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "highest_fixed_version": {
+          "name": "highest_fixed_version",
           "type": "text",
           "primaryKey": false,
           "notNull": false

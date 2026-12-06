@@ -81,15 +81,12 @@ function field(value: unknown, label: string, fallback?: string): string {
   return text;
 }
 
-/** [150] The optional branch: left out (or empty, as a CI variable can be) it is none; otherwise a plain branch name, or a 400. */
+/**
+ * [150] The optional branch, kept only when it is a plain branch name App Register can show. Anything else (left out,
+ * empty, or a name git allows but the pattern does not) is recorded as none: a branch never refuses a report.
+ */
 function branchName(value: unknown): string | null {
-  if (value === undefined || value === null || value === '') {
-    return null;
-  }
-  if (typeof value !== 'string' || !BRANCH_NAME_PATTERN.test(value)) {
-    throw new ValidationError(`branch: a branch name of 1 to ${DEPLOY_FIELD_MAX_LENGTH} letters, digits and . _ / + -`);
-  }
-  return value;
+  return typeof value === 'string' && BRANCH_NAME_PATTERN.test(value) ? value : null;
 }
 
 /** One listed package, held to npm's naming rule and to a version with no whitespace or control characters. */

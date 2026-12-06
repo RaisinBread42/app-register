@@ -1023,6 +1023,8 @@ export const indirectPackageAdvisories = pgTable(
     severity: text('severity').$type<AdvisorySeverity>().notNull(),
     summary: text('summary').notNull().default(''),
     fixedVersion: text('fixed_version'),
+    /** [150] The highest version OSV lists as fixing it, over every affected range: a repository at or above it has the fix. */
+    highestFixedVersion: text('highest_fixed_version'),
     position: integer('position').notNull(),
     createdAt: createdAt(),
   },
@@ -1152,6 +1154,8 @@ export const dependencyAdvisories = pgTable(
     summary: text('summary').notNull().default(''),
     /** [150] The first version OSV says fixes it for this dependency's version; null when it names none, or recorded by hand. */
     fixedVersion: text('fixed_version'),
+    /** [150] The highest version OSV lists as fixing it, over every affected range: a repository at or above it has the fix. */
+    highestFixedVersion: text('highest_fixed_version'),
     position: integer('position').notNull(),
     createdAt: createdAt(),
   },

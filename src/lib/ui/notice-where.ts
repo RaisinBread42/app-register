@@ -39,6 +39,6 @@ function repositorySentence(repository: WhereItRuns['repository'], component: st
     case REPOSITORY_FIX.gone:
       return `${where} no longer has ${component}: ${release}.`;
     default:
-      return `${where} has ${versions}, not known to fix this.`;
+      return `${where} has ${versions}; App Register cannot confirm it fixes this: check before releasing.`;
   }
 }

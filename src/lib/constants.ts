@@ -2433,13 +2433,13 @@ export const LAST_DEPLOYED_MAX_ENVIRONMENTS = 4;
 export const SHORT_COMMIT_LENGTH = 7;
 /**
  * [150] A branch name a deploy report or a repository read may name: letters, digits and `. _ / + -`, as git branches
- * are in practice. Anything else is refused by the API, and never shown or put in an AI agent's instructions.
+ * are in practice. Anything else is recorded as none by the API, and never shown or put in an AI agent's instructions.
  */
 export const BRANCH_NAME_PATTERN = new RegExp(`^[A-Za-z0-9._/+-]{1,${DEPLOY_FIELD_MAX_LENGTH}}$`);
 /**
  * [150] What the linked repository's last read has of a package that a production advisory names: a version at or
- * above the advisory's fixed one (`fixed`), the affected version itself (`same`), not the package at all (`gone`), or
- * another version not known to fix it (`other`).
+ * above the highest fixed version OSV lists for the advisory (`fixed`), the affected version itself (`same`), not the
+ * package at all (`gone`), or another version App Register cannot confirm fixes it (`other`).
  */
 /** [150] A full or short git commit: only such a commit is named in a notice's "where it runs" line. */
 export const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;

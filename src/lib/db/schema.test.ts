@@ -1113,19 +1113,21 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0058));
   });
 
-  it('[150] migration 0062 only adds the repository package versions and two nullable columns; an app holds each name and version once; its rollback drops just those and keeps every app and package', async () => {
+  it('[150] migration 0062 only adds the repository package versions and four nullable columns; an app holds each name and version once; its rollback drops just those and keeps every app and package', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const added = async () =>
       (
         await t.client.query<{column: string; is_nullable: string}>(
-          `select table_name || '.' || column_name as column, is_nullable from information_schema.columns where (table_name, column_name) in (('deploy_reports', 'branch'), ('dependency_advisories', 'fixed_version')) order by 1`,
+          `select table_name || '.' || column_name as column, is_nullable from information_schema.columns where (table_name, column_name) in (('deploy_reports', 'branch'), ('dependency_advisories', 'fixed_version'), ('dependency_advisories', 'highest_fixed_version'), ('indirect_package_advisories', 'highest_fixed_version')) order by 1`,
         )
       ).rows;
     const count = async (sql: string) => (await t.client.query<{n: number}>(sql)).rows[0].n;
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0062));
     expect(await added()).toEqual([
       {column: 'dependency_advisories.fixed_version', is_nullable: 'YES'},
+      {column: 'dependency_advisories.highest_fixed_version', is_nullable: 'YES'},
       {column: 'deploy_reports.branch', is_nullable: 'YES'},
+      {column: 'indirect_package_advisories.highest_fixed_version', is_nullable: 'YES'},
     ]);
     const {appId} = await seedWorkspace(t, t.workspaceId);
     const version = `insert into app_repository_packages (id, workspace_id, app_id, name, version) values ($1, $2, $3, $4, $5)`;

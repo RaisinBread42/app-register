@@ -41,7 +41,7 @@ import {packageKey, type IndirectPackage} from './lockfile-tree';
  * An advisory found on an indirect package, with the first version OSV lists as fixing it there (null: it lists none),
  * and (AC8) the Not affected record that applies to it on that package and version, if any.
  */
-export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null};
+export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null; highestFixedVersion?: string | null};
 
 /** An indirect package with the direct packages that bring it in (up to INDIRECT_VIA_MAX of `viaCount`) and its advisories. */
 export type IndirectPackageRecord = AppIndirectPackageRow & {via: string[]; advisories: IndirectAdvisory[]};
@@ -443,7 +443,7 @@ async function advisoriesOf(db: AppDatabase, ids: string[]): Promise<Map<string,
     for (const {advisory: row, alias} of rows) {
       let advisory = byRowId.get(row.id);
       if (!advisory) {
-        advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId), fixedVersion: row.fixedVersion};
+        advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId), fixedVersion: row.fixedVersion, highestFixedVersion: row.highestFixedVersion};
         byRowId.set(row.id, advisory);
         byPackage.set(row.packageId, [...(byPackage.get(row.packageId) ?? []), advisory]);
       }
@@ -465,7 +465,7 @@ export async function replaceIndirectAdvisories(tx: AppDatabase, workspaceId: st
   }
   const rows = found.flatMap(({packageId, advisories}) =>
     advisories.map((advisory, position) => ({
-      row: {id: newId(), workspaceId, packageId, advisoryId: advisory.id, severity: advisory.severity, summary: advisory.summary, fixedVersion: advisory.fixedVersion, position},
+      row: {id: newId(), workspaceId, packageId, advisoryId: advisory.id, severity: advisory.severity, summary: advisory.summary, fixedVersion: advisory.fixedVersion, highestFixedVersion: advisory.highestFixedVersion ?? null, position},
       aliases: advisory.aliases,
     })),
   );
