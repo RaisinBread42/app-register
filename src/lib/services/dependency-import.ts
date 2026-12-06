@@ -11,13 +11,16 @@ import {UNCHECKED} from './dependency-health';
 import {ValidationError} from './errors';
 import {stripRange} from './package-versions';
 import {isPlainObject} from './validation';
+import {applyIndirectPackages, recordIndirectChange} from './indirect-packages';
+import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from './lockfile-tree';
 import {recordDriftBeforeEdit} from './score-history';
 
 /**
  * Import of an npm `package.json` or `package-lock.json`: the request body is
- * the file itself. Only direct dependencies are taken. A lockfile (npm 7+) gives
+ * the file itself. The direct dependencies are the app's dependencies. A lockfile (npm 7+) gives
  * the exact installed versions; a package.json gives its ranges with the
- * operators stripped (`^16.4.6` → `16.4.6`).
+ * operators stripped (`^16.4.6` → `16.4.6`). [130] A lockfile also gives the indirect runtime
+ * packages (`lockfile-tree.ts`), kept apart in `indirect-packages.ts`.
  */
 
 export type ImportedPackage = {name: string; currentVersion: string; isDev: boolean};
@@ -48,12 +51,21 @@ const NOT_A_PACKAGE_FILE =
 
 /** The direct dependencies a package file lists, each once, under its real package name. */
 export function parsePackageFile(text: string): ImportedPackage[] {
+  return readPackages(text).packages;
+}
+
+/**
+ * [130] What a package file gives: its direct dependencies and, for a lockfile, its indirect runtime packages with the
+ * direct ones that bring each in. `indirect` is null for a package.json, which cannot say what is installed.
+ */
+export function readPackages(text: string): {packages: ImportedPackage[]; indirect: IndirectPackage[] | null} {
   if (Buffer.byteLength(text) > DEPENDENCY_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
   }
-  const {root, installed} = readPackageFile(text);
+  const {root, installed, isLockfile} = readPackageFile(text);
 
   const packages = new Map<string, ImportedPackage>();
+  const direct: DirectInstall[] = [];
   for (const {key, isDev} of SECTIONS) {
     const inSection = new Set<string>();
     for (const [listedAs, range] of Object.entries(ranges(root[key], key))) {
@@ -64,9 +76,12 @@ export function parsePackageFile(text: string): ImportedPackage[] {
       }
       inSection.add(nameKey);
       packages.set(nameKey, {name, currentVersion, isDev});
+      direct.push({listedAs, name, version: currentVersion, isDev});
     }
   }
-  return [...packages.values()];
+  // A name in several lists counts as the last list has it: a runtime dependency wins over a dev one.
+  const runtime = direct.map((item) => ({...item, isDev: packages.get(item.name.toLowerCase())!.isDev}));
+  return {packages: [...packages.values()], indirect: isLockfile ? indirectRuntimePackages(installed, runtime) : null};
 }
 
 /** [85] One package that an import or a deploy report added, removed or moved to another version. */
@@ -156,10 +171,19 @@ export async function importDependencies(
   fileText: string,
   options: ApplyOptions = {},
 ): Promise<ImportSummary> {
+  const {packages, indirect} = readPackages(fileText);
   await recordDriftBeforeEdit(db, workspaceId, appId);
   return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
-    return (await applyPackages(tx, workspaceId, appId, parsePackageFile(fileText), options)).summary;
+    const {summary} = await applyPackages(tx, workspaceId, appId, packages, options);
+    // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are.
+    if (indirect !== null) {
+      const changed = await applyIndirectPackages(tx, workspaceId, appId, indirect, options);
+      if (options.changeSource) {
+        await recordIndirectChange(tx, workspaceId, appId, changed, options.changeSource);
+      }
+    }
+    return summary;
   });
 }
 
@@ -221,7 +245,7 @@ export async function applyPackages(
  * section, or has at least one of the dependency lists (an empty one counts).
  * Anything else is refused, so a stray JSON file can never empty an app's dependencies.
  */
-function readPackageFile(text: string): {root: Record<string, unknown>; installed: Installed} {
+function readPackageFile(text: string): {root: Record<string, unknown>; installed: Installed; isLockfile: boolean} {
   let file: unknown;
   try {
     file = JSON.parse(text);
@@ -238,12 +262,12 @@ function readPackageFile(text: string): {root: Record<string, unknown>; installe
         'This package-lock.json has no "packages" section: create it with npm 7 or newer, or send package.json',
       );
     }
-    return {root, installed: file.packages};
+    return {root, installed: file.packages, isLockfile: true};
   }
   if (SECTIONS.every(({key}) => file[key] === undefined)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);
   }
-  return {root: file, installed: {}};
+  return {root: file, installed: {}, isLockfile: false};
 }
 
 /** A `{name: range}` section, or a 400 when it is anything else. */

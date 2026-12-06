@@ -11,6 +11,7 @@ import * as appDependency from '@/app/api/apps/[id]/dependencies/[dependencyId]/
 import * as appDependencyImport from '@/app/api/apps/[id]/dependencies/import/route';
 import * as appDependencyRefresh from '@/app/api/apps/[id]/dependencies/refresh/route';
 import * as appDependencies from '@/app/api/apps/[id]/dependencies/route';
+import * as appIndirectPackages from '@/app/api/apps/[id]/indirect-packages/route';
 import * as appHostingEntry from '@/app/api/apps/[id]/hosting/[hostingId]/route';
 import * as appHostingRefresh from '@/app/api/apps/[id]/hosting/refresh/route';
 import * as appHosting from '@/app/api/apps/[id]/hosting/route';
@@ -237,6 +238,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/dependencies/import': appDependencyImport,
   '/api/apps/{id}/dependencies/refresh': appDependencyRefresh,
   '/api/apps/{id}/dependencies/{dependencyId}': appDependency,
+  '/api/apps/{id}/indirect-packages': appIndirectPackages,
   '/api/apps/{id}/hosting': appHosting,
   // Before `{hostingId}`: a fixed segment wins over a parameter, as in Next.js.
   '/api/apps/{id}/hosting/refresh': appHostingRefresh,

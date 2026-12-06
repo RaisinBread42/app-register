@@ -299,6 +299,7 @@ import {
   BOARD_ACTION_STATUSES,
   BOARD_TITLE_MAX_LENGTH,
 } from '@/lib/constants';
+import {INDIRECT_VIA_MAX} from '@/lib/constants';
 import {
   CIMA_REPORT_KINDS,
   CSV_CONTENT_TYPE,
@@ -923,6 +924,7 @@ const schemas = {
     ...appProperties,
     alerts: {type: 'array', items: ref('NoticeAlert')},
     dependencies: {type: 'array', items: ref('Dependency')},
+    indirectPackages: ref('IndirectSummary'),
     hosting: {type: 'array', items: ref('Hosting')},
     contractHistory: {type: 'array', items: ref('ContractVersion'), description: 'Every version of the contract, newest first'},
     contractDecisions: {type: 'array', items: decision, description: 'Every decision recorded at a deadline, newest first'},
@@ -1002,6 +1004,34 @@ const schemas = {
     severity: {type: 'string', enum: [...ADVISORY_SEVERITIES]},
     summary: text,
     url: {type: 'string', format: 'uri'},
+  }),
+  /** [130] An advisory on an indirect package, with the version to move to. */
+  IndirectAdvisory: strict({
+    id: {...text, examples: ['GHSA-p6mc-m468-83gw']},
+    aliases: {type: 'array', items: text},
+    severity: {type: 'string', enum: [...ADVISORY_SEVERITIES], description: 'critical and high count as on a direct dependency; medium and low are shown only'},
+    summary: text,
+    url: {type: 'string', format: 'uri'},
+    fixedVersion: {...nullable('string'), description: 'The first version OSV lists as fixing it above the one installed; null when it lists none'},
+  }),
+  /** [130] A package the lockfile installs that is not a direct dependency: read-only, OSV-checked, no Update available. */
+  IndirectPackage: strict({
+    id,
+    name: text,
+    version: {...text, description: 'The exact version installed; one entry per name and version'},
+    via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text, description: `The direct runtime dependencies that bring it in (at most ${INDIRECT_VIA_MAX})`},
+    viaCount: {...count, description: 'How many direct runtime dependencies bring it in, when more than via lists'},
+    advisories: {type: 'array', items: ref('IndirectAdvisory')},
+    checkedAt: {...nullable('string', {format: 'date-time'}), description: 'When OSV last answered for this name and version; null until then'},
+    checkError: {type: ['string', 'null'], enum: [...DEPENDENCY_CHECK_ERRORS, null]},
+    isAtRisk: {type: 'boolean', description: 'A critical or high advisory makes it count in the status, at-risk counts, score and notices'},
+  }),
+  /** [130] What the app detail answer shows of its indirect packages. */
+  IndirectSummary: strict({
+    readAt: {...nullable('string', {format: 'date-time'}), description: 'When a package-lock.json (npm 7 or later) last gave them; null when none has, so they are unknown'},
+    count: {...count, description: 'Indirect packages read'},
+    atRisk: {...count, description: 'Those with a critical or high advisory'},
+    withAdvisories: {type: 'array', items: ref('IndirectPackage'), description: 'Every one with an advisory, at risk first; the full list is GET /api/apps/{id}/indirect-packages'},
   }),
   Deduction: strict({
     dimension: {type: 'string', enum: [...HEALTH_DIMENSIONS]},
@@ -2851,6 +2881,22 @@ export const openApiSpec = {
         responses: {204: {description: 'Removed'}, 401: errors[401], 403: errors[403], 404: errors[404]},
       },
     },
+    '/api/apps/{id}/indirect-packages': {
+      get: {
+        summary: "[130] An app's indirect runtime packages, from its lockfile, at risk first",
+        description:
+          'What the last package-lock.json (an import, a repository read or a production deploy report) installs besides the direct dependencies, ' +
+          'once per name and version, without dev or devOptional packages, each with the direct dependencies that bring it in. Read-only. ' +
+          'A package that is also a direct dependency at the same version is listed as direct only.',
+        parameters: [appId],
+        responses: {
+          200: json(strict({indirectPackages: {type: 'array', items: ref('IndirectPackage')}}), 'Indirect packages'),
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+        },
+      },
+    },
     '/api/apps/{id}/hosting': {
       get: {
         summary: 'Where an app runs',
@@ -3261,7 +3307,10 @@ export const openApiSpec = {
           `Only a ${DEPLOY_ENVIRONMENT_PRODUCTION} report (the default) changes the app's packages; another environment's is recorded as facts only. A report removes only packages its component (default ${DEPLOY_COMPONENT_DEFAULT}) reported before. ` +
           'A notice closes only when the check that follows finds its advisory no longer applies to the deployed version. ' +
           `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters. ` +
-          'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal.',
+          'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal. ' +
+          `[130] Optional indirectPackages: the build's indirect runtime packages, held to the same rules and cap as packages, each with via (at most ${INDIRECT_VIA_MAX} direct package names that bring it in) and viaCount; ` +
+          'a production report replaces the app\'s indirect packages of its component with them, another environment\'s is recorded as one fact, and a report without the list leaves them as they are. ' +
+          '400 for the same name and version twice, or a via or viaCount that breaks those rules. One that is also a direct package at the same version is counted once, as direct.',
         parameters: [pathId('id', 'App id')],
         requestBody: {
           required: true,
@@ -3274,6 +3323,20 @@ export const openApiSpec = {
                   component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
                   packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
+                  indirectPackages: {
+                    type: 'array',
+                    maxItems: DEPLOY_REPORT_MAX_PACKAGES,
+                    items: input(
+                      {
+                        ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]},
+                        name: text,
+                        version: text,
+                        via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text},
+                        viaCount: {type: 'integer', minimum: 0},
+                      },
+                      ['ecosystem', 'name', 'version'],
+                    ),
+                  },
                 },
                 ['buildId', 'commit', 'packages'],
               ),

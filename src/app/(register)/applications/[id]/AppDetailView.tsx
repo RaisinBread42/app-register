@@ -40,6 +40,7 @@ import {
 } from '@/lib/constants';
 import type {Access, AppDetail, AuditEvent, Deduction, Health, HostingCatalog, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {attentionMeta, checkedAgo, checkedCoverageLine, contractLine, deductionTone, environmentsLine, firstToFix, isPackageAtRisk, repositoryLabel, runsOn} from '@/lib/ui/app-detail';
+import {atRiskCount} from '@/lib/ui/indirect-packages';
 import {
   CHECK_FAILED,
   CRITICALITY_LABEL,
@@ -159,7 +160,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
   const isArchived = app.archivedAt !== null;
   const rows = notices === null ? null : inboxRows(notices, DEFAULT_INBOX_VIEW, today).filter((row) => row.match.app.id === app.id);
   const setup = setupChecklist(app);
-  const atRisk = app.dependencies.filter((dependency) => isPackageAtRisk(dependency, rows ?? [])).length;
+  const atRisk = atRiskCount(app.dependencies.filter((dependency) => isPackageAtRisk(dependency, rows ?? [])).length, app.indirectPackages);
   const relationshipCount = relationships ? relationships.dependsOn.length + relationships.usedBy.length : null;
   const tabLabel: Record<AppTab, string> = {
     ...TAB_NAME,

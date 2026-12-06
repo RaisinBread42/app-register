@@ -28,6 +28,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appDependencies,
   schema.dependencyAdvisories,
   schema.dependencyAdvisoryAliases,
+  // [130] Indirect packages from the lockfile, with what brings each in and its advisories.
+  schema.appIndirectReads,
+  schema.appIndirectPackages,
+  schema.appIndirectPackageVias,
+  schema.indirectPackageAdvisories,
+  schema.indirectAdvisoryAliases,
   schema.appHosting,
   schema.hostingIncidents,
   schema.notices,

@@ -3,7 +3,8 @@ import type {Fetch} from '../package-sources';
 
 /** Test-only: a `fetch` that answers like the npm registry and OSV.dev, and records what it was asked. */
 
-export type FakeAdvisory = {id: string; severity?: string; summary?: string; aliases?: string[]; withdrawn?: string};
+/** [130] `fixed`: package name → the versions OSV lists as fixing the advisory for it. */
+export type FakeAdvisory = {id: string; severity?: string; summary?: string; aliases?: string[]; withdrawn?: string; fixed?: Record<string, string[]>};
 
 export type FakeRegistry = {
   /** Package name → latest version. A name not listed answers 404. */
@@ -50,8 +51,12 @@ export function fakeRegistry(registry: FakeRegistry): {fetch: Fetch; requests: R
     if (!advisory) {
       return Response.json({code: 5, message: 'Bug not found.'}, {status: 404});
     }
-    const {severity, ...rest} = advisory;
-    return Response.json({...rest, database_specific: severity ? {severity} : {}});
+    const {severity, fixed, ...rest} = advisory;
+    const affected = Object.entries(fixed ?? {}).map(([name, versions]) => ({
+      package: {ecosystem: 'npm', name},
+      ranges: [{type: 'SEMVER', events: [{introduced: '0'}, ...versions.map((version) => ({fixed: version}))]}],
+    }));
+    return Response.json({...rest, affected, database_specific: severity ? {severity} : {}});
   };
   return {fetch, requests};
 }

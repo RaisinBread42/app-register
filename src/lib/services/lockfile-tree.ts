@@ -1,0 +1,135 @@
+import {DEPENDENCY_VERSION_MAX_LENGTH, INDIRECT_VIA_MAX, INDIRECT_WALK_MAX_STEPS} from '@/lib/constants';
+import {isNpmPackageName} from './package-sources';
+import {isPlainObject} from './validation';
+
+/**
+ * [130] The indirect runtime packages of an npm lockfile (v2 or v3, `packages` section): every package it installs that
+ * is not a direct dependency, once per name and version, with the direct runtime dependencies that bring it in. Worked
+ * out from the lockfile alone, the way Node finds a package: from the folder that needs it, up through each enclosing
+ * `node_modules`. Pure, so the deploy action's copy (`.github/actions/deploy-report/deploy-report.mjs`) is tested
+ * against it.
+ */
+
+/** One indirect package: its real name (an alias resolved), the version installed, and up to INDIRECT_VIA_MAX direct packages that bring it in. */
+export type IndirectPackage = {name: string; version: string; via: string[]; viaCount: number};
+
+/** A direct dependency as the root lists it: under `listedAs` in node_modules, recorded as `name` at `version`. */
+export type DirectInstall = {listedAs: string; name: string; version: string; isDev: boolean};
+
+type Installed = Record<string, unknown>;
+
+const MODULES = 'node_modules/';
+const NESTED_MODULES = `/${MODULES}`;
+/** What a package needs at run time: its own dependencies, the optional ones, and the peers npm 7+ installs. */
+const NEEDS = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const;
+/** Whitespace or a control character: no version written by npm has one. */
+const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
+
+/** The indirect runtime packages of a lockfile's `packages` section, by name then version. */
+export function indirectRuntimePackages(installed: Installed, direct: DirectInstall[]): IndirectPackage[] {
+  const directPaths = new Set(direct.map((item) => MODULES + item.listedAs));
+  // Past the walk's limit nothing is known of what brings each in: none is shown rather than a part.
+  const viaByPath = reachedFrom(installed, direct.filter((item) => !item.isDev), directPaths) ?? new Map<string, Set<string>>();
+  const directKeys = new Set(direct.map((item) => packageKey(item.name, item.version)));
+  const byKey = new Map<string, {name: string; version: string; via: Set<string>}>();
+  for (const [path, entry] of Object.entries(installed)) {
+    const found = runtimeInstall(path, entry);
+    // A package that is also a direct dependency, at the same version, is counted once: as direct.
+    if (!found || directPaths.has(path) || directKeys.has(packageKey(found.name, found.version))) {
+      continue;
+    }
+    const key = packageKey(found.name, found.version);
+    const known = byKey.get(key) ?? {...found, via: new Set<string>()};
+    viaByPath.get(path)?.forEach((name) => known.via.add(name));
+    byKey.set(key, known);
+  }
+  return [...byKey.values()]
+    .map(({name, version, via}) => {
+      const names = [...via].sort((a, b) => a.localeCompare(b));
+      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length};
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+}
+
+/** Name and version as one key, the name case-insensitive. */
+export function packageKey(name: string, version: string): string {
+  return `${name.toLowerCase()}@${version}`;
+}
+
+/**
+ * An installed package the app runs: under a `node_modules` folder, with a version, not a link, and not one the
+ * lockfile marks `dev` or `devOptional` (an `optional` one runs). Its name is the entry's own (an alias installs a
+ * package under another folder name), else the folder's. Null for anything else, and for a name or version that could
+ * never be checked.
+ */
+function runtimeInstall(path: string, entry: unknown): {name: string; version: string} | null {
+  const at = path.lastIndexOf(MODULES);
+  if (at === -1 || !isPlainObject(entry) || entry.link === true || entry.dev === true || entry.devOptional === true) {
+    return null;
+  }
+  const name = typeof entry.name === 'string' ? entry.name : path.slice(at + MODULES.length);
+  const version = entry.version;
+  if (typeof version !== 'string' || !version || version.length > DEPENDENCY_VERSION_MAX_LENGTH || WHITESPACE_OR_CONTROL.test(version) || !isNpmPackageName(name)) {
+    return null;
+  }
+  return {name, version};
+}
+
+/**
+ * For each installed path, the direct runtime dependencies whose tree reaches it. A walk stops at another direct
+ * dependency: what that one needs, it brings in itself. Null past INDIRECT_WALK_MAX_STEPS links followed.
+ */
+function reachedFrom(installed: Installed, roots: DirectInstall[], directPaths: Set<string>): Map<string, Set<string>> | null {
+  const viaByPath = new Map<string, Set<string>>();
+  let steps = 0;
+  for (const root of roots) {
+    const start = MODULES + root.listedAs;
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const path = queue.pop()!;
+      const from = followLink(installed, path);
+      for (const needed of neededNames(installed[from])) {
+        if (++steps > INDIRECT_WALK_MAX_STEPS) {
+          return null;
+        }
+        const target = resolve(installed, from, needed);
+        if (target !== null && !seen.has(target) && !directPaths.has(target)) {
+          seen.add(target);
+          queue.push(target);
+          viaByPath.set(target, (viaByPath.get(target) ?? new Set<string>()).add(root.name));
+        }
+      }
+    }
+  }
+  return viaByPath;
+}
+
+/** A workspace link (`"link": true`) stands for the folder it resolves to; any other path stands for itself. */
+function followLink(installed: Installed, path: string): string {
+  const entry = installed[path];
+  return isPlainObject(entry) && entry.link === true && typeof entry.resolved === 'string' ? entry.resolved : path;
+}
+
+function neededNames(entry: unknown): string[] {
+  if (!isPlainObject(entry)) {
+    return [];
+  }
+  return NEEDS.flatMap((key) => (isPlainObject(entry[key]) ? Object.keys(entry[key]) : []));
+}
+
+/** Where Node finds `name` from the package at `from`: its own node_modules, then each enclosing one, up to the root's. */
+function resolve(installed: Installed, from: string, name: string): string | null {
+  let base = from;
+  for (;;) {
+    const candidate = base === '' ? MODULES + name : `${base}/${MODULES}${name}`;
+    if (installed[candidate] !== undefined) {
+      return candidate;
+    }
+    if (base === '') {
+      return null;
+    }
+    const parent = base.lastIndexOf(NESTED_MODULES);
+    base = parent === -1 ? '' : base.slice(0, parent);
+  }
+}

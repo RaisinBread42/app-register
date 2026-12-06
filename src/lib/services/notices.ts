@@ -46,6 +46,7 @@ import {recordScoreChangeSafely} from './score-history';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
+import {countedIndirectPackages, isCountedSeverity, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
 
@@ -310,6 +311,55 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
   });
 }
 
+/**
+ * [130] The notices of an app's indirect packages: one per Critical or High advisory and package name (Moderate and Low
+ * ones count nowhere), under the same dedupe key as a direct package's, so an advisory is one notice whatever brings it
+ * in. The match names the direct packages that bring it in and the version that fixes it, or says OSV lists none, and
+ * the fix is to update those, or to mark the advisory Not affected. A notice a direct package already derives for the
+ * same component is left to it: counted once, as direct.
+ */
+export function indirectNotices(app: {name: string}, packages: IndirectPackageRecord[], derived: DerivedNotice[]): DerivedNotice[] {
+  const taken = new Set(derived.map((notice) => key(notice.dedupeKey, notice.match.component)));
+  const byNoticeAndName = new Map<string, {advisory: IndirectAdvisory; name: string; versions: string[]; via: string[]; fixes: string[]}>();
+  for (const row of packages) {
+    for (const advisory of row.advisories.filter((found) => isCountedSeverity(found.severity))) {
+      const id = key(key(NOTICE_SOURCE.osv, advisory.id), row.name);
+      const group = byNoticeAndName.get(id) ?? {advisory, name: row.name, versions: [], via: [], fixes: []};
+      group.versions.push(row.version);
+      group.via.push(...row.via.filter((name) => !group.via.includes(name)));
+      if (advisory.fixedVersion) group.fixes.push(advisory.fixedVersion);
+      byNoticeAndName.set(id, group);
+    }
+  }
+  return [...byNoticeAndName.entries()]
+    .filter(([id]) => !taken.has(id))
+    .map(([, {advisory, name, versions, via, fixes}]) => {
+      const through = via.length ? via.join(', ') : 'another package';
+      const fix = fixes.length ? `It needs ${name} ${fixes.join(' or ')} or later` : `OSV lists no fixed version of ${name} yet`;
+      return {
+        dedupeKey: key(NOTICE_SOURCE.osv, advisory.id),
+        category: NOTICE_CATEGORY.security,
+        severity: advisory.severity,
+        title: titleOf(advisory.summary, advisory.id),
+        summary: cut(clean(`${advisory.id}${advisory.aliases.length ? ` (also ${advisory.aliases.join(', ')})` : ''}: ${advisory.summary}`), NOTICE_SUMMARY_MAX_LENGTH),
+        source: NOTICE_SOURCE.osv,
+        sourceName: SOURCE_NAME.osv,
+        sourceUrl: advisoryUrl(advisory.id),
+        externalId: advisory.id,
+        origin: NOTICE_ORIGIN.external,
+        publishedAt: null,
+        dueOn: null,
+        match: {
+          component: name,
+          version: versions.join(', '),
+          region: null,
+          matchReason: `${app.name} uses ${name} ${versions.join(', ')} as an indirect package, brought in by ${through}, which OSV lists as affected by ${advisory.id}. ${fix}: update ${through} to a version that brings in a fixed one, or mark the advisory Not affected.`,
+          confidence: MATCH_CONFIDENCE.high,
+        },
+      };
+    });
+}
+
 /** [85] A match a sync closed because the app no longer has what it matched (an archived app's are not counted). */
 export type ResolvedMatch = {noticeId: string; component: string};
 
@@ -340,7 +390,7 @@ export async function syncAppNotices(
     if (!app) {
       return [];
     }
-    const derived = app.archivedAt
+    const direct = app.archivedAt
       ? []
       : noticesForApp(
           app,
@@ -350,6 +400,8 @@ export async function syncAppNotices(
           (await contractSummaries(tx, workspaceId, [appId], now)).get(appId) ?? null,
           now,
         );
+    const indirect = app.archivedAt ? [] : indirectNotices(app, (await countedIndirectPackages(tx, workspaceId, [appId])).get(appId) ?? [], direct);
+    const derived = [...direct, ...indirect];
     // Handled matches the source had stopped reporting: if they come back, they reopen.
     const handledAndResolved = await tx
       .select()

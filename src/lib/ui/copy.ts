@@ -432,3 +432,8 @@ export function formatCost(
 
 /** [77] Applications: the word beside a critical score in a list row ("48 Critical"). */
 export const CRITICAL_SCORE = "Critical";
+
+/** [130] The change log's one line for a lockfile's indirect packages: "12 indirect packages changed". */
+export function indirectChangeWords(count: string | null): string {
+  return `${count} indirect ${Number(count) === 1 ? "package" : "packages"} changed`;
+}

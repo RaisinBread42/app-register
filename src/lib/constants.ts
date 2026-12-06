@@ -498,6 +498,8 @@ export const API_SUB_ROUTE = {
   decision: 'decision',
   /** `POST /api/apps/:id/dependencies/refresh` */
   refresh: 'refresh',
+  /** [130] `GET /api/apps/:id/indirect-packages`: every indirect runtime package a lockfile gave. */
+  indirectPackages: 'indirect-packages',
   /** `POST /api/api-keys/:id/revoke`, [81] `POST /api/workspace/invitations/:id/revoke` */
   revoke: 'revoke',
   /** [87] `POST /api/settings/entra/disconnect` */
@@ -1954,6 +1956,26 @@ export const ADVISORY_SEVERITY = {
 export const ADVISORY_SEVERITIES = Object.values(ADVISORY_SEVERITY);
 export type AdvisorySeverity = (typeof ADVISORY_SEVERITIES)[number];
 
+/**
+ * [130] Indirect packages: the runtime packages a lockfile installs that are not direct dependencies. Only Critical and
+ * High advisories on them count (status, at-risk counts, score, notices, alerts, digest); the rest are shown only.
+ */
+export const COUNTED_INDIRECT_SEVERITIES: readonly AdvisorySeverity[] = [ADVISORY_SEVERITY.critical, ADVISORY_SEVERITY.high];
+/** [130] Most direct packages stored as bringing in one indirect package; `via_count` keeps how many there are. */
+export const INDIRECT_VIA_MAX = 20;
+/** [130] How many indirect packages one check asks OSV about before it writes their answers (OSV only, no npm call). */
+export const INDIRECT_CHECK_SLICE = 1000;
+/** [130] Most rows one insert writes, so a 3,000-package lockfile is a few statements, never one per package. */
+export const INDIRECT_WRITE_CHUNK = 1000;
+/**
+ * [130] Most dependency links followed when working out what brings each indirect package in, across a whole lockfile.
+ * A large real project follows a few hundred thousand; past this the packages are still read, without "brought in by",
+ * so a crafted file cannot hold a request for long.
+ */
+export const INDIRECT_WALK_MAX_STEPS = 1_000_000;
+/** [130] The subject of the one change fact an import, read or deploy records for its indirect packages. */
+export const INDIRECT_PACKAGES_SUBJECT = 'indirect packages';
+
 /** Who recorded an advisory on a dependency: a person by hand, or the OSV check. */
 export const ADVISORY_SOURCE = {
   manual: 'manual',
@@ -2207,6 +2229,10 @@ export const CHANGE_KIND = {
   signInPeopleChanged: 'sign_in_people_changed',
   /** [86] An Azure resource linked to the app reports another runtime (subject: the resource's name). */
   runtimeChanged: 'runtime_changed',
+  /** [130] One line for every indirect package an import, read or deploy moved (subject INDIRECT_PACKAGES_SUBJECT, to: how many). */
+  indirectPackagesChanged: 'indirect_packages_changed',
+  /** [130] A Critical or High advisory the check after a deploy found on an indirect package (subject: the package). */
+  advisoryFound: 'advisory_found',
 } as const;
 export const CHANGE_KINDS = Object.values(CHANGE_KIND);
 export type ChangeKind = (typeof CHANGE_KINDS)[number];

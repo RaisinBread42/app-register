@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * [85] App Register deploy report: reads the lock file of the build being deployed (npm's package-lock.json, v2 or
- * newer) and posts its direct runtime dependencies, with their installed versions, to App Register. Plain Node, no
+ * newer) and posts its direct runtime dependencies, with their installed versions, to App Register. [130] It also posts
+ * the indirect runtime packages (every other package installed that the lockfile does not mark dev or devOptional),
+ * each with the direct packages that bring it in, as a separate list App Register accepts as optional. Plain Node, no
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
@@ -22,6 +24,16 @@ const DEFAULT_COMPONENT = 'main';
 const HTTPS = 'https:';
 const HTTP = 'http:';
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+/** [130] What a package needs at run time: its dependencies, optional ones and the peers npm 7+ installs. */
+const NEEDS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
+const NESTED_MODULES = `/${MODULES_PREFIX}`;
+/** [130] App Register's limits: at most this many direct packages stored as bringing one in, packages per list, bytes per report. */
+const VIA_MAX = 20;
+const MAX_PACKAGES = 5000;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** [130] Most dependency links followed to work out what brings each package in; past it, none is sent. */
+const WALK_MAX_STEPS = 1_000_000;
+const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 
 /** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
 export function registerUrl(url) {
@@ -49,19 +61,136 @@ export function packagesFromLockfile(text) {
   });
 }
 
-/** Posts the report and answers App Register's summary of it; any answer other than 200 or 201 is an error. */
-export async function sendReport({url, apiKey, appId, buildId, environment, component = DEFAULT_COMPONENT, commit, packages}, send = fetch) {
+/**
+ * [130] The indirect runtime packages of a package-lock.json: every installed package that is not a direct dependency,
+ * not a link and not marked dev or devOptional, once per name and version, with the direct runtime dependencies whose
+ * tree reaches it (found as Node finds a package: the folder that needs it, then each enclosing node_modules). The same
+ * rules as App Register's own reading (src/lib/services/lockfile-tree.ts), which a test holds this to.
+ */
+export function indirectFromLockfile(text) {
+  const lock = JSON.parse(text);
+  const installed = lock?.packages;
+  const root = installed?.[LOCKFILE_ROOT];
+  if (!installed || !root) {
+    throw new Error('This package-lock.json has no "packages" section: create it with npm 7 or newer');
+  }
+  const dev = new Set(Object.keys(root.devDependencies ?? {}));
+  const runtime = new Set(RUNTIME_SECTIONS.flatMap((section) => Object.keys(root[section] ?? {})));
+  const direct = [...new Set([...dev, ...runtime])].map((listedAs) => {
+    const entry = installed[MODULES_PREFIX + listedAs];
+    return {listedAs, name: entry?.name ?? listedAs, version: entry?.version, isDev: !runtime.has(listedAs)};
+  });
+  const directPaths = new Set(direct.map((item) => MODULES_PREFIX + item.listedAs));
+  const viaByPath = reachedFrom(installed, direct.filter((item) => !item.isDev), directPaths) ?? new Map();
+  const directKeys = new Set(direct.map((item) => `${item.name.toLowerCase()}@${item.version}`));
+  const byKey = new Map();
+  for (const [path, entry] of Object.entries(installed)) {
+    const at = path.lastIndexOf(MODULES_PREFIX);
+    if (at === -1 || directPaths.has(path) || !entry || entry.link === true || entry.dev === true || entry.devOptional === true || typeof entry.version !== 'string' || !entry.version || WHITESPACE_OR_CONTROL.test(entry.version)) {
+      continue;
+    }
+    const name = typeof entry.name === 'string' ? entry.name : path.slice(at + MODULES_PREFIX.length);
+    const key = `${name.toLowerCase()}@${entry.version}`;
+    if (directKeys.has(key)) {
+      continue;
+    }
+    const known = byKey.get(key) ?? {name, version: entry.version, via: new Set()};
+    viaByPath.get(path)?.forEach((via) => known.via.add(via));
+    byKey.set(key, known);
+  }
+  return [...byKey.values()]
+    .map(({name, version, via}) => {
+      const names = [...via].sort((a, b) => a.localeCompare(b));
+      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length};
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+}
+
+/** For each installed path, the direct runtime dependencies whose tree reaches it; a walk stops at another direct one. Null past WALK_MAX_STEPS. */
+function reachedFrom(installed, roots, directPaths) {
+  const viaByPath = new Map();
+  let steps = 0;
+  for (const root of roots) {
+    const start = MODULES_PREFIX + root.listedAs;
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length > 0) {
+      const path = queue.pop();
+      const linked = installed[path];
+      const from = linked?.link === true && typeof linked.resolved === 'string' ? linked.resolved : path;
+      const entry = installed[from] ?? {};
+      for (const needed of NEEDS.flatMap((key) => Object.keys(entry[key] ?? {}))) {
+        if (++steps > WALK_MAX_STEPS) {
+          return null;
+        }
+        const target = resolve(installed, from, needed);
+        if (target !== null && !seen.has(target) && !directPaths.has(target)) {
+          seen.add(target);
+          queue.push(target);
+          viaByPath.set(target, (viaByPath.get(target) ?? new Set()).add(root.name));
+        }
+      }
+    }
+  }
+  return viaByPath;
+}
+
+function resolve(installed, from, name) {
+  let base = from;
+  for (;;) {
+    const candidate = base === '' ? MODULES_PREFIX + name : `${base}/${MODULES_PREFIX}${name}`;
+    if (installed[candidate] !== undefined) {
+      return candidate;
+    }
+    if (base === '') {
+      return null;
+    }
+    const parent = base.lastIndexOf(NESTED_MODULES);
+    base = parent === -1 ? '' : base.slice(0, parent);
+  }
+}
+
+/**
+ * @typedef {{ecosystem: string, name: string, version: string, via: string[], viaCount: number}} IndirectReportPackage
+ * @typedef {{ecosystem: string, name: string, version: string}} ReportPackage
+ */
+
+/**
+ * The report's body. [130] The indirect list goes with it while the report stays within App Register's limits; past
+ * them it is left out (App Register then keeps the app's indirect packages as they were), and `isIndirectLeftOut` says so.
+ */
+/** @param {{buildId: string, environment: string, component: string, commit: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report */
+export function reportBody({buildId, environment, component, commit, packages, indirectPackages = null}) {
+  const direct = {buildId, environment, component, commit, packages};
+  if (!indirectPackages) {
+    return {body: JSON.stringify(direct), isIndirectLeftOut: false};
+  }
+  const body = JSON.stringify({...direct, indirectPackages});
+  const isTooBig = indirectPackages.length > MAX_PACKAGES || Buffer.byteLength(body) > MAX_BODY_BYTES;
+  return isTooBig ? {body: JSON.stringify(direct), isIndirectLeftOut: true} : {body, isIndirectLeftOut: false};
+}
+
+/**
+ * Posts the report and answers App Register's summary of it; any answer other than 200 or 201 is an error.
+ * @param {{url: string, apiKey: string, appId: string, buildId: string, environment: string, component?: string, commit: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report
+ * @param {typeof fetch} [send]
+ */
+export async function sendReport({url, apiKey, appId, buildId, environment, component = DEFAULT_COMPONENT, commit, packages, indirectPackages = null}, send = fetch) {
   const endpoint = `${registerUrl(url)}/api/apps/${encodeURIComponent(appId)}/deploy-reports`;
+  const {body, isIndirectLeftOut} = reportBody({buildId, environment, component, commit, packages, indirectPackages});
+  if (isIndirectLeftOut) {
+    console.warn(`App Register: ${indirectPackages.length} indirect packages are past the report's limits, so they were left out of this report`);
+  }
   const response = await send(endpoint, {
     method: 'POST',
     headers: {authorization: `Bearer ${apiKey}`, 'content-type': 'application/json'},
-    body: JSON.stringify({buildId, environment, component, commit, packages}),
+    body,
   });
-  const body = await response.json().catch(() => ({}));
+  const answer = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(`App Register answered ${response.status}: ${body.error ?? response.statusText}`);
+    throw new Error(`App Register answered ${response.status}: ${answer.error ?? response.statusText}`);
   }
-  return body.report;
+  return answer.report;
 }
 
 function required(name) {
@@ -73,6 +202,7 @@ function required(name) {
 }
 
 async function main() {
+  const lockfile = readFileSync(process.env.DEPLOY_LOCKFILE?.trim() || DEFAULT_LOCKFILE, 'utf8');
   const report = await sendReport({
     url: required('APP_REGISTER_URL'),
     apiKey: required('APP_REGISTER_DEPLOY_KEY'),
@@ -81,7 +211,8 @@ async function main() {
     environment: required('DEPLOY_ENVIRONMENT'),
     component: process.env.DEPLOY_COMPONENT?.trim() || DEFAULT_COMPONENT,
     commit: required('DEPLOY_COMMIT'),
-    packages: packagesFromLockfile(readFileSync(process.env.DEPLOY_LOCKFILE?.trim() || DEFAULT_LOCKFILE, 'utf8')),
+    packages: packagesFromLockfile(lockfile),
+    indirectPackages: indirectFromLockfile(lockfile),
   });
   const {added, removed, changed} = report.changes;
   console.log(`App Register: build ${report.buildId} (${report.environment}, ${report.component}): ${added} added, ${removed} removed, ${changed} changed; notices are checked next`);

@@ -26,6 +26,7 @@ import {importDependenciesAction, refreshDependenciesAction, removeDependencyAct
 import {CopyFixButton} from '../../_components/CopyFixButton';
 import {FootNote} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
+import {IndirectPackages} from './IndirectPackages';
 import {FormError} from '../../_components/FormError';
 import {CheckPill} from '../../_components/Health';
 import {useAction} from '../../_components/use-action';
@@ -186,6 +187,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
       <VStack paddingInline={5} paddingBlock={4}>
         <FootNote>Latest versions come from the npm registry and advisories from OSV.dev, checked daily and after every change.</FootNote>
       </VStack>
+      <IndirectPackages appId={app.id} summary={app.indirectPackages} now={now} />
       <EditDialog
         title={editing ? `Edit ${editing.name}` : 'Add dependency'}
         isOpen={editing !== undefined}
@@ -223,7 +225,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         saveLabel="Import">
         <FileInput
           label="Package file"
-          description="package-lock.json gives exact installed versions; package.json works too. Only direct dependencies are imported."
+          description="package-lock.json gives exact installed versions and the indirect packages; package.json works too, for direct dependencies only."
           accept={PACKAGE_FILE_TYPES}
           maxSize={DEPENDENCY_IMPORT_MAX_BYTES}
           value={file}

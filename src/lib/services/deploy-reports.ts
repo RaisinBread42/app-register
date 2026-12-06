@@ -1,6 +1,10 @@
-import {and, eq, gte, inArray, sql} from 'drizzle-orm';
+import {and, eq, gte, inArray, isNull, sql} from 'drizzle-orm';
 import {
   CHANGE_KIND,
+  COUNTED_INDIRECT_SEVERITIES,
+  INDIRECT_VIA_MAX,
+  NOTICE_SOURCE,
+  type ChangeKind,
   DEPLOY_COMPONENT_DEFAULT,
   DEPLOY_ENVIRONMENT_PRODUCTION,
   DEPLOY_FIELD_MAX_LENGTH,
@@ -12,13 +16,15 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {changeLogEntries, deployReports} from '@/lib/db/schema';
+import {appDependencies, appNoticeMatches, changeLogEntries, deployReports, notices} from '@/lib/db/schema';
 import {lockActiveApp} from './app-scope';
 import {recordFacts, recordPackageFacts} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
 import {checkAfterDeploy} from './dependency-health';
 import {applyPackages, comparePackages, type ImportedPackage} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
+import {applyIndirectPackages, compareIndirectPackages, indirectVersionsOf, recordIndirectChange} from './indirect-packages';
+import {packageKey, type IndirectPackage} from './lockfile-tree';
 import {isNpmPackageName} from './package-sources';
 import {recordDriftBeforeEdit} from './score-history';
 import {isPlainObject} from './validation';
@@ -49,7 +55,11 @@ export type DeployReportView = {
   changes: {added: number; removed: number; changed: number; noticesResolved: number};
 };
 
-type ValidReport = {buildId: string; environment: string; component: string; commit: string; packages: ImportedPackage[]};
+/**
+ * [130] `indirect` is the report's optional list of indirect runtime packages: null when it sent none (an action from
+ * before [130]), which leaves the app's indirect packages as they are.
+ */
+type ValidReport = {buildId: string; environment: string; component: string; commit: string; packages: ImportedPackage[]; indirect: IndirectPackage[] | null};
 
 /** Line breaks, tabs and other control characters (C0, DEL and C1). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -84,6 +94,52 @@ function reportedPackage(item: unknown): ImportedPackage {
   return {name, currentVersion, isDev: false};
 }
 
+/** A list of npm package names (the direct packages that bring one in), or a 400. */
+function viaNames(value: unknown, name: string): string[] {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || value.length > INDIRECT_VIA_MAX || !value.every((item) => typeof item === 'string' && isNpmPackageName(item))) {
+    throw new ValidationError(`via of ${name}: a list of at most ${INDIRECT_VIA_MAX} npm package names`);
+  }
+  return [...new Set(value as string[])];
+}
+
+/**
+ * [130] The optional `indirectPackages` list: each {ecosystem, name, version, via?, viaCount?}, held to the same rules
+ * as `packages`, at most DEPLOY_REPORT_MAX_PACKAGES. One that is also a direct package at the same version counts once,
+ * as direct. Null when the report has no such list.
+ */
+function reportedIndirect(value: unknown, direct: ImportedPackage[]): IndirectPackage[] | null {
+  if (value === undefined) {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    throw new ValidationError('indirectPackages: a list of {ecosystem, name, version, via}');
+  }
+  if (value.length > DEPLOY_REPORT_MAX_PACKAGES) {
+    throw new ValidationError(`indirectPackages: at most ${DEPLOY_REPORT_MAX_PACKAGES} in one report; nothing was recorded`);
+  }
+  const directKeys = new Set(direct.map((item) => packageKey(item.name, item.currentVersion)));
+  const byKey = new Map<string, IndirectPackage>();
+  for (const item of value) {
+    const {name, currentVersion: version} = reportedPackage(item);
+    const via = viaNames((item as Record<string, unknown>).via, name);
+    const viaCount = (item as Record<string, unknown>).viaCount ?? via.length;
+    if (!Number.isInteger(viaCount) || (viaCount as number) < via.length || (viaCount as number) > DEPLOY_REPORT_MAX_PACKAGES) {
+      throw new ValidationError(`viaCount of ${name}: a whole number, at least the length of via`);
+    }
+    const key = packageKey(name, version);
+    if (byKey.has(key)) {
+      throw new ValidationError(`"${name}" ${version} is listed twice in indirectPackages`);
+    }
+    if (!directKeys.has(key)) {
+      byKey.set(key, {name, version, via, viaCount: viaCount as number});
+    }
+  }
+  return [...byKey.values()];
+}
+
 /** The report as sent, or a 400 naming what is wrong. An empty list is refused: it would read as every package removed. */
 export function validDeployReport(body: unknown): ValidReport {
   if (!isPlainObject(body)) {
@@ -111,6 +167,7 @@ export function validDeployReport(body: unknown): ValidReport {
     component: field(body.component, 'component', DEPLOY_COMPONENT_DEFAULT),
     commit: field(body.commit, 'commit'),
     packages: [...byName.values()],
+    indirect: reportedIndirect(body.indirectPackages, [...byName.values()]),
   };
 }
 
@@ -154,6 +211,13 @@ export async function receiveDeployReport(
       // Another environment: what it runs differently from production is recorded, and nothing changes.
       await recordPackageFacts(tx, workspaceId, appId, await comparePackages(tx, workspaceId, appId, report.packages, deploy), changeSource);
     }
+    // [130] Its indirect packages, when it sent them: one line in the change log, never one fact per package.
+    if (report.indirect !== null) {
+      const changed = isProduction
+        ? await applyIndirectPackages(tx, workspaceId, appId, report.indirect, deploy, now)
+        : await compareIndirectPackages(tx, workspaceId, appId, report.indirect, deploy);
+      await recordIndirectChange(tx, workspaceId, appId, changed, changeSource);
+    }
     return {id, isNew: true};
   });
   return {report: await getDeployReport(db, workspaceId, written.id), isNew: written.isNew};
@@ -169,7 +233,12 @@ export async function checkDeployedVersions(db: AppDatabase, workspaceId: string
   if (report.environment !== DEPLOY_ENVIRONMENT_PRODUCTION) {
     return;
   }
+  const isIndirectMoved = await hasFact(db, workspaceId, deployReportId, CHANGE_KIND.indirectPackagesChanged);
+  const before = isIndirectMoved ? await openIndirectMatches(db, workspaceId, report.appId) : [];
   const resolved = await checkAfterDeploy(db, workspaceId, report.appId);
+  if (isIndirectMoved) {
+    await recordIndirectAdvisoryFacts(db, workspaceId, report, before, await openIndirectMatches(db, workspaceId, report.appId));
+  }
   const moved = await db
     .select()
     .from(changeLogEntries)
@@ -185,6 +254,55 @@ export async function checkDeployedVersions(db: AppDatabase, workspaceId: string
         : [];
     }),
   );
+}
+
+async function hasFact(db: AppDatabase, workspaceId: string, deployReportId: string, kind: ChangeKind): Promise<boolean> {
+  const [row] = await db
+    .select({id: changeLogEntries.id})
+    .from(changeLogEntries)
+    .where(and(eq(changeLogEntries.workspaceId, workspaceId), eq(changeLogEntries.deployReportId, deployReportId), eq(changeLogEntries.kind, kind)))
+    .limit(1);
+  return row !== undefined;
+}
+
+type OpenMatch = {noticeId: string; component: string; version: string | null; externalId: string | null};
+
+/**
+ * [130] The app's open Critical and High OSV notice matches on packages that are not its direct dependencies: its
+ * indirect packages' advisories, as the last notice sync left them.
+ */
+async function openIndirectMatches(db: AppDatabase, workspaceId: string, appId: string): Promise<OpenMatch[]> {
+  return db
+    .select({noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, version: appNoticeMatches.version, externalId: notices.externalId})
+    .from(appNoticeMatches)
+    .innerJoin(notices, eq(notices.id, appNoticeMatches.noticeId))
+    .where(
+      and(
+        eq(appNoticeMatches.workspaceId, workspaceId),
+        eq(appNoticeMatches.appId, appId),
+        isNull(appNoticeMatches.resolvedAt),
+        eq(notices.source, NOTICE_SOURCE.osv),
+        inArray(notices.severity, COUNTED_INDIRECT_SEVERITIES),
+        sql`not exists (select 1 from ${appDependencies} d where d.app_id = ${appId} and lower(d.name) = lower(${appNoticeMatches.component}))`,
+      ),
+    );
+}
+
+/**
+ * [130] After a production deploy that moved indirect packages: a fact for each Critical or High advisory on them that
+ * the follow-up check closed (`notice_resolved`) or newly found (`advisory_found`), naming the build.
+ */
+async function recordIndirectAdvisoryFacts(db: AppDatabase, workspaceId: string, report: DeployReportView, before: OpenMatch[], after: OpenMatch[]): Promise<void> {
+  const keyOf = (match: OpenMatch) => `${match.noticeId}:${match.component.toLowerCase()}`;
+  const [wasOpen, isOpen] = [new Set(before.map(keyOf)), new Set(after.map(keyOf))];
+  const base = {appId: report.appId, source: SYNC_SOURCE.deployReport, buildId: report.buildId, deployReportId: report.id, occurredAt: new Date()};
+  const closed = before.filter((match) => !isOpen.has(keyOf(match)));
+  // What runs now: the versions installed under that name, or none when the build no longer brings it in.
+  const versionsNow = await indirectVersionsOf(db, workspaceId, report.appId, closed.map((match) => match.component));
+  await recordFacts(db, workspaceId, [
+    ...closed.map((match) => ({...base, kind: CHANGE_KIND.noticeResolved, subject: match.component, fromValue: match.version, toValue: versionsNow.get(match.component.toLowerCase()) ?? null, noticeId: match.noticeId})),
+    ...after.filter((match) => !wasOpen.has(keyOf(match))).map((match) => ({...base, kind: CHANGE_KIND.advisoryFound, subject: match.component, fromValue: match.version, toValue: match.externalId, noticeId: match.noticeId})),
+  ]);
 }
 
 /** True when a production deploy reported on the app in the last DEPLOYS_ARE_TRUTH_DAYS days: deploys then say what runs. */

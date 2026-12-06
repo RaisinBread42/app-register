@@ -27,6 +27,7 @@ import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
 import type {Advisory} from './advisories';
 import {activeAppsIn, assertActiveApp} from './app-scope';
 import {replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
+import {checkIndirectPackages} from './indirect-health';
 import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
@@ -233,9 +234,12 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
     .where(and(...filters))
     .orderBy(sql`${dependencyLastTried} asc nulls first`, asc(appDependencies.name), asc(appDependencies.id));
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
-  const {results, outcomes, leftOut} = await checkInSlices(db, workspaceId, rows, options.sources ?? createPackageSources(), outOfTime);
+  const sources = options.sources ?? createPackageSources();
+  const {results, outcomes, leftOut} = await checkInSlices(db, workspaceId, rows, sources, outOfTime);
+  // [130] Then the indirect packages (OSV only), within the same time limit; a check of chosen ids is about direct ones.
+  const indirect = options.only ? null : await checkIndirectPackages(db, workspaceId, appId, sources, outOfTime);
   const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, new Date());
-  return {summary: summarize(results), outcomes, resolved, leftOut};
+  return {summary: summarize(results), outcomes: [...outcomes, ...(indirect?.outcomes ?? [])], resolved, leftOut: leftOut + (indirect?.leftOut ?? 0)};
 }
 
 /**

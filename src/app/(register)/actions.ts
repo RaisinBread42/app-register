@@ -31,6 +31,7 @@ import {
   type NotificationSettings,
   type PlannedEmail,
   type DependencyImport,
+  type IndirectPackage,
   type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
@@ -653,6 +654,15 @@ export async function listRepositoryChoicesAction(credentialId: string, scope: {
     choices = await apiClient().listRepositoryChoices(credentialId, scope);
   });
   return {...result, choices};
+}
+
+/** [130] Every indirect package of an application, for "Show all N indirect packages"; read only, so nothing is refreshed. */
+export async function listIndirectPackagesAction(appId: string): Promise<ActionResult & {packages?: IndirectPackage[]}> {
+  let packages: IndirectPackage[] | undefined;
+  const result = await runAction(async () => {
+    packages = await apiClient().listIndirectPackages(appId);
+  });
+  return {...result, packages};
 }
 
 export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {

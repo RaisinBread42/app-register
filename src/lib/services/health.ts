@@ -16,6 +16,7 @@ import {
   type ScoringVersion,
 } from '@/lib/constants';
 import {dependencyDeductions, dependencyStatus, type DependencyFacts} from './dependency-health';
+import {indirectDeductions, type IndirectFacts} from './indirect-health';
 import {enteredFindings, type DeadlineFacts, type EnteredNoticeFacts} from './entered-health';
 import {hostingDeductions, hostingStatus, isMonitored, type HostingFacts} from './hosting-health';
 import {isNpmPackageName} from './package-sources';
@@ -74,6 +75,8 @@ export type AppHealth = {
  */
 export type HealthFacts = {
   dependencies: DependencyFacts[];
+  /** [130] The indirect packages a Critical or High advisory makes count (`countedIndirectPackages`); left out, none. */
+  indirect?: IndirectFacts[];
   hosting: HostingFacts[];
   today: string;
   app?: AppContext;
@@ -104,11 +107,16 @@ function oldest(times: (Date | null)[]): Date | null {
 
 /** One reporter per dimension. */
 const REPORTERS: Record<HealthDimension, Reporter> = {
-  [HEALTH_DIMENSION.dependencies]: (facts) => dependencyDeductions(facts.dependencies),
+  [HEALTH_DIMENSION.dependencies]: (facts) => withIndirect(dependencyDeductions(facts.dependencies), indirectDeductions(facts.indirect ?? [])),
   [HEALTH_DIMENSION.hosting]: (facts) => hostingDeductions(facts.hosting, facts.today),
   [HEALTH_DIMENSION.licence]: (facts) => enteredFindings(HEALTH_DIMENSION.licence, facts.entered ?? [], facts.deadline ?? null),
   [HEALTH_DIMENSION.pricing]: (facts) => enteredFindings(HEALTH_DIMENSION.pricing, facts.entered ?? [], null),
 };
+
+/** [130] Direct findings plus the indirect ones: an app with nothing direct to go on still loses points for a known indirect risk. */
+function withIndirect(direct: Finding[] | null, indirect: Finding[]): Finding[] | null {
+  return direct === null && indirect.length === 0 ? null : [...(direct ?? []), ...indirect];
+}
 
 export function computeHealth(deductions: Deduction[]): {score: number; status: HealthStatus} {
   const lost = deductions.reduce((total, deduction) => total + deduction.points, 0);

@@ -372,9 +372,29 @@ export type HostingCatalog = {
   runtimes: {name: string}[];
 };
 
+/** [130] An advisory on an indirect package, with the version that fixes it (null: OSV lists none). */
+export type IndirectAdvisory = Advisory & {fixedVersion: string | null};
+
+/** [130] A package the lockfile installs besides the direct dependencies, with the direct ones that bring it in. */
+export type IndirectPackage = {
+  id: string;
+  name: string;
+  version: string;
+  via: string[];
+  viaCount: number;
+  advisories: IndirectAdvisory[];
+  checkedAt: string | null;
+  checkError: DependencyCheckError | null;
+  isAtRisk: boolean;
+};
+
+/** [130] When a lockfile last gave the indirect packages (null: never), how many, how many at risk, and those with an advisory. */
+export type IndirectSummary = {readAt: string | null; count: number; atRisk: number; withAdvisories: IndirectPackage[]};
+
 export type AppDetail = App & {
   alerts: NoticeAlert[];
   dependencies: Dependency[];
+  indirectPackages: IndirectSummary;
   hosting: Hosting[];
   contractHistory: ContractVersion[];
   contractDecisions: ContractDecisionView[];
@@ -1720,6 +1740,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     removeDependency(appId: string, id: string): Promise<void> {
       return remove(`${appPath(appId)}/${API_SUB_ROUTE.dependencies}/${segment(id)}`);
+    },
+    /** [130] Every indirect package of the app, at risk first. */
+    async listIndirectPackages(appId: string): Promise<IndirectPackage[]> {
+      return (await get<{indirectPackages: IndirectPackage[]}>(`${appPath(appId)}/${API_SUB_ROUTE.indirectPackages}`)).indirectPackages;
     },
     async addHosting(idempotencyKey: string, appId: string, input: HostingInput): Promise<Hosting> {
       return (await post<{hosting: Hosting}>(`${appPath(appId)}/${API_SUB_ROUTE.hosting}`, idempotencyKey, input)).hosting;

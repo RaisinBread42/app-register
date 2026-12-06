@@ -885,6 +885,129 @@ export const reviewItems = pgTable(
   ],
 );
 
+/**
+ * [130] When a lockfile (an import, a repository read or a production deploy report with an indirect list) last gave an
+ * app's indirect packages. No row: none has, so the Dependencies tab shows the gap, never "none" as a pass.
+ */
+export const appIndirectReads = pgTable(
+  'app_indirect_reads',
+  {
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').primaryKey(),
+    readAt: timestamp('read_at', {withTimezone: true}).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'app_indirect_reads_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [130] A runtime package an app's lockfile installs that is not a direct dependency: one row per name and version.
+ * Checked against OSV only (no npm "latest": a version lag here is noise). Replaced as a whole by each lockfile, except
+ * that a production deploy report replaces only what its own pipeline component reported (`deploy_component`).
+ */
+export const appIndirectPackages = pgTable(
+  'app_indirect_packages',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    deployComponent: text('deploy_component'),
+    /** How many of the app's direct runtime packages bring it in; the first INDIRECT_VIA_MAX are rows of `app_indirect_package_vias`. */
+    viaCount: integer('via_count').notNull().default(0),
+    /** When OSV last answered for it; null until then. */
+    checkedAt: timestamp('checked_at', {withTimezone: true}),
+    checkError: text('check_error'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('app_indirect_packages_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({
+      name: 'app_indirect_packages_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    // Also serves "an app's indirect packages".
+    uniqueIndex('app_indirect_packages_app_name_version_unique').on(t.appId, sql`lower(${t.name})`, t.version),
+    check('app_indirect_packages_check_error_allowed', oneOf(t.checkError, DEPENDENCY_CHECK_ERRORS)),
+  ],
+);
+
+/** [130] A direct runtime package of the app that brings an indirect package in, by name, in name order. */
+export const appIndirectPackageVias = pgTable(
+  'app_indirect_package_vias',
+  {
+    workspaceId: workspaceId(),
+    packageId: uuid('package_id').notNull(),
+    directName: text('direct_name').notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [
+    primaryKey({name: 'app_indirect_package_vias_pk', columns: [t.packageId, t.position]}),
+    foreignKey({
+      name: 'app_indirect_package_vias_package_fk',
+      columns: [t.packageId, t.workspaceId],
+      foreignColumns: [appIndirectPackages.id, appIndirectPackages.workspaceId],
+    }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [130] An advisory OSV lists for an indirect package's version, with the first version OSV says fixes it (null when it
+ * names none). Rows of what the check found, replaced by each answer, as `dependency_advisories` are.
+ */
+export const indirectPackageAdvisories = pgTable(
+  'indirect_package_advisories',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    packageId: uuid('package_id').notNull(),
+    advisoryId: text('advisory_id').notNull(),
+    severity: text('severity').$type<AdvisorySeverity>().notNull(),
+    summary: text('summary').notNull().default(''),
+    fixedVersion: text('fixed_version'),
+    position: integer('position').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('indirect_package_advisories_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({
+      name: 'indirect_package_advisories_package_fk',
+      columns: [t.packageId, t.workspaceId],
+      foreignColumns: [appIndirectPackages.id, appIndirectPackages.workspaceId],
+    }).onDelete('cascade'),
+    // Also serves "a package's advisories".
+    unique('indirect_package_advisories_package_advisory_unique').on(t.packageId, t.advisoryId),
+    check('indirect_package_advisories_severity_allowed', oneOf(t.severity, ADVISORY_SEVERITIES)),
+  ],
+);
+
+/** [130] Another id for an indirect package's advisory (the CVE for a GHSA), so its notice reads as a direct one's does. */
+export const indirectAdvisoryAliases = pgTable(
+  'indirect_advisory_aliases',
+  {
+    workspaceId: workspaceId(),
+    advisoryRowId: uuid('advisory_row_id').notNull(),
+    alias: text('alias').notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [
+    primaryKey({name: 'indirect_advisory_aliases_pk', columns: [t.advisoryRowId, t.alias]}),
+    foreignKey({
+      name: 'indirect_advisory_aliases_advisory_fk',
+      columns: [t.advisoryRowId, t.workspaceId],
+      foreignColumns: [indirectPackageAdvisories.id, indirectPackageAdvisories.workspaceId],
+    }).onDelete('cascade'),
+  ],
+);
+
 /** What an app runs on or pulls in: a library or SDK, added by hand or imported from a package file. */
 export const appDependencies = pgTable(
   'app_dependencies',
@@ -2571,6 +2694,8 @@ export type AppAccessRow = typeof appAccess.$inferSelect;
 export type AppRow = typeof apps.$inferSelect;
 export type NoticeAlertRow = typeof noticeAlerts.$inferSelect;
 export type AppDependencyRow = typeof appDependencies.$inferSelect;
+/** [130] An indirect runtime package of an app (`app_indirect_packages`). */
+export type AppIndirectPackageRow = typeof appIndirectPackages.$inferSelect;
 export type AppHostingRow = typeof appHosting.$inferSelect;
 export type NoticeRow = typeof notices.$inferSelect;
 export type AppNoticeMatchRow = typeof appNoticeMatches.$inferSelect;
