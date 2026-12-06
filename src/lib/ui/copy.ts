@@ -205,6 +205,17 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.entityAssetRemoved]: "removed an asset from",
   [AUDIT_ACTION.entityAssetEvidenceAdded]: "added evidence to an asset of",
   [AUDIT_ACTION.entityAssetsImported]: "imported assets into",
+  [AUDIT_ACTION.incidentRecorded]: "recorded an incident on",
+  [AUDIT_ACTION.incidentChanged]: "changed an incident on",
+  [AUDIT_ACTION.incidentClassified]: "classified an incident on",
+  [AUDIT_ACTION.incidentClosed]: "closed an incident on",
+  [AUDIT_ACTION.incidentAlerted]: "raised the notification alert for an incident on",
+  [AUDIT_ACTION.incidentCorrected]: "corrected an incident on",
+  [AUDIT_ACTION.incidentChronologyAdded]: "added to an incident's chronology on",
+  [AUDIT_ACTION.notificationDrafted]: "drafted a CIMA notification for",
+  [AUDIT_ACTION.notificationExported]: "exported a CIMA notification for",
+  [AUDIT_ACTION.notificationApproved]: "approved a CIMA notification for",
+  [AUDIT_ACTION.notificationSent]: "recorded a CIMA notification as sent for",
 };
 
 /** [34] What was decided at a cancellation deadline. */

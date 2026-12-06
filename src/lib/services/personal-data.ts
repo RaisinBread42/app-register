@@ -2,7 +2,22 @@ import {and, count, eq, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {alertDeliveries, alertRecipients, appAccess, apps, auditEvents, controlPacks, digestDeliveries, digestRecipients, entityControls, people, users} from '@/lib/db/schema';
+import {
+  alertDeliveries,
+  alertRecipients,
+  appAccess,
+  apps,
+  auditEvents,
+  cimaIncidentChronology,
+  cimaIncidentCorrections,
+  cimaIncidentNotifications,
+  controlPacks,
+  digestDeliveries,
+  digestRecipients,
+  entityControls,
+  people,
+  users,
+} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -20,6 +35,7 @@ import {getPerson, type PersonView} from './people';
  * [94] CIMA control packs and control decisions copy the signed-in reviewer's, publisher's, decider's and approver's
  * name next to their user id. When the removed person signs in with the same email, those copied names read
  * "Removed person" too; the user ids stay, so who did what still holds together.
+ * [100] So do CIMA incident chronology entries, corrections and notifications (who drafted, approved and recorded the send).
  *
  * Retention: audit events and score history are kept for good; alert and digest deliveries older than
  * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
@@ -93,6 +109,14 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(controlPacks).set({publishedByName: REMOVED_PERSON_NAME}).where(and(packs, eq(controlPacks.publishedByUserId, user.id)));
   await tx.update(entityControls).set({decidedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.decidedByUserId, user.id)));
   await tx.update(entityControls).set({approvedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.approvedByUserId, user.id)));
+  const chronology = eq(cimaIncidentChronology.workspaceId, workspaceId);
+  const corrections = eq(cimaIncidentCorrections.workspaceId, workspaceId);
+  const notifications = eq(cimaIncidentNotifications.workspaceId, workspaceId);
+  await tx.update(cimaIncidentChronology).set({recordedBy: REMOVED_PERSON_NAME}).where(and(chronology, eq(cimaIncidentChronology.recordedByUserId, user.id)));
+  await tx.update(cimaIncidentCorrections).set({recordedBy: REMOVED_PERSON_NAME}).where(and(corrections, eq(cimaIncidentCorrections.recordedByUserId, user.id)));
+  await tx.update(cimaIncidentNotifications).set({draftedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.draftedByUserId, user.id)));
+  await tx.update(cimaIncidentNotifications).set({approvedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.approvedByUserId, user.id)));
+  await tx.update(cimaIncidentNotifications).set({sentRecordedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.sentRecordedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};
