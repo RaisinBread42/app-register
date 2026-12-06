@@ -26,7 +26,7 @@ import {timeLeft} from '@/lib/source-read';
 import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
 import type {Advisory} from './advisories';
 import {activeAppsIn, assertActiveApp} from './app-scope';
-import {replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
+import {affectingAdvisories, foundAdvisoryIds, replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
 import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
@@ -78,11 +78,13 @@ const URGENT_SEVERITIES: readonly AdvisorySeverity[] = [ADVISORY_SEVERITY.critic
 
 /**
  * Every advisory known for a dependency: what monitoring found, plus ids recorded
- * by hand that monitoring did not find (severity unknown).
+ * by hand that monitoring did not find (severity unknown). [129] A found advisory a
+ * person marked Not affected for the version in use is left out, and so is an id
+ * recorded by hand for it.
  */
 export function knownAdvisories(dependency: DependencyFacts): Pick<Advisory, 'id' | 'severity' | 'summary'>[] {
-  const monitored = dependency.advisories;
-  const found = new Set(monitored.flatMap((advisory) => [advisory.id, ...advisory.aliases]).map((id) => id.toUpperCase()));
+  const monitored = affectingAdvisories(dependency);
+  const found = foundAdvisoryIds(dependency);
   const byHand = dependency.vulnerabilities
     .filter((id) => !found.has(id.toUpperCase()))
     .map((id) => ({id, severity: ADVISORY_SEVERITY.unknown, summary: 'Recorded by hand'}));

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {MATCH_CONFIDENCE, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE, NOTICE_URGENCY, type MatchStatus, type NoticeSeverity} from '@/lib/constants';
+import {ADVISORY_SEVERITY, MATCH_CONFIDENCE, MATCH_STATUS, NOTICE_CATEGORY, NOTICE_ORIGIN, NOTICE_SEVERITY, NOTICE_SOURCE, NOTICE_URGENCY, type MatchStatus, type NoticeSeverity} from '@/lib/constants';
 import type {Notice, NoticeMatch} from './api-client';
 import {
   actNowCount,
@@ -16,6 +16,7 @@ import {
   inboxRows,
   inboxViewFrom,
   nextStep,
+  notAffectedChoice,
   openCount,
   openNoticesHeadline,
   severityCounts,
@@ -169,5 +170,21 @@ describe('notice inbox', () => {
     ].map((item) => ({notice: item, match: item.matches[0]}));
     expect(kindSummary(rows)).toBe('2 security advisories · 1 renewal decision');
     expect(kindSummary([])).toBe('');
+  });
+
+  it('[129] item 8: a notice on an advisory monitoring found on a package offers "Not affected…" for that advisory (by its id or an alias), and its next step names that path', () => {
+    const found = {id: 'GHSA-4r6h-8v6p-xvw6', aliases: ['GHSA-1'], severity: ADVISORY_SEVERITY.high, summary: 'Prototype Pollution', url: 'https://osv.dev/vulnerability/GHSA-4r6h-8v6p-xvw6', notAffected: null};
+    const leftPad = {id: 'left-pad-id', name: 'left-pad', currentVersion: '1.0.0', advisories: [found]};
+    const row = {notice: notice('Prototype pollution', NOTICE_SEVERITY.high, [match('Alpha')]), match: match('Alpha')};
+    expect(notAffectedChoice(row, [leftPad])).toEqual({dependency: leftPad, advisory: found});
+    expect(nextStep(row.notice, row.match, '2026-11-28')).toBe(
+      'Upgrade left-pad on Alpha to a version without GHSA-1, mark it Not affected if your version is fixed outside the registry, or record why the risk is accepted.',
+    );
+    // Already marked, recorded by hand (not found), on another package, or not an advisory: nothing to offer.
+    const marked = {...found, notAffected: {id: 'n1', advisoryId: found.id, version: '1.0.0', reason: 'Patched build from the vendor.', decidedBy: 'Morgan Admin', decidedByUserId: 'u1', decidedAt: '2026-11-28T09:00:00Z', isApplying: true}};
+    expect(notAffectedChoice(row, [{...leftPad, advisories: [marked]}])).toBeNull();
+    expect(notAffectedChoice(row, [{...leftPad, advisories: []}])).toBeNull();
+    expect(notAffectedChoice(row, [{...leftPad, name: 'right-pad'}])).toBeNull();
+    expect(notAffectedChoice({...row, notice: {...row.notice, category: NOTICE_CATEGORY.lifecycle}}, [leftPad])).toBeNull();
   });
 });

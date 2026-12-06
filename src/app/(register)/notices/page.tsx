@@ -24,7 +24,12 @@ export default async function NoticesPage() {
       .map((match) => match.app.id),
   );
   const details = await Promise.all([...fixableAppIds].map((id) => client.getApp(id).catch(() => null)));
-  const packages = new Map(details.flatMap((detail) => (detail ? [[detail.id, detail.dependencies.map(({name, latestVersion}) => ({name, latestVersion}))] as const] : [])));
+  // [129] With each package's id, version and advisories, for "Not affected…" on an advisory's notice.
+  const packages = new Map(
+    details.flatMap((detail) =>
+      detail ? [[detail.id, detail.dependencies.map(({id, name, currentVersion, latestVersion, advisories}) => ({id, name, currentVersion, latestVersion, advisories}))] as const] : [],
+    ),
+  );
   return (
     <NoticesView
       notices={notices}

@@ -228,6 +228,8 @@ import {
   RELATIONSHIP_VERIFICATIONS,
   RESOURCE_KINDS,
   SCORE_CAUSES,
+  NOT_AFFECTED_REASON_MAX_LENGTH,
+  NOT_AFFECTED_REASON_MIN_LENGTH,
   SCORING_VERSIONS,
   SHARE_LINK_MAX_DAYS,
   SOURCE_PROVIDERS,
@@ -971,6 +973,52 @@ export const dependencyAdvisoryAliases = pgTable(
       columns: [t.advisoryRowId, t.workspaceId],
       foreignColumns: [dependencyAdvisories.id, dependencyAdvisories.workspaceId],
     }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [129] A person's record that one advisory monitoring found does not affect one version of a package: why, who (a user
+ * reference, the name read when shown) and when. It applies while it is not withdrawn and the package's version in use
+ * is still `version`; while it applies the advisory counts nowhere (status, score, notices). A version change lapses it;
+ * withdrawing it keeps the row as history.
+ */
+export const dependencyNotAffected = pgTable(
+  'dependency_not_affected',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    dependencyId: uuid('dependency_id').notNull(),
+    /** The advisory's id as monitoring found it, such as GHSA-xxxx-xxxx-xxxx. */
+    advisoryId: text('advisory_id').notNull(),
+    /** The package version in use when it was recorded. */
+    version: text('version').notNull(),
+    reason: text('reason').notNull(),
+    decidedByUserId: uuid('decided_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    decidedAt: timestamp('decided_at', {withTimezone: true}).notNull(),
+    withdrawnByUserId: uuid('withdrawn_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    withdrawnAt: timestamp('withdrawn_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('dependency_not_affected_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({
+      name: 'dependency_not_affected_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'dependency_not_affected_dependency_fk',
+      columns: [t.dependencyId, t.workspaceId],
+      foreignColumns: [appDependencies.id, appDependencies.workspaceId],
+    }).onDelete('cascade'),
+    // One record in force per advisory and version; also serves "a dependency's records in force".
+    uniqueIndex('dependency_not_affected_active_unique').on(t.dependencyId, t.advisoryId, t.version).where(sql`${t.withdrawnAt} is null`),
+    check(
+      'dependency_not_affected_reason_length',
+      sql`char_length(${t.reason}) between ${sql.raw(String(NOT_AFFECTED_REASON_MIN_LENGTH))} and ${sql.raw(String(NOT_AFFECTED_REASON_MAX_LENGTH))}`,
+    ),
+    check('dependency_not_affected_withdrawn_by_someone', sql`${t.withdrawnByUserId} is null or ${t.withdrawnAt} is not null`),
   ],
 );
 

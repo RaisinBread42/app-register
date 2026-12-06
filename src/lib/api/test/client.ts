@@ -9,6 +9,8 @@ import * as appScoreHistory from '@/app/api/apps/[id]/score-history/route';
 import * as appContractDecision from '@/app/api/apps/[id]/contract/decision/route';
 import * as appDependency from '@/app/api/apps/[id]/dependencies/[dependencyId]/route';
 import * as appDependencyImport from '@/app/api/apps/[id]/dependencies/import/route';
+import * as appDependencyNotAffected from '@/app/api/apps/[id]/dependencies/[dependencyId]/not-affected/route';
+import * as appDependencyNotAffectedWithdraw from '@/app/api/apps/[id]/dependencies/[dependencyId]/not-affected/withdraw/route';
 import * as appDependencyRefresh from '@/app/api/apps/[id]/dependencies/refresh/route';
 import * as appDependencies from '@/app/api/apps/[id]/dependencies/route';
 import * as appHostingEntry from '@/app/api/apps/[id]/hosting/[hostingId]/route';
@@ -237,6 +239,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/dependencies/import': appDependencyImport,
   '/api/apps/{id}/dependencies/refresh': appDependencyRefresh,
   '/api/apps/{id}/dependencies/{dependencyId}': appDependency,
+  '/api/apps/{id}/dependencies/{dependencyId}/not-affected': appDependencyNotAffected,
+  '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw': appDependencyNotAffectedWithdraw,
   '/api/apps/{id}/hosting': appHosting,
   // Before `{hostingId}`: a fixed segment wins over a parameter, as in Next.js.
   '/api/apps/{id}/hosting/refresh': appHostingRefresh,

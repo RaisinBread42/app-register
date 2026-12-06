@@ -1,0 +1,103 @@
+'use client';
+
+import {useState} from 'react';
+import {useImperativeAlertDialog} from '@astryxdesign/core/AlertDialog';
+import {Button} from '@astryxdesign/core/Button';
+import {Selector} from '@astryxdesign/core/Selector';
+import {Text} from '@astryxdesign/core/Text';
+import {TextArea} from '@astryxdesign/core/TextArea';
+import {NOT_AFFECTED_REASON_MAX_LENGTH, NOT_AFFECTED_REASON_MIN_LENGTH} from '@/lib/constants';
+import type {Advisory, Dependency} from '@/lib/ui/api-client';
+import {ADVISORY_SEVERITY_LABEL} from '@/lib/ui/copy';
+import {markNotAffectedAction, withdrawNotAffectedAction} from '../actions';
+import {EditDialog} from './EditDialog';
+import {FormError} from './FormError';
+import {useAction} from './use-action';
+
+type Package = Pick<Dependency, 'id' | 'name' | 'currentVersion'>;
+
+const advisoryLabel = (advisory: Advisory) => `${advisory.id} (${ADVISORY_SEVERITY_LABEL[advisory.severity]})`;
+
+/**
+ * [129] "Not affected…": a person records, with why, that an advisory monitoring found does not affect the version of the
+ * package this application uses. The same dialog on the Dependencies tab, the application's open notices and the notice
+ * panel. While it applies the advisory counts nowhere; it stops applying when the version in use changes.
+ */
+export function NotAffectedButton({appId, dependency, advisories}: {appId: string; dependency: Package; advisories: Advisory[]}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [advisoryId, setAdvisoryId] = useState('');
+  const [reason, setReason] = useState('');
+  const [key, setKey] = useState('');
+  const mark = useAction();
+  const what = advisories.length === 1 ? advisories[0].id : 'an advisory';
+
+  function open() {
+    mark.clearError();
+    setAdvisoryId(advisories[0]?.id ?? '');
+    setReason('');
+    setKey(crypto.randomUUID());
+    setIsOpen(true);
+  }
+
+  function save() {
+    if (advisoryId) {
+      mark.run(() => markNotAffectedAction(key, appId, dependency.id, advisoryId, reason.trim()), () => setIsOpen(false));
+    }
+  }
+
+  return (
+    <>
+      <Button label="Not affected…" aria-label={`Mark ${what} Not affected on ${dependency.name}`} variant="ghost" size="sm" onClick={open} />
+      <EditDialog
+        title={`Not affected on ${dependency.name} ${dependency.currentVersion}`}
+        subtitle="It covers this application's version only, and stops applying when the version changes."
+        isOpen={isOpen}
+        onClose={() => setIsOpen(false)}
+        onSave={save}
+        isSaving={mark.isPending}
+        error={mark.error}
+        saveLabel="Mark not affected"
+        isSaveDisabled={!advisoryId || reason.trim().length < NOT_AFFECTED_REASON_MIN_LENGTH}>
+        {advisories.length > 1 ? (
+          <Selector label="Advisory" options={advisories.map((advisory) => ({value: advisory.id, label: advisoryLabel(advisory)}))} value={advisoryId} onChange={(value) => setAdvisoryId(value ?? '')} isRequired />
+        ) : (
+          advisories[0] && <Text>{`${advisoryLabel(advisories[0])}: ${advisories[0].summary}`}</Text>
+        )}
+        <TextArea
+          label="Why this version is not affected"
+          description={`What you checked, e.g. a build that already has the fix. ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters.`}
+          value={reason}
+          onChange={setReason}
+          maxLength={NOT_AFFECTED_REASON_MAX_LENGTH}
+          isRequired
+        />
+      </EditDialog>
+    </>
+  );
+}
+
+/** [129] Withdraws the Not affected record in force on one advisory, after a confirmation: it counts again at once. */
+export function WithdrawNotAffectedButton({appId, dependency, advisory}: {appId: string; dependency: Package; advisory: Advisory}) {
+  const withdraw = useAction();
+  const confirm = useImperativeAlertDialog();
+
+  function ask() {
+    confirm.show({
+      title: `Withdraw Not affected on ${advisory.id}?`,
+      description: `${advisory.id} counts again on ${dependency.name} ${dependency.currentVersion} at once: in its status, score and notices.`,
+      actionLabel: 'Withdraw',
+      onAction: () => {
+        confirm.hide();
+        withdraw.run(() => withdrawNotAffectedAction(crypto.randomUUID(), appId, dependency.id, advisory.id));
+      },
+    });
+  }
+
+  return (
+    <>
+      <Button label="Withdraw" aria-label={`Withdraw Not affected on ${advisory.id}`} variant="ghost" size="sm" isLoading={withdraw.isPending} onClick={ask} />
+      <FormError error={withdraw.error} />
+      {confirm.element}
+    </>
+  );
+}
