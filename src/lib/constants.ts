@@ -3354,10 +3354,10 @@ export const CALENDAR_SOURCE = {
   assessmentSchedule: 'assessment_schedule',
   /**
    * [101] The monthly board pack (its id is the entity's): each month's pack is due on the month's last day and is its own
-   * item and task (keyed on that day). A month is owed when the pack was on at any time during it, from the schedule's
-   * history of the switch, and no board decision is recorded in it; a month it was switched off for the whole of is not,
-   * and switching it off and on again never clears an owed month. Switching the pack off drops only the month not yet
-   * due: the owed months stay listed, overdue.
+   * item and task (keyed on that day). A month is owed when the pack was on at its month end (in the entity's time zone,
+   * from the schedule's history of the switch) and no board decision is recorded in it; once owed it stays owed whatever
+   * is switched later. Switching off and on within a month leaves it owed; a month switched off and still off at its end
+   * is not. Switching the pack off drops only the month not yet due: the owed months stay listed, overdue.
    */
   boardPack: 'board_pack',
   /** [97] An outsourcing arrangement's next review date. */

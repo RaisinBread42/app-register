@@ -460,24 +460,38 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
   });
 
   it('T11: months while the board pack was switched off are not owed', async () => {
-    // On from 5 January, off from 10 February, on again from 15 April; the board records nothing. March was wholly off.
+    // On from 5 January, off from 10 February, on again from 15 April; the board records nothing.
     await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
     await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-02-10'));
-    // While it is off, the months it was on in stay listed, overdue: February too, on until the 10th.
-    expect((await boardPacksOn('2027-03-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([
-      ['2027-01-31', CALENDAR_STATE.overdue],
-      ['2027-02-28', CALENDAR_STATE.overdue],
-    ]);
+    // While it is off, January (on at its end) stays listed, overdue; February, off at its end, is not owed.
+    expect((await boardPacksOn('2027-03-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([['2027-01-31', CALENDAR_STATE.overdue]]);
     await scheduleAt({hasMonthlyBoardPack: true}, noonOn('2027-04-15'));
     // The schedule's history records each switch with its new value and when: the calendar reads it from there.
     const switches = await t.db.select({toValue: auditEvents.toValue}).from(auditEvents).where(and(eq(auditEvents.subjectId, harbour), eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD))).orderBy(auditEvents.seq);
     expect(switches.map((event) => event.toValue)).toEqual([true, false, true].map(String));
-    // January and February (on for part of it) are still owed; March is not; April is owed and May is next.
+    // January is still owed; February and March (off at their ends) are not; April is owed and May is next.
     expect((await boardPacksOn('2027-05-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([
       ['2027-01-31', CALENDAR_STATE.overdue],
-      ['2027-02-28', CALENDAR_STATE.overdue],
       ['2027-04-30', CALENDAR_STATE.overdue],
       ['2027-05-31', CALENDAR_STATE.dueSoon],
+    ]);
+  });
+
+  it('T11: a month is owed only if the pack was on at its month end', async () => {
+    // Approved with the default on, then switched off the same month: January owes nothing.
+    await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
+    await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-01-20'));
+    expect(await boardPacksOn('2027-02-10')).toEqual([]);
+    // On from 15 February; off and on again within March; switched off half an hour before April ends in Cayman (already
+    // May in UTC). The board records nothing.
+    await scheduleAt({hasMonthlyBoardPack: true}, noonOn('2027-02-15'));
+    await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-03-05'));
+    await scheduleAt({hasMonthlyBoardPack: true}, noonOn('2027-03-20'));
+    await scheduleAt({hasMonthlyBoardPack: false}, new Date('2027-04-30T23:30:00-05:00'));
+    // February and March were on at their month ends: owed. April, off at its end in the entity's time zone, is not.
+    expect((await boardPacksOn('2027-05-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([
+      ['2027-02-28', CALENDAR_STATE.overdue],
+      ['2027-03-31', CALENDAR_STATE.overdue],
     ]);
   });
 

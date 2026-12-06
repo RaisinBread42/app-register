@@ -67,40 +67,44 @@ async function boardPackSwitches(db: AppDatabase, workspaceId: string, entityId:
   return rows.length > 0 ? rows.map((row) => ({at: row.at, isOn: row.toValue === String(true)})) : [{at: schedule.createdAt, isOn: schedule.hasMonthlyBoardPack}];
 }
 
-/** The months, up to `today`'s, the pack was on at any time during (in the entity's time zone), oldest first. */
-function monthsOn(switches: BoardPackSwitch[], timeZone: string, today: string): string[] {
-  const months = new Set<string>();
-  switches.forEach((change, index) => {
-    const next = switches[index + 1];
-    if (!change.isOn) {
-      return;
+/**
+ * The months that ended before `today` with the pack on, oldest first: the switch's setting at a month's last moment, in
+ * the entity's time zone, decides that month. Later switches never change a month already ended.
+ */
+function monthsEndedOn(switches: BoardPackSwitch[], timeZone: string, today: string): string[] {
+  const changes = switches.map((change) => ({day: todayIn(timeZone, change.at), isOn: change.isOn}));
+  const months: string[] = [];
+  let isOn = false;
+  let next = 0;
+  for (let monthEnd = monthEndOf(changes[0]?.day ?? today); monthEnd < today; monthEnd = nextMonthEnd(monthEnd)) {
+    while (next < changes.length && changes[next].day <= monthEnd) {
+      isOn = changes[next].isOn;
+      next += 1;
     }
-    // Its last moment on is just before the next change, so a switch-off at midnight leaves the new month off.
-    const lastDay = next ? todayIn(timeZone, new Date(next.at.getTime() - 1)) : today;
-    for (let monthEnd = monthEndOf(todayIn(timeZone, change.at)); monthOf(monthEnd) <= monthOf(lastDay < today ? lastDay : today); monthEnd = nextMonthEnd(monthEnd)) {
-      months.add(monthOf(monthEnd));
+    if (isOn) {
+      months.push(monthOf(monthEnd));
     }
-  });
-  return [...months].sort();
+  }
+  return months;
 }
 
 /**
  * [101] AC4, [102] T11: the monthly board packs due on `today`, as their month ends, oldest first: one rule for the
- * Assessment tab and the calendar, so they never disagree. A month is owed when the pack was on at any time during it and
- * no board decision is recorded in it: an unreported month stays owed (overdue once its month end has passed), a month
- * the pack was switched off for the whole of is not, and switching it off and on again never clears an owed month. While
- * the pack is on, the next pack not yet due follows the owed months (this month's, or next month's once this month is
- * reported); switching it off drops only that one, so the owed months stay listed, overdue. With no schedule yet the
- * product default is on from this month.
+ * Assessment tab and the calendar, so they never disagree. A month is owed when the pack was on at its month end (in the
+ * entity's time zone) and no board decision is recorded in it: it stays owed, overdue, whatever is switched later, until
+ * a decision covers it. Switching off and on again within a month leaves it on at the month end, so the month is owed;
+ * a month the pack is switched off in and stays off through its end is not. While the pack is on, the next pack not yet
+ * due follows the owed months (this month's, or next month's once this month is reported); switching it off drops only
+ * that one, so the owed months stay listed, overdue. With no schedule yet the product default is on from this month.
  */
 export async function boardPacksDue(db: AppDatabase, workspaceId: string, entityId: string, schedule: ScheduleRow | null, timeZone: string, today: string): Promise<string[]> {
-  const months = schedule ? monthsOn(await boardPackSwitches(db, workspaceId, entityId, schedule), timeZone, today) : [monthOf(today)];
+  const months = schedule ? monthsEndedOn(await boardPackSwitches(db, workspaceId, entityId, schedule), timeZone, today) : [];
   const rows = await db
     .select({decidedOn: cimaBoardDecisions.decidedOn})
     .from(cimaBoardDecisions)
     .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${months[0] ?? monthOf(today)}-01`)));
   const reported = new Set(rows.map((row) => monthOf(row.decidedOn)));
-  const owed = months.filter((month) => month < monthOf(today) && !reported.has(month)).map((month) => monthEndOf(`${month}-01`));
+  const owed = months.filter((month) => !reported.has(month)).map((month) => monthEndOf(`${month}-01`));
   if (schedule && !schedule.hasMonthlyBoardPack) {
     return owed;
   }

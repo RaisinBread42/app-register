@@ -1440,9 +1440,9 @@ const schemas = {
     monthlyBoardPackDueOn: {
       ...nullable('string', {format: 'date'}),
       description:
-        "A product default, not a CIMA filing. The month end of the oldest month the pack was on in that no board decision covers, else the next, as the calendar shows it ([102]): before today means overdue. Switched off, only owed months count: null when none is",
+        "A product default, not a CIMA filing. The month end of the oldest month the pack was on at the end of (in the entity's time zone) that no board decision covers, else the next, as the calendar shows it ([102]): before today means overdue. Switched off, only owed months count: null when none is",
     },
-    monthlyBoardPacksOverdue: {...count, description: '[102] Months whose pack is overdue: the pack was on in them, no board decision is recorded in them and their month end has passed'},
+    monthlyBoardPacksOverdue: {...count, description: '[102] Months whose pack is overdue: the pack was on at their month end, which has passed, and no board decision is recorded in them'},
     assessments: {
       type: 'array',
       description: 'Newest first',
