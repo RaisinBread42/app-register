@@ -69,8 +69,8 @@ jobs:
           [ -n "$host" ] || { echo "::error::Could not read UAT's public address; not rolling out."; exit 1; }
           echo "url=https://$host" >> "$GITHUB_OUTPUT"
 
-      # [127] Only when the app has no clamav container: one guarded PATCH adds it. The script restores any secret the
-      # PATCH loses and fails loudly; see its header.
+      # [127] Only when the app has no clamav container on CLAMAV_IMAGE: one guarded PATCH adds it or swaps it in. The
+      # script puts back the app container, scale and secrets if the PATCH changes them, and fails loudly; see its header.
       - name: Add ClamAV beside the app (once, guarded)
         env:
           SECRETS_FILE: ${{ runner.temp }}/${{ env.SECRETS_COPY }}
@@ -88,21 +88,39 @@ jobs:
             --image "$ACR_NAME.azurecr.io/$IMAGE:${{ github.sha }}" \
             --set-env-vars "APP_PUBLIC_URL=$PUBLIC_URL" "CLAMAV_ADDRESS=$CLAMAV_ADDRESS"
 
-      # [127] Both containers, each on its own image, and the app pointed at clamd. Anything else fails the deploy.
-      - name: Check the app and ClamAV are both in UAT
+      # [127] What runs, not only what was asked for: the latest revision must be the ready one, and it must run the app
+      # on this commit's image with CLAMAV_ADDRESS and clamav on the registry copy, running or healthy. Waits up to
+      # 5 minutes; a failure names the revision and the checks that failed, never a value.
+      - name: Check the running revision has the app and ClamAV
+        env:
+          APP_IMAGE: ${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE }}:${{ github.sha }}
         run: |
-          containers="$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" \
-            --query properties.template.containers -o json)"
-          jq -c '.[] | {name, image}' <<<"$containers"
-          image_of() { jq -r --arg name "$1" '.[] | select(.name == $name) | .image' <<<"$containers"; }
-          clamd_address="$(jq -r --arg app "$APP_CONTAINER" '.[] | select(.name == $app) | .env[]? | select(.name == "CLAMAV_ADDRESS") | .value' <<<"$containers")"
-          [ "$(image_of "$APP_CONTAINER")" = "$ACR_NAME.azurecr.io/$IMAGE:${{ github.sha }}" ] ||
-            { echo "::error::The $APP_CONTAINER container is not on this commit's image."; exit 1; }
-          [ "$(image_of "$CLAMAV_CONTAINER")" = "$ACR_NAME.azurecr.io/$CLAMAV_IMAGE" ] ||
-            { echo "::error::No $CLAMAV_CONTAINER container on $CLAMAV_IMAGE from $ACR_NAME: CIMA evidence files would not be scanned."; exit 1; }
-          [ "$clamd_address" = "$CLAMAV_ADDRESS" ] ||
-            { echo "::error::The $APP_CONTAINER container's CLAMAV_ADDRESS is '$clamd_address', not $CLAMAV_ADDRESS."; exit 1; }
-          echo "$APP_CONTAINER and $CLAMAV_CONTAINER are both in $APP_NAME."
+          failed="not checked"
+          revision="unknown"
+          for i in $(seq 1 30); do
+            names="$(az containerapp show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" \
+              --query "{latest: properties.latestRevisionName, ready: properties.latestReadyRevisionName}" -o json)" ||
+              { failed="the app could not be read"; sleep 10; continue; }
+            revision="$(jq -r .latest <<<"$names")"
+            if [ "$revision" = "$(jq -r .ready <<<"$names")" ]; then
+              failed="$(az containerapp revision show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --revision "$revision" -o json \
+                | jq -r --arg app "$APP_CONTAINER" --arg appImage "$APP_IMAGE" --arg clamav "$CLAMAV_CONTAINER" \
+                  --arg clamavImage "$ACR_NAME.azurecr.io/$CLAMAV_IMAGE" --arg address "$CLAMAV_ADDRESS" '
+                  (.properties.template.containers // []) as $containers
+                  | [ if any($containers[]; .name == $app and .image == $appImage) then empty else "\($app) on this commit image" end,
+                      if any($containers[]; .name == $clamav and .image == $clamavImage) then empty else "\($clamav) on the registry copy" end,
+                      if any($containers[] | select(.name == $app) | .env[]?; .name == "CLAMAV_ADDRESS" and .value == $address)
+                        then empty else "CLAMAV_ADDRESS on \($app)" end,
+                      if .properties.runningState == "Running" or .properties.healthState == "Healthy" then empty else "running or healthy" end ]
+                  | join(", ")')" || failed="the revision could not be read"
+              [ -n "$failed" ] || { echo "Revision $revision runs $APP_CONTAINER and $CLAMAV_CONTAINER."; exit 0; }
+            else
+              failed="ready (the ready revision is $(jq -r .ready <<<"$names"))"
+            fi
+            sleep 10
+          done
+          echo "::error::Revision $revision failed these checks after 5 minutes: $failed."
+          exit 1
 
       - name: Smoke test
         env:
@@ -115,7 +133,8 @@ jobs:
           done
           echo "UAT did not answer 200 on /api/openapi.json"; exit 1
 
-      # [127] The copy of the secrets never outlives the job, whatever happened above.
-      - name: Delete the copy of the secrets
+      # [127] The copies of the secrets (the saved one and the one read after the PATCH, $SECRETS_COPY and
+      # $SECRETS_COPY.after) never outlive the job, whatever happened above.
+      - name: Delete the copies of the secrets
         if: always()
-        run: rm -f "$RUNNER_TEMP/$SECRETS_COPY"
+        run: rm -f "$RUNNER_TEMP/$SECRETS_COPY" "$RUNNER_TEMP/$SECRETS_COPY.after"
