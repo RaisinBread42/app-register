@@ -2878,6 +2878,9 @@ export type PackChange = (typeof PACK_CHANGES)[number];
 /** The handoff's features (F01–F13) and acceptance tests (T01–T13, S01–S07), as the traceability matrix cites them. */
 export const SPEC_FEATURE_IDS = Array.from({length: 13}, (_, index) => `F${String(index + 1).padStart(2, '0')}`);
 export const SPEC_TEST_IDS = [...Array.from({length: 13}, (_, index) => `T${String(index + 1).padStart(2, '0')}`), ...Array.from({length: 7}, (_, index) => `S0${index + 1}`)];
+/** [107] Whether a spec test is covered by tests that run (or a measurement run on demand), or is a known gap with its reason (docs/compliance/cima/spec-tests.csv). */
+export const SPEC_TEST_STATUS = {covered: 'covered', knownGap: 'known_gap'} as const;
+export const SPEC_TEST_STATUSES = Object.values(SPEC_TEST_STATUS);
 export const CONTROL_RATIONALE_MAX_LENGTH = 1000;
 export const PACK_REVIEW_NOTE_MAX_LENGTH = 1000;
 // [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts

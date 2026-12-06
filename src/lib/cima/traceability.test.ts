@@ -1,7 +1,7 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {CADENCE_POLICY, CONTROL_CADENCES, CONTROL_COVERAGE, CONTROL_COVERAGES, SPEC_FEATURE_IDS} from '@/lib/constants';
+import {CADENCE_POLICY, CONTROL_CADENCES, CONTROL_COVERAGE, CONTROL_COVERAGES, SPEC_FEATURE_IDS, SPEC_TEST_IDS, SPEC_TEST_STATUS, SPEC_TEST_STATUSES} from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
 import {CIMA_CYBER_2023} from './packs';
 import {hasSourceMetadata, hasTests} from './readiness';
@@ -112,5 +112,67 @@ describe('[94] CIMA pack and traceability matrix', () => {
     expect(hasTests([])).toBe(false);
     expect(hasTests(['T99'])).toBe(false);
     expect(hasTests(['T01', 'S02'])).toBe(true);
+  });
+});
+
+/**
+ * [107] AC4: every clause of every catalog in docs/research/cima is mapped to the feature and the tests that cover it, or
+ * to the current clause that replaced it; every spec test names the test files that run it, or is a known gap with why.
+ */
+
+const CATALOG_FOLDER = 'docs/research/cima';
+const CATALOG_FILE = /^catalog-.+\.csv$/;
+const allCatalogs = readdirSync(path.join(process.cwd(), CATALOG_FOLDER))
+  .filter((file) => CATALOG_FILE.test(file))
+  .flatMap((file) => read(`${CATALOG_FOLDER}/${file}`).map((row): Record<string, string> => ({...row, file})));
+const supersession = read('docs/compliance/cima/r1-supersession.csv');
+const specTests = read('docs/compliance/cima/spec-tests.csv');
+const paths = (cell: string) => cell.split(' ').filter((file) => file !== '');
+const mentions = (file: string, words: string[]) => words.some((word) => new RegExp(`(\\b${word}\\b|\\[${word}\\])`).test(readFileSync(path.join(process.cwd(), file), 'utf8')));
+
+/** The catalog clauses that neither the matrix maps nor a mapped clause replaced. */
+function unmappedClauses(clauses: Record<string, string>[], matrixKeys: Set<string>, replacedBy: Record<string, string>[]): string[] {
+  const current = new Map(replacedBy.map((row) => [key(row), `${row.current_source_id} ${row.current_clause_ref}`]));
+  return clauses.map(key).filter((clause) => !matrixKeys.has(clause) && !matrixKeys.has(current.get(clause) ?? ''));
+}
+
+describe('[107] CIMA traceability: every catalog clause and spec test', () => {
+  it('AC4: every clause of every catalog in docs/research/cima is mapped to its feature and tests, directly or through the current clause that replaced it', () => {
+    expect(new Set(allCatalogs.map((row) => row.file)).size).toBeGreaterThanOrEqual(3);
+    expect(unmappedClauses(allCatalogs, new Set(matrix.map(key)), supersession)).toEqual([]);
+    // The superseded upload's clauses each point at one current clause, once.
+    expect(supersession.map(key).sort()).toEqual(allCatalogs.filter((row) => row.source_id === 'R1').map(key).sort());
+  });
+
+  it('AC4: every spec test the matrix cites names test files that exist and name it, or is a known gap with its reason', () => {
+    expect(specTests.map((row) => row.test_id)).toEqual(SPEC_TEST_IDS);
+    expect(new Set(matrix.flatMap((row) => row.test_ids.split(' '))).size).toBeGreaterThan(0);
+    for (const row of specTests) {
+      const issues = paths(row.mvp_issues);
+      expect(SPEC_TEST_STATUSES, row.test_id).toContain(row.status);
+      expect(row.feature_id === '' || SPEC_FEATURE_IDS.includes(row.feature_id), row.test_id).toBe(true);
+      for (const file of [...paths(row.unit_tests), ...paths(row.e2e_tests), ...paths(row.on_demand)]) {
+        expect(existsSync(path.join(process.cwd(), file)), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of [...paths(row.unit_tests), ...paths(row.on_demand)]) {
+        expect(mentions(file, [row.test_id]), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of paths(row.e2e_tests)) {
+        expect(mentions(file, [row.test_id, ...issues]), `${row.test_id} ${file}`).toBe(true);
+      }
+      if (row.status === SPEC_TEST_STATUS.covered) {
+        expect(paths(row.unit_tests).length + paths(row.on_demand).length, row.test_id).toBeGreaterThan(0);
+      } else {
+        expect(row.note.trim(), row.test_id).not.toBe('');
+      }
+    }
+  });
+
+  it('edge: the check catches a new clause nobody mapped, and a superseded clause whose replacement is not mapped', () => {
+    const matrixKeys = new Set(matrix.map(key));
+    const draft = {source_id: 'R4', clause_ref: '18.1'};
+    expect(unmappedClauses([...allCatalogs, draft], matrixKeys, supersession)).toEqual(['R4 18.1']);
+    const lost = [...supersession.filter((row) => row.clause_ref !== '6'), {source_id: 'R1', clause_ref: '6', current_source_id: 'R1v2', current_clause_ref: '99.9'}];
+    expect(unmappedClauses(allCatalogs, matrixKeys, lost)).toEqual(['R1 6']);
   });
 });

@@ -1,0 +1,4 @@
+﻿Record id,Application,Criticality,Business function,Lifecycle,Data classification,RTO (hours),RPO (hours),Last reviewed,Owner,Gaps,Evidence,Evidence detail
+e0b0dff0-26ca-4cd8-8cbc-9af9115d659f,Client Records Vault,Critical,Client due diligence records,In use,Restricted,,,,Avery Quinn,"Critical, without RTO and RPO; Never reviewed",,
+9374e4ab-8125-4064-ad3c-1833a716c9ff,Northwind Portal,Critical,Client portal: account access and invoice payment,In use,Confidential,4,1,,Sam Rivera,Never reviewed,dca6dee3-6288-4caa-9ba8-6dea3e3d9235 v1 (not usable) SHA-256 b3edebee7b18f5816862625671275fd0c7f68171203465c645a266bb3088ecb0; 2acc20af-f60a-4634-a68f-5c72ac2d2e0f v1 (expired: not cover),Backup configuration export; Client portal restore test report (2025)
+af5b8c84-a445-489e-b7fe-44f3166e73ea,Staff Directory,Low,Staff contact list,In use,Internal,,,,Avery Quinn,Never reviewed,,

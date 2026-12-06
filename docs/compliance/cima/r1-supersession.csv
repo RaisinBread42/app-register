@@ -1,0 +1,47 @@
+source_id,clause_ref,current_source_id,current_clause_ref,change
+R1,1.1,R1v2,1.1,Same number and text
+R1,1.2,R1v2,1.2,Same number and text
+R1,2.1,R1v2,2.1,Same number and text
+R1,2.2,R1v2,2.2,Same number and text
+R1,3.1,R1v2,3.1,Same number; wording changed (spelling or punctuation)
+R1,3.2,R1v2,3.2,Same number and text
+R1,3.3,R1v2,3.3,Same number and text
+R1,3.4,R1v2,3.4,"Changed: ""only required to comply with Rule 5.4"" becomes ""Rule 6.3"""
+R1,3.5,R1v2,3.5,Same number and text
+R1,4.1,R1v2,4.1,Same number and text
+R1,4.1.1,R1v2,4.1.1,Same number and text
+R1,4.1.2,R1v2,4.1.2,Same number and text
+R1,4.1.3,R1v2,4.1.3,Same number and text
+R1,4.1.4,R1v2,4.1.4,Same number and text
+R1,4.1.5,R1v2,4.1.5,Same number and text
+R1,4.1.6,R1v2,4.1.6,Same number and text
+R1,4.1.7,R1v2,4.1.7,Same number and text
+R1,4.1.8,R1v2,4.1.8,Same number; wording changed (spelling or punctuation)
+R1,4.1.9,R1v2,4.1.9,Same number; wording changed (spelling or punctuation)
+R1,4.1.10,R1v2,4.1.10,Same number and text
+R1,4.1.11,R1v2,4.1.11,Same number and text
+R1,4.1.12,R1v2,4.1.12,Same number; wording changed (spelling or punctuation)
+R1,4.1.13,R1v2,4.1.13,Same number; wording changed (spelling or punctuation)
+R1,4.1.14,R1v2,4.1.14,Same number and text
+R1,4.1.15,R1v2,4.1.15,Same number and text
+R1,4.1.16,R1v2,4.1.16,Same number and text
+R1,4.1.17,R1v2,4.1.17,Same number and text
+R1,5.1.1,R1v2,5.1.1,Same number; wording changed (spelling or punctuation)
+R1,5.1.2,R1v2,5.1.2,Same number; wording changed (spelling or punctuation)
+R1,6,R1v2,5.1.3,Renumbered to 5.1.3; same text
+R1,6.1.1,R1v2,6.1,Renumbered to 6.1; same text
+R1,6.2.1,R1v2,6.2.1,Same number; wording changed (spelling or punctuation)
+R1,6.2.2,R1v2,6.2.2,Same number and text
+R1,6.3.1,R1v2,6.3.1,Same number and text
+R1,6.3.2,R1v2,6.3.2,Same number and text
+R1,6.3.3,R1v2,6.3.3,Same number and text
+R1,6.4.1,R1v2,6.4.1,Same number and text
+R1,6.4.2,R1v2,6.4.2,Same number and text
+R1,6.5.1,R1v2,6.5.1,Same number and text
+R1,6.5.2,R1v2,6.5.2,Same number and text
+R1,7.1,R1v2,7.1,Same number and text
+R1,8.1,R1v2,8.1,Same number and text
+R1,8.2,R1v2,8.2,Same number and text
+R1,8.3,R1v2,8.3,Same number and text
+R1,8.4,R1v2,8.4,Same number and text
+R1,9.1,R1v2,9.1,Same number and text

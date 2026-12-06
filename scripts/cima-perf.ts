@@ -1,0 +1,200 @@
+// [107] S07: the CIMA performance targets, measured on demand, never in CI (CI stays inside its 4-minute budget).
+//   DATABASE_URL=postgres://app_register@localhost:5432/throwaway npx tsx scripts/cima-perf.ts
+// In a workspace of its own it records 1,000 applications (each an asset of one legal entity), 500 providers with an
+// arrangement each and 10,000 evidence records, then times each list the CIMA screens load (p95 of 30 runs) and the report
+// job (generate a snapshot of the nine reports, approve it, build its inspection bundle). Targets: a list's p95 under
+// 2 seconds, the report job within 60 seconds. These are product targets, not regulatory thresholds. It refuses a database
+// that is not on this machine: use a throwaway one. The environment and the numbers go in docs/quality/performance.md.
+import {cpus, totalmem} from 'node:os';
+import {performance} from 'node:perf_hooks';
+import {and, eq} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import {APP_CRITICALITY, APP_KIND, ENTITY_ROLE, LICENCE_TYPE, MATERIALITY, MEMBER_ROLE, PACK_KEY, REPORT_FORMAT} from '../src/lib/constants';
+import type {AppDatabase} from '../src/lib/db/client';
+import {newId} from '../src/lib/db/ids';
+import * as schema from '../src/lib/db/schema';
+import {packControls, workspaces} from '../src/lib/db/schema';
+import {addDaysIso, todayIso} from '../src/lib/notice-alerts';
+import {SYSTEM_ACTOR, type Actor} from '../src/lib/services/actor';
+import {createApp, listActiveApps} from '../src/lib/services/apps';
+import {addEvidence, listEvidence} from '../src/lib/services/cima-evidence';
+import {createArrangement, createProvider, providerRegister} from '../src/lib/services/cima-providers';
+import {approveSnapshot, createReportLink, downloadReport, generateSnapshot, reportSummaries} from '../src/lib/services/cima-report-snapshots';
+import {listEntityControls, loadControlPack, publishControlPack, reviewControlPack} from '../src/lib/services/control-packs';
+import {linkEntityAsset, listEntityAssets} from '../src/lib/services/entity-assets';
+import {createLegalEntity, grantEntityRole, type EntityCaller} from '../src/lib/services/legal-entities';
+import {createPerson} from '../src/lib/services/people';
+import {addUser} from '../src/lib/services/users';
+
+const VOLUME = {apps: 1000, providers: 500, evidence: 10_000} as const;
+const TARGET_MS = {listP95: 2000, reportJob: 60_000} as const;
+const RUNS = 30;
+const WARM_UP_RUNS = 2;
+const PERCENTILE = 0.95;
+const PROGRESS_EVERY = 1000;
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+const PASSWORD = 'a long enough password for the S07 run';
+
+type Setup = {db: AppDatabase; workspaceId: string; entityId: string; admin: Actor; adminCaller: EntityCaller; reviewer: Actor; reviewerCaller: EntityCaller};
+
+function assertLocal(url: string): void {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+  if (!LOCAL_HOSTS.includes(host)) {
+    throw new Error('cima-perf writes thousands of records: point DATABASE_URL at a throwaway database on this machine (localhost)');
+  }
+}
+
+/** Milliseconds to run `work` and turn its answer into JSON, as a route does. */
+async function timed(work: () => Promise<unknown>): Promise<number> {
+  const started = performance.now();
+  JSON.stringify(await work());
+  return performance.now() - started;
+}
+
+function percentile(samples: number[], share: number): number {
+  const sorted = [...samples].sort((a, b) => a - b);
+  return sorted[Math.ceil(share * sorted.length) - 1];
+}
+
+const ms = (value: number) => `${Math.round(value).toLocaleString('en-GB')} ms`;
+
+async function setUp(db: AppDatabase): Promise<Setup> {
+  const stamp = Date.now().toString(36);
+  const workspaceId = newId();
+  await db.insert(workspaces).values({id: workspaceId, name: `S07 performance ${stamp}`, slug: `s07-performance-${stamp}`});
+  const adminId = await addUser(db, workspaceId, {name: 'Perf Admin', email: `perf.admin.${stamp}@example.test`, password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+  const reviewerId = await addUser(db, workspaceId, {name: 'Perf Reviewer', email: `perf.reviewer.${stamp}@example.test`, password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+  const admin: Actor = {name: 'Perf Admin', keyId: null, userId: adminId};
+  const adminCaller: EntityCaller = {userId: adminId, isTenantAdmin: true};
+  const entity = await createLegalEntity(db, workspaceId, {legalName: `Perf Corporate Services ${stamp} Ltd`, licenceType: LICENCE_TYPE.corporateServices}, admin, adminId);
+  await grantEntityRole(db, workspaceId, entity.id, {userId: reviewerId, role: ENTITY_ROLE.independentReviewer}, admin, adminCaller);
+  const pack = await loadControlPack(db, workspaceId, entity.id, {packKey: PACK_KEY.cimaCyber2023}, admin, adminCaller);
+  await reviewControlPack(db, workspaceId, entity.id, pack.id, {note: 'S07 performance run: fictional data.'}, admin, adminCaller);
+  await publishControlPack(db, workspaceId, entity.id, pack.id, {markObligationsApplicable: true}, admin, adminCaller);
+  return {db, workspaceId, entityId: entity.id, admin, adminCaller, reviewer: {name: 'Perf Reviewer', keyId: null, userId: reviewerId}, reviewerCaller: {userId: reviewerId, isTenantAdmin: false}};
+}
+
+/** The volume of S07, through the same services the routes use, so every row is shaped as the app makes it. */
+async function populate(setup: Setup): Promise<void> {
+  const {db, workspaceId, entityId, admin, adminCaller} = setup;
+  const owner = await createPerson(db, workspaceId, {name: 'Perf Owner', email: `perf.owner.${workspaceId.slice(0, 8)}@example.test`});
+  const appIds: string[] = [];
+  const assetIds: string[] = [];
+  for (let index = 0; index < VOLUME.apps; index += 1) {
+    const criticality = index % 10 === 0 ? APP_CRITICALITY.critical : APP_CRITICALITY.medium;
+    const app = await createApp(db, workspaceId, {name: `Perf App ${index}`, kind: APP_KIND.saas, ownerId: owner.id, criticality});
+    appIds.push(app.id);
+    assetIds.push((await linkEntityAsset(db, workspaceId, entityId, {appId: app.id, businessFunction: `Business function ${index}`}, admin, adminCaller)).id);
+  }
+  console.log(`Added ${appIds.length} applications, each an asset of the entity`);
+  for (let index = 0; index < VOLUME.providers; index += 1) {
+    const provider = await createProvider(db, workspaceId, entityId, {legalName: `Perf Provider ${index} Ltd`, services: 'Hosting', appIds: [appIds[2 * index], appIds[2 * index + 1]]}, admin, adminCaller);
+    const material = index % 5 === 0;
+    await createArrangement(
+      db,
+      workspaceId,
+      entityId,
+      provider.id,
+      material ? {service: `Service ${index}`, materiality: MATERIALITY.material, materialityRationale: 'Client data', ownerId: owner.id} : {service: `Service ${index}`, materiality: MATERIALITY.notMaterial},
+      admin,
+      adminCaller,
+    );
+  }
+  console.log(`Added ${VOLUME.providers} providers with an arrangement each`);
+  const controls = await db.select({id: packControls.id}).from(packControls).where(and(eq(packControls.workspaceId, workspaceId), eq(packControls.entityId, entityId)));
+  const today = todayIso();
+  for (let index = 0; index < VOLUME.evidence; index += 1) {
+    await addEvidence(
+      db,
+      workspaceId,
+      entityId,
+      {
+        title: `Evidence ${index}`,
+        controlIds: [controls[index % controls.length].id],
+        assetIds: [assetIds[index % assetIds.length]],
+        url: `https://evidence.example.test/s07/${index}`,
+        collectedOn: today,
+        expiresOn: addDaysIso(today, 365),
+      },
+      admin,
+      adminCaller,
+    );
+    if ((index + 1) % PROGRESS_EVERY === 0) {
+      console.log(`Added ${index + 1} evidence records`);
+    }
+  }
+}
+
+async function measureLists(setup: Setup): Promise<{name: string; p50: number; p95: number; max: number}[]> {
+  const {db, workspaceId, entityId} = setup;
+  const lists: [string, () => Promise<unknown>][] = [
+    ['Applications list (1,000 apps)', () => listActiveApps(db, workspaceId)],
+    ['CIMA Assets register (1,000 assets)', () => listEntityAssets(db, workspaceId, entityId)],
+    ['CIMA Providers register (500 providers)', () => providerRegister(db, workspaceId, entityId)],
+    ['CIMA Evidence vault (10,000 records)', () => listEvidence(db, workspaceId, entityId)],
+    ['CIMA Controls (118 controls, 10,000 links)', () => listEntityControls(db, workspaceId, entityId)],
+    ['CIMA Reports tab (nine report summaries)', () => reportSummaries(db, workspaceId, entityId)],
+  ];
+  const results = [];
+  for (const [name, work] of lists) {
+    for (let run = 0; run < WARM_UP_RUNS; run += 1) await work();
+    const samples: number[] = [];
+    for (let run = 0; run < RUNS; run += 1) samples.push(await timed(work));
+    results.push({name, p50: percentile(samples, 0.5), p95: percentile(samples, PERCENTILE), max: Math.max(...samples)});
+  }
+  return results;
+}
+
+async function measureReportJob(setup: Setup): Promise<{generate: number; approve: number; bundle: number}> {
+  const {db, workspaceId, entityId, admin, adminCaller, reviewer, reviewerCaller} = setup;
+  let snapshotId = '';
+  const generate = await timed(async () => (snapshotId = (await generateSnapshot(db, workspaceId, entityId, '{}', admin, adminCaller)).id));
+  const approve = await timed(() => approveSnapshot(db, workspaceId, entityId, snapshotId, reviewer, reviewerCaller));
+  const bundle = await timed(async () => {
+    const link = await createReportLink(db, workspaceId, entityId, JSON.stringify({format: REPORT_FORMAT.zip, snapshotId}), reviewer);
+    return (await downloadReport(db, workspaceId, entityId, link.token, reviewer)).bytes.length;
+  });
+  return {generate, approve, bundle};
+}
+
+async function main(): Promise<void> {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error('DATABASE_URL is not set (see .env.example)');
+  }
+  assertLocal(url);
+  const client = postgres(url, {max: 1, onnotice: () => {}});
+  try {
+    const db = drizzle(client, {schema});
+    const [{version}] = await client<{version: string}[]>`select version()`;
+    console.log(`Environment: Node ${process.version}; ${version.split(',')[0]}; ${cpus().length} × ${cpus()[0]?.model ?? 'unknown CPU'}; ${Math.round(totalmem() / 2 ** 30)} GiB memory`);
+    const started = performance.now();
+    const setup = await setUp(db);
+    await populate(setup);
+    console.log(`Population took ${ms(performance.now() - started)}`);
+
+    let isMet = true;
+    console.log(`\n| List | p50 | p95 | max | Target p95 < ${ms(TARGET_MS.listP95)} |\n| --- | --- | --- | --- | --- |`);
+    for (const list of await measureLists(setup)) {
+      const met = list.p95 < TARGET_MS.listP95;
+      isMet &&= met;
+      console.log(`| ${list.name} | ${ms(list.p50)} | ${ms(list.p95)} | ${ms(list.max)} | ${met ? 'met' : 'MISSED'} |`);
+    }
+    const job = await measureReportJob(setup);
+    const total = job.generate + job.approve + job.bundle;
+    isMet &&= total < TARGET_MS.reportJob;
+    console.log(`\n| Report job step | Time |\n| --- | --- |`);
+    console.log(`| Generate the snapshot (nine reports, frozen CSVs) | ${ms(job.generate)} |\n| Approve it (nine PDFs drawn and stored) | ${ms(job.approve)} |\n| Build its inspection bundle (ZIP) | ${ms(job.bundle)} |`);
+    console.log(`| Total, target < ${ms(TARGET_MS.reportJob)} | ${ms(total)} (${total < TARGET_MS.reportJob ? 'met' : 'MISSED'}) |`);
+    console.log(isMet ? '\nS07 targets met.' : '\nS07 target missed: see the rows marked MISSED.');
+    process.exitCode = isMet ? 0 : 1;
+  } finally {
+    await client.end();
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});
