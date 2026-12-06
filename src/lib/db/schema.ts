@@ -59,6 +59,12 @@ import {
   DEFAULT_CONTRACT_TIME_ZONE,
   DEFAULT_DIGEST_TIME_ZONE,
   DEFAULT_ENTITY_TIME_ZONE,
+  ARRANGEMENT_CRITICALITIES,
+  ARRANGEMENT_STATUS,
+  ARRANGEMENT_STATUSES,
+  DUE_DILIGENCE_STATUSES,
+  LOCATION_KINDS,
+  MATERIALITIES,
   ENTITY_RISK_PROFILES,
   ENTITY_ROLES,
   ASSET_LIFECYCLES,
@@ -168,6 +174,11 @@ import {
   type EmailProvider,
   type EndOfSupportSource,
   type EntityRiskProfile,
+  type ArrangementCriticality,
+  type ArrangementStatus,
+  type DueDiligenceStatus,
+  type LocationKind,
+  type Materiality,
   type EntityRole,
   type AssetLifecycle,
   type DataClassification,
@@ -1964,6 +1975,127 @@ export const legalEntityRoles = pgTable(
     check('legal_entity_roles_role_allowed', oneOf(t.role, ENTITY_ROLES)),
     uniqueIndex('legal_entity_roles_one_active_per_user').on(t.entityId, t.userId).where(sql`${t.removedAt} is null`),
     index('legal_entity_roles_user_idx').on(t.workspaceId, t.userId),
+  ],
+);
+
+/**
+ * [97] An outside party a legal entity depends on (spec F03): one record per provider and entity, whatever apps and
+ * arrangements it covers. An affiliate is a provider in the same group. [98] contracts and [99] risks point at it by
+ * (id, entity_id, workspace_id), so a record can never name another entity's provider. Kept, never deleted.
+ */
+export const cimaProviders = pgTable(
+  'cima_providers',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    legalName: text('legal_name').notNull(),
+    services: text('services'),
+    isAffiliate: boolean('is_affiliate').notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_providers_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_providers_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('cima_providers_legal_name_not_blank', sql`btrim(${t.legalName}) <> ''`),
+    uniqueIndex('cima_providers_entity_name_unique').on(t.entityId, sql`lower(${t.legalName})`),
+  ],
+);
+
+/** [97] An application from the register that relies on a provider, linked by a person (AC4): one row per provider and app. */
+export const cimaProviderApps = pgTable(
+  'cima_provider_apps',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    providerId: uuid('provider_id').notNull(),
+    appId: uuid('app_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_provider_apps_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
+    // Removing demo data deletes its apps (D14); a link is only a link to one.
+    foreignKey({name: 'cima_provider_apps_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    unique('cima_provider_apps_provider_app_unique').on(t.providerId, t.appId),
+    index('cima_provider_apps_app_idx').on(t.appId),
+  ],
+);
+
+/**
+ * [97] One outsourcing arrangement with a provider (spec F03): what is outsourced, the materiality decision with its
+ * rationale (null is unknown, never not material), criticality, accountable owner (from People), dates, due diligence,
+ * exit and recovery. Terminating it keeps the row and its history, and asks for exit and data-return evidence.
+ */
+export const cimaArrangements = pgTable(
+  'cima_arrangements',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    providerId: uuid('provider_id').notNull(),
+    service: text('service').notNull(),
+    isNonIt: boolean('is_non_it').notNull().default(false),
+    /** Null: unknown. */
+    hasCyberExposure: boolean('has_cyber_exposure'),
+    materiality: text('materiality').$type<Materiality>(),
+    materialityRationale: text('materiality_rationale'),
+    criticality: text('criticality').$type<ArrangementCriticality>(),
+    ownerId: uuid('owner_id'),
+    subcontractors: text('subcontractors'),
+    startOn: date('start_on', {mode: 'string'}),
+    endOn: date('end_on', {mode: 'string'}),
+    status: text('status').$type<ArrangementStatus>().notNull().default(ARRANGEMENT_STATUS.active),
+    dueDiligenceStatus: text('due_diligence_status').$type<DueDiligenceStatus>(),
+    dueDiligenceOn: date('due_diligence_on', {mode: 'string'}),
+    nextReviewOn: date('next_review_on', {mode: 'string'}),
+    exitPlan: text('exit_plan'),
+    recoveryCommitments: text('recovery_commitments'),
+    /** Where the contract is kept, until [98] records contracts. */
+    contractUrl: text('contract_url'),
+    terminatedOn: date('terminated_on', {mode: 'string'}),
+    exitEvidence: text('exit_evidence'),
+    dataReturnEvidence: text('data_return_evidence'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // [98] and [99] pin to an arrangement of one entity, as the locations do.
+    unique('cima_arrangements_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_arrangements_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
+    // Removing a person (demo data) leaves the arrangement with no owner, shown as a gap. The migration's SQL nulls
+    // owner_id only (ON DELETE SET NULL ("owner_id")), never workspace_id; Drizzle cannot express the column list.
+    foreignKey({name: 'cima_arrangements_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('set null'),
+    check('cima_arrangements_service_not_blank', sql`btrim(${t.service}) <> ''`),
+    check('cima_arrangements_materiality_allowed', oneOf(t.materiality, MATERIALITIES)),
+    check('cima_arrangements_criticality_allowed', oneOf(t.criticality, ARRANGEMENT_CRITICALITIES)),
+    check('cima_arrangements_status_allowed', oneOf(t.status, ARRANGEMENT_STATUSES)),
+    check('cima_arrangements_due_diligence_allowed', oneOf(t.dueDiligenceStatus, DUE_DILIGENCE_STATUSES)),
+    check('cima_arrangements_end_after_start', sql`${t.endOn} >= ${t.startOn}`),
+    check('cima_arrangements_terminated_has_date', sql`(${t.status} = ${sql.raw(`'${ARRANGEMENT_STATUS.terminated}'`)}) = (${t.terminatedOn} is not null)`),
+    index('cima_arrangements_entity_idx').on(t.entityId),
+    index('cima_arrangements_provider_idx').on(t.providerId),
+    index('cima_arrangements_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** [97] A country an arrangement names (ISO 3166-1 alpha-2): where the service runs from, or where its data is held. */
+export const cimaArrangementLocations = pgTable(
+  'cima_arrangement_locations',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    arrangementId: uuid('arrangement_id').notNull(),
+    kind: text('kind').$type<LocationKind>().notNull(),
+    countryCode: text('country_code').notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_arrangement_locations_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    check('cima_arrangement_locations_kind_allowed', oneOf(t.kind, LOCATION_KINDS)),
+    check('cima_arrangement_locations_country_code', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),
+    unique('cima_arrangement_locations_unique').on(t.arrangementId, t.kind, t.countryCode),
   ],
 );
 

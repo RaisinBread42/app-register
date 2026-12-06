@@ -1,9 +1,13 @@
 # Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 6 shards, e2e in 6 shards)
 # so the whole run stays within the 4-minute CI budget (CLAUDE.md; docs/quality/build-speed.md).
+# [126] A PR runs only the e2e files it adds or changes (all of them when the e2e setup changes); every push to main
+# (each merge) runs the whole e2e suite, checked with each batch gate (docs/quality/build-speed.md).
 name: PR checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -163,22 +167,35 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     steps:
+      # Two commits deep: on a PR, HEAD is GitHub's merge commit and HEAD^1 the base, so their diff is the PR's change.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # [126] all: this shard's share of every e2e file; changed: the PR's added or changed e2e files, all on shard 1;
+      # none: nothing to run here, so the steps below are skipped.
+      - name: Which e2e files this shard runs
+        id: scope
+        run: bash scripts/e2e-scope.sh "${{ github.event_name }}" ${{ matrix.shard }} >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.scope != 'none'
         with:
           node-version: 22
           cache: npm
 
       - run: npm ci
+        if: steps.scope.outputs.scope != 'none'
 
       # [108] The browser is cached between runs, keyed on the exact Playwright version in package-lock.json.
       - name: Playwright version
         id: playwright
+        if: steps.scope.outputs.scope != 'none'
         run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/@playwright/test"].version')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
         id: browser-cache
+        if: steps.scope.outputs.scope != 'none'
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -186,6 +203,7 @@ jobs:
       # [108] Ubuntu's package server sometimes fails: try up to 3 times. With a cached browser only its system packages
       # are installed.
       - name: Install the browser and its system packages (retried)
+        if: steps.scope.outputs.scope != 'none'
         env:
           IS_BROWSER_CACHED: ${{ steps.browser-cache.outputs.cache-hit }}
         run: |
@@ -202,6 +220,7 @@ jobs:
 
       # Next.js reuses its compile cache between runs, so the build in each shard is quicker.
       - uses: actions/cache@v4
+        if: steps.scope.outputs.scope != 'none'
         with:
           path: .next/cache
           key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
@@ -211,18 +230,25 @@ jobs:
       # [114] Each shard is a run of neighbouring files of about equal recorded run time (scripts/test-shards.mjs), not
       # Playwright's --shard, which splits by test count.
       - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 6)
+        if: steps.scope.outputs.scope != 'none'
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          CHANGED_FILES: ${{ steps.scope.outputs.files }}
         run: |
-          files="$(node scripts/test-shards.mjs list e2e ${{ matrix.shard }} 6)"
+          if [ "$SCOPE" = "all" ]; then
+            files="$(node scripts/test-shards.mjs list e2e ${{ matrix.shard }} 6)"
+          else
+            files="$CHANGED_FILES"
+          fi
           xargs npm run e2e -- <<< "$files"
 
       - name: Summarise e2e in the job summary
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'none'
         run: node scripts/e2e-summary.mjs e2e-artifacts/report.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload screenshots and report
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'none'
         uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts-${{ matrix.shard }}

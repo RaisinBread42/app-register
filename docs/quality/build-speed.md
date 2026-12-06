@@ -99,13 +99,38 @@ times again and commit `scripts/test-durations.json`:
 
 - **Why:** with several PRs and review rounds in flight, each change's local gate took 8–11 min (most touched files
   that many tests import), and only one gate runs at a time, so builders and reviewers queued behind it. CI already
-  runs the full unit and e2e suites on every PR, in about 3.5 min.
+  ran the full unit and e2e suites on every PR, in about 3.5 min (e2e on PRs is scoped since [126], below).
 - **Rule** (`CLAUDE.md`, Workflow 4): a change on its own still runs `bash scripts/gate.sh` before its PR. When several
   are in flight, each PR merges on green CI and a clean review, and after every 3–4 merges, or at the end of the wave,
-  `bash scripts/gate.sh --full` (lint, type check and the whole unit suite) runs on main. A failure there is fixed
-  before the next merge. No check is dropped: every test runs on every PR in CI, and the whole suite runs again
-  locally on main after each batch.
-- **Batch gate runs** (main sha, result, time): none yet.
+  `bash scripts/gate.sh --full` (lint, type check and the whole unit suite) runs on main, and so does the whole e2e
+  suite (below). A failure there is fixed before the next merge.
+- **Batch gate runs** (main sha, result, time; full unit suite on 4 workers, on a machine shared with 3–5 builders):
+
+  | Gate | Main | Result | Time | Merges covered |
+  |---|---|---|---|---|
+  | 1 | e2af943 | passed | 11 min 12 s | — |
+  | 2 | 0857f08 | passed after a rerun: 2 files' database setup ran out of its 10 s under load, and passed alone | 9 min 48 s | #210 #203 #216 #221 |
+  | 3 | 31ea499 | passed | 8 min 51 s | #194 #217 #219 #229 |
+  | 4 | c988cec | passed | 10 min 11 s | #233 #230 #224 #231 |
+  | 5 | 7b5ecbf | passed | 10 min 18 s | #228 #235 #234 |
+
+  Every run is over the 3-minute local budget, because the machine is shared with the builders. Next fix: see "Local
+  gate" below.
+
+## e2e on PRs: only the changed journeys (6 Dec 2026, the product owner's call, [126])
+
+- **Rule:** a PR runs only the e2e files it adds or changes (a changed screenshot baseline counts as its file), dealt
+  out across the six e2e shards; a shard with none of them skips its setup and passes. A PR that changes how the e2e
+  suite runs (a support file in `e2e/`, `playwright.config.ts`, the dependencies, `pr-checks.yml`,
+  `scripts/e2e-scope.sh` or `scripts/test-shards.mjs`) still runs all of it. `scripts/e2e-scope.sh` decides.
+- **The whole suite** runs in CI on every push to main (each merge, with the unit tests and checks), next to the
+  deploy; nothing waits for it. Each
+  batch gate also checks the latest of those runs, and any failure is fixed before the next merge. ("PR checks" can
+  also be started by hand on main, but this repo's agent integration may not start workflows, hence the push trigger.)
+- **Why:** each e2e shard spends about 1.5 min on setup (npm ci, browser, build), so a PR that touches no journey
+  paid about 4 min of runner time per shard for journeys it did not change. Unit tests still run in full on every PR.
+- **Risk accepted:** a change that breaks a journey it did not touch reaches main and UAT, and shows up only in the
+  next whole-suite run on main.
 
 ## Still over budget: next fixes, by payoff
 

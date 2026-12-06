@@ -259,6 +259,15 @@ export function entityCaller({session, scopes}: Pick<ApiContext, 'session' | 'sc
   return {userId: session.userId, isTenantAdmin: session.role === MEMBER_ROLE.admin};
 }
 
+/**
+ * [97] Who reads CIMA records shown beside other data (a leaver's footprint): as `entityCaller`, except that an AI agent
+ * or a restricted key is not refused, it reads no entity's records.
+ */
+export function entityReader({session, scopes}: Pick<ApiContext, 'session' | 'scopes'>): EntityCaller {
+  const mayReadNone = Boolean(session?.agentName) || (!session && scopes !== null);
+  return mayReadNone ? {userId: null, isTenantAdmin: false} : entityCaller({session, scopes});
+}
+
 /** Refuses a restricted key that lacks `requiredScope`. Unrestricted keys always pass. */
 export function assertScope(
   scopes: readonly ApiKeyScope[] | null,
