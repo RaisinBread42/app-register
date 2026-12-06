@@ -1238,6 +1238,8 @@ export type SecurityTask = {
   isExternalOnly: boolean;
   cadenceMonths: number;
   cadenceBasis: CadenceBasis;
+  /** The cadence staleness is judged by; a policy waiting for approval never changes it. */
+  cadenceInForceMonths: number;
   cadenceClause: string | null;
   cadenceSetByUserId: string | null;
   cadenceSetByName: string | null;
@@ -1278,7 +1280,8 @@ export type CriticalNotice = {
   sourceUrl: string | null;
   apps: {appId: string; name: string; status: MatchStatus; assignee: PersonRef | null; gap: NoticeRemediationGap | null}[];
 };
-export type SecurityOverview = {tasks: SecurityTask[]; results: SecurityResultRow[]; notices: CriticalNotice[]};
+/** [103] `noticeSource`: OSV.dev for the entity's applications only, so no notice reads as nothing only while it is current. */
+export type SecurityOverview = {tasks: SecurityTask[]; results: SecurityResultRow[]; notices: CriticalNotice[]; noticeSource: MonitoringSource};
 /** [103] What the task form sends; a field left out keeps its value. */
 export type SecurityTaskInput = {ownerUserId?: string | null; cadenceMonths?: number; evidenceIds?: string[]};
 /** [103] What a results import would do with each row (`SecurityImportPlan`). */

@@ -9,6 +9,7 @@ import {
   EVIDENCE_STATE,
   FINDING_STATUS,
   MATCH_STATUS,
+  MONITORING_SOURCE_ID,
   NOTICE_REMEDIATION_GAP,
   NOTICE_SEVERITY,
   NOTICE_SOURCE,
@@ -19,6 +20,7 @@ import {
   SECURITY_CADENCE_MONTHS_MAX,
   SECURITY_CLAUSE_CADENCE,
   SECURITY_POLICY_DEFAULT_MONTHS,
+  SECURITY_RESULT,
   SECURITY_TASK_GAP,
   SECURITY_TASK_STATE,
   type AuditAction,
@@ -60,6 +62,7 @@ import {versionState} from './cima-control-signals';
 import {addMonthsIso, memberId} from './cima-evidence';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
+import {listMonitoringSources, type MonitoringSource} from './monitoring-sources';
 
 /**
  * [103] Technical security evidence of a legal entity (spec F07, T07). One evidence task per area (access reviews,
@@ -101,6 +104,8 @@ export type SecurityTaskView = {
   isExternalOnly: boolean;
   cadenceMonths: number;
   cadenceBasis: CadenceBasis;
+  /** The cadence staleness is judged by: never a policy still waiting for approval (`cadence_in_force_months`). */
+  cadenceInForceMonths: number;
   /** The verified clause a clause cadence cites, as "R2 9.1(h)"; null for a policy. */
   cadenceClause: string | null;
   cadenceSetByUserId: string | null;
@@ -110,9 +115,9 @@ export type SecurityTaskView = {
   /** Null when nobody is accountable: none was named, or they are no longer a member of the workspace. */
   owner: {id: string; name: string} | null;
   evidence: SecurityEvidenceRef[];
-  /** The latest day a counted result was performed or reviewed evidence was collected; null when never. */
+  /** The latest day a passing result was performed or reviewed, unexpired evidence was collected; null when never. */
   lastEvidencedOn: string | null;
-  /** When it is next due: the last evidenced day plus the cadence; null when never evidenced (due now). */
+  /** When it is next due: the last evidenced day plus the cadence in force; null when never evidenced (due now). */
   dueOn: string | null;
   state: SecurityTaskState;
   openFindings: {id: string; title: string; severity: FindingSeverity}[];
@@ -130,7 +135,11 @@ export type CriticalNoticeView = {
   apps: {appId: string; name: string; status: MatchStatus; assignee: {id: string; name: string} | null; gap: NoticeRemediationGap | null}[];
 };
 
-export type SecurityOverview = {tasks: SecurityTaskView[]; results: SecurityResultView[]; notices: CriticalNoticeView[]};
+/**
+ * The critical notices, and when the source behind them (OSV.dev) last answered for the entity's applications: no
+ * notice only means something while that source is current. No application it checks means the entity is not monitored.
+ */
+export type SecurityOverview = {tasks: SecurityTaskView[]; results: SecurityResultView[]; notices: CriticalNoticeView[]; noticeSource: MonitoringSource};
 
 export type SecurityTaskInput = {ownerUserId?: unknown; cadenceMonths?: unknown; evidenceIds?: unknown};
 
@@ -200,15 +209,18 @@ async function entityRow(db: AppDatabase, workspaceId: string, entityId: string)
 
 const latestDay = (days: string[]) => days.reduce<string | null>((latest, day) => (latest === null || day > latest ? day : latest), null);
 
-/** T07: failed while a finding from its results is open; a gap when never evidenced; stale past its cadence; else current. */
-function stateOf(openFindings: number, lastEvidencedOn: string | null, dueOn: string | null, onlyExpiredEvidence: boolean, today: string): SecurityTaskState {
+/**
+ * T07: failed while a finding from its results is open; stale past its cadence in force, or when its only evidence has
+ * expired; a gap when never evidenced; else current.
+ */
+function stateOf(openFindings: number, dueOn: string | null, hasExpiredEvidence: boolean, today: string): SecurityTaskState {
   if (openFindings > 0) {
     return SECURITY_TASK_STATE.failed;
   }
-  if (lastEvidencedOn === null) {
-    return SECURITY_TASK_STATE.noEvidence;
+  if (dueOn === null) {
+    return hasExpiredEvidence ? SECURITY_TASK_STATE.stale : SECURITY_TASK_STATE.noEvidence;
   }
-  return (dueOn !== null && dueOn < today) || onlyExpiredEvidence ? SECURITY_TASK_STATE.stale : SECURITY_TASK_STATE.current;
+  return dueOn < today ? SECURITY_TASK_STATE.stale : SECURITY_TASK_STATE.current;
 }
 
 async function taskViews(db: AppDatabase, workspaceId: string, entityId: string, today: string, ids?: string[]): Promise<{tasks: SecurityTaskView[]; results: SecurityResultView[]}> {
@@ -269,12 +281,13 @@ async function taskViews(db: AppDatabase, workspaceId: string, entityId: string,
           return {id: link.id, title: link.title, collectedOn: version.collectedOn, expiresOn: version.expiresOn, state: versionState(version, today), isReviewed: version.reviewedAt !== null};
         })
         .sort((a, b) => a.title.localeCompare(b.title));
-      // Only a person's review lets evidence count; only results count where more than outside evidence can satisfy the control.
+      // Only a person's review lets evidence count, and only until it expires; only a passing result evidences a task, and
+      // only where more than outside evidence can satisfy its control. An older result can never make a task healthier.
       const reviewed = evidence.filter((item) => item.isReviewed && item.state !== EVIDENCE_STATE.missing);
-      const counted = isExternalOnly ? [] : results.filter((result) => result.taskId === task.id);
-      const lastEvidencedOn = latestDay([...counted.map((result) => result.performedOn), ...reviewed.map((item) => item.collectedOn)]);
-      const dueOn = lastEvidencedOn === null ? null : addMonthsIso(lastEvidencedOn, task.cadenceMonths);
-      const onlyExpiredEvidence = counted.length === 0 && reviewed.length > 0 && reviewed.every((item) => item.state === EVIDENCE_STATE.stale);
+      const unexpired = reviewed.filter((item) => item.state !== EVIDENCE_STATE.stale);
+      const passed = isExternalOnly ? [] : results.filter((result) => result.taskId === task.id && result.result === SECURITY_RESULT.pass);
+      const lastEvidencedOn = latestDay([...passed.map((result) => result.performedOn), ...unexpired.map((item) => item.collectedOn)]);
+      const dueOn = lastEvidencedOn === null ? null : addMonthsIso(lastEvidencedOn, task.cadenceInForceMonths);
       const openFindings = [...new Map(open.filter((row) => row.taskId === task.id).map((row) => [row.id, {id: row.id, title: row.title, severity: row.severity}])).values()];
       const owner = task.ownerUserId && ownerName && ownerIsMember ? {id: task.ownerUserId, name: ownerName} : null;
       const gaps: [boolean, SecurityTaskGap][] = [
@@ -290,6 +303,7 @@ async function taskViews(db: AppDatabase, workspaceId: string, entityId: string,
         isExternalOnly,
         cadenceMonths: task.cadenceMonths,
         cadenceBasis: task.cadenceBasis,
+        cadenceInForceMonths: task.cadenceInForceMonths,
         cadenceClause: task.cadenceBasis === CADENCE_BASIS.clause ? clauseCadenceLabel(task.area) : null,
         cadenceSetByUserId: task.cadenceSetByUserId,
         cadenceSetByName: task.cadenceSetByName,
@@ -299,7 +313,7 @@ async function taskViews(db: AppDatabase, workspaceId: string, entityId: string,
         evidence,
         lastEvidencedOn,
         dueOn,
-        state: stateOf(openFindings.length, lastEvidencedOn, dueOn, onlyExpiredEvidence, today),
+        state: stateOf(openFindings.length, dueOn, reviewed.length > unexpired.length, today),
         openFindings,
         gaps: gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap),
         createdAt: task.createdAt,
@@ -376,11 +390,24 @@ async function criticalNotices(db: AppDatabase, workspaceId: string, entityId: s
   return [...byNotice.values()];
 }
 
-/** The entity's evidence tasks (in area order), its imported results (newest first) and critical dependency notices. Callers check read access first. */
+/** OSV.dev, the source of critical dependency notices, as it stands for the entity's applications only. */
+async function noticeSourceOf(db: AppDatabase, workspaceId: string, entityId: string): Promise<MonitoringSource> {
+  const linked = await db
+    .select({appId: entityAssets.appId})
+    .from(entityAssets)
+    .where(and(eq(entityAssets.workspaceId, workspaceId), eq(entityAssets.entityId, entityId), isNull(entityAssets.removedAt)));
+  const sources = await listMonitoringSources(db, workspaceId, [...new Set(linked.map((row) => row.appId))]);
+  return sources.find((source) => source.id === MONITORING_SOURCE_ID.osv)!;
+}
+
+/**
+ * The entity's evidence tasks (in area order), its imported results (newest first), critical dependency notices and the
+ * source behind them. Callers check read access first.
+ */
 export async function getSecurityOverview(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<SecurityOverview> {
   const entity = await entityRow(db, workspaceId, entityId);
   const {tasks, results} = await taskViews(db, workspaceId, entityId, todayIn(entity.timeZone, now));
-  return {tasks, results, notices: await criticalNotices(db, workspaceId, entityId)};
+  return {tasks, results, notices: await criticalNotices(db, workspaceId, entityId), noticeSource: await noticeSourceOf(db, workspaceId, entityId)};
 }
 
 export async function getSecurityTask(db: AppDatabase, workspaceId: string, entityId: string, taskId: string, now = new Date()): Promise<SecurityTaskView> {
@@ -402,11 +429,13 @@ export async function getSecurityTaskById(db: AppDatabase, workspaceId: string, 
 }
 
 /**
- * AC1: the compliance owner or a contributor sets up one evidence task for each area that has none. An area a verified
- * clause sets a cadence for takes it; every other area proposes the product default as policy, set by the caller, which
- * counts once someone else approves it. Nothing left to set up is a 400.
+ * AC1: the compliance owner or a contributor, signed in, sets up one evidence task for each area that has none. An area a
+ * verified clause sets a cadence for takes it; every other area proposes the product default as policy, set by that
+ * person, which counts once someone else approves it (until then the default is in force). An API key cannot (403), so
+ * every policy has a setter who can never approve it. Nothing left to set up is a 400.
  */
 export async function setUpSecurityTasks(db: AppDatabase, workspaceId: string, entityId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<SecurityTaskView[]> {
+  const setter = person(actor, 'set up evidence tasks');
   await db.transaction(async (tx) => {
     await openSecurityEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const existing = await tx.select({area: securityTasks.area}).from(securityTasks).where(and(eq(securityTasks.workspaceId, workspaceId), eq(securityTasks.entityId, entityId))).for('update');
@@ -424,8 +453,9 @@ export async function setUpSecurityTasks(db: AppDatabase, workspaceId: string, e
           area,
           cadenceMonths: clause?.months ?? SECURITY_POLICY_DEFAULT_MONTHS,
           cadenceBasis: clause ? CADENCE_BASIS.clause : CADENCE_BASIS.policy,
-          cadenceSetByUserId: clause ? null : (actor.userId ?? null),
-          cadenceSetByName: clause ? null : actor.name,
+          cadenceInForceMonths: clause?.months ?? SECURITY_POLICY_DEFAULT_MONTHS,
+          cadenceSetByUserId: clause ? null : setter.userId,
+          cadenceSetByName: clause ? null : setter.name,
           createdAt: now,
           updatedAt: now,
         };
@@ -463,8 +493,9 @@ async function evidenceIdsOf(db: AppDatabase, workspaceId: string, entityId: str
 }
 
 /**
- * A cadence and its basis: the clause's own months keep the clause; a policy may only be more frequent than a clause
- * asks, never less, and counts once someone other than the person who set it approves it.
+ * A cadence and its basis: the clause's own months keep the clause (and are in force at once); a policy may only be more
+ * frequent than a clause asks, never less, and comes into force once someone other than the person who set it approves
+ * it. Until then the cadence in force stays as it was.
  */
 function cadenceChange(task: TaskRow, months: number, actor: Actor) {
   const clause = SECURITY_CLAUSE_CADENCE[task.area];
@@ -477,6 +508,7 @@ function cadenceChange(task: TaskRow, months: number, actor: Actor) {
   return {
     cadenceMonths: months,
     cadenceBasis: isClause ? CADENCE_BASIS.clause : CADENCE_BASIS.policy,
+    cadenceInForceMonths: isClause ? months : task.cadenceInForceMonths,
     cadenceSetByUserId: setter?.userId ?? null,
     cadenceSetByName: setter?.name ?? null,
     cadenceApprovedByUserId: null,
@@ -543,8 +575,9 @@ export async function updateSecurityTask(db: AppDatabase, workspaceId: string, e
 }
 
 /**
- * AC1: the compliance owner or an independent reviewer (or an Admin), signed in, approves a task's policy cadence; never
- * the person who set it (403). A clause cadence needs no approval, and approving one already approved is a 400.
+ * AC1: the compliance owner or an independent reviewer (or an Admin), signed in, approves a task's policy cadence, which
+ * then comes into force; never the person who set it (403). A clause cadence needs no approval, and approving one
+ * already approved is a 400.
  */
 export async function approveSecurityCadence(db: AppDatabase, workspaceId: string, entityId: string, taskId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<SecurityTaskView> {
   const approver = person(actor, 'approve a cadence');
@@ -562,7 +595,7 @@ export async function approveSecurityCadence(db: AppDatabase, workspaceId: strin
     }
     await tx
       .update(securityTasks)
-      .set({cadenceApprovedByUserId: approver.userId, cadenceApprovedByName: approver.name, cadenceApprovedAt: now, updatedAt: now})
+      .set({cadenceApprovedByUserId: approver.userId, cadenceApprovedByName: approver.name, cadenceApprovedAt: now, cadenceInForceMonths: task.cadenceMonths, updatedAt: now})
       .where(eq(securityTasks.id, taskId));
     await recordSecurityEvent(tx, workspaceId, {action: AUDIT_ACTION.securityCadenceApproved, subjectKind: AUDIT_SUBJECT.securityTask, subjectId: taskId, toValue: String(task.cadenceMonths)}, actor, now);
   });

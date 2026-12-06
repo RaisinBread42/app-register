@@ -15,6 +15,6 @@ DROP TABLE IF EXISTS "security_tasks";
 -- Forget the migration (hash = sha256 of 0049_cima_security.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'b3cf8b35f69dc9802e8c912e3b92dddb0a3d99482d675665617d4e61bb44d367';
+WHERE "hash" = '78ad0d57df016d4c8c714850431fbf59786aa9744b5c505fff89a10a3337a94c';
 
 COMMIT;

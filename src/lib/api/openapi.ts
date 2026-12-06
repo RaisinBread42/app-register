@@ -1291,9 +1291,15 @@ const schemas = {
     area: {type: 'string', enum: [...SECURITY_AREAS]},
     controlRef: {...text, description: 'The CIMA control it is evidence for: a failed result opens a finding about it'},
     coverage: {type: ['string', 'null'], enum: [...CONTROL_COVERAGES, null]},
-    isExternalOnly: {type: 'boolean', description: 'Only outside evidence can satisfy its control: imported results never evidence it, reviewed vault evidence does'},
+    isExternalOnly: {type: 'boolean', description: 'Only outside evidence can satisfy its control: no result is imported for it, reviewed vault evidence evidences it'},
     cadenceMonths: {type: 'integer', minimum: 1, maximum: SECURITY_CADENCE_MONTHS_MAX},
     cadenceBasis: {type: 'string', enum: [...CADENCE_BASES]},
+    cadenceInForceMonths: {
+      type: 'integer',
+      minimum: 1,
+      maximum: SECURITY_CADENCE_MONTHS_MAX,
+      description: 'The cadence staleness is judged by: the clause, or the last approved policy, else the product default. A policy waiting for approval never changes it',
+    },
     cadenceClause: {...nullable('string'), description: 'The verified clause a clause cadence cites, such as R2 9.1(h)'},
     cadenceSetByUserId: nullable('string', {format: 'uuid'}),
     cadenceSetByName: nullable('string'),
@@ -3859,9 +3865,15 @@ export const openApiSpec = {
     '/api/cima/entities/{id}/security': {
       get: {
         summary: "[103] The entity's technical security evidence: one task per area with its cadence, state and gaps, the outside results imported (newest first), and the critical dependency notices on its applications with the remediation assigned. Anyone with a role on it",
+        description:
+          '`noticeSource` is OSV.dev, the source of the notices, for the entity\'s applications only: when it last answered, and which of them it checks. ' +
+          'No notice means nothing only while it is current: with no application it checks, the entity is not monitored.',
         parameters: [pathId('id', 'Legal entity id')],
         responses: {
-          200: json(strict({tasks: {type: 'array', items: ref('SecurityTask')}, results: {type: 'array', items: ref('SecurityResult')}, notices: {type: 'array', items: ref('CriticalDependencyNotice')}}), 'Technical security evidence'),
+          200: json(
+            strict({tasks: {type: 'array', items: ref('SecurityTask')}, results: {type: 'array', items: ref('SecurityResult')}, notices: {type: 'array', items: ref('CriticalDependencyNotice')}, noticeSource: ref('MonitoringSource')}),
+            'Technical security evidence',
+          ),
           401: errors[401],
           403: entityErrors[403],
           404: entityErrors[404],
@@ -3871,7 +3883,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/security/tasks': {
       post: {
-        summary: '[103] Set up one evidence task for each area that has none (compliance owner or contributor): a clause cadence where a verified clause sets one, else a policy cadence waiting for approval. Nothing left to set up is a 400. An audit event',
+        summary: '[103] Set up one evidence task for each area that has none (compliance owner or contributor, signed in; an API key gets 403): a clause cadence where a verified clause sets one, else a policy cadence you set, waiting for someone else to approve it. Nothing left to set up is a 400. An audit event',
         parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
         responses: {201: json(strict({tasks: {type: 'array', items: ref('SecurityTask')}}), 'Set up'), ...entityErrors},
       },
@@ -3907,10 +3919,13 @@ export const openApiSpec = {
         summary: '[103] Dry run of a CSV import of outside scanner and test results: what each row would do, or why it cannot, writing nothing',
         description:
           `The body is the CSV file (UTF-8, at most ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB and ${CSV_IMPORT_MAX_ROWS} rows). Columns: ${SECURITY_CSV_COLUMNS.join(', ')} ` +
-          `(${SECURITY_CSV_REQUIRED.join(', ')} required; severity for a fail only). App Register runs no scan: each row is what the file says. Safe to repeat.`,
+          `(${SECURITY_CSV_REQUIRED.join(', ')} required; severity for a fail only). App Register runs no scan: each row is what the file says. ` +
+          'A row for an area only outside evidence can satisfy (training, data protection) is an error: link reviewed vault evidence instead. ' +
+          'Rows about one area and reference form its history, oldest first: a fail opens a finding and each later row retests it, dated no earlier than the fail. ' +
+          `A dry run and an import each count towards ${EVIDENCE_UPLOAD_RATE_LIMIT} files per person every ${EVIDENCE_RATE_WINDOW_MS / 60_000} minutes (429). Writes nothing.`,
         parameters: [pathId('id', 'Legal entity id')],
         requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
-        responses: {200: json(strict({plan: ref('SecurityImportPlan')}), 'The plan'), ...entityErrors},
+        responses: {200: json(strict({plan: ref('SecurityImportPlan')}), 'The plan'), ...entityErrors, 429: json(ref('Error'), 'Too many CSV imports by this person: try again after Retry-After seconds')},
       },
     },
     '/api/cima/entities/{id}/security/results/import': {
@@ -3921,7 +3936,7 @@ export const openApiSpec = {
           'Rows already imported are skipped. `added` are new results, `updated` retests recorded, `unchanged` rows already imported; `removed` is always 0.',
         parameters: [pathId('id', 'Legal entity id'), idempotencyKey, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
         requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
-        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...entityErrors},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...entityErrors, 429: json(ref('Error'), 'Too many CSV imports by this person: try again after Retry-After seconds')},
       },
     },
     '/api/cima/entities/{id}/assets/import/dry-run': {

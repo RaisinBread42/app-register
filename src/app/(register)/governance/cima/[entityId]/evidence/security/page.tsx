@@ -29,6 +29,7 @@ export default async function CimaSecurityPage({params}: {params: Promise<{entit
       mayRecord={mayRecord}
       mayApprove={isOpen && mayOnEntity(ENTITY_ACTION.approve, entity.myRole, isAdmin)}
       keys={{setUp: crypto.randomUUID(), import: crypto.randomUUID(), edit: keysFor(overview.tasks), approve: keysFor(overview.tasks)}}
+      now={new Date().toISOString()}
     />
   );
 }

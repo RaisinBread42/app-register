@@ -151,8 +151,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
-    // [103] Its technical security evidence tasks; one of them.
-    const securityTask = (await api('POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
+    // [103] Its technical security evidence tasks (set up by A's Admin, signed in: an API key cannot); one of them.
+    const securityTask = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
     a = {
       app: app.id,
       person: person.id,

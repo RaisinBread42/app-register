@@ -1,5 +1,5 @@
 {
-  "id": "d4341cf6-d1e4-4f9b-907b-536be28e87f5",
+  "id": "1d8212cb-2f41-4118-b28f-81365228bd63",
   "prevId": "608e3a6f-d69b-4efb-a0ed-f1bbe3e87900",
   "version": "7",
   "dialect": "postgresql",
@@ -13040,6 +13040,45 @@
         }
       },
       "indexes": {
+        "security_results_once": {
+          "name": "security_results_once",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"tool\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"reference\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "performed_on",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "result",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "security_results_task_idx": {
           "name": "security_results_task_idx",
           "columns": [
@@ -13135,17 +13174,6 @@
             "id",
             "entity_id",
             "workspace_id"
-          ]
-        },
-        "security_results_once": {
-          "name": "security_results_once",
-          "nullsNotDistinct": false,
-          "columns": [
-            "task_id",
-            "tool",
-            "reference",
-            "performed_on",
-            "result"
           ]
         }
       },
@@ -13314,6 +13342,12 @@
         "cadence_basis": {
           "name": "cadence_basis",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cadence_in_force_months": {
+          "name": "cadence_in_force_months",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true
         },
@@ -13501,6 +13535,10 @@
         "security_tasks_cadence_months_range": {
           "name": "security_tasks_cadence_months_range",
           "value": "\"security_tasks\".\"cadence_months\" between 1 and 60"
+        },
+        "security_tasks_cadence_in_force_months_range": {
+          "name": "security_tasks_cadence_in_force_months_range",
+          "value": "\"security_tasks\".\"cadence_in_force_months\" between 1 and 60"
         }
       },
       "isRLSEnabled": false

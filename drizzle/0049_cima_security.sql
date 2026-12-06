@@ -17,7 +17,6 @@ CREATE TABLE "security_results" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "security_results_id_workspace_unique" UNIQUE("id","workspace_id"),
 	CONSTRAINT "security_results_id_entity_workspace_unique" UNIQUE("id","entity_id","workspace_id"),
-	CONSTRAINT "security_results_once" UNIQUE("task_id","tool","reference","performed_on","result"),
 	CONSTRAINT "security_results_result_allowed" CHECK ("security_results"."result" in ('pass', 'fail')),
 	CONSTRAINT "security_results_severity_allowed" CHECK ("security_results"."severity" in ('low', 'medium', 'high', 'critical')),
 	CONSTRAINT "security_results_fail_has_severity" CHECK ("security_results"."result" <> 'fail' or "security_results"."severity" is not null),
@@ -41,6 +40,7 @@ CREATE TABLE "security_tasks" (
 	"area" text NOT NULL,
 	"cadence_months" integer NOT NULL,
 	"cadence_basis" text NOT NULL,
+	"cadence_in_force_months" integer NOT NULL,
 	"cadence_set_by_user_id" uuid,
 	"cadence_set_by_name" text,
 	"cadence_approved_by_user_id" uuid,
@@ -54,7 +54,8 @@ CREATE TABLE "security_tasks" (
 	CONSTRAINT "security_tasks_entity_area_unique" UNIQUE("entity_id","area"),
 	CONSTRAINT "security_tasks_area_allowed" CHECK ("security_tasks"."area" in ('access_review', 'privileged_access', 'configuration_baseline', 'logging_monitoring', 'patching', 'change_control', 'secure_development', 'vulnerability_assessment', 'penetration_test', 'network_security', 'encryption', 'training', 'data_protection')),
 	CONSTRAINT "security_tasks_cadence_basis_allowed" CHECK ("security_tasks"."cadence_basis" in ('clause', 'policy')),
-	CONSTRAINT "security_tasks_cadence_months_range" CHECK ("security_tasks"."cadence_months" between 1 and 60)
+	CONSTRAINT "security_tasks_cadence_months_range" CHECK ("security_tasks"."cadence_months" between 1 and 60),
+	CONSTRAINT "security_tasks_cadence_in_force_months_range" CHECK ("security_tasks"."cadence_in_force_months" between 1 and 60)
 );
 --> statement-breakpoint
 ALTER TABLE "audit_events" DROP CONSTRAINT "audit_events_action_allowed";--> statement-breakpoint
@@ -73,6 +74,7 @@ ALTER TABLE "security_tasks" ADD CONSTRAINT "security_tasks_cadence_set_by_user_
 ALTER TABLE "security_tasks" ADD CONSTRAINT "security_tasks_cadence_approved_by_user_id_users_id_fk" FOREIGN KEY ("cadence_approved_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "security_tasks" ADD CONSTRAINT "security_tasks_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "security_tasks" ADD CONSTRAINT "security_tasks_entity_fk" FOREIGN KEY ("entity_id","workspace_id") REFERENCES "public"."legal_entities"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "security_results_once" ON "security_results" USING btree ("task_id",lower("tool"),lower("reference"),"performed_on","result");--> statement-breakpoint
 CREATE INDEX "security_results_task_idx" ON "security_results" USING btree ("task_id");--> statement-breakpoint
 CREATE INDEX "security_tasks_entity_idx" ON "security_tasks" USING btree ("workspace_id","entity_id");--> statement-breakpoint
 ALTER TABLE "audit_events" ADD CONSTRAINT "audit_events_action_allowed" CHECK ("audit_events"."action" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'workspace.notice_summaries_changed', 'contract.decided', 'app.score_changed', 'workspace.notifications_changed', 'notice.entered', 'notice.linked', 'user.added', 'user.role_changed', 'user.removed', 'user.sign_in_linked', 'user.signed_up', 'user.email_change_refused', 'agent.approved', 'agent.revoked', 'agent.changed', 'person.data_removed', 'workspace.exported', 'source.credential_changed', 'source.azure_changed', 'notice_alert.acknowledged', 'notice_alert.retried', 'workspace.alerts_dry_run', 'app.owner_changed', 'app.backup_owner_changed', 'app.relationship_added', 'app.relationship_removed', 'app.access_added', 'app.access_removed', 'notice.opened', 'notice.resolved', 'workspace.created', 'workspace.renamed', 'workspace.invitation_created', 'workspace.invitation_revoked', 'workspace.invitation_accepted', 'workspace.plan_changed', 'share_link.created', 'share_link.revoked', 'app.added_from_source', 'cima.entity_created', 'cima.entity_changed', 'cima.entity_archived', 'cima.role_granted', 'cima.role_removed', 'cima.provider_added', 'cima.provider_changed', 'cima.provider_app_linked', 'cima.arrangement_added', 'cima.arrangement_changed', 'cima.arrangement_terminated', 'cima.pack_loaded', 'cima.pack_reviewed', 'cima.pack_published', 'cima.control_changed', 'cima.control_approved', 'cima.asset_linked', 'cima.asset_changed', 'cima.asset_removed', 'cima.asset_evidence_added', 'cima.assets_imported', 'cima.incident_recorded', 'cima.incident_changed', 'cima.incident_classified', 'cima.incident_closed', 'cima.incident_alerted', 'cima.incident_corrected', 'cima.incident_chronology_added', 'cima.notification_drafted', 'cima.notification_exported', 'cima.notification_approved', 'cima.notification_sent', 'cima.evidence_added', 'cima.evidence_changed', 'cima.evidence_replaced', 'cima.evidence_reviewed', 'cima.evidence_archived', 'cima.evidence_hold_changed', 'cima.evidence_files_deleted', 'cima.evidence_scanned', 'cima.evidence_downloaded', 'cima.evidence_retention_changed', 'cima.finding_opened', 'cima.finding_changed', 'cima.finding_retested', 'cima.finding_closed', 'cima.risk_added', 'cima.risk_changed', 'cima.risk_approved', 'cima.risk_policy_changed', 'cima.due_diligence_recorded', 'cima.due_diligence_reviewed', 'cima.dd_exception_requested', 'cima.dd_exception_approved', 'cima.agreement_added', 'cima.agreement_changed', 'cima.agreement_version_added', 'cima.clause_recorded', 'cima.clause_approved', 'cima.obligation_added', 'cima.obligation_changed', 'cima.obligation_met', 'cima.contract_reminders_changed', 'cima.security_tasks_set_up', 'cima.security_task_changed', 'cima.security_cadence_approved', 'cima.security_results_imported'));--> statement-breakpoint

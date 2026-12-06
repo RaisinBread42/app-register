@@ -1174,17 +1174,19 @@ describe('database schema', () => {
     for (const [id, name] of [[entityId, 'Harbour Trust Ltd'], [otherEntityId, 'Reef Fund Admin Ltd']]) {
       await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, $3, 'corporate_services')`, [id, workspaceId, name]);
     }
-    await t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis) values ($1, $2, $3, 'penetration_test', 12, 'clause')`, [taskId, workspaceId, entityId]);
+    await t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'penetration_test', 12, 'clause', 12)`, [taskId, workspaceId, entityId]);
     // One task per area, a cadence of 1 to 60 months, and only the known areas.
-    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis) values ($1, $2, $3, 'penetration_test', 6, 'policy')`, [newId(), workspaceId, entityId])).rejects.toThrow();
-    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis) values ($1, $2, $3, 'patching', 61, 'policy')`, [newId(), workspaceId, entityId])).rejects.toThrow();
-    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis) values ($1, $2, $3, 'firewall_audit', 12, 'policy')`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'penetration_test', 6, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'patching', 61, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    await expect(t.client.query(`insert into security_tasks (id, workspace_id, entity_id, area, cadence_months, cadence_basis, cadence_in_force_months) values ($1, $2, $3, 'firewall_audit', 12, 'policy', 12)`, [newId(), workspaceId, entityId])).rejects.toThrow();
     await t.client.query(`insert into findings (id, workspace_id, entity_id, title, severity, source) values ($1, $2, $3, 'PT-1 (Pen Testers)', 'high', 'Outside result imported from CSV')`, [findingId, workspaceId, entityId]);
     const result = `insert into security_results (id, workspace_id, entity_id, task_id, tool, reference, scope, performed_on, result, severity, finding_id, imported_by_name) values ($1, $2, $3, $4, 'Pen Testers', 'PT-1', 'VPN gateway', '2026-11-01', $5, $6, $7, 'System')`;
     // A result belongs to its task's own entity, and a fail needs its severity.
     await expect(t.client.query(result, [newId(), workspaceId, otherEntityId, taskId, 'fail', 'high', null])).rejects.toThrow();
     await expect(t.client.query(result, [newId(), workspaceId, entityId, taskId, 'fail', null, null])).rejects.toThrow();
     await t.client.query(result, [newId(), workspaceId, entityId, taskId, 'fail', 'high', findingId]);
+    // The same result again, whatever the case of its tool and reference, is refused.
+    await expect(t.client.query(result.replace("'Pen Testers', 'PT-1'", "'pen testers', 'pt-1'"), [newId(), workspaceId, entityId, taskId, 'fail', 'high', findingId])).rejects.toThrow();
     await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.security_task_changed', 'cima_security_task', $3)`, [newId(), workspaceId, taskId]);
     await rollBackThrough(t, ROLLBACK_0049);
     expect((await tables()).filter((name) => TABLES_0049.includes(name))).toEqual([]);

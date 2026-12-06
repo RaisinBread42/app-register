@@ -5,7 +5,10 @@ import {
   BYTES_PER_MB,
   CSV_IMPORT_MAX_BYTES,
   CSV_IMPORT_MAX_ROWS,
+  CONTROL_COVERAGE,
   ENTITY_ACTION,
+  EVIDENCE_RATE_WINDOW_MS,
+  EVIDENCE_UPLOAD_RATE_LIMIT,
   EVIDENCE_TEXT_MAX_LENGTH,
   FINDING_SEVERITIES,
   FINDING_STATUS,
@@ -31,13 +34,16 @@ import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {findings, legalEntities, memberships, packControls, securityResults, securityTasks} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
+import {createRateLimiter} from '@/lib/rate-limit';
 import {isIsoDateOnly} from '@/lib/notice-alerts';
 import type {Actor} from './actor';
 import {openFinding, recordRetest} from './cima-findings';
-import {openSecurityEntity, recordSecurityEvent} from './cima-security';
+import {assertWithinRate} from './cima-evidence';
+import {coverageOf, openSecurityEntity, recordSecurityEvent} from './cima-security';
 import type {ImportSummary} from './dependency-import';
 import {NotFoundError, ValidationError} from './errors';
 import type {EntityCaller} from './legal-entities';
+import {atMost, optionalLine, optionalText} from './validation';
 
 /**
  * [103] AC2: results from outside scanners and testers, imported from CSV (area, tool, reference, scope, performed_on,
@@ -46,8 +52,13 @@ import type {EntityCaller} from './legal-entities';
  * refuses if the file or the register changed since, or while any row has an error. A row already imported is skipped.
  * T07: a fail opens a finding ([95]) about the area's control, with its severity and remediation. A later result with the
  * same area and reference as an open finding is a retest of that finding only, recorded by a signed-in person: a pass lets
- * a reviewer close it, and the finding stays open until one does.
+ * a reviewer close it, and the finding stays open until one does. An area only outside evidence can satisfy takes no
+ * imported result. Like evidence uploads ([95] AC8), each person (or API key) may send so many files in a window.
  */
+
+/** Files per person (or API key) in each window, as for evidence uploads, counted before the file is read. */
+const allowImport = createRateLimiter(EVIDENCE_UPLOAD_RATE_LIMIT, EVIDENCE_RATE_WINDOW_MS);
+const IMPORTS = 'CSV imports';
 
 type Column = (typeof SECURITY_CSV_COLUMNS)[number];
 
@@ -61,8 +72,11 @@ type PlannedRow = SecurityImportRow & {
   performedOn: string;
   severity: FindingSeverity | null;
   remediation: string | null;
-  /** The open finding a retest row retests. */
+  /** The open finding a retest row retests, or the line of the fail in this file that opens it. */
   findingId: string | null;
+  retestOfLine: number | null;
+  /** A retest's earliest day: when the result it retests failed. */
+  foundOn: string | null;
 };
 
 function readRows(text: string): {line: number; values: Partial<Record<Column, string>>}[] {
@@ -94,20 +108,78 @@ function readRows(text: string): {line: number; values: Partial<Record<Column, s
   return data.map(({line, cells}) => ({line, values: Object.fromEntries(columns.map((column, index) => [column, unescapeFormula(cells[index] ?? '').trim()]))}));
 }
 
-/** A required one-line cell, or the reason it is not one. */
-function lineCell(value: string | undefined, column: Column, max: number, errors: string[]): string {
-  const text = value ?? '';
-  if (text === '') {
-    errors.push(`${column} is required`);
-  } else if (/[\u0000-\u001f\u007f]/.test(text)) {
-    errors.push(`${column} must be one line of text`);
-  } else if (text.length > max) {
-    errors.push(`${column} is longer than ${max} characters`);
+/** A cell checked by the rule the API applies to the same field when a person types it, or the reason it fails it. */
+function checked(errors: string[], check: () => string | null): string | null {
+  try {
+    return check();
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      errors.push(error.message);
+      return null;
+    }
+    throw error;
   }
-  return text;
 }
 
+/** A required one-line cell, by `optionalLine`'s rule, so the commit never refuses what the dry run passed. */
+function lineCell(value: string | undefined, column: Column, max: number, errors: string[]): string {
+  const before = errors.length;
+  const text = checked(errors, () => optionalLine(value ?? '', column, max));
+  if (text === null && errors.length === before) {
+    errors.push(`${column} is required`);
+  }
+  return text ?? value ?? '';
+}
+
+/** An optional cell of free text, by the rule of the finding field it fills (`optionalText`, at most `max`). */
+function textCell(value: string | undefined, column: Column, max: number, errors: string[]): string | null {
+  return checked(errors, () => {
+    const text = optionalText(value ?? '', column);
+    return text === null ? null : atMost(text, max, column);
+  });
+}
+
+/** Area and reference, whatever their case: "pt-1" is "PT-1". */
 const keyOf = (area: string, reference: string) => `${area}\u0000${reference.toLowerCase()}`;
+/** A result already imported, whatever the case of its tool and reference (as the `security_results_once` index). */
+const resultKey = (taskId: string, tool: string, reference: string, performedOn: string, result: string) => [taskId, tool.toLowerCase(), reference.toLowerCase(), performedOn, result].join('\u0000');
+
+/** The finding a row would retest: one already open, or one an earlier fail in the same file opens, and the day it failed. */
+type Opened = {findingId: string | null; line: number | null; foundOn: string};
+
+/**
+ * T07: a row's place in its area and reference's history, oldest first. A fail with no open finding opens one; every
+ * later row is a retest of it, dated no earlier than the failing result (an outside tool's history can come in after the
+ * fact, even in one file). Two rows about one area and reference on one day cannot be ordered: the later line is an error.
+ */
+function chain(rows: PlannedRow[], open: Map<string, Opened>, actor: Actor): void {
+  const byKey = new Map<string, PlannedRow[]>();
+  for (const row of rows.filter((candidate) => candidate.action === SECURITY_ROW_ACTION.add)) {
+    const key = keyOf(row.area, row.reference);
+    byKey.set(key, [...(byKey.get(key) ?? []), row]);
+  }
+  for (const [key, history] of byKey) {
+    let current = open.get(key) ?? null;
+    let previous: PlannedRow | null = null;
+    for (const row of history.sort((a, b) => a.performedOn.localeCompare(b.performedOn) || a.line - b.line)) {
+      if (previous && previous.performedOn === row.performedOn) {
+        row.errors.push(`Line ${previous.line} is about the same area and reference on the same day: keep one of them`);
+      } else if (current && row.performedOn < current.foundOn) {
+        row.errors.push(`This retests an open finding: it must be performed on or after ${current.foundOn}, the day the failing result was performed`);
+      } else if (current && !actor.userId) {
+        row.errors.push('This retests an open finding: a retest needs a person signed in, not an API key');
+      } else if (current) {
+        Object.assign(row, {action: SECURITY_ROW_ACTION.retest, findingId: current.findingId, retestOfLine: current.line, foundOn: current.foundOn});
+      } else if (row.result === SECURITY_RESULT.fail) {
+        current = {findingId: null, line: row.line, foundOn: row.performedOn};
+      }
+      if (row.errors.length > 0) {
+        row.action = SECURITY_ROW_ACTION.error;
+      }
+      previous = row;
+    }
+  }
+}
 
 /** Read-only, so the dry run and the commit (inside its transaction) work out the same plan. */
 async function plan(db: AppDatabase, workspaceId: string, entityId: string, text: string, actor: Actor, now: Date): Promise<{rows: PlannedRow[]; planHash: string}> {
@@ -122,23 +194,33 @@ async function plan(db: AppDatabase, workspaceId: string, entityId: string, text
   const taskIds = tasks.map((task) => task.id);
   const earlier = taskIds.length
     ? await db
-        .select({taskId: securityResults.taskId, tool: securityResults.tool, reference: securityResults.reference, performedOn: securityResults.performedOn, result: securityResults.result, findingId: findings.id, findingStatus: findings.status, findingCreatedAt: findings.createdAt})
+        .select({
+          taskId: securityResults.taskId,
+          tool: securityResults.tool,
+          reference: securityResults.reference,
+          performedOn: securityResults.performedOn,
+          result: securityResults.result,
+          isRetest: securityResults.isRetest,
+          findingId: findings.id,
+          findingStatus: findings.status,
+          findingCreatedAt: findings.createdAt,
+        })
         .from(securityResults)
         .leftJoin(findings, eq(findings.id, securityResults.findingId))
         .where(and(eq(securityResults.workspaceId, workspaceId), inArray(securityResults.taskId, taskIds)))
         .orderBy(desc(securityResults.createdAt))
     : [];
   const areaOfTask = new Map(tasks.map((task) => [task.id, task.area as string]));
-  const imported = new Set(earlier.map((row) => [row.taskId, row.tool, row.reference, row.performedOn, row.result].join('\u0000')));
-  // The open finding each area and reference has, from the newest result that links one.
-  const openFinding = new Map<string, {id: string; openedOn: string}>();
+  const imported = new Set(earlier.map((row) => resultKey(row.taskId, row.tool, row.reference, row.performedOn, row.result)));
+  // The open finding each area and reference has, from the newest result that links one, and the day its failing result was performed.
+  const open = new Map<string, Opened>();
   for (const row of earlier) {
     const key = keyOf(areaOfTask.get(row.taskId)!, row.reference);
-    if (row.findingId && row.findingStatus === FINDING_STATUS.open && !openFinding.has(key)) {
-      openFinding.set(key, {id: row.findingId, openedOn: todayIn(entity.timeZone, row.findingCreatedAt!)});
+    if (row.findingId && row.findingStatus === FINDING_STATUS.open && !open.has(key)) {
+      const failed = earlier.find((other) => other.findingId === row.findingId && !other.isRetest);
+      open.set(key, {findingId: row.findingId, line: null, foundOn: failed?.performedOn ?? todayIn(entity.timeZone, row.findingCreatedAt!)});
     }
   }
-  const seen = new Map<string, number>();
   const rows = fileRows.map(({line, values}): PlannedRow => {
     const errors: string[] = [];
     const area = values[SECURITY_CSV_COLUMN.area] ?? '';
@@ -147,6 +229,8 @@ async function plan(db: AppDatabase, workspaceId: string, entityId: string, text
       errors.push(`area must be one of: ${SECURITY_AREAS.join(', ')}`);
     } else if (!task) {
       errors.push(`This entity has no evidence task for ${area} yet: set up its evidence tasks first`);
+    } else if (coverageOf(task.area) === CONTROL_COVERAGE.externalEvidence) {
+      errors.push(`This area needs evidence from the vault: an imported result never counts for ${area}. Link reviewed evidence to its task instead`);
     }
     const tool = lineCell(values[SECURITY_CSV_COLUMN.tool], SECURITY_CSV_COLUMN.tool, SECURITY_TEXT_MAX_LENGTH, errors);
     const reference = lineCell(values[SECURITY_CSV_COLUMN.reference], SECURITY_CSV_COLUMN.reference, SECURITY_TEXT_MAX_LENGTH, errors);
@@ -168,34 +252,19 @@ async function plan(db: AppDatabase, workspaceId: string, entityId: string, text
     } else if (result === SECURITY_RESULT.pass && severityText !== '') {
       errors.push('A pass has no severity: leave it blank');
     }
-    const remediation = values[SECURITY_CSV_COLUMN.remediation] || null;
-    if (remediation && remediation.length > EVIDENCE_TEXT_MAX_LENGTH) {
-      errors.push(`${SECURITY_CSV_COLUMN.remediation} is longer than ${EVIDENCE_TEXT_MAX_LENGTH} characters`);
-    }
-    const key = keyOf(area, reference);
-    const sameInFile = seen.get(key);
-    const isDuplicate = Boolean(task && result && imported.has([task.id, tool, reference, performedOn, result].join('\u0000')));
-    const open = openFinding.get(key);
-    if (sameInFile !== undefined && !isDuplicate) {
-      errors.push(`Line ${sameInFile} is about the same area and reference: import this result in a later file`);
-    }
-    if (open && !isDuplicate && errors.length === 0) {
-      if (!actor.userId) {
-        errors.push('This retests an open finding: a retest needs a person signed in, not an API key');
-      } else if (performedOn < open.openedOn) {
-        errors.push(`This retests an open finding: it must be performed on or after ${open.openedOn}, the day the finding was opened`);
-      }
-    }
-    seen.set(key, sameInFile ?? line);
-    const action = errors.length > 0 ? SECURITY_ROW_ACTION.error : isDuplicate ? SECURITY_ROW_ACTION.duplicate : open ? SECURITY_ROW_ACTION.retest : SECURITY_ROW_ACTION.add;
-    return {line, area, reference, result: result ?? values[SECURITY_CSV_COLUMN.result] ?? '', action, errors, taskId: task?.id ?? null, tool, scope, performedOn, severity, remediation, findingId: action === SECURITY_ROW_ACTION.retest ? open!.id : null};
+    const remediation = textCell(values[SECURITY_CSV_COLUMN.remediation], SECURITY_CSV_COLUMN.remediation, EVIDENCE_TEXT_MAX_LENGTH, errors);
+    const isDuplicate = Boolean(task && result && imported.has(resultKey(task.id, tool, reference, performedOn, result)));
+    const action = errors.length > 0 ? SECURITY_ROW_ACTION.error : isDuplicate ? SECURITY_ROW_ACTION.duplicate : SECURITY_ROW_ACTION.add;
+    return {line, area, reference, result: result ?? values[SECURITY_CSV_COLUMN.result] ?? '', action, errors, taskId: task?.id ?? null, tool, scope, performedOn, severity, remediation, findingId: null, retestOfLine: null, foundOn: null};
   });
-  const planHash = sha256Hex(JSON.stringify(rows.map((row) => [row.line, row.action, row.taskId, row.findingId, row.tool, row.reference, row.scope, row.performedOn, row.result, row.severity, row.remediation])));
+  chain(rows, open, actor);
+  const planHash = sha256Hex(JSON.stringify(rows.map((row) => [row.line, row.action, row.taskId, row.findingId, row.retestOfLine, row.foundOn, row.tool, row.reference, row.scope, row.performedOn, row.result, row.severity, row.remediation])));
   return {rows, planHash};
 }
 
 /** The dry run: what an import of this file would do, writing nothing. */
 export async function planSecurityImport(db: AppDatabase, workspaceId: string, entityId: string, text: string, actor: Actor, now = new Date()): Promise<SecurityImportPlan> {
+  assertWithinRate(allowImport, actor, IMPORTS);
   const {rows, planHash} = await plan(db, workspaceId, entityId, text, actor, now);
   const counts = Object.fromEntries(SECURITY_ROW_ACTIONS.map((action) => [action, rows.filter((row) => row.action === action).length])) as Record<SecurityRowAction, number>;
   return {rows: rows.map(({line, area, reference, result, action, errors}) => ({line, area, reference, result, action, errors})), counts, planHash};
@@ -235,6 +304,7 @@ export async function commitSecurityImport(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<ImportSummary> {
+  assertWithinRate(allowImport, actor, IMPORTS);
   return db.transaction(async (tx) => {
     await openSecurityEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     // One import at a time per entity, so two commits cannot both open a finding for the same failure.
@@ -248,17 +318,19 @@ export async function commitSecurityImport(
     }
     const tasks = await tx.select().from(securityTasks).where(and(eq(securityTasks.workspaceId, workspaceId), eq(securityTasks.entityId, entityId)));
     const counts: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
-    for (const row of current.rows) {
+    // Oldest first, so a fail opens its finding before a later row in the file retests it.
+    const openedByLine = new Map<number, string>();
+    for (const row of [...current.rows].sort((a, b) => a.performedOn.localeCompare(b.performedOn) || a.line - b.line)) {
       if (row.action === SECURITY_ROW_ACTION.duplicate) {
         counts.unchanged += 1;
         continue;
       }
       const task = tasks.find((candidate) => candidate.id === row.taskId)!;
       const result = row.result as SecurityResult;
-      let findingId = row.findingId;
+      let findingId = row.findingId ?? (row.retestOfLine === null ? null : openedByLine.get(row.retestOfLine)!);
       if (row.action === SECURITY_ROW_ACTION.retest) {
         const retest = {result: result === SECURITY_RESULT.pass ? RETEST_RESULT.pass : RETEST_RESULT.fail, testedOn: row.performedOn, note: `Imported from CSV: ${row.tool}, ${row.reference}`};
-        await recordRetest(tx, workspaceId, entityId, findingId!, retest, actor, caller, now);
+        await recordRetest(tx, workspaceId, entityId, findingId!, retest, actor, caller, now, row.foundOn!);
         counts.updated += 1;
       } else if (result === SECURITY_RESULT.fail) {
         const controlId = await controlIdOf(tx, workspaceId, entityId, SECURITY_AREA_CONTROL[task.area]);
@@ -279,6 +351,7 @@ export async function commitSecurityImport(
           now,
         );
         findingId = finding.id;
+        openedByLine.set(row.line, finding.id);
         counts.added += 1;
       } else {
         counts.added += 1;

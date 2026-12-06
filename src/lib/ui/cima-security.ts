@@ -14,7 +14,9 @@ import {
   type SecurityTaskGap,
   type SecurityTaskState,
 } from '@/lib/constants';
-import type {SecurityTask} from './api-client';
+import type {MonitoringSource, SecurityTask} from './api-client';
+import {freshnessLine} from './overview';
+import {formatDate} from './register-view';
 
 /**
  * [103] Words for the technical security evidence page. They say what was imported or linked and what is still missing;
@@ -67,13 +69,45 @@ export const SECURITY_ROW_ACTION_LABEL: Record<SecurityRowAction, string> = {
 };
 
 /** The import dialog's description of the file it takes. */
-export const SECURITY_CSV_DESCRIPTION = `Columns: ${SECURITY_CSV_COLUMNS.join(', ')}. One row per result an outside scanner or tester reported. A fail needs a severity and opens a finding; a later result with the same area and reference is a retest of that finding.`;
+export const SECURITY_CSV_DESCRIPTION = `Columns: ${SECURITY_CSV_COLUMNS.join(', ')}. One row per result an outside scanner or tester reported. A fail needs a severity and opens a finding; a later result with the same area and reference is a retest of that finding, even in the same file. Security training and data protection take evidence from the vault, not a file.`;
 
-/** "Every 12 months, R2 9.1(h)", or a policy cadence with who set it and whether it is approved. */
+const months = (count: number) => `${count} ${count === 1 ? 'month' : 'months'}`;
+
+/**
+ * "Every 12 months, R2 9.1(h)", or a policy cadence with who approved it. A policy not approved yet says which cadence
+ * counts until it is, when that differs.
+ */
 export function cadenceLine(task: SecurityTask): string {
-  const every = `Every ${task.cadenceMonths} ${task.cadenceMonths === 1 ? 'month' : 'months'}`;
+  const every = `Every ${months(task.cadenceMonths)}`;
   if (task.cadenceBasis === CADENCE_BASIS.clause) {
     return `${every}, ${task.cadenceClause}`;
   }
-  return task.cadenceApprovedByName ? `${every}, policy approved by ${task.cadenceApprovedByName}` : `${every}, policy not approved yet`;
+  if (task.cadenceApprovedByName) {
+    return `${every}, policy approved by ${task.cadenceApprovedByName}`;
+  }
+  const inForce = task.cadenceInForceMonths === task.cadenceMonths ? '' : `; every ${months(task.cadenceInForceMonths)} counts until then`;
+  return `${every}, policy not approved yet${inForce}`;
+}
+
+/**
+ * T07: what no critical notice means, from OSV.dev as it stands for the entity's applications. Never reassuring while
+ * the source checks none of them, has not answered yet or is out of date (`freshnessLine`).
+ */
+export function noticeMonitoring(source: MonitoringSource, now: Date): {title: string; description: string; line: string} {
+  if (source.appNames.length === 0) {
+    return {
+      title: 'Not monitored',
+      description: 'No application linked to this entity has dependencies for OSV.dev to check, so no notice here does not mean none. Link the applications and record their dependencies.',
+      line: 'Not monitored: OSV.dev checks no application of this entity.',
+    };
+  }
+  const freshness = freshnessLine([source], now);
+  if (freshness.isOutOfDate && source.lastRefreshedAt) {
+    const since = formatDate(source.lastRefreshedAt);
+    return {title: `Stale since ${since}`, description: `OSV.dev has not answered for these applications since ${since}: a newer critical advisory would not show here.`, line: `OSV.dev stale since ${since}.`};
+  }
+  if (freshness.isOutOfDate) {
+    return {title: 'Not monitored yet', description: 'OSV.dev has not answered for these applications yet: a critical advisory would not show here.', line: 'OSV.dev has not answered yet.'};
+  }
+  return {title: 'No open critical notices', description: `None of the applications linked to this entity has an open critical dependency notice. OSV.dev ${freshness.checked!.toLowerCase()}.`, line: `OSV.dev ${freshness.checked!.toLowerCase()}.`};
 }

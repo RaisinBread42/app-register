@@ -143,6 +143,15 @@ test('an Admin adds evidence for a control and a file that waits for its malware
   await expect(controlDrawer.getByText(/^Awaiting review, version 1/)).toBeVisible();
   await page.keyboard.press('Escape');
 
+  // [103] A retention period: the months commit as the field loses focus, so Save right after typing saves them.
+  await page.goto(`${overview}/evidence`);
+  await page.getByRole('button', {name: 'Set Rule retention'}).click();
+  dialog = page.getByRole('dialog', {name: /^Rule: how long files are kept/});
+  await dialog.getByRole('spinbutton', {name: /^Months after the evidence expires/}).fill('24');
+  await dialog.getByRole('button', {name: 'Save'}).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('table', {name: 'Retention'}).getByText('Rule: 24 months after the evidence expires')).toBeVisible();
+
   await page.setViewportSize({width: 360, height: 780});
   await page.goto(`${overview}/evidence`);
   await expectNoHorizontalScroll(page);

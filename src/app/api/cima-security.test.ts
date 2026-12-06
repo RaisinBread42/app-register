@@ -8,6 +8,7 @@ import {
   CADENCE_BASIS,
   CONTROL_STATUS,
   CSV_CONTENT_TYPE,
+  EVIDENCE_UPLOAD_RATE_LIMIT,
   ENTITY_ROLE,
   FINDING_SEVERITY,
   FINDING_STATUS,
@@ -15,6 +16,7 @@ import {
   MATCH_CONFIDENCE,
   MATCH_STATUS,
   MEMBER_ROLE,
+  MONITORING_SOURCE_ID,
   NOTICE_CATEGORY,
   NOTICE_ORIGIN,
   NOTICE_REMEDIATION_GAP,
@@ -40,7 +42,7 @@ import {CIMA_CYBER_2023} from '@/lib/cima/packs';
 import {todayIn} from '@/lib/contract-dates';
 import {parseCsv} from '@/lib/csv';
 import {newId} from '@/lib/db/ids';
-import {appNoticeMatches, auditEvents, findings, notices, people, securityResults, securityTasks, workspaces} from '@/lib/db/schema';
+import {appDependencies, appNoticeMatches, auditEvents, evidenceVersions, findings, notices, people, securityResults, securityTasks, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
@@ -50,6 +52,9 @@ import {createPerson} from '@/lib/services/people';
 import {removePersonalData} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
+import type {MonitoringSource} from '@/lib/ui/api-client';
+import {noticeMonitoring} from '@/lib/ui/cima-security';
+import {formatDate} from '@/lib/ui/register-view';
 
 let t: TestDb;
 
@@ -95,7 +100,8 @@ describe('[103] CIMA technical security evidence', () => {
 
   const base = (entity = harbour) => `/api/cima/entities/${entity}`;
   const security = (entity = harbour) => `${base(entity)}/security`;
-  const overview = async (token = tokens.auditor) => (await callApi(token, 'GET', security())).body as {tasks: TaskBody[]; results: Record<string, unknown>[]; notices: {id: string; apps: Record<string, unknown>[]}[]};
+  const overview = async (token = tokens.auditor) =>
+    (await callApi(token, 'GET', security())).body as {tasks: TaskBody[]; results: Record<string, unknown>[]; notices: {id: string; apps: Record<string, unknown>[]}[]; noticeSource: MonitoringSource};
   const task = async (area: SecurityArea) => (await overview()).tasks.find((row) => row.area === area)!;
   const setUp = (token = tokens.contributor) => callApi(token, 'POST', `${security()}/tasks`);
   const change = (area: SecurityArea, body: object, token = tokens.contributor) => task(area).then((row) => callApi(token, 'PATCH', `${security()}/tasks/${row.id}`, {body}));
@@ -156,6 +162,8 @@ describe('[103] CIMA technical security evidence', () => {
       expect(refs).toContain(SECURITY_AREA_CONTROL[area]);
     }
 
+    // Setting up proposes policy cadences, so only a person signed in can: every policy then has a setter who cannot approve it.
+    expect((await setUp(keyA)).status).toBe(403);
     const made = await setUp();
     expect(made.status).toBe(201);
     expect(made.body.tasks.map((row: TaskBody) => row.area)).toEqual(SECURITY_AREAS);
@@ -163,9 +171,9 @@ describe('[103] CIMA technical security evidence', () => {
       const clauseCadence = SECURITY_CLAUSE_CADENCE[row.area];
       expect(row.state).toBe(SECURITY_TASK_STATE.noEvidence);
       if (clauseCadence) {
-        expect(row).toMatchObject({cadenceBasis: CADENCE_BASIS.clause, cadenceMonths: 12, cadenceClause: 'R2 9.1(h)', gaps: [SECURITY_TASK_GAP.owner]});
+        expect(row).toMatchObject({cadenceBasis: CADENCE_BASIS.clause, cadenceMonths: 12, cadenceInForceMonths: 12, cadenceClause: 'R2 9.1(h)', gaps: [SECURITY_TASK_GAP.owner]});
       } else {
-        expect(row).toMatchObject({cadenceBasis: CADENCE_BASIS.policy, cadenceMonths: SECURITY_POLICY_DEFAULT_MONTHS, cadenceClause: null, cadenceSetByName: 'Casey Contributor'});
+        expect(row).toMatchObject({cadenceBasis: CADENCE_BASIS.policy, cadenceMonths: SECURITY_POLICY_DEFAULT_MONTHS, cadenceInForceMonths: SECURITY_POLICY_DEFAULT_MONTHS, cadenceClause: null, cadenceSetByName: 'Casey Contributor'});
         expect(row.gaps).toContain(SECURITY_TASK_GAP.cadenceUnapproved);
       }
     }
@@ -173,19 +181,19 @@ describe('[103] CIMA technical security evidence', () => {
 
     // A policy cadence is set by a person, never a key; whoever set it cannot approve it; a reader, a recorder and an API key cannot either.
     expect((await change(SECURITY_AREA.accessReview, {cadenceMonths: 4}, keyA)).status).toBe(403);
-    expect((await change(SECURITY_AREA.accessReview, {cadenceMonths: 3}, tokens.owner)).body.task).toMatchObject({cadenceMonths: 3, cadenceBasis: CADENCE_BASIS.policy, cadenceSetByName: 'Olive Owner'});
+    expect((await change(SECURITY_AREA.accessReview, {cadenceMonths: 3}, tokens.owner)).body.task).toMatchObject({cadenceMonths: 3, cadenceInForceMonths: SECURITY_POLICY_DEFAULT_MONTHS, cadenceBasis: CADENCE_BASIS.policy, cadenceSetByName: 'Olive Owner'});
     expect((await approve(SECURITY_AREA.accessReview, tokens.owner)).status).toBe(403);
     expect((await approve(SECURITY_AREA.accessReview, tokens.contributor)).status).toBe(403);
     expect((await approve(SECURITY_AREA.accessReview, tokens.auditor)).status).toBe(403);
     expect((await approve(SECURITY_AREA.accessReview, keyA)).status).toBe(403);
     const approved = await approve(SECURITY_AREA.accessReview, tokens.reviewer);
     expect(approved.status).toBe(200);
-    expect(approved.body.task).toMatchObject({cadenceApprovedByName: 'Ivy Reviewer', gaps: [SECURITY_TASK_GAP.owner]});
+    expect(approved.body.task).toMatchObject({cadenceApprovedByName: 'Ivy Reviewer', cadenceInForceMonths: 3, gaps: [SECURITY_TASK_GAP.owner]});
     expect((await approve(SECURITY_AREA.accessReview, tokens.reviewer)).status).toBe(400);
     // A clause cadence has no policy to approve.
     expect((await approve(SECURITY_AREA.penetrationTest, tokens.reviewer)).status).toBe(400);
     // Changing an approved cadence needs approving again; history keeps from and to.
-    expect((await change(SECURITY_AREA.accessReview, {cadenceMonths: 6})).body.task.gaps).toContain(SECURITY_TASK_GAP.cadenceUnapproved);
+    expect((await change(SECURITY_AREA.accessReview, {cadenceMonths: 6})).body.task).toMatchObject({cadenceInForceMonths: 3, gaps: expect.arrayContaining([SECURITY_TASK_GAP.cadenceUnapproved])});
     const accessReview = await task(SECURITY_AREA.accessReview);
     expect(await eventsOf(accessReview.id)).toEqual([
       {action: AUDIT_ACTION.securityTaskChanged, fromValue: '12', toValue: '3', note: 'cadenceMonths'},
@@ -284,6 +292,26 @@ describe('[103] CIMA technical security evidence', () => {
     expect((await task(SECURITY_AREA.vulnerabilityAssessment)).state).toBe(SECURITY_TASK_STATE.failed);
   });
 
+  it('T07: a retest is dated from the failing result, not the day its finding was opened, so a back-dated history records its retest in one file or two', async () => {
+    await setUp();
+    const failedOn = addDaysIso(today, -20);
+    const passedOn = addDaysIso(today, -10);
+    // In one file, listed newest first: the fail still opens the finding and the pass retests it.
+    const oneFile = csv(`penetration_test,Pen Testers (fictional),PT-7,VPN gateway,${passedOn},pass,,`, `penetration_test,Pen Testers (fictional),PT-7,VPN gateway,${failedOn},fail,high,Patch the gateway`);
+    expect((await dryRun(oneFile)).body.plan.rows.map((row: {action: string}) => row.action)).toEqual([SECURITY_ROW_ACTION.retest, SECURITY_ROW_ACTION.add]);
+    expect((await importFile(oneFile)).body.import).toEqual({added: 1, updated: 1, unchanged: 0, removed: 0});
+    const penTest = (await task(SECURITY_AREA.penetrationTest)).openFindings[0].id;
+    expect((await finding(penTest)).retests).toEqual([expect.objectContaining({result: RETEST_RESULT.pass, testedOn: passedOn})]);
+
+    // In two files: the finding opened today still takes a retest performed after the failure.
+    await importFile(csv(`vulnerability_assessment,Nessus (fictional),VA-7,Client servers,${failedOn},fail,medium,Update the TLS settings`));
+    expect((await importFile(csv(`vulnerability_assessment,Nessus (fictional),VA-7,Client servers,${passedOn},pass,,`))).body.import.updated).toBe(1);
+    const vulnerability = (await task(SECURITY_AREA.vulnerabilityAssessment)).openFindings[0].id;
+    expect((await finding(vulnerability)).retests).toEqual([expect.objectContaining({result: RETEST_RESULT.pass, testedOn: passedOn})]);
+    // A result before the failure cannot retest it.
+    expect((await dryRun(csv(`vulnerability_assessment,Nessus (fictional),VA-7,Client servers,${addDaysIso(today, -25)},pass,,`))).body.plan.rows[0]).toMatchObject({action: SECURITY_ROW_ACTION.error, errors: [expect.stringContaining(`on or after ${failedOn}`)]});
+  });
+
   it('T07: an outside source whose latest result is older than its cadence shows as stale, never as current', async () => {
     await setUp();
     const longAgo = addMonthsIso(today, -13);
@@ -293,6 +321,43 @@ describe('[103] CIMA technical security evidence', () => {
     expect(await task(SECURITY_AREA.vulnerabilityAssessment)).toMatchObject({state: SECURITY_TASK_STATE.current, lastEvidencedOn: today});
     // An area nothing was imported for is a gap, not a pass.
     expect((await task(SECURITY_AREA.patching)).state).toBe(SECURITY_TASK_STATE.noEvidence);
+  });
+
+  it('T07: staleness is judged by the cadence in force (the clause, the default or the last approved policy), never by a longer one waiting for approval', async () => {
+    await setUp();
+    const lapsed = addMonthsIso(today, -13);
+    await importFile(csv(`patching,Patch tool (fictional),PA-2025-11,Servers,${lapsed},pass,,`));
+    const lapsedTask = {state: SECURITY_TASK_STATE.stale, lastEvidencedOn: lapsed, dueOn: addMonthsIso(lapsed, SECURITY_POLICY_DEFAULT_MONTHS)};
+    expect(await task(SECURITY_AREA.patching)).toMatchObject(lapsedTask);
+    // A contributor proposing five years does not turn a lapsed task green.
+    expect((await change(SECURITY_AREA.patching, {cadenceMonths: 60})).body.task).toMatchObject({...lapsedTask, cadenceMonths: 60, cadenceInForceMonths: SECURITY_POLICY_DEFAULT_MONTHS});
+    // Once someone else approves it, it is the cadence in force.
+    expect((await approve(SECURITY_AREA.patching, tokens.reviewer)).body.task).toMatchObject({state: SECURITY_TASK_STATE.current, cadenceInForceMonths: 60, dueOn: addMonthsIso(lapsed, 60)});
+    // A clause cadence stays in force until a change to it is approved.
+    expect((await change(SECURITY_AREA.penetrationTest, {cadenceMonths: 6})).body.task).toMatchObject({cadenceMonths: 6, cadenceInForceMonths: 12});
+  });
+
+  it('T07: only a passing result or reviewed evidence that has not expired counts, so an older pass or a closed failure never makes a task healthier', async () => {
+    await setUp();
+    const collectedOn = addDaysIso(today, -30);
+    const evidenceId = (await callApi(tokens.contributor, 'POST', `${base()}/evidence`, {body: {title: 'Server patch report', collectedOn, expiresOn: addDaysIso(today, 5), url: 'https://it.example.test/patching/2026-11'}})).body.evidence.id;
+    await change(SECURITY_AREA.patching, {evidenceIds: [evidenceId]});
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/evidence/${evidenceId}/review`, {body: {version: 1}})).status).toBe(200);
+    expect(await task(SECURITY_AREA.patching)).toMatchObject({state: SECURITY_TASK_STATE.current, lastEvidencedOn: collectedOn});
+    // The evidence expires: it no longer evidences anything.
+    await t.db.update(evidenceVersions).set({expiresOn: addDaysIso(today, -1)}).where(eq(evidenceVersions.evidenceId, evidenceId));
+    expect(await task(SECURITY_AREA.patching)).toMatchObject({state: SECURITY_TASK_STATE.stale, lastEvidencedOn: null, dueOn: null});
+    // Adding an older pass keeps it stale, judged by that pass alone.
+    const older = addMonthsIso(today, -13);
+    await importFile(csv(`patching,Patch tool (fictional),PA-2025-10,Servers,${older},pass,,`));
+    expect(await task(SECURITY_AREA.patching)).toMatchObject({state: SECURITY_TASK_STATE.stale, lastEvidencedOn: older, dueOn: addMonthsIso(older, SECURITY_POLICY_DEFAULT_MONTHS)});
+
+    // A failure closed on a rationale leaves the task with no evidence: a fail never evidences a task.
+    await importFile(csv(`network_security,Firewall checker (fictional),NS-2026-1,Office firewall,${addDaysIso(today, -2)},fail,medium,Close the open admin port`));
+    const failed = (await task(SECURITY_AREA.networkSecurity)).openFindings[0].id;
+    expect((await callApi(tokens.owner, 'PATCH', `${base()}/findings/${failed}`, {body: {closureRationale: 'The admin port was closed when the firewall was replaced.'}})).status).toBe(200);
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/findings/${failed}/close`)).status).toBe(200);
+    expect(await task(SECURITY_AREA.networkSecurity)).toMatchObject({state: SECURITY_TASK_STATE.noEvidence, openFindings: [], lastEvidencedOn: null, dueOn: null});
   });
 
   it('T07: a critical dependency notice lists the entity applications it affects with the remediation assigned on the notice, and an assignee who left is a gap', async () => {
@@ -341,12 +406,45 @@ describe('[103] CIMA technical security evidence', () => {
     expect((await overview()).notices[0].apps[1]).toMatchObject({assignee: null, gap: NOTICE_REMEDIATION_GAP.assigneeLeft});
   });
 
-  it('T07: a control only outside evidence can satisfy stays pending on imported results, and counts once reviewed vault evidence is linked', async () => {
+  it('T07: no critical notice is only an all-clear while OSV.dev checks the entity applications and is up to date; otherwise it says not monitored or stale since when', async () => {
+    const person = await createPerson(t.db, workspaceA, {name: 'Avery Engineer', email: 'avery@example.test'});
+    const app = async (name: string) => (await callApi(keyA, 'POST', '/api/apps', {body: {name, kind: APP_KIND.saas, ownerId: person.id}})).body.app.id as string;
+    const dependency = (appId: string, checkedAt: Date | null) => t.db.insert(appDependencies).values({id: newId(), workspaceId: workspaceA, appId, name: 'example-tls-lib', currentVersion: '1.2.0', checkedAt});
+    const monitoring = async () => {
+      const {notices: listed, noticeSource} = await overview();
+      expect(listed).toEqual([]);
+      expect(noticeSource.id).toBe(MONITORING_SOURCE_ID.osv);
+      return noticeMonitoring(noticeSource, new Date()).title;
+    };
+    expect(await monitoring()).toBe('Not monitored');
+    const portal = await app('Harbour Client Portal');
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/assets`, {body: {appId: portal}})).status).toBe(201);
+    expect(await monitoring()).toBe('Not monitored');
+    // Another entity's application, checked just now, says nothing about this one.
+    await dependency(await app('Cedar Wiki'), new Date());
+    await dependency(portal, null);
+    expect(await monitoring()).toBe('Not monitored yet');
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+    await t.db.update(appDependencies).set({checkedAt: threeDaysAgo}).where(eq(appDependencies.appId, portal));
+    expect(await monitoring()).toBe(`Stale since ${formatDate(threeDaysAgo.toISOString())}`);
+    await t.db.update(appDependencies).set({checkedAt: new Date()}).where(eq(appDependencies.appId, portal));
+    expect(await monitoring()).toBe('No open critical notices');
+  });
+
+  it('T07: a control only outside evidence can satisfy takes no imported result, opens no finding from one and stays pending until reviewed vault evidence is linked', async () => {
     await activate();
     await setUp();
-    expect((await importFile(csv(`training,Phishing simulator (fictional),TR-2026,All staff,${today},pass,,`))).status).toBe(200);
+    const file = csv(`training,Phishing simulator (fictional),TR-2026,All staff,${today},pass,,`, `data_protection,Privacy checker (fictional),DP-2026,Client files,${today},fail,high,Encrypt the archive`);
+    const plan = (await dryRun(file)).body.plan;
+    expect(plan.rows.map((row: {action: string; errors: string[]}) => [row.action, row.errors])).toEqual([
+      [SECURITY_ROW_ACTION.error, [expect.stringContaining('This area needs evidence from the vault')]],
+      [SECURITY_ROW_ACTION.error, [expect.stringContaining('This area needs evidence from the vault')]],
+    ]);
+    expect((await callApi(tokens.contributor, 'POST', `${security()}/results/import?planHash=${plan.planHash}`, {body: file, headers: CSV_HEADERS})).status).toBe(400);
+    expect(await t.db.select().from(findings)).toEqual([]);
     expect(await task(SECURITY_AREA.training)).toMatchObject({isExternalOnly: true, state: SECURITY_TASK_STATE.noEvidence, lastEvidencedOn: null});
     expect(await controlStatus(TRAINING_CONTROL)).not.toBe(CONTROL_STATUS.verified);
+    expect(await controlStatus(SECURITY_AREA_CONTROL[SECURITY_AREA.dataProtection])).not.toBe(CONTROL_STATUS.failed);
 
     const evidenceId = (await callApi(tokens.contributor, 'POST', `${base()}/evidence`, {body: {title: 'Security awareness training records', collectedOn: today, expiresOn: addDaysIso(today, 365), url: 'https://hr.example.test/training/2026'}})).body.evidence.id;
     expect((await change(SECURITY_AREA.training, {evidenceIds: [evidenceId]})).body.task).toMatchObject({state: SECURITY_TASK_STATE.noEvidence, evidence: [{id: evidenceId, isReviewed: false}]});
@@ -354,17 +452,35 @@ describe('[103] CIMA technical security evidence', () => {
     expect(await task(SECURITY_AREA.training)).toMatchObject({state: SECURITY_TASK_STATE.current, lastEvidencedOn: today});
   });
 
-  it('edge: importing the same file again adds nothing and opens no second finding', async () => {
+  it('edge: importing the same results again, whatever the case of their tool and reference, adds nothing and opens no second finding, even once the first is closed', async () => {
     await setUp();
-    const file = csv(`penetration_test,Harbour Pen Testers (fictional),PT-2026-1,VPN gateway,${today},fail,high,Patch the gateway`);
+    const file = csv(`penetration_test,Pen Testers (fictional),PT-1,VPN gateway,${addDaysIso(today, -3)},fail,high,Patch the gateway`);
     await importFile(file);
     expect((await dryRun(file)).body.plan.counts).toEqual({add: 0, retest: 0, duplicate: 1, error: 0});
     expect((await importFile(file)).body.import).toEqual({added: 0, updated: 0, unchanged: 1, removed: 0});
+    // Retested and closed, the same failure written in another case is still the one already imported.
+    await importFile(csv(`penetration_test,Pen Testers (fictional),PT-1,VPN gateway,${addDaysIso(today, -1)},pass,,`));
+    const [opened] = await t.db.select().from(findings);
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/findings/${opened.id}/close`)).status).toBe(200);
+    expect((await importFile(file.replace('Pen Testers (fictional),PT-1', 'pen testers (fictional),pt-1'))).body.import).toEqual({added: 0, updated: 0, unchanged: 1, removed: 0});
     expect(await t.db.select().from(findings)).toHaveLength(1);
-    expect(await t.db.select().from(securityResults)).toHaveLength(1);
+    expect(await t.db.select().from(securityResults)).toHaveLength(2);
   });
 
-  it('edge: a future date, a fail without a severity, a pass with one, an unknown area or two rows about one reference are errors, and the commit refuses the file or a stale plan', async () => {
+  it('edge: the dry run applies the rules the commit does to every cell, so a line break such as U+0085 in a reference or a NUL in a remediation is an error there and the commit refuses the file', async () => {
+    await setUp();
+    const file = csv(`penetration_test,Pen Testers (fictional),PT-\u00851,VPN gateway,${today},fail,high,Patch it`, `vulnerability_assessment,Nessus (fictional),VA-1,Client servers,${today},fail,high,Update\u0000 the TLS settings`);
+    const plan = (await dryRun(file)).body.plan;
+    expect(plan.rows.map((row: {action: string; errors: string[]}) => [row.action, row.errors])).toEqual([
+      [SECURITY_ROW_ACTION.error, ['Reference must be one line of text']],
+      [SECURITY_ROW_ACTION.error, ['Invalid remediation']],
+    ]);
+    expect((await callApi(tokens.contributor, 'POST', `${security()}/results/import?planHash=${plan.planHash}`, {body: file, headers: CSV_HEADERS})).status).toBe(400);
+    expect(await t.db.select().from(securityResults)).toEqual([]);
+    expect(await t.db.select().from(findings)).toEqual([]);
+  });
+
+  it('edge: a future date, a fail without a severity, a pass with one, an unknown area or two rows about one reference on one day are errors, and the commit refuses the file or a stale plan', async () => {
     await setUp();
     const file = csv(
       `penetration_test,Pen Testers (fictional),PT-1,VPN gateway,${addDaysIso(today, 1)},pass,,`,
@@ -411,5 +527,19 @@ describe('[103] CIMA technical security evidence', () => {
     expect((await approve(SECURITY_AREA.patching, tokens.reviewer)).status).toBe(400);
     expect((await importFile(csv(`patching,Patch tool (fictional),PA-1,Servers,${today},pass,,`), tokens.owner)).status).toBe(400);
     expect((await overview()).tasks).toHaveLength(SECURITY_AREAS.length);
+  });
+
+  it('security: each person may send so many CSV files in a window, as for evidence uploads, counted before the file is read', async () => {
+    await setUp();
+    const notAFile = 'not,a,results,file';
+    for (let sent = 0; sent < EVIDENCE_UPLOAD_RATE_LIMIT; sent += 1) {
+      expect((await dryRun(notAFile)).status).toBe(400);
+    }
+    const refused = await dryRun(csv(`patching,Patch tool (fictional),PA-1,Servers,${today},pass,,`));
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await callApi(tokens.contributor, 'POST', `${security()}/results/import?planHash=${'0'.repeat(64)}`, {body: notAFile, headers: CSV_HEADERS})).status).toBe(429);
+    // Someone else is not held up by it.
+    expect((await dryRun(csv(`patching,Patch tool (fictional),PA-1,Servers,${today},pass,,`), tokens.owner)).status).toBe(200);
   });
 });

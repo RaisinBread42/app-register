@@ -409,10 +409,14 @@ function RetentionPanel({entityId, retention, mayManage, keys}: {entityId: strin
           title={editing ? `${CIMA_SOURCE_LABEL[editing.measure]}: how long files are kept` : ''}
           isOpen={editing !== null}
           onClose={close}
-          onSave={() => editing && months !== undefined && save.run(() => setRetentionAction(keys[editing.measure], entityId, {measure: editing.measure, retentionMonths: months}), close)}
+          // The number commits when the field loses focus, so Save stays enabled; with nothing changed it just closes.
+          onSave={() =>
+            editing === null || months === undefined || months === editing.retentionMonths
+              ? close()
+              : save.run(() => setRetentionAction(keys[editing.measure], entityId, {measure: editing.measure, retentionMonths: months}), close)
+          }
           isSaving={save.isPending}
-          error={save.error}
-          isSaveDisabled={months === undefined}>
+          error={save.error}>
           <NumberInput label="Months after the evidence expires" description={`A whole number from 1 to ${RETENTION_MONTHS_MAX}. Take it from your own policy or legal advice.`} value={months} onChange={(value) => setMonths(value ?? undefined)} min={1} max={RETENTION_MONTHS_MAX} step={1} isRequired />
         </EditDialog>
       )}

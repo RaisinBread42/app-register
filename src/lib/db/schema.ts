@@ -3155,6 +3155,11 @@ export const securityTasks = pgTable(
     area: text('area').$type<SecurityArea>().notNull(),
     cadenceMonths: integer('cadence_months').notNull(),
     cadenceBasis: text('cadence_basis').$type<CadenceBasis>().notNull(),
+    /**
+     * The cadence staleness is judged by: the clause's, or the last policy a second person approved, else the product
+     * default. A new policy waiting for approval never changes it, so proposing a longer one cannot make a task current.
+     */
+    cadenceInForceMonths: integer('cadence_in_force_months').notNull(),
     /** Who set a policy cadence: someone else approves it. */
     cadenceSetByUserId: uuid('cadence_set_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     cadenceSetByName: text('cadence_set_by_name'),
@@ -3173,6 +3178,7 @@ export const securityTasks = pgTable(
     check('security_tasks_area_allowed', oneOf(t.area, SECURITY_AREAS)),
     check('security_tasks_cadence_basis_allowed', oneOf(t.cadenceBasis, CADENCE_BASES)),
     check('security_tasks_cadence_months_range', between(t.cadenceMonths, 1, SECURITY_CADENCE_MONTHS_MAX)),
+    check('security_tasks_cadence_in_force_months_range', between(t.cadenceInForceMonths, 1, SECURITY_CADENCE_MONTHS_MAX)),
     index('security_tasks_entity_idx').on(t.workspaceId, t.entityId),
   ],
 );
@@ -3225,7 +3231,8 @@ export const securityResults = pgTable(
   (t) => [
     unique('security_results_id_workspace_unique').on(t.id, t.workspaceId),
     unique('security_results_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
-    unique('security_results_once').on(t.taskId, t.tool, t.reference, t.performedOn, t.result),
+    // A result is imported once, whatever the case of its tool and reference: "pt-1" is "PT-1".
+    uniqueIndex('security_results_once').on(t.taskId, sql`lower(${t.tool})`, sql`lower(${t.reference})`, t.performedOn, t.result),
     foreignKey({name: 'security_results_task_fk', columns: [t.taskId, t.entityId, t.workspaceId], foreignColumns: [securityTasks.id, securityTasks.entityId, securityTasks.workspaceId]}).onDelete('cascade'),
     foreignKey({name: 'security_results_finding_fk', columns: [t.findingId, t.entityId, t.workspaceId], foreignColumns: [findings.id, findings.entityId, findings.workspaceId]}).onDelete('cascade'),
     check('security_results_result_allowed', oneOf(t.result, SECURITY_RESULTS)),

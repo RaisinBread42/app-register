@@ -17,9 +17,9 @@ import {Table, proportional} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {CADENCE_BASIS, CIMA_TAB, EVIDENCE_TAB_PARAM, ROUTES, SECURITY_CADENCE_MONTHS_MAX, SECURITY_RESULT, SECURITY_TASK_STATE, cimaEntityRoute, cimaEvidenceItemRoute, type SecurityTaskGap} from '@/lib/constants';
-import type {CriticalNotice, LegalEntity, PersonRef, SecurityOverview, SecurityResultRow, SecurityTask, SecurityTaskInput} from '@/lib/ui/api-client';
+import type {CriticalNotice, LegalEntity, MonitoringSource, PersonRef, SecurityOverview, SecurityResultRow, SecurityTask, SecurityTaskInput} from '@/lib/ui/api-client';
 import {FINDING_SEVERITY_LABEL} from '@/lib/ui/cima-evidence';
-import {NOTICE_REMEDIATION_GAP_LABEL, SECURITY_AREA_LABEL, SECURITY_RESULT_LABEL, SECURITY_TASK_GAP_LABEL, SECURITY_TASK_STATE_TAG, cadenceLine} from '@/lib/ui/cima-security';
+import {NOTICE_REMEDIATION_GAP_LABEL, SECURITY_AREA_LABEL, SECURITY_RESULT_LABEL, SECURITY_TASK_GAP_LABEL, SECURITY_TASK_STATE_TAG, cadenceLine, noticeMonitoring} from '@/lib/ui/cima-security';
 import {MATCH_STATUS_LABEL} from '@/lib/ui/copy';
 import {formatDate} from '@/lib/ui/register-view';
 import {FootNote, PanelCard} from '../../../../../_components/Cards';
@@ -42,6 +42,8 @@ type Props = {
   mayRecord: boolean;
   mayApprove: boolean;
   keys: SecurityKeys;
+  /** The server's time, so the notices' source reads the same on the server and in the browser. */
+  now: string;
 };
 
 const OWNER_GAP = SECURITY_TASK_GAP_LABEL.owner;
@@ -81,7 +83,7 @@ const needsAttention = (task: SecurityTask) => task.state !== SECURITY_TASK_STAT
  * one primary action. App Register runs no scan or test: results come from the file, and only reviewed vault evidence
  * counts where outside evidence alone can satisfy the control.
  */
-export function SecurityView({entity, overview, evidence, owners, userId, mayRecord, mayApprove, keys}: Props) {
+export function SecurityView({entity, overview, evidence, owners, userId, mayRecord, mayApprove, keys, now}: Props) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [isImporting, setImporting] = useState(false);
   const setUp = useAction();
@@ -134,7 +136,7 @@ export function SecurityView({entity, overview, evidence, owners, userId, mayRec
         />
       </PanelCard>
       <ResultsPanel entityId={entity.id} results={results} />
-      <NoticesPanel notices={notices} />
+      <NoticesPanel notices={notices} source={overview.noticeSource} now={now} />
       {opened && (
         <TaskDrawer
           key={opened.id}
@@ -199,16 +201,20 @@ function ResultsPanel({entityId, results}: {entityId: string; results: SecurityR
 
 type NoticeRow = {id: string; notice: CriticalNotice; app: CriticalNotice['apps'][number]};
 
-/** T07: each critical dependency notice on the entity's applications, one row per affected app, with who remediates it. */
-function NoticesPanel({notices}: {notices: CriticalNotice[]}) {
+/**
+ * T07: each critical dependency notice on the entity's applications, one row per affected app, with who remediates it.
+ * None only reads as none while OSV.dev is current for those applications.
+ */
+function NoticesPanel({notices, source, now}: {notices: CriticalNotice[]; source: MonitoringSource; now: string}) {
   const rows: NoticeRow[] = notices.flatMap((notice) => notice.apps.map((app) => ({id: `${notice.id}:${app.appId}`, notice, app})));
+  const monitoring = noticeMonitoring(source, new Date(now));
   return (
-    <PanelCard title="Critical dependency notices" subtitle="Critical advisories on the applications linked to this entity, still open for them, with who is assigned to remediate each. Assign people on the notice." isFlush>
+    <PanelCard title="Critical dependency notices" subtitle={`Critical advisories on the applications linked to this entity, still open for them, with who is assigned to remediate each. Assign people on the notice. ${monitoring.line}`} isFlush>
       <Table
         aria-label="Critical dependency notices"
         data={rows}
         idKey="id"
-        emptyState={<EmptyState title="No open critical notices" description="None of the applications linked to this entity has an open critical dependency notice." isCompact />}
+        emptyState={<EmptyState title={monitoring.title} description={monitoring.description} isCompact />}
         columns={[
           {
             key: 'notice',
@@ -319,7 +325,7 @@ function TaskDrawer({entityId, task, evidence, owners, userId, mayRecord, mayApp
             )}
           </MetadataListItem>
         </MetadataList>
-        {task.isExternalOnly && <FootNote>Only outside evidence can satisfy this control: imported results do not count for it. Link evidence from the vault; it counts once a person has reviewed it.</FootNote>}
+        {task.isExternalOnly && <FootNote>Only outside evidence can satisfy this control: no result can be imported for it. Link evidence from the vault; it counts once a person has reviewed it, until it expires.</FootNote>}
         <Divider />
         <Heading level={3}>Linked evidence</Heading>
         <Table
