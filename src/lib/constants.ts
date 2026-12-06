@@ -3808,3 +3808,6 @@ export type RestoreProblem = (typeof RESTORE_PROBLEM)[keyof typeof RESTORE_PROBL
 export const RESTORE_CHECK_BATCH = 50;
 /** [107] The hosts of a database on this machine: the only ones db:seed and the S07 run (scripts) write fictional data to. */
 export const LOCAL_DATABASE_HOSTS = ['localhost', '127.0.0.1', '::1'];
+
+/** The key under which the unit tests' global setup hands each test file the path of the migrated test database. */
+export const MIGRATED_TEST_DB_KEY = 'migratedTestDbPath' as const;
