@@ -22,7 +22,8 @@ async function openIncidentsTab(page: Page): Promise<void> {
   await dialog.getByRole('button', {name: 'Add legal entity'}).click();
   await expect(dialog).toBeHidden();
   await page.getByRole('link', {name}).click();
-  await page.getByRole('navigation').getByRole('link', {name: 'Incidents', exact: true}).click();
+  // The entity's tab strip is the navigation that holds its Controls tab.
+  await page.getByRole('navigation').filter({has: page.getByRole('link', {name: 'Controls', exact: true})}).getByRole('link', {name: 'Incidents', exact: true}).click();
   await expect(page).toHaveURL(/\/incidents$/);
 }
 
