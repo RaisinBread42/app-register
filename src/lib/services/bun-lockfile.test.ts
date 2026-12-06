@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {MANIFEST_FILE} from '@/lib/constants';
 import {BUN_BINARY_ADVICE} from '@/lib/ui/copy';
+import {chooseLockfile, readBunLockfile} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 import {readPackages} from './dependency-import';
 
 /**
@@ -104,5 +105,21 @@ describe('[134] reading bun.lock and npm-shrinkwrap.json', () => {
   it('edge: a string holding a comma before a bracket, and a comment, do not change what is read', () => {
     const tricky = BUN_LOCK.replace('"name": "tide-planner",', '"name": "tide, ]planner", // the app').replace('"react": "^19.0.0",', '"react": "^19.0.0", /* pinned by the design system */');
     expect(direct(tricky)).toEqual(direct(BUN_LOCK));
+  });
+
+  it('AC2: the deploy action reads the same runtime packages, indirect packages and "brought in by" from bun.lock as App Register', () => {
+    const server = readPackages(BUN_LOCK);
+    const action = readBunLockfile(BUN_LOCK);
+    const runtime = server.packages.filter((item) => !item.isDev && !item.currentVersion.includes(':'));
+    expect(action.packages).toEqual(runtime.map(({name, currentVersion}) => ({ecosystem: 'npm', name, version: currentVersion})));
+    expect(action.indirectPackages).toEqual((server.indirect ?? []).map((item) => ({ecosystem: 'npm', ...item})));
+    expect(action.unreadImporters).toEqual(server.unreadImporters);
+  });
+
+  it('AC1 and AC3: the deploy action reads npm-shrinkwrap.json over package-lock.json, bun.lock for bun@…, and gives bun.lockb advice', () => {
+    const repo = (files: Record<string, string>) => ({exists: (file: string) => file in files, readText: (file: string) => files[file], lastChanged: () => null});
+    expect(chooseLockfile(repo({'package-lock.json': '{}', 'npm-shrinkwrap.json': '{}'}))).toBe('npm-shrinkwrap.json');
+    expect(chooseLockfile(repo({'package-lock.json': '{}', 'bun.lock': '{}', 'package.json': '{"packageManager":"bun@1.2.20"}'}))).toBe('bun.lock');
+    expect(() => chooseLockfile(repo({'bun.lockb': '', 'package.json': '{}'}))).toThrow(BUN_BINARY_ADVICE);
   });
 });

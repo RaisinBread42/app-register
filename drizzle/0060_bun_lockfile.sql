@@ -1,0 +1,4 @@
+ALTER TABLE "app_package_file_skips" DROP CONSTRAINT "app_package_file_skips_kind_allowed";--> statement-breakpoint
+ALTER TABLE "app_package_files" DROP CONSTRAINT "app_package_files_file_name_allowed";--> statement-breakpoint
+ALTER TABLE "app_package_file_skips" ADD CONSTRAINT "app_package_file_skips_kind_allowed" CHECK ("app_package_file_skips"."kind" in ('other_lockfile', 'unread_importer', 'binary_lockfile'));--> statement-breakpoint
+ALTER TABLE "app_package_files" ADD CONSTRAINT "app_package_files_file_name_allowed" CHECK ("app_package_files"."file_name" in ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'npm-shrinkwrap.json', 'bun.lock', 'package.json'));
