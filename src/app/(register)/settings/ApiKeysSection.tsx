@@ -105,7 +105,6 @@ export function ApiKeysSection({apiKeys, apps, createKey, revokeKeys}: Props) {
 
   return (
     <VStack gap={5}>
-
       {createdKey && (
         <Banner
           status="success"
@@ -122,73 +121,73 @@ export function ApiKeysSection({apiKeys, apps, createKey, revokeKeys}: Props) {
         </Banner>
       )}
 
-      <VStack gap={5}>
-        <PanelCard
-          title="API keys"
-          subtitle="Scoped keys so AI agents can read and write the applications register"
-          action={<Button label={COPY.createApiKey} variant="primary" size="sm" onClick={openCreate} />}
-        >
-          {apiKeys.length === 0 ? (
-            <EmptyState
-              title="No API keys yet"
-              description="Create a key with a name and optional expiry for your agents."
-              isCompact
-            />
-          ) : (
-            <Table
-              data={apiKeys}
-              idKey="id"
-              hasHover
-              columns={[
-                {key: 'name', header: 'Name', width: column(1.2)},
-                {key: 'keyPrefix', header: 'Prefix', width: column(0.9)},
-                {key: 'scopeLabel', header: 'Scope', width: column(1.2)},
-                {
-                  key: 'createdAt',
-                  header: 'Created',
-                  width: column(0.9),
-                  renderCell: (key: ApiKey) => formatDateTime(key.createdAt),
+      {/* With keys the table runs edge to edge like every other Settings list; the empty state keeps the card's padding. */}
+      <PanelCard
+        title="API keys"
+        subtitle="Scoped keys so AI agents can read and write the applications register"
+        action={<Button label={COPY.createApiKey} variant="primary" size="sm" onClick={openCreate} />}
+        isFlush={apiKeys.length > 0}>
+        {apiKeys.length === 0 ? (
+          <EmptyState
+            title="No API keys yet"
+            description="Create a key with a name and optional expiry for your agents."
+            isCompact
+          />
+        ) : (
+          <Table
+            aria-label="API keys"
+            data={apiKeys}
+            idKey="id"
+            hasHover
+            columns={[
+              {key: 'name', header: 'Name', width: column(1.2)},
+              {key: 'keyPrefix', header: 'Prefix', width: column(0.9)},
+              {key: 'scopeLabel', header: 'Scope', width: column(1.2)},
+              {
+                key: 'createdAt',
+                header: 'Created',
+                width: column(0.9),
+                renderCell: (key: ApiKey) => formatDateTime(key.createdAt),
+              },
+              {
+                key: 'expiresAt',
+                header: 'Expiry',
+                width: column(0.9),
+                renderCell: (key: ApiKey) =>
+                  key.expiresAt ? formatDate(key.expiresAt.slice(0, 10)) : COPY.noExpiry,
+              },
+              {
+                key: 'lastUsedAt',
+                header: 'Last used',
+                width: column(0.9),
+                renderCell: (key: ApiKey) => (key.lastUsedAt ? formatDateTime(key.lastUsedAt) : NOT_SET),
+              },
+              {
+                key: 'status',
+                header: 'Status',
+                width: column(0.7),
+                renderCell: (key: ApiKey) => {
+                  const badge = KEY_STATUS_BADGE[key.status];
+                  return <Badge label={badge.label} variant={badge.variant} />;
                 },
-                {
-                  key: 'expiresAt',
-                  header: 'Expiry',
-                  width: column(0.9),
-                  renderCell: (key: ApiKey) =>
-                    key.expiresAt ? formatDate(key.expiresAt.slice(0, 10)) : COPY.noExpiry,
-                },
-                {
-                  key: 'lastUsedAt',
-                  header: 'Last used',
-                  width: column(0.9),
-                  renderCell: (key: ApiKey) => (key.lastUsedAt ? formatDateTime(key.lastUsedAt) : NOT_SET),
-                },
-                {
-                  key: 'status',
-                  header: 'Status',
-                  width: column(0.7),
-                  renderCell: (key: ApiKey) => {
-                    const badge = KEY_STATUS_BADGE[key.status];
-                    return <Badge label={badge.label} variant={badge.variant} />;
-                  },
-                },
-                {
-                  key: 'id',
-                  header: '',
-                  width: column(0.7),
-                  renderCell: (key: ApiKey) =>
-                    key.status === API_KEY_STATUS.active ? (
-                      <Button label={COPY.revoke} variant="ghost" size="sm" onClick={() => setRevokeId(key.id)} />
-                    ) : (
-                      <Text size="sm" color="secondary">
-                        {NOT_SET}
-                      </Text>
-                    ),
-                },
-              ]}
-            />
-          )}
-        </PanelCard>
-      </VStack>
+              },
+              {
+                key: 'id',
+                header: '',
+                width: column(0.7),
+                renderCell: (key: ApiKey) =>
+                  key.status === API_KEY_STATUS.active ? (
+                    <Button label={COPY.revoke} variant="ghost" size="sm" onClick={() => setRevokeId(key.id)} />
+                  ) : (
+                    <Text size="sm" color="secondary">
+                      {NOT_SET}
+                    </Text>
+                  ),
+              },
+            ]}
+          />
+        )}
+      </PanelCard>
 
       <EditDialog
         title={COPY.createApiKey}
