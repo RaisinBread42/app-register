@@ -37,6 +37,7 @@ import {isUuid, newId} from '@/lib/db/ids';
 import {appHosting, apps, auditEvents, cimaArrangementLocations, cimaArrangements, cimaProviderApps, cimaProviders, legalEntities, people} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
+import {promptExitTasks} from './cima-continuity';
 import {NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {assertEntityAccess, type EntityCaller, type NamedRef} from './legal-entities';
 import {atMost, optionalDate, optionalLine, optionalText, optionalWebUrl} from './validation';
@@ -777,7 +778,8 @@ export async function updateArrangement(db: AppDatabase, workspaceId: string, en
 /**
  * T03: terminating keeps the arrangement and its history; until exit and data-return evidence are recorded, each is a
  * gap. The date is today unless given, never in the future and never before the start. The history names the evidence
- * given. An arrangement already terminated is refused: its evidence is recorded by changing it.
+ * given. An arrangement already terminated is refused: its evidence is recorded by changing it. [104] T08: it also adds
+ * its exit tasks (data return or destruction, and the exit plan) when they are missing.
  */
 export async function terminateArrangement(
   db: AppDatabase,
@@ -815,6 +817,7 @@ export async function terminateArrangement(
       actor,
       now,
     );
+    await promptExitTasks(tx, workspaceId, entityId, {id: arrangementId, isNonIt: before.isNonIt, hasCyberExposure: before.hasCyberExposure}, actor, now);
   });
   return getArrangement(db, workspaceId, arrangementId, entityId);
 }

@@ -87,6 +87,7 @@ export const CIMA_TAB_LABEL: Record<CimaTab, string> = {
   [CIMA_TAB.risks]: 'Risks',
   [CIMA_TAB.calendar]: 'Calendar',
   [CIMA_TAB.incidents]: 'Incidents',
+  [CIMA_TAB.continuity]: 'Continuity',
   [CIMA_TAB.evidence]: 'Evidence & Findings',
   [CIMA_TAB.reports]: 'Reports',
   [CIMA_TAB.settings]: 'Settings',
@@ -129,6 +130,10 @@ export const CIMA_TAB_EMPTY: Record<Exclude<CimaTab, typeof CIMA_TAB.settings>, 
   [CIMA_TAB.incidents]: {
     title: 'No incidents yet',
     description: 'Incidents that affected this entity: when each was found, what was done and whether CIMA was told.',
+  },
+  [CIMA_TAB.continuity]: {
+    title: 'No continuity plans yet',
+    description: 'How this entity keeps its critical apps and providers running: its plans, recovery tests and exit steps.',
   },
   [CIMA_TAB.evidence]: {
     title: 'No evidence or findings yet',

@@ -20,9 +20,11 @@ import {
   evidenceItems,
   evidenceRetention,
   evidenceVersions,
+  exitTasks,
   findingRetests,
   findings,
   people,
+  recoveryExercises,
   users,
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
@@ -141,6 +143,9 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);
   await tx.update(cimaAgreementClauses).set({recordedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.recordedByUserId, user.id)));
   await tx.update(cimaAgreementClauses).set({approvedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.approvedByUserId, user.id)));
+  // [104] Who recorded a recovery exercise's result or completed an exit task.
+  await tx.update(recoveryExercises).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(recoveryExercises.workspaceId, workspaceId), eq(recoveryExercises.recordedByUserId, user.id)));
+  await tx.update(exitTasks).set({doneByName: REMOVED_PERSON_NAME}).where(and(eq(exitTasks.workspaceId, workspaceId), eq(exitTasks.doneByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

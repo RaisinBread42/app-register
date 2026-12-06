@@ -107,6 +107,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.findings,
   schema.findingControls,
   schema.findingRetests,
+  // [104] Continuity plans with their apps and providers, recovery exercises and their results, and exit tasks.
+  schema.continuityPlans,
+  schema.continuityPlanAssets,
+  schema.continuityPlanProviders,
+  schema.recoveryExercises,
+  schema.exitTasks,
 ];
 
 /**

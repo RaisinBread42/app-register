@@ -170,6 +170,13 @@ import * as cimaFindingsRoute from '@/app/api/cima/entities/[id]/findings/route'
 import * as cimaFindingRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/route';
 import * as cimaFindingRetestsRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/retests/route';
 import * as cimaFindingCloseRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/close/route';
+import * as cimaContinuityPlansRoute from '@/app/api/cima/entities/[id]/continuity-plans/route';
+import * as cimaContinuityPlanRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/route';
+import * as cimaContinuityPlanProviderRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/providers/[providerId]/route';
+import * as cimaContinuityPlanExercisesRoute from '@/app/api/cima/entities/[id]/continuity-plans/[planId]/exercises/route';
+import * as cimaExerciseResultRoute from '@/app/api/cima/entities/[id]/exercises/[exerciseId]/result/route';
+import * as cimaArrangementExitTasksRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/exit-tasks/route';
+import * as cimaExitTaskCompleteRoute from '@/app/api/cima/entities/[id]/exit-tasks/[taskId]/complete/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, OCTET_STREAM, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -301,6 +308,14 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/findings/{findingId}': cimaFindingRoute,
   '/api/cima/entities/{id}/findings/{findingId}/retests': cimaFindingRetestsRoute,
   '/api/cima/entities/{id}/findings/{findingId}/close': cimaFindingCloseRoute,
+  // [104] Continuity plans, recovery exercises and exit tasks.
+  '/api/cima/entities/{id}/continuity-plans': cimaContinuityPlansRoute,
+  '/api/cima/entities/{id}/continuity-plans/{planId}': cimaContinuityPlanRoute,
+  '/api/cima/entities/{id}/continuity-plans/{planId}/providers/{providerId}': cimaContinuityPlanProviderRoute,
+  '/api/cima/entities/{id}/continuity-plans/{planId}/exercises': cimaContinuityPlanExercisesRoute,
+  '/api/cima/entities/{id}/exercises/{exerciseId}/result': cimaExerciseResultRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/exit-tasks': cimaArrangementExitTasksRoute,
+  '/api/cima/entities/{id}/exit-tasks/{taskId}/complete': cimaExitTaskCompleteRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,
