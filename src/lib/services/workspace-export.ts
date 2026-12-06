@@ -54,6 +54,8 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appIndirectPackageVias,
   schema.indirectPackageAdvisories,
   schema.indirectAdvisoryAliases,
+  // [150] The exact package versions the last repository read found, to say whether the repository has a fix.
+  schema.appRepositoryPackages,
   // [129] Who marked which advisory Not affected on which package and version, and why (by user id, with the name copied as [94] does).
   schema.dependencyNotAffected,
   // [130] AC8: the same on an indirect package's advisory, by app, package name and version.
