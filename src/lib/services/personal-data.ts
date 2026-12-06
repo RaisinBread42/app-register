@@ -18,6 +18,8 @@ import {
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
+  cimaDueDiligenceExceptions,
+  cimaRisks,
   controlPacks,
   digestDeliveries,
   digestRecipients,
@@ -143,6 +145,12 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(findings).set({rationaleByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.rationaleByUserId, user.id)));
   await tx.update(findings).set({closedByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.closedByUserId, user.id)));
   await tx.update(findingRetests).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(findingRetests.workspaceId, workspaceId), eq(findingRetests.recordedByUserId, user.id)));
+  // [99] Risk approvals and due diligence exceptions.
+  const risks = eq(cimaRisks.workspaceId, workspaceId);
+  const exceptions = eq(cimaDueDiligenceExceptions.workspaceId, workspaceId);
+  await tx.update(cimaRisks).set({approvedByName: REMOVED_PERSON_NAME}).where(and(risks, eq(cimaRisks.approvedByUserId, user.id)));
+  await tx.update(cimaDueDiligenceExceptions).set({requestedByName: REMOVED_PERSON_NAME}).where(and(exceptions, eq(cimaDueDiligenceExceptions.requestedByUserId, user.id)));
+  await tx.update(cimaDueDiligenceExceptions).set({approvedByName: REMOVED_PERSON_NAME}).where(and(exceptions, eq(cimaDueDiligenceExceptions.approvedByUserId, user.id)));
   // [98] Contract versions and clause readings.
   await tx.update(cimaAgreementVersions).set({createdBy: REMOVED_PERSON_NAME}).where(and(eq(cimaAgreementVersions.workspaceId, workspaceId), eq(cimaAgreementVersions.createdByUserId, user.id)));
   const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);

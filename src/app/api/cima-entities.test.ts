@@ -113,6 +113,15 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'PATCH /api/cima/entities/{id}/findings/{findingId}': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/findings/{findingId}/retests': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/findings/{findingId}/close': ENTITY_ACTION.approve,
+  // [99] Risks and due diligence: a contributor records them; approving and marking reviewed are approvals; the compliance owner sets the policy.
+  'POST /api/cima/entities/{id}/risks': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/risks/{riskId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/risks/{riskId}/approve': ENTITY_ACTION.approve,
+  'PATCH /api/cima/entities/{id}/risk-policy': ENTITY_ACTION.manage,
+  'PATCH /api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': ENTITY_ACTION.approve,
   // [98] Contracts: a contributor records agreements, clauses and obligations, a reviewer approves a clause, the compliance owner sets the reminders.
   'POST /api/cima/entities/{id}/agreements': ENTITY_ACTION.record,
   'PATCH /api/cima/entities/{id}/agreements/{agreementId}': ENTITY_ACTION.record,

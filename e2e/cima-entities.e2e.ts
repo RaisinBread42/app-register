@@ -11,6 +11,7 @@ const EMPTY_TITLES: Record<string, string> = {
   Assets: 'No assets yet',
   Providers: 'No providers yet',
   Contracts: 'No contracts yet',
+  // [99] The Risks tab is live: its register's own empty state, below the missing tolerance, keeps the placeholder's title.
   Risks: 'No risks yet',
   Calendar: 'No dates yet',
   Incidents: 'No incidents yet',

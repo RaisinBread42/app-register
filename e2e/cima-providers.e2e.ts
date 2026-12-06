@@ -2,7 +2,10 @@ import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
-/** [97] Governance › CIMA › Providers: an Admin records a provider and a material arrangement, sees its gaps, terminates it and is asked for evidence. Fictional names only. */
+/**
+ * [97] Governance › CIMA › Providers: an Admin records a provider and a material arrangement, sees its gaps, [99] records
+ * an area of its due diligence, terminates it and is asked for evidence. Fictional names only.
+ */
 
 test('an Admin records a provider and a material arrangement, sees what is missing first, and terminating it asks for exit and data-return evidence', async ({page}) => {
   const entity = `Harbour Trust ${randomUUID().slice(0, 6)} Ltd`;
@@ -41,6 +44,19 @@ test('an Admin records a provider and a material arrangement, sees what is missi
   await expect(dialog).toBeHidden();
   await expect(page.getByText('No contract, Due diligence not complete')).toBeVisible();
 
+  // [99] Due diligence is recorded area by area in its own panel; it cannot be marked reviewed until all nine are.
+  const dueDiligence = page.getByRole('table', {name: 'Due diligence areas for Hosting of the client portal'});
+  await expect(dueDiligence.getByText('Not recorded')).toHaveCount(9);
+  await expect(page.getByRole('button', {name: 'Mark reviewed'})).toBeDisabled();
+  await page.getByRole('button', {name: 'Record security'}).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', {name: 'Found'}).click();
+  await page.getByRole('option', {name: 'Satisfactory', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Record', exact: true}).click();
+  await expect(dialog).toBeHidden();
+  await expect(dueDiligence.getByText('Not recorded')).toHaveCount(8);
+  await expect(page.getByText('In progress', {exact: true}).first()).toBeVisible();
+
   // Terminating keeps it and asks for the exit and data-return evidence.
   await page.getByRole('button', {name: 'Terminate Hosting of the client portal'}).click();
   await page.getByRole('dialog').getByRole('button', {name: 'Terminate'}).click();
@@ -52,6 +68,9 @@ test('an Admin records a provider and a material arrangement, sees what is missi
   await page.getByRole('link', {name: 'All providers'}).click();
   await expect(page.getByRole('heading', {level: 2, name: '1 arrangement is missing something'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Export register (CSV)'})).toBeVisible();
+  // The due diligence step scrolled the provider page, and a reload keeps the scroll: start the phone check from the
+  // top, as a person opening the tab does, so the top bar is not under the sticky phone header when axe measures it.
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({width: 360, height: 780});
   await page.reload();
   await expectNoHorizontalScroll(page);

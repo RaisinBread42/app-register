@@ -75,6 +75,14 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaProviderApps,
   schema.cimaArrangements,
   schema.cimaArrangementLocations,
+  // [99] Their risk registers and policies with who changed each risk since its approval (user ids), and due diligence
+  // on arrangements with its exceptions and the gaps each was approved to cover.
+  schema.cimaRiskPolicies,
+  schema.cimaRisks,
+  schema.cimaRiskAssessors,
+  schema.cimaDueDiligenceChecks,
+  schema.cimaDueDiligenceExceptions,
+  schema.cimaExceptionGaps,
   // [98] Contract agreements, their versions, clause checklists, covered arrangements and obligations, and reminder offsets.
   schema.cimaAgreements,
   schema.cimaAgreementVersions,
