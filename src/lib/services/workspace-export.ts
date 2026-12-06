@@ -69,6 +69,11 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.legalEntities,
   schema.legalEntityContacts,
   schema.legalEntityRoles,
+  // [94] Their control pack versions, controls, change reports and each entity's decisions on a control.
+  schema.controlPacks,
+  schema.packControls,
+  schema.packChanges,
+  schema.entityControls,
 ];
 
 /** Columns that are secrets: never exported. */

@@ -67,12 +67,14 @@ const ALL_TABLES = [
   'azure_resources',
   'change_log_entries',
   'contract_decisions',
+  'control_packs',
   'dependency_advisories',
   'dependency_advisory_aliases',
   'deploy_reports',
   'digest_deliveries',
   'digest_recipients',
   'discovered_repositories',
+  'entity_controls',
   'entra_apps',
   'entra_connections',
   'hosting_incidents',
@@ -84,6 +86,8 @@ const ALL_TABLES = [
   'notice_alerts',
   'notices',
   'ownership_changes',
+  'pack_changes',
+  'pack_controls',
   'people',
   'proposals',
   'review_cycles',
@@ -147,6 +151,8 @@ const TABLES_0039 = ['entra_apps', 'entra_connections'];
 const TABLES_0040 = ['discovered_repositories'];
 /** [93] CIMA legal entities, their reporting contacts and entity roles. */
 const TABLES_0041 = ['legal_entities', 'legal_entity_contacts', 'legal_entity_roles'];
+/** [94] CIMA control packs, their controls and change reports, and each entity's decisions on a control. */
+const TABLES_0042 = ['control_packs', 'entity_controls', 'pack_changes', 'pack_controls'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -169,6 +175,7 @@ const ROLLBACK_0038 = '0038_azure_connector.down.sql';
 const ROLLBACK_0039 = '0039_entra_connector.down.sql';
 const ROLLBACK_0040 = '0040_discovery.down.sql';
 const ROLLBACK_0041 = '0041_cima_entities.down.sql';
+const ROLLBACK_0042 = '0042_cima_controls.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -213,7 +220,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -893,6 +900,30 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0037));
   });
 
+  it('[94] migration 0042 only adds the CIMA control pack tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every entity and audit event', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0042));
+    expect(await check('audit_events_subject_kind_allowed')).toContain("'control_pack'");
+    expect(await check('idempotency_keys_resource_kind_allowed')).toContain("'entity_control'");
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    const packId = newId();
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await t.client.query(`insert into control_packs (id, workspace_id, entity_id, pack_key, version, title) values ($1, $2, $3, 'cima_cyber_2023', 1, 'Pack')`, [packId, workspaceId, entityId]);
+    expect((await t.client.query<{status: string}>(`select status from control_packs`)).rows).toEqual([{status: 'unreviewed'}]);
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.pack_loaded', 'control_pack', $3)`,
+      [newId(), workspaceId, packId],
+    );
+    await rollBackThrough(t, ROLLBACK_0042);
+    expect((await tables()).filter((name) => TABLES_0042.includes(name))).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from legal_entities`)).rows[0].n).toBe(1);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'cima.pack_loaded'`)).rows[0].n).toBe(1);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0042));
+  });
+
   it('[93] migration 0041 only adds the CIMA entity tables and widens the audit and idempotency checks; its rollback drops just those tables and keeps every audit event', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
@@ -1276,7 +1307,7 @@ describe('database schema', () => {
   });
 
   it('every rollback names the hash of the migration file it undoes, so migrating again re-applies it', () => {
-    for (const file of [ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
+    for (const file of [ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
       const migration = readFileSync(path.join(MIGRATIONS_FOLDER, file.replace('.down.sql', '.sql')));
       const down = readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
       expect(down, file).toContain(createHash('sha256').update(migration).digest('hex'));

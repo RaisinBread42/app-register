@@ -119,6 +119,12 @@ import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
 import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
 import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
 import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
+import * as cimaControlsRoute from '@/app/api/cima/entities/[id]/controls/route';
+import * as cimaControlRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/route';
+import * as cimaControlApproveRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/approve/route';
+import * as cimaPacksRoute from '@/app/api/cima/entities/[id]/packs/route';
+import * as cimaPackReviewRoute from '@/app/api/cima/entities/[id]/packs/[packId]/review/route';
+import * as cimaPackPublishRoute from '@/app/api/cima/entities/[id]/packs/[packId]/publish/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -195,6 +201,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
   '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
   '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
+  '/api/cima/entities/{id}/controls': cimaControlsRoute,
+  '/api/cima/entities/{id}/controls/{controlId}': cimaControlRoute,
+  '/api/cima/entities/{id}/controls/{controlId}/approve': cimaControlApproveRoute,
+  '/api/cima/entities/{id}/packs': cimaPacksRoute,
+  '/api/cima/entities/{id}/packs/{packId}/review': cimaPackReviewRoute,
+  '/api/cima/entities/{id}/packs/{packId}/publish': cimaPackPublishRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,

@@ -59,6 +59,12 @@ const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
+/** [94] The writes a role below the compliance owner may make: a contributor records a control's applicability, a reviewer approves its rationale (tested in cima-controls.test.ts). */
+const ALLOWED_TO: Record<'auditor' | 'contributor' | 'reviewer', string[]> = {
+  auditor: [],
+  contributor: ['PATCH /api/cima/entities/{id}/controls/{controlId}'],
+  reviewer: ['POST /api/cima/entities/{id}/controls/{controlId}/approve'],
+};
 const HOLDERS: [Holder, EntityRole, string][] = [
   ['owner', ENTITY_ROLE.complianceOwner, 'Olive Owner'],
   ['contributor', ENTITY_ROLE.contributor, 'Casey Contributor'],
@@ -217,7 +223,7 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     const answered: string[] = [];
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
       for (const template of CIMA_TEMPLATES) {
-        for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
+        for (const method of methodsOf(template).filter((name) => name !== 'GET' && !ALLOWED_TO[holder].includes(`${name} ${template}`))) {
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
           if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);
         }

@@ -1,0 +1,119 @@
+source_id,clause_ref,control_id,feature_id,test_ids,evidence_type,cadence,cadence_basis,coverage
+R1v2,1.1,CIMA-R1-1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,1.2,CIMA-R1-1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,2.1,CIMA-R1-2.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,2.2,CIMA-R1-2.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.1,CIMA-R1-3.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.2,CIMA-R1-3.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.3,CIMA-R1-3.3,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.4,CIMA-R1-3.4,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.5,CIMA-R1-3.5,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1,CIMA-R1-4.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.1,CIMA-R1-4.1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.2,CIMA-R1-4.1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.3,CIMA-R1-4.1.3,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.4,CIMA-R1-4.1.4,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.5,CIMA-R1-4.1.5,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.6,CIMA-R1-4.1.6,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.7,CIMA-R1-4.1.7,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.8,CIMA-R1-4.1.8,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.9,CIMA-R1-4.1.9,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.10,CIMA-R1-4.1.10,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.11,CIMA-R1-4.1.11,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.12,CIMA-R1-4.1.12,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.13,CIMA-R1-4.1.13,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.14,CIMA-R1-4.1.14,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.15,CIMA-R1-4.1.15,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.16,CIMA-R1-4.1.16,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.17,CIMA-R1-4.1.17,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,5.1.1,CIMA-R1-5.1.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,5.1.2,CIMA-R1-5.1.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,5.1.3,CIMA-R1-5.1.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,6.1,CIMA-R1-6.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,6.2.1,CIMA-R1-6.2.1,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.2.2,CIMA-R1-6.2.2,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.3.1,CIMA-R1-6.3.1,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.3.2,CIMA-R1-6.3.2,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.3.3,CIMA-R1-6.3.3,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.4.1,CIMA-R1-6.4.1,F07,T07,"Training records, screening records or the senior officer appointment",annual,policy,external_evidence
+R1v2,6.4.2,CIMA-R1-6.4.2,F07,T07,"Training records, screening records or the senior officer appointment",annual,policy,external_evidence
+R1v2,6.5.1,CIMA-R1-6.5.1,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,6.5.2,CIMA-R1-6.5.2,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R1v2,7.1,CIMA-R1-7.1,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R1v2,8.1,CIMA-R1-8.1,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R1v2,8.2,CIMA-R1-8.2,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R1v2,8.3,CIMA-R1-8.3,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R1v2,8.4,CIMA-R1-8.4,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R1v2,9.1,CIMA-R1-9.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,1.1,CIMA-R2-1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,1.2,CIMA-R2-1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,2.1,CIMA-R2-2.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,2.2,CIMA-R2-2.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,3.1,CIMA-R2-3.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,3.2,CIMA-R2-3.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1,CIMA-R2-4.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.1,CIMA-R2-4.1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.2,CIMA-R2-4.1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.3,CIMA-R2-4.1.3,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.4,CIMA-R2-4.1.4,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.5,CIMA-R2-4.1.5,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.6,CIMA-R2-4.1.6,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.7,CIMA-R2-4.1.7,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.8,CIMA-R2-4.1.8,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.9,CIMA-R2-4.1.9,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,4.1.10,CIMA-R2-4.1.10,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,5.1,CIMA-R2-5.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,5.2,CIMA-R2-5.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,5.3,CIMA-R2-5.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,5.4,CIMA-R2-5.4,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,5.5,CIMA-R2-5.5,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.1,CIMA-R2-6.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.2,CIMA-R2-6.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.3,CIMA-R2-6.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.4,CIMA-R2-6.4,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.5,CIMA-R2-6.5,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.6,CIMA-R2-6.6,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.7,CIMA-R2-6.7,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,6.8,CIMA-R2-6.8,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,7.1,CIMA-R2-7.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,7.2,CIMA-R2-7.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,7.2.1,CIMA-R2-7.2.1,F02,T02,Asset and application register with criticality and owners,annual,policy,native_workflow
+R2,7.2.2,CIMA-R2-7.2.2,F05,T05,"Risk register entry with likelihood, impact, owner and approval",annual,policy,native_workflow
+R2,7.2.3,CIMA-R2-7.2.3,F07,T07,"Technical evidence: monitoring, configuration and patching records",annual,policy,native_workflow
+R2,7.2.4,CIMA-R2-7.2.4,F09,T09,Incident response procedure and the record of each incident,per_event,policy,native_workflow
+R2,7.2.5,CIMA-R2-7.2.5,F08,T08,Continuity and recovery plan with the latest restoration test,annual,policy,native_workflow
+R2,8.1,CIMA-R2-8.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,8.2,CIMA-R2-8.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,8.3,CIMA-R2-8.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,9.1,CIMA-R2-9.1,F07,T07,"Technical evidence: monitoring, configuration and patching records",annual,policy,native_workflow
+R2,9.2,CIMA-R2-9.2,F07,T07,"Technical evidence: monitoring, configuration and patching records",annual,policy,native_workflow
+R2,10.1,CIMA-R2-10.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,10.2,CIMA-R2-10.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,10.3,CIMA-R2-10.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R2,11.1,CIMA-R2-11.1,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,11.2,CIMA-R2-11.2,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,11.3,CIMA-R2-11.3,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,12.1,CIMA-R2-12.1,F07,T07,"Training records, screening records or the senior officer appointment",annual,policy,external_evidence
+R2,12.2,CIMA-R2-12.2,F07,T07,"Training records, screening records or the senior officer appointment",annual,policy,external_evidence
+R2,12.3,CIMA-R2-12.3,F07,T07,"Training records, screening records or the senior officer appointment",annual,policy,external_evidence
+R2,13.1,CIMA-R2-13.1,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,13.2,CIMA-R2-13.2,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,13.3,CIMA-R2-13.3,F03,T03,"Provider register entry with materiality, due diligence and contract",annual,policy,native_workflow
+R2,14.1,CIMA-R2-14.1,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.2,CIMA-R2-14.2,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.3,CIMA-R2-14.3,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.4,CIMA-R2-14.4,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.5,CIMA-R2-14.5,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.6,CIMA-R2-14.6,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.7,CIMA-R2-14.7,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.8,CIMA-R2-14.8,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.9,CIMA-R2-14.9,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.10,CIMA-R2-14.10,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,14.11,CIMA-R2-14.11,F07,T07,Data protection policy and the records that show it is followed,annual,policy,external_evidence
+R2,15.1,CIMA-R2-15.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,16.1,CIMA-R2-16.1,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R2,16.2,CIMA-R2-16.2,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R2,16.3,CIMA-R2-16.3,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R2,16.4,CIMA-R2-16.4,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,16.5,CIMA-R2-16.5,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow
+R2,16.6,CIMA-R2-16.6,F09,T09,Incident record with the written notification to CIMA and its receipt,per_event,R1 8.1,native_workflow

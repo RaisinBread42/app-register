@@ -1,0 +1,353 @@
+'use client';
+
+import {useMemo, useState} from 'react';
+import {Badge} from '@astryxdesign/core/Badge';
+import {Banner} from '@astryxdesign/core/Banner';
+import {Button} from '@astryxdesign/core/Button';
+import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
+import {Divider} from '@astryxdesign/core/Divider';
+import {Drawer} from '@astryxdesign/core/Drawer';
+import {EmptyState} from '@astryxdesign/core/EmptyState';
+import {Heading} from '@astryxdesign/core/Heading';
+import {HStack} from '@astryxdesign/core/HStack';
+import {Link} from '@astryxdesign/core/Link';
+import {MetadataList, MetadataListItem} from '@astryxdesign/core/MetadataList';
+import {Selector} from '@astryxdesign/core/Selector';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
+import {Table, proportional} from '@astryxdesign/core/Table';
+import {Text} from '@astryxdesign/core/Text';
+import {TextArea} from '@astryxdesign/core/TextArea';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {VStack} from '@astryxdesign/core/VStack';
+import {APPLICABILITY, CIMA_SOURCE, CONTROL_STATUSES, PACK_STATUS, type Applicability, type ControlStatus} from '@/lib/constants';
+import type {ControlPack, EntityControl, EntityControls, LegalEntity, PersonRef} from '@/lib/ui/api-client';
+import {
+  APPLICABILITY_LABEL,
+  APPLICABILITY_OPTIONS,
+  CADENCE_LABEL,
+  CIMA_SOURCE_LABEL,
+  CONTROL_STATUS_LABEL,
+  CONTROL_STATUS_TONE,
+  COVERAGE_LABEL,
+  PACK_STATUS_LABEL,
+  clauseLabel,
+  readinessFigure,
+  readinessLine,
+} from '@/lib/ui/cima';
+import {NOT_SET} from '@/lib/ui/copy';
+import {formatDate} from '@/lib/ui/register-view';
+import {approveEntityControlAction, loadControlPackAction, publishControlPackAction, reviewControlPackAction, updateEntityControlAction} from '../../../../actions';
+import {PanelCard} from '../../../../_components/Cards';
+import {EditDialog} from '../../../../_components/EditDialog';
+import {FormError} from '../../../../_components/FormError';
+import {useAction} from '../../../../_components/use-action';
+
+type Props = {
+  entity: LegalEntity;
+  view: EntityControls;
+  /** Record applicability and owners: the compliance owner, a contributor or an Admin. */
+  mayRecord: boolean;
+  /** Approve a not-applicable rationale: the compliance owner, an independent reviewer or an Admin. */
+  mayApprove: boolean;
+  /** Load, review and publish packs: the compliance owner or an Admin. */
+  mayManage: boolean;
+  /** The people with a role on the entity, who can own a control. */
+  owners: PersonRef[];
+  keys: {load: string; review: string; publish: string; change: Record<string, string>; approve: Record<string, string>};
+};
+
+const ANY = 'any';
+const SOURCE_FILTERS = [{value: ANY, label: 'Any source'}, ...Object.values(CIMA_SOURCE).map((value) => ({value, label: CIMA_SOURCE_LABEL[value]}))];
+const STATUS_FILTERS = [{value: ANY, label: 'Any status'}, ...CONTROL_STATUSES.map((status) => ({value: status, label: CONTROL_STATUS_LABEL[status]}))];
+const day = (timestamp: string | null) => (timestamp ? formatDate(timestamp.slice(0, 10)) : NOT_SET);
+
+function StatusCell({status}: {status: ControlStatus}) {
+  return (
+    <HStack gap={2} vAlign="center">
+      <StatusDot variant={CONTROL_STATUS_TONE[status]} label={CONTROL_STATUS_LABEL[status]} />
+      <Text>{CONTROL_STATUS_LABEL[status]}</Text>
+    </HStack>
+  );
+}
+
+/** Whether a control matches the search words: its reference, heading or clause text. */
+function matches(control: EntityControl, query: string): boolean {
+  const words = query.toLowerCase().trim();
+  return !words || [control.controlRef, control.clauseHeading, control.clauseText].some((text) => text.toLowerCase().includes(words));
+}
+
+/**
+ * [94] Controls (Figma 35:5330 / 35:5090, "Control gaps"): the pack and the one thing it needs next come first, then
+ * every control with its source and status, filtered and searched, each opening its source clause and its evidence.
+ * Colour means state; a preview pack carries a draft watermark and is never counted.
+ */
+export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, owners, keys}: Props) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState<string>(ANY);
+  const [source, setSource] = useState<string>(ANY);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const shown = useMemo(
+    () => view.controls.filter((control) => matches(control, query) && (status === ANY || control.status === status) && (source === ANY || control.sourceId.startsWith(source))),
+    [view.controls, query, status, source],
+  );
+  const open = view.controls.find((control) => control.id === openId) ?? null;
+  const isFiltered = query !== '' || status !== ANY || source !== ANY;
+
+  return (
+    <VStack gap={6}>
+      <PackPanel entity={entity} view={view} mayManage={mayManage} keys={keys} />
+      {view.controls.length > 0 && (
+        <PanelCard title="Controls" subtitle={`${shown.length} of ${view.controls.length} · readiness ${readinessFigure(view.readiness)}: ${readinessLine(view.readiness)}`} isFlush>
+          <HStack gap={3} wrap="wrap" paddingInline={5} paddingBlockEnd={3}>
+            <TextInput label="Search controls" isLabelHidden type="search" placeholder="Search by clause, heading or words" value={query} onChange={setQuery} />
+            <Selector label="Status" isLabelHidden options={STATUS_FILTERS} value={status} onChange={(value) => setStatus(value ?? ANY)} />
+            <Selector label="Source" isLabelHidden options={SOURCE_FILTERS} value={source} onChange={(value) => setSource(value ?? ANY)} />
+          </HStack>
+          <Table
+            aria-label="Controls"
+            data={shown}
+            idKey="id"
+            emptyState={<EmptyState title={isFiltered ? 'No control matches these filters' : 'No controls'} isCompact />}
+            columns={[
+              {
+                key: 'control',
+                header: 'Control',
+                width: proportional(3, {minWidth: 200}),
+                renderCell: (control: EntityControl) => (
+                  <VStack gap={0.5}>
+                    <Link href={`?control=${encodeURIComponent(control.id)}`} onClick={(event) => (event.preventDefault(), setOpenId(control.id))}>
+                      {`${clauseLabel(control)} · ${control.clauseHeading}`}
+                    </Link>
+                    <Text type="supporting" color="secondary">
+                      {control.controlRef}
+                    </Text>
+                  </VStack>
+                ),
+              },
+              {key: 'source', header: 'Source', renderCell: (control: EntityControl) => `${control.docTitle}, ${control.docVersion}`},
+              {key: 'owner', header: 'Owner', renderCell: (control: EntityControl) => control.owner?.name ?? NOT_SET},
+              {key: 'status', header: 'Status', renderCell: (control: EntityControl) => <StatusCell status={control.status} />},
+            ]}
+          />
+        </PanelCard>
+      )}
+      {open && (
+        <ControlDrawer
+          key={open.id}
+          entityId={entity.id}
+          control={open}
+          mayRecord={mayRecord}
+          mayApprove={mayApprove}
+          owners={owners}
+          changeKey={keys.change[open.id]}
+          approveKey={keys.approve[open.id]}
+          onClose={() => setOpenId(null)}
+        />
+      )}
+    </VStack>
+  );
+}
+
+/** The pack: what it is, who reviewed and published it, its change report, and the one step it needs next. */
+function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view' | 'mayManage' | 'keys'>) {
+  const [isReviewing, setReviewing] = useState(false);
+  const [isPublishing, setPublishing] = useState(false);
+  const [note, setNote] = useState('');
+  const [markApplicable, setMarkApplicable] = useState(true);
+  const load = useAction();
+  const review = useAction();
+  const publish = useAction();
+  const [available] = view.available;
+  const latest: ControlPack | undefined = view.packs.find((pack) => pack.packKey === available?.key);
+  const active = view.packs.find((pack) => pack.status === PACK_STATUS.active);
+  const canLoad = mayManage && available && !available.isExcluded && (available.loadedVersion ?? 0) < available.version;
+
+  if (available?.isExcluded) {
+    return (
+      <PanelCard title={available.title} subtitle="Does not apply to this entity's licence">
+        <Text color="secondary">{available.exclusionNote}</Text>
+      </PanelCard>
+    );
+  }
+  if (!latest) {
+    return (
+      <PanelCard title="No control pack yet" subtitle="Nothing is applied because an entity is in Cayman: someone who manages the entity loads a pack, reviews its source mapping, then publishes it.">
+        <FormError error={load.error} />
+        {canLoad ? (
+          <HStack>
+            <Button label={`Load ${available.title}`} variant="primary" isLoading={load.isPending} onClick={() => load.run(() => loadControlPackAction(keys.load, entity.id, available.key))} />
+          </HStack>
+        ) : (
+          <Text color="secondary">Only the compliance owner or an Admin can load a pack.</Text>
+        )}
+      </PanelCard>
+    );
+  }
+  const action =
+    mayManage && latest.status === PACK_STATUS.unreviewed ? (
+      <Button label="Review source mapping" variant="primary" onClick={() => (review.clearError(), setReviewing(true))} />
+    ) : mayManage && latest.status === PACK_STATUS.reviewed && !latest.isPreview ? (
+      <Button label={`Publish version ${latest.version}`} variant="primary" onClick={() => (publish.clearError(), setPublishing(true))} />
+    ) : (
+      canLoad && <Button label={`Load version ${available.version}`} variant="secondary" isLoading={load.isPending} onClick={() => load.run(() => loadControlPackAction(keys.load, entity.id, available.key))} />
+    );
+  return (
+    <PanelCard title={latest.title} subtitle={`Version ${latest.version} · ${PACK_STATUS_LABEL[latest.status]}`} action={action}>
+      <VStack gap={3}>
+        {latest.isPreview && <Banner status="warning" title="Draft: proposed changes, not in force" description="These controls are shown for planning only. They are left out of readiness and set no deadlines." collapsible={false} />}
+        {latest.status === PACK_STATUS.unreviewed && (
+          <Banner status="warning" title="Not active until reviewed" description="The source mapping was drafted by the AI build. A compliance owner or an Admin checks each clause's mapping, then publishes the version." collapsible={false} />
+        )}
+        <FormError error={load.error} />
+        <MetadataList>
+          <MetadataListItem label="Source mapping">{latest.reviewedByName ? `Reviewed by ${latest.reviewedByName} on ${day(latest.reviewedAt)}` : 'Not reviewed'}</MetadataListItem>
+          {latest.reviewNote && <MetadataListItem label="Review note">{latest.reviewNote}</MetadataListItem>}
+          <MetadataListItem label="Published">{latest.publishedByName ? `By ${latest.publishedByName} on ${day(latest.publishedAt)}` : 'Not published'}</MetadataListItem>
+          {active?.changeSummary && <MetadataListItem label="Changes in this version">{active.changeSummary}</MetadataListItem>}
+          {active && active.id !== latest.id && <MetadataListItem label="Active version">{`Version ${active.version}, until version ${latest.version} is published`}</MetadataListItem>}
+        </MetadataList>
+      </VStack>
+      <EditDialog
+        title="Review source mapping"
+        subtitle={`${latest.title}, version ${latest.version}`}
+        isOpen={isReviewing}
+        onClose={() => setReviewing(false)}
+        onSave={() => review.run(() => reviewControlPackAction(keys.review, entity.id, latest.id, note.trim()), () => setReviewing(false))}
+        isSaving={review.isPending}
+        error={review.error}
+        saveLabel="Mark as reviewed"
+        isSaveDisabled={note.trim() === ''}>
+        <Text color="secondary" display="block">
+          Check each control&apos;s clause, classification, feature, cadence and evidence against the source documents. Your name and today&apos;s date are kept with the version.
+        </Text>
+        <TextArea label="What you checked" value={note} onChange={setNote} isRequired />
+      </EditDialog>
+      <EditDialog
+        title={`Publish version ${latest.version}`}
+        subtitle={latest.title}
+        isOpen={isPublishing}
+        onClose={() => setPublishing(false)}
+        onSave={() => publish.run(() => publishControlPackAction(keys.publish, entity.id, latest.id, markApplicable), () => setPublishing(false))}
+        isSaving={publish.isPending}
+        error={publish.error}
+        saveLabel="Publish">
+        <Text color="secondary" display="block">
+          It becomes the active version and counts in readiness. A version it replaces is kept, with a report of what changed.
+        </Text>
+        <CheckboxInput
+          label="Mark every control that asks for something as applicable"
+          description="Only controls nobody has decided on yet. You can still mark any of them as not applicable, with a rationale."
+          value={markApplicable}
+          onChange={setMarkApplicable}
+        />
+      </EditDialog>
+    </PanelCard>
+  );
+}
+
+type DrawerProps = {
+  entityId: string;
+  control: EntityControl;
+  mayRecord: boolean;
+  mayApprove: boolean;
+  owners: PersonRef[];
+  changeKey: string;
+  approveKey: string;
+  onClose: () => void;
+};
+
+/** One control: its status, the source clause as written, its mapping and evidence, then whether it applies and who owns it. */
+function ControlDrawer({entityId, control, mayRecord, mayApprove, owners, changeKey, approveKey, onClose}: DrawerProps) {
+  const [isEditing, setEditing] = useState(false);
+  const [applicability, setApplicability] = useState<Applicability>(control.applicability);
+  const [rationale, setRationale] = useState(control.rationale ?? '');
+  const [ownerId, setOwnerId] = useState<string | null>(control.owner?.id ?? null);
+  const save = useAction();
+  const approve = useAction();
+  const needsRationale = applicability === APPLICABILITY.notApplicable && rationale.trim() === '';
+  const mayApproveThis = mayApprove && control.applicability === APPLICABILITY.notApplicable && !control.isRationaleApproved && control.decidedByName !== null;
+
+  return (
+    <Drawer isOpen onOpenChange={(isOpen) => !isOpen && onClose()} label={`${clauseLabel(control)} ${control.clauseHeading}`} width={560} padding={5}>
+      <VStack gap={4}>
+        <VStack gap={1}>
+          <Heading level={2}>{`${clauseLabel(control)} · ${control.clauseHeading}`}</Heading>
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <StatusCell status={control.status} />
+            {control.isPreview && <Badge variant="warning" label="Draft preview" />}
+          </HStack>
+        </VStack>
+        <FormError error={approve.error} />
+        {(mayRecord || mayApproveThis) && (
+          <HStack gap={2} wrap="wrap">
+            {mayRecord && <Button label="Change applicability or owner" variant={mayApproveThis ? 'secondary' : 'primary'} onClick={() => (save.clearError(), setEditing(true))} />}
+            {mayApproveThis && <Button label="Approve rationale" variant="primary" isLoading={approve.isPending} onClick={() => approve.run(() => approveEntityControlAction(approveKey, entityId, control.id))} />}
+          </HStack>
+        )}
+        <Divider />
+        <Heading level={3}>Source clause</Heading>
+        <Text display="block">{control.clauseText}</Text>
+        <MetadataList>
+          <MetadataListItem label="Document">
+            <Link href={control.sourceUrl} target="_blank" rel="noreferrer">{`${control.docTitle}, ${control.docVersion}`}</Link>
+          </MetadataListItem>
+          <MetadataListItem label="Classification">{control.classification}</MetadataListItem>
+          <MetadataListItem label="Retrieved">{control.retrievedOn ? formatDate(control.retrievedOn) : NOT_SET}</MetadataListItem>
+          <MetadataListItem label="Effective date">{control.effectiveDate ? formatDate(control.effectiveDate) : 'Not confirmed'}</MetadataListItem>
+          <MetadataListItem label="Control">{`${control.controlRef}, pack version ${control.packVersion}`}</MetadataListItem>
+        </MetadataList>
+        <Divider />
+        <Heading level={3}>Evidence</Heading>
+        <Text color="secondary" display="block">
+          No evidence recorded yet. Until there is, this control is a gap.
+        </Text>
+        <MetadataList>
+          <MetadataListItem label="Evidence asked for">{control.requiredEvidence}</MetadataListItem>
+          <MetadataListItem label="How it is covered">{COVERAGE_LABEL[control.coverage]}</MetadataListItem>
+          <MetadataListItem label="How often">{`${CADENCE_LABEL[control.cadence]} (${control.cadenceBasis})`}</MetadataListItem>
+          <MetadataListItem label="Feature">{control.featureId}</MetadataListItem>
+        </MetadataList>
+        <Divider />
+        <Heading level={3}>Applicability</Heading>
+        <MetadataList>
+          <MetadataListItem label="Applies">{APPLICABILITY_LABEL[control.applicability]}</MetadataListItem>
+          {control.rationale && <MetadataListItem label="Rationale">{control.rationale}</MetadataListItem>}
+          {control.decidedByName && <MetadataListItem label="Decided by">{control.decidedByName}</MetadataListItem>}
+          {control.applicability === APPLICABILITY.notApplicable && (
+            <MetadataListItem label="Rationale approved">{control.approvedByName ? `By ${control.approvedByName}` : 'Not yet: someone else must approve it'}</MetadataListItem>
+          )}
+          <MetadataListItem label="Owner">{control.owner?.name ?? NOT_SET}</MetadataListItem>
+        </MetadataList>
+      </VStack>
+      <EditDialog
+        title="Change applicability or owner"
+        subtitle={`${clauseLabel(control)} · ${control.clauseHeading}`}
+        isOpen={isEditing}
+        onClose={() => setEditing(false)}
+        onSave={() =>
+          save.run(
+            () => updateEntityControlAction(changeKey, entityId, control.id, {applicability, ownerUserId: ownerId, ...(applicability === APPLICABILITY.notApplicable ? {rationale: rationale.trim()} : {})}),
+            () => setEditing(false),
+          )
+        }
+        isSaving={save.isPending}
+        error={save.error}
+        saveLabel="Save"
+        isSaveDisabled={needsRationale}>
+        <Selector label="Does this control apply?" options={APPLICABILITY_OPTIONS} value={applicability} onChange={(value) => setApplicability((value as Applicability | null) ?? APPLICABILITY.pending)} isRequired />
+        {applicability === APPLICABILITY.notApplicable && (
+          <TextArea label="Rationale" description="Why it does not apply. It counts only once someone else approves it." value={rationale} onChange={setRationale} isRequired />
+        )}
+        <Selector
+          label="Owner"
+          options={owners.map((person) => ({value: person.id, label: person.name}))}
+          value={ownerId}
+          onChange={(value) => setOwnerId(value)}
+          placeholder="Nobody yet"
+          hasClear
+          isOptional
+        />
+      </EditDialog>
+    </Drawer>
+  );
+}

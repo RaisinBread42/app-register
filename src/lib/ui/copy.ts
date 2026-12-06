@@ -192,6 +192,11 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.entityArchived]: "archived the legal entity",
   [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
   [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
+  [AUDIT_ACTION.packLoaded]: 'loaded a control pack for',
+  [AUDIT_ACTION.packReviewed]: 'reviewed the source mapping of a control pack for',
+  [AUDIT_ACTION.packPublished]: 'published a control pack for',
+  [AUDIT_ACTION.controlChanged]: 'changed a control of',
+  [AUDIT_ACTION.controlApproved]: 'approved a control rationale for',
 };
 
 /** [34] What was decided at a cancellation deadline. */
