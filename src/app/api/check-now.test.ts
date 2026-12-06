@@ -472,6 +472,24 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
   }, 60_000);
 
+  it('[130] review: an indirect package whose reported version is not exact cannot be asked about, so Check now never says "nothing to do"', async () => {
+    const appId = await newApp('Harbour Bookings');
+    const {report} = await receiveDeployReport(t.db, t.workspaceId, appId, {
+      buildId: 'build-801',
+      environment: APP_ENVIRONMENT.production,
+      commit: '9f2c4e1',
+      packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.3.0'}],
+      // A hand-written report: lockfiles and the deploy action always send exact versions.
+      indirectPackages: [{ecosystem: 'npm', name: 'wordwrap', version: '^0.0.2', via: ['left-pad'], viaCount: 1}],
+    });
+    await checkDeployedVersions(t.db, t.workspaceId, report.id);
+
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, fakeOutside({}).send));
+
+    expect(answer.indirectNotKnown).toBe(1);
+    expect(checkResultView(answer).title).not.toMatch(/nothing to do/);
+  }, 60_000);
+
   it('[130] edge: a name that is both a direct package and an indirect one at another version is told apart by the notice\'s version: the indirect one is still open as indirect', async () => {
     const DEBUG_ADVISORY: FakeAdvisory = {id: 'GHSA-dbug-2222-bbbb', severity: 'HIGH', summary: 'ReDoS in debug'};
     // The app uses debug 4.3.4 itself, and left-pad brings in debug 2.6.9.

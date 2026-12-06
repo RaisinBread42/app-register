@@ -325,14 +325,15 @@ export async function indirectReadingsByApp(db: AppDatabase, workspaceId: string
 
 /**
  * [130] How many of the app's indirect packages a check that began at `since` did not answer: never answered, OSV's last
- * try failed, or left out when the time ran out (an older answer, or none). Their advisories are not known now.
+ * try failed, left out when the time ran out (an older answer, or none), or a version that is not exact, which OSV cannot
+ * be asked about. Their advisories are not known now.
  */
 export async function indirectNotAnsweredSince(db: AppDatabase, workspaceId: string, appId: string, since: Date): Promise<number> {
   const {checkedAt, checkError} = appIndirectPackages;
   const [row] = await db
     .select({count: sql<number>`count(*)::int`})
     .from(appIndirectPackages)
-    .where(and(appRows(workspaceId, appId), notAlsoDirect, or(isNull(checkedAt), lt(checkedAt, since), eq(checkError, DEPENDENCY_CHECK_ERROR.unavailable))));
+    .where(and(appRows(workspaceId, appId), notAlsoDirect, or(isNull(checkedAt), lt(checkedAt, since), eq(checkError, DEPENDENCY_CHECK_ERROR.unavailable), eq(checkError, DEPENDENCY_CHECK_ERROR.invalidVersion))));
   return row?.count ?? 0;
 }
 
