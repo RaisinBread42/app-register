@@ -1760,6 +1760,12 @@ export const HOSTING_FEED_MAX_RESPONSE_BYTES = 4 * BYTES_PER_MB;
  * Whatever is not checked by then stays unchecked until the next refresh.
  */
 export const MONITORING_FOLLOW_UP_BUDGET_MS = 15_000;
+/**
+ * [110] How many of an app's packages a check asks npm, then OSV, about before it writes their answers and goes on to
+ * the next slice, in least recently tried order. A check cut short keeps every slice it finished, so an app too big for
+ * one check is checked through over a few.
+ */
+export const DEPENDENCY_CHECK_SLICE = 200;
 /** Limits on what is stored of one advisory; anything longer is cut (or, for an id, dropped). */
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;

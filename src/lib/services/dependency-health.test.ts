@@ -1,10 +1,11 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {DEPENDENCY_CHECK_ERROR, HEALTH_STATUS, MONITORING_USER_AGENT, NPM_REGISTRY_URL} from '@/lib/constants';
+import {DEPENDENCY_CHECK_ERROR, DEPENDENCY_CHECK_SLICE, HEALTH_STATUS, MONITORING_USER_AGENT, NPM_REGISTRY_URL} from '@/lib/constants';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {archiveApp, createApp, getApp} from './apps';
 import {addDependency, listDependencies} from './dependencies';
+import {importDependencies} from './dependency-import';
 import {refreshDependencyHealth, refreshWorkspaceDependencyHealth} from './dependency-health';
-import {createPackageSources} from './package-sources';
+import {createPackageSources, type PackageSources} from './package-sources';
 import {createPerson} from './people';
 import {fakeRegistry, type FakeRegistry} from './test/fake-registry';
 
@@ -103,6 +104,36 @@ describe('dependency monitoring', () => {
 
     const asked = registry.requests.filter(({url}) => url.startsWith(NPM_REGISTRY_URL)).map(({url}) => ['ui-kit', 'tally-ui', 'quill-forms'].find((name) => url.includes(name)));
     expect(asked).toEqual(['ui-kit', 'tally-ui', 'quill-forms']);
+  });
+
+  it('[110] an app is checked a slice at a time: a slice OSV answered is written and never asked again in the same check, while the next slice, cut by the time limit, keeps only what npm answered', async () => {
+    const names = Array.from({length: DEPENDENCY_CHECK_SLICE + 50}, (_, n) => `harbor-pkg-${n}`);
+    await importDependencies(t.db, t.workspaceId, appId, JSON.stringify({dependencies: Object.fromEntries(names.map((name) => [name, '1.0.0']))}));
+    // The check's time limit runs out while OSV is asked about the second slice.
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(limit.signal);
+    const osvAsked: string[][] = [];
+    const sources: PackageSources = {
+      latestVersion: async () => '1.0.0',
+      async advisories(packages) {
+        osvAsked.push(packages.map(({name}) => name));
+        if (osvAsked.length > 1) {
+          limit.abort(new DOMException('The operation timed out', 'TimeoutError'));
+          throw limit.signal.reason;
+        }
+        return packages.map(() => []);
+      },
+    };
+
+    const summary = await refreshDependencyHealth(t.db, t.workspaceId, appId, {sources, budgetMs: 60_000});
+    timeout.mockRestore();
+
+    const [first = [], second = []] = osvAsked;
+    expect({slices: osvAsked.map((slice) => slice.length), askedTwice: first.filter((name) => second.includes(name))}).toEqual({slices: [DEPENDENCY_CHECK_SLICE, 50], askedTwice: []});
+    const dependencies = await byName();
+    expect(first.filter((name) => dependencies[name].checkedAt === null || dependencies[name].checkError !== null), 'the answered slice is written').toEqual([]);
+    expect(second.filter((name) => dependencies[name].checkedAt !== null || dependencies[name].checkError !== DEPENDENCY_CHECK_ERROR.unavailable), 'the cut slice keeps only npm').toEqual([]);
+    expect(summary).toEqual({checked: DEPENDENCY_CHECK_SLICE + 50, notFound: 0, unavailable: 50, advisories: 0});
   });
 
   it('when a source does not answer, the dependency is marked unavailable and keeps what the last check found', async () => {

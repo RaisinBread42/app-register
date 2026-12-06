@@ -8,6 +8,7 @@ import {
   DAILY_JOB_CALL_DEADLINE_MS,
   DAILY_JOB_NOT_REACHED,
   DAILY_JOB_SCOPE,
+  DEPENDENCY_CHECK_SLICE,
   DEPLOY_REPORT_SCOPES,
   ENV,
   GITHUB_API_URL,
@@ -544,6 +545,43 @@ describe('[110] the nightly job reads every workspace', () => {
     const {dependencies} = (await callApi(clientKey, 'GET', `/api/apps/${clientPortalId}/dependencies`)).body as {dependencies: {checkedAt: string | null; checkError: string | null}[]};
     const neverTried = dependencies.filter((dependency) => dependency.checkedAt === null && dependency.checkError === null).length;
     expect({isHomeChecked, neverTried}).toEqual({isHomeChecked: [true, true, true], neverTried: 0});
+  }, 120_000);
+
+  it('[110] an app too big for a call is checked a slice at a time, npm then OSV, each slice written before the next: after three calls of one slice each, every package has its advisories checked and no OSV answer was dropped', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fireDueLimits = limitsOnTheFakeClock();
+    // npm takes 0.25 s a package (50 s a slice) and OSV 9.9 s a slice: one slice ends 0.1 s inside the workspace's 60 s
+    // share, and the next is cut at its first lookup.
+    const osvAnswered: string[] = [];
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const isNpm = url.startsWith(NPM_REGISTRY_URL);
+      if (!isNpm && url !== `${OSV_API_URL}/querybatch`) {
+        return github.send(input, init);
+      }
+      vi.setSystemTime(Date.now() + (isNpm ? 50_000 / DEPENDENCY_CHECK_SLICE : 9_900));
+      fireDueLimits();
+      init?.signal?.throwIfAborted();
+      if (isNpm) {
+        return Response.json({version: '1.0.0'});
+      }
+      const {queries} = JSON.parse(String(init?.body)) as {queries: {package: {name: string}}[]};
+      osvAnswered.push(...queries.map((query) => query.package.name));
+      return Response.json({results: queries.map(() => ({}))});
+    }) as typeof fetch);
+    vi.useFakeTimers({toFake: ['Date']});
+    // The client's one app imports a package.json of three slices of exact versions; the check after the import runs out
+    // of time inside its first slice.
+    const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
+    const packageJson = {dependencies: Object.fromEntries(Array.from({length: 3 * DEPENDENCY_CHECK_SLICE}, (_, n) => [`harbour-pkg-${n}`, '1.0.0']))};
+    expect((await callApi(clientKey, 'POST', `/api/apps/${clientPortalId}/dependencies/import`, {body: packageJson})).status).toBe(200);
+    for (let call = 0; call < 3; call++) {
+      await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    }
+    const {dependencies} = (await callApi(clientKey, 'GET', `/api/apps/${clientPortalId}/dependencies`)).body as {dependencies: {checkedAt: string | null}[]};
+    const unchecked = dependencies.filter((dependency) => dependency.checkedAt === null).length;
+    // Each package OSV answered for was written: none was asked again, and none is left unchecked.
+    expect({asked: osvAnswered.length, distinct: new Set(osvAnswered).size, unchecked}).toEqual({asked: 3 * DEPENDENCY_CHECK_SLICE, distinct: 3 * DEPENDENCY_CHECK_SLICE, unchecked: 0});
   }, 120_000);
 
   it('[110] each workspace\'s package checks get a share of the call, so a workspace too big for one call no longer keeps the next one from being checked in the same call', async () => {

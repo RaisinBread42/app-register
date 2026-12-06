@@ -4,6 +4,7 @@ import {
   ADVISORY_SEVERITY,
   ADVISORY_SOURCE,
   DEPENDENCY_CHECK_ERROR,
+  DEPENDENCY_CHECK_SLICE,
   MONITORING_FOLLOW_UP_BUDGET_MS,
   MONITORING_SOURCE_ID,
   NEVER_DONE_TIME,
@@ -232,14 +233,39 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
     .where(and(...filters))
     .orderBy(sql`${dependencyLastTried} asc nulls first`, asc(appDependencies.name), asc(appDependencies.id));
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
-  const {results, outcomes, leftOut} = await checkPackages(rows, options.sources ?? createPackageSources(), outOfTime);
-
-  const now = new Date();
-  for (const result of results) {
-    await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
-  }
-  const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
+  const {results, outcomes, leftOut} = await checkInSlices(db, workspaceId, rows, options.sources ?? createPackageSources(), outOfTime);
+  const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, new Date());
   return {summary: summarize(results), outcomes, resolved, leftOut};
+}
+
+/**
+ * [110] Checks the rows a slice at a time (DEPENDENCY_CHECK_SLICE), npm then OSV, and stores each slice's answers before
+ * the next starts, so a check cut short keeps every slice it finished. No slice starts once `outOfTime` has aborted; the
+ * rows not reached count in `leftOut`, and go first next time (they are the least recently tried).
+ */
+async function checkInSlices(
+  db: AppDatabase,
+  workspaceId: string,
+  rows: AppDependencyRow[],
+  sources: PackageSources,
+  outOfTime?: AbortSignal,
+): Promise<{results: CheckResult[]; outcomes: SourceOutcome[]; leftOut: number}> {
+  const done = {results: [] as CheckResult[], outcomes: [] as SourceOutcome[], leftOut: 0};
+  for (let start = 0; start < rows.length; start += DEPENDENCY_CHECK_SLICE) {
+    if (outOfTime?.aborted) {
+      done.leftOut += rows.length - start;
+      break;
+    }
+    const slice = await checkPackages(rows.slice(start, start + DEPENDENCY_CHECK_SLICE), sources, outOfTime);
+    const now = new Date();
+    for (const result of slice.results) {
+      await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
+    }
+    done.results.push(...slice.results);
+    done.outcomes.push(...slice.outcomes);
+    done.leftOut += slice.leftOut;
+  }
+  return {...done, outcomes: [...registryOutcome(done.results), ...done.outcomes]};
 }
 
 /**
@@ -363,8 +389,18 @@ const registryFailed = (failed: number, asked: number) => `npm registry did not 
 const ADVISORIES_FAILED = 'OSV.dev did not answer';
 
 /**
- * The results for every row that was checked, and what the run learnt about the npm
- * registry and OSV. Rows not reached before `outOfTime` aborts are left out.
+ * What the run learnt about the npm registry, once for the whole check. npm gave no usable answer for a package that
+ * is `unavailable` with no latest version (one that OSV did not answer for has its latest version).
+ */
+function registryOutcome(results: CheckResult[]): SourceOutcome[] {
+  const asked = results.filter((result) => isNpmPackageName(result.name));
+  const failed = asked.filter((result) => result.checkError === DEPENDENCY_CHECK_ERROR.unavailable && result.latestVersion === null).length;
+  return asked.length ? [{sourceId: MONITORING_SOURCE_ID.npmRegistry, error: failed > 0 ? registryFailed(failed, asked.length) : null}] : [];
+}
+
+/**
+ * The results for every row that was checked, and what the run learnt about OSV
+ * (the registry's is `registryOutcome`). Rows not reached before `outOfTime` aborts are left out.
  * [110] `leftOut` counts the rows not fully checked: those left out, and those OSV was not asked about in time.
  */
 async function checkPackages(
@@ -374,11 +410,7 @@ async function checkPackages(
 ): Promise<{results: CheckResult[]; outcomes: SourceOutcome[]; leftOut: number}> {
   const looked = await mapWithLimit(rows, (row) => checkRegistry(row, sources, outOfTime));
   const results = looked.filter((result) => result !== null);
-  const asked = results.filter((result) => isNpmPackageName(result.name));
-  const failed = asked.filter((result) => result.checkError === DEPENDENCY_CHECK_ERROR.unavailable).length;
-  const outcomes: SourceOutcome[] = asked.length
-    ? [{sourceId: MONITORING_SOURCE_ID.npmRegistry, error: failed > 0 ? registryFailed(failed, asked.length) : null}]
-    : [];
+  const outcomes: SourceOutcome[] = [];
 
   // Advisories only for packages the registry knows, and only at an exact version.
   const known = results.filter((result) => result.checkError === null);
