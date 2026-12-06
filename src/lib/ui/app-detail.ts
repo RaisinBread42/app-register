@@ -115,7 +115,7 @@ export function repositoryStatus(
 ): {title: string; lines: string[]; fix: RepositoryFix | null} {
   const code = codeLinkRepository(app.repositoryUrl);
   const codeLabel = app.repositoryUrl ? repositoryLabel(app.repositoryUrl) : null;
-  const editDetails = {label: 'Edit details', href: editAppRoute(app.id)};
+  const editCodeLink = {label: 'Edit the Code link', href: editAppRoute(app.id)};
   const sources = {label: 'Sources and syncing', href: settingsRoute(SETTINGS_SECTION.sources)};
   const connect = (provider: SourceProvider) => `Connect ${hostLabel(provider)} with a read-only token that can read it: connecting it links it.`;
   const noCodeLink = codeLabel
@@ -127,7 +127,7 @@ export function repositoryStatus(
     return {title: repository ? `${hostLabel(repository.provider)} repository: ${repositoryPath(repository)}` : 'Source repository', lines: ['Archived: no repository is read.', ...lastRead], fix: null};
   }
   if (!repository) {
-    return code ? {title: 'Source repository', lines: [unreadableCodeLink(code.provider)], fix: sources} : {title: 'Source repository', lines: [noCodeLink], fix: editDetails};
+    return code ? {title: 'Source repository', lines: [unreadableCodeLink(code.provider)], fix: sources} : {title: 'Source repository', lines: [noCodeLink], fix: editCodeLink};
   }
   const host = hostLabel(repository.provider);
   const title = `${host} repository: ${repositoryPath(repository)}`;
@@ -139,11 +139,11 @@ export function repositoryStatus(
   if (!code) {
     if (isRevoked || repository.syncError) {
       const why = isRevoked ? `Linked before the Code link was read, with ${source}, which was revoked: it is not read.` : `Linked before the Code link was read, with ${source}; its last read failed.`;
-      return {title, lines: [why, noCodeLink, read], fix: editDetails};
+      return {title, lines: [why, noCodeLink, read], fix: editCodeLink};
     }
     const stillRead = `Linked before the Code link was read, with ${source}; it is still read.`;
     // The Code link is the one place that says where the code is: with none, the tab says to add it.
-    return codeLabel ? {title, lines: [stillRead, read], fix: null} : {title, lines: [stillRead, noCodeLink, read], fix: editDetails};
+    return codeLabel ? {title, lines: [stillRead, read], fix: null} : {title, lines: [stillRead, noCodeLink, read], fix: editCodeLink};
   }
   if (isRevoked) {
     return isCodeLinks

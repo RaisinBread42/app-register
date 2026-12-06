@@ -80,7 +80,7 @@ test('[143] the repository in the Code link is read with no link form, and each 
 
   await page.goto(`/applications/${wiki.id}?tab=dependencies`);
   await expect(panel).toContainText('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.');
-  await panel.getByRole('link', {name: 'Edit details', exact: true}).click();
+  await panel.getByRole('link', {name: 'Edit the Code link', exact: true}).click();
   await expect(page).toHaveURL(new RegExp(`/applications/${wiki.id}/edit$`));
   await expect(page.getByText(/Needed for its packages to be read from a connected GitHub or Azure DevOps source/)).toBeVisible();
 
