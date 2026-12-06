@@ -510,6 +510,9 @@ export const API_SUB_ROUTE = {
   initials: 'initials',
   /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
   roles: 'roles',
+  /** [96] `/api/cima/entities/:id/assets` (`/:assetId`, `/:assetId/remove`, `/:assetId/evidence`, `/import`, `/import/dry-run`). */
+  assets: 'assets',
+  evidence: 'evidence',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -612,10 +615,18 @@ export const APP_KIND = {
   inHouse: 'in_house',
   citizenBuilt: 'citizen_built',
   vendorService: 'vendor_service',
+  /** [96] Servers, networks and cloud accounts the business runs on. */
+  infrastructure: 'infrastructure',
+  /** [96] A physical asset, such as a laptop fleet, a firewall or a door-entry system. */
+  physical: 'physical',
+  /** [96] An interface between systems, such as a file transfer or a payment feed. */
+  interface: 'interface',
 } as const;
 export const APP_KINDS = Object.values(APP_KIND);
 /** Kinds bought from a supplier (a contract and dates to track); the others are built (code to check). */
 export const BOUGHT_APP_KINDS: readonly string[] = [APP_KIND.saas, APP_KIND.vendorService];
+/** [96] Kinds that are not software of their own: no code to check on their setup checklist. */
+export const NO_CODE_APP_KINDS: readonly string[] = [APP_KIND.infrastructure, APP_KIND.physical];
 
 /** The setup checklist on a new app's page ([24]); each item ticks itself off from the app's data. */
 export const SETUP_ITEM = {supplier: 'supplier', hosting: 'hosting', code: 'code', firstCheck: 'first_check'} as const;
@@ -1248,6 +1259,8 @@ export const API_QUERY = {
   /** [39] CSV import: what to do with duplicates, and the dry run's plan the commit must still match. */
   onDuplicate: 'onDuplicate',
   planHash: 'planHash',
+  /** [96] The asset import: the lines of the file the person accepted. */
+  accept: 'accept',
   /** [113] The organisation (and Azure DevOps project) whose repositories a token without one lists. */
   organization: 'organization',
   project: 'project',
@@ -1539,6 +1552,8 @@ export const RESOURCE_KIND = {
   /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [96] A legal entity's asset: an application of the register linked to it, with its CIMA facts. */
+  entityAsset: 'entity_asset',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2185,3 +2200,57 @@ export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): s
   const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
   return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
 }
+
+// [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts
+/** Where an asset is in its life. Null until someone records it, and then it shows as a gap. */
+export const ASSET_LIFECYCLE = {planned: 'planned', inUse: 'in_use', retiring: 'retiring', retired: 'retired'} as const;
+export const ASSET_LIFECYCLES = Object.values(ASSET_LIFECYCLE);
+export type AssetLifecycle = (typeof ASSET_LIFECYCLES)[number];
+/** How sensitive the data an asset holds is. Null until someone records it, and then it shows as a gap. */
+export const DATA_CLASSIFICATION = {public: 'public', internal: 'internal', confidential: 'confidential', restricted: 'restricted'} as const;
+export const DATA_CLASSIFICATIONS = Object.values(DATA_CLASSIFICATION);
+export type DataClassification = (typeof DATA_CLASSIFICATIONS)[number];
+/** Longest recovery objective (RTO or RPO) that can be recorded, in hours: a year. */
+export const RECOVERY_HOURS_MAX = 8760;
+export const BUSINESS_FUNCTION_MAX_LENGTH = 200;
+export const INVENTORY_TEXT_MAX_LENGTH = 200;
+/** An inventory or evidence link. */
+export const ASSET_LINK_MAX_LENGTH = 500;
+export const EVIDENCE_LABEL_MAX_LENGTH = 200;
+/** Most evidence links one asset keeps. */
+export const ASSET_EVIDENCE_MAX = 20;
+/** What an asset still lacks. Each is shown as a gap; nothing unknown is shown as done. */
+export const ASSET_GAP = {
+  /** Its criticality is not recorded, so whether it needs recovery objectives is unknown. */
+  criticality: 'criticality',
+  /** Its owner has left People. */
+  owner: 'owner',
+  /** A critical asset without both an RTO and an RPO. */
+  recoveryObjective: 'recovery_objective',
+} as const;
+export const ASSET_GAPS = Object.values(ASSET_GAP);
+export type AssetGap = (typeof ASSET_GAPS)[number];
+/** Why an item of the register is listed as an orphan on the Assets tab. */
+export const ORPHAN_REASON = {
+  noOwner: 'no_owner',
+  noEntity: 'no_entity',
+  archivedRelationship: 'archived_relationship',
+} as const;
+export const ORPHAN_REASONS = Object.values(ORPHAN_REASON);
+export type OrphanReason = (typeof ORPHAN_REASONS)[number];
+/** The asset CSV: the application columns, then these CIMA columns (all optional). */
+export const ASSET_CSV_COLUMN = {
+  businessFunction: 'business_function',
+  lifecycle: 'lifecycle',
+  dataClassification: 'data_classification',
+  rtoHours: 'rto_hours',
+  rpoHours: 'rpo_hours',
+  lastReviewedOn: 'last_reviewed_on',
+  inventorySystem: 'inventory_system',
+  inventoryRef: 'inventory_ref',
+  inventoryUrl: 'inventory_url',
+} as const;
+export const ASSET_CSV_ONLY_COLUMNS = Object.values(ASSET_CSV_COLUMN);
+export const ASSET_CSV_COLUMNS = [...APP_CSV_COLUMNS, ...ASSET_CSV_ONLY_COLUMNS];
+/** `?accept=2,5,9`: the lines of the file the person accepted; only valid rows among them are saved. */
+export const ASSET_IMPORT_ACCEPT_SEPARATOR = ',';

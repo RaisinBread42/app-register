@@ -25,6 +25,11 @@ import {
   type AppCriticality,
   type AppEnvironment,
   type AppKind,
+  type AssetGap,
+  type AssetLifecycle,
+  type DataClassification,
+  type OrphanReason,
+  ASSET_IMPORT_ACCEPT_SEPARATOR,
   type AuditAction,
   type ContractDecision,
   type DeliveryStatus,
@@ -751,6 +756,29 @@ export type LegalEntityInput = {
   complianceOwnerUserId?: string | null;
 };
 export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
+/** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
+export type AssetFactsInput = {
+  businessFunction: string | null;
+  lifecycle: AssetLifecycle | null;
+  dataClassification: DataClassification | null;
+  rtoHours: number | null;
+  rpoHours: number | null;
+  lastReviewedOn: string | null;
+  inventorySystem: string | null;
+  inventoryRef: string | null;
+  inventoryUrl: string | null;
+};
+export type EntityAsset = AssetFactsInput & {
+  id: string;
+  app: {id: string; name: string; kind: AppKind; criticality: AppCriticality | null; ownerName: string; isOwnerActive: boolean; archivedAt: string | null};
+  evidence: {id: string; url: string; label: string; createdAt: string}[];
+  gaps: AssetGap[];
+  createdAt: string;
+  updatedAt: string;
+  removedAt: string | null;
+};
+export type AssetOrphan = {app: {id: string; name: string; kind: AppKind; archivedAt: string | null}; reasons: OrphanReason[]};
+export type EntityAssetRegister = {assets: EntityAsset[]; orphans: AssetOrphan[]};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -1059,6 +1087,34 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
       return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
+    /** [96] The entity's asset register and its orphans. */
+    async listEntityAssets(id: string): Promise<EntityAssetRegister> {
+      return get<EntityAssetRegister>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}`);
+    },
+    async linkEntityAsset(idempotencyKey: string, id: string, input: Partial<AssetFactsInput> & {appId: string}): Promise<EntityAsset> {
+      return (await post<{asset: EntityAsset}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}`, idempotencyKey, input)).asset;
+    },
+    async updateEntityAsset(idempotencyKey: string, id: string, assetId: string, input: Partial<AssetFactsInput>): Promise<EntityAsset> {
+      return (await patch<{asset: EntityAsset}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}/${segment(assetId)}`, idempotencyKey, input)).asset;
+    },
+    async removeEntityAsset(idempotencyKey: string, id: string, assetId: string): Promise<EntityAsset> {
+      return (await post<{asset: EntityAsset}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}/${segment(assetId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).asset;
+    },
+    async addAssetEvidence(idempotencyKey: string, id: string, assetId: string, input: {url: string; label: string}): Promise<EntityAsset> {
+      return (await post<{asset: EntityAsset}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}/${segment(assetId)}/${API_SUB_ROUTE.evidence}`, idempotencyKey, input)).asset;
+    },
+    /** [96] What an asset CSV import would do with each row; writes nothing. */
+    async dryRunAssetImport(id: string, csv: string, onDuplicate: OnDuplicate): Promise<ImportPlan> {
+      const query = new URLSearchParams({[API_QUERY.onDuplicate]: onDuplicate});
+      const path = `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}/${API_SUB_ROUTE.import}/${API_SUB_ROUTE.dryRun}`;
+      return (await request<{plan: ImportPlan}>(HTTP_METHOD.post, `${path}?${query}`, {text: csv})).plan;
+    },
+    /** [96] Saves the accepted rows without an error; refused (400) if the file or the register changed since the dry run. */
+    async importAssets(idempotencyKey: string, id: string, csv: string, options: {onDuplicate: OnDuplicate; planHash: string; acceptedLines: number[]}): Promise<AppImportCounts> {
+      const query = new URLSearchParams({[API_QUERY.onDuplicate]: options.onDuplicate, [API_QUERY.planHash]: options.planHash, [API_QUERY.accept]: options.acceptedLines.join(ASSET_IMPORT_ACCEPT_SEPARATOR)});
+      const path = `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.assets}/${API_SUB_ROUTE.import}`;
+      return (await request<{import: AppImportCounts}>(HTTP_METHOD.post, `${path}?${query}`, {idempotencyKey, text: csv})).import;
     },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {

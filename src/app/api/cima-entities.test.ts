@@ -21,6 +21,7 @@ import {
   PERSON_STATUS,
   SESSION_TOKEN_PREFIX,
   mayOnEntity,
+  type EntityAction,
   type EntityRole,
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, ROUTES, type ApiCall} from '@/lib/api/test/client';
@@ -57,6 +58,13 @@ const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
+/** [96] The entity action a route's handler declares in handle(), read from its source (the first one after `export async function METHOD`). */
+const actionOf = (template: string, method: string): EntityAction | null => {
+  const file = path.join(process.cwd(), 'src/app', template.replace(/\{(\w+)\}/g, '[$1]'), 'route.ts');
+  const source = readFileSync(file, 'utf8');
+  const handler = source.slice(source.indexOf(`export async function ${method}`));
+  return (/ENTITY_ACTION\.(\w+)/.exec(handler)?.[1] as EntityAction | undefined) ?? null;
+};
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
 const HOLDERS: [Holder, EntityRole, string][] = [
@@ -215,11 +223,15 @@ describe('[93] CIMA legal entities and entity roles API', () => {
 
     const before = await snapshot();
     const answered: string[] = [];
+    const roleOf = Object.fromEntries(HOLDERS.map(([holder, role]) => [holder, role])) as Record<Holder, EntityRole>;
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
       for (const template of CIMA_TEMPLATES) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
+          // [96] A route that records (an asset, a control) lets a contributor through to its own checks; every other write refuses them.
+          const action = actionOf(template, method);
+          const isRefused = action === null || !mayOnEntity(action, roleOf[holder], false);
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
-          if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);
+          if (isRefused !== (call.status === 403)) answered.push(`${holder} ${method} ${template} → ${call.status}`);
         }
       }
     }

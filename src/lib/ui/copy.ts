@@ -46,6 +46,9 @@ export const KIND_LABEL: Record<AppKind, string> = {
   in_house: "In-house",
   citizen_built: "Citizen-built",
   vendor_service: "Vendor service",
+  infrastructure: "Infrastructure",
+  physical: "Physical asset",
+  interface: "Interface",
 };
 
 export const KIND_OPTIONS = APP_KINDS.map((kind) => ({
