@@ -33,6 +33,10 @@ export function DataSection({peopleWhoLeft}: {peopleWhoLeft: Person[]}) {
   const remove = useAction();
 
   function askToRemove(person: Person) {
+    // One check at a time: the other rows wait until this one answers.
+    if (check.isPending) {
+      return;
+    }
     setCheckingId(person.id);
     check.run(
       () => removalPreviewAction(person.id),
@@ -76,7 +80,14 @@ export function DataSection({peopleWhoLeft}: {peopleWhoLeft: Person[]}) {
               key: 'actions',
               header: '',
               renderCell: (person: Person) => (
-                <Button label={REMOVE_LABEL} variant="ghost" size="sm" isLoading={check.isPending && checkingId === person.id} onClick={() => askToRemove(person)} />
+                <Button
+                  label={REMOVE_LABEL}
+                  variant="ghost"
+                  size="sm"
+                  isLoading={check.isPending && checkingId === person.id}
+                  isDisabled={check.isPending && checkingId !== person.id}
+                  onClick={() => askToRemove(person)}
+                />
               ),
             },
           ]}

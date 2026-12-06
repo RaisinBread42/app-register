@@ -4,8 +4,9 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {AUDIT_ACTION, CIMA_REPORT_KIND, ENTITY_ROLE, LICENCE_TYPE, MEMBER_ROLE, REMOVED_PERSON_NAME} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {auditEvents, cimaReportSnapshotFiles, cimaReportSnapshots, workspaces} from '@/lib/db/schema';
+import {auditEvents, cimaReportSnapshotFiles, cimaReportSnapshotOwners, cimaReportSnapshots, legalEntities, memberships, users, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {sha256Hex} from '@/lib/hash';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
@@ -63,6 +64,28 @@ describe('[140] approved inspection reports keep the names they hold after a per
     expect(call.status, JSON.stringify(call.body)).toBe(200);
     return call.body;
   };
+  /**
+   * An approved snapshot written straight to the database, without drawing its PDFs: who generated it, its cover owner and
+   * one risk register row name `name`. For the cases about which snapshots are counted, not how one is made (AC4 is that).
+   */
+  const insertApproved = async (workspaceId: string, entityId: string, name: string): Promise<string> => {
+    const id = newId();
+    const now = new Date();
+    await t.db.insert(cimaReportSnapshots).values({id, workspaceId, entityId, legalName: 'Fabrikam Funds Ltd', asOf: '2026-12-01', generatedByName: name, generatedAt: now});
+    await t.db.insert(cimaReportSnapshotOwners).values({id: newId(), workspaceId, entityId, snapshotId: id, position: 0, name});
+    const csv = Buffer.from(`Record id,Owner\nrisk-1,${name}\n`, 'utf8');
+    await t.db.insert(cimaReportSnapshotFiles).values({id: newId(), workspaceId, entityId, snapshotId: id, reportKind: CIMA_REPORT_KIND.risks, rowCount: 1, csv, csvSha256: sha256Hex(csv)});
+    await t.db.update(cimaReportSnapshots).set({approvedByName: 'Bo Approver', approvedAt: now}).where(eq(cimaReportSnapshots.id, id));
+    return id;
+  };
+  /** Another workspace, Fabrikam, with one legal entity. */
+  const otherWorkspace = async (): Promise<{workspaceId: string; entityId: string}> => {
+    const workspaceId = newId();
+    const entityId = newId();
+    await t.db.insert(workspaces).values({id: workspaceId, name: 'Fabrikam', slug: 'fabrikam'});
+    await t.db.insert(legalEntities).values({id: entityId, workspaceId, legalName: 'Fabrikam Funds Ltd', licenceType: LICENCE_TYPE.corporateServices});
+    return {workspaceId, entityId};
+  };
   const snapshotExists = async (id: string) => (await t.db.select({id: cimaReportSnapshots.id}).from(cimaReportSnapshots).where(eq(cimaReportSnapshots.id, id))).length === 1;
   const removalEvents = async (personId: string) =>
     t.db.select().from(auditEvents).where(and(eq(auditEvents.action, AUDIT_ACTION.personDataRemoved), eq(auditEvents.subjectId, personId)));
@@ -100,21 +123,22 @@ describe('[140] approved inspection reports keep the names they hold after a per
     await approved();
     const morgan = await addPerson('Morgan Admin', 'morgan@example.test');
     const riley = await addPerson('Riley Reviewer', 'riley@example.test');
-    const nobody = await addPerson('Ola Nowhere', 'ola@example.test');
+    // Named nowhere: "Dana Lea" is only part of "Dana Leaver", and a cell must be the whole name.
+    const nobody = await addPerson('Dana Lea', 'dana.lea@example.test');
     expect({register: await kept(dana.id), coverOwner: await kept(morgan.id), approver: await kept(riley.id), nowhere: await kept(nobody.id)}).toEqual({
       register: 1,
       coverOwner: 1,
       approver: 1,
       nowhere: 0,
     });
-    expect(removalDescription(1)).toContain('1 approved snapshot of CIMA inspection reports names them. It keeps the name: an approved report is a regulatory record.');
-    expect(removalDescription(3)).toContain('3 approved snapshots of CIMA inspection reports name them. They keep the name');
-    expect(removalDescription(0)).not.toMatch(/approved|regulatory/);
+    expect(removalDescription(1)).toContain('1 approved CIMA inspection report snapshot holds their current name. It keeps it: approved reports are the regulator’s record.');
+    expect(removalDescription(3)).toContain('3 approved CIMA inspection report snapshots hold their current name. They keep it');
+    expect(removalDescription(0)).not.toMatch(/approved|regulator/);
   });
 
   it('AC3: the removal answers with that count, and its audit event records the number, never a name; a repeat answers the same', async () => {
     await approved();
-    await approved();
+    await insertApproved(workspaceA, entity, 'Dana Leaver');
     const removed = await remove(dana.id);
     expect(removed).toEqual({person: expect.objectContaining({id: dana.id, name: REMOVED_PERSON_NAME}), approvedReportSnapshots: 2});
     const [event] = await removalEvents(dana.id);
@@ -148,7 +172,7 @@ describe('[140] approved inspection reports keep the names they hold after a per
   });
 
   it('edge: a person named only in a draft is counted 0, and the draft is deleted with their data', async () => {
-    await approved();
+    await insertApproved(workspaceA, entity, 'Dana Leaver');
     const erin = await addPerson('Erin Draftonly', 'erin@example.test');
     await addRisk('Key person dependency', erin.id);
     const onlyDraft = await draft();
@@ -159,23 +183,24 @@ describe('[140] approved inspection reports keep the names they hold after a per
   });
 
   it('edge: an approved snapshot of another workspace naming someone of the same name is not counted', async () => {
-    await approved();
-    const workspaceB = newId();
-    await t.db.insert(workspaces).values({id: workspaceB, name: 'Fabrikam', slug: 'fabrikam'});
-    for (const [name, email] of [
-      ['Blake Admin', 'blake@example.test'],
-      ['Bo Approver', 'bo@example.test'],
-    ]) {
-      await addUser(t.db, workspaceB, {name, email, password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
-    }
-    const blake = (await signIn(t.db, {email: 'blake@example.test', password: PASSWORD})).token;
-    const bo = (await signIn(t.db, {email: 'bo@example.test', password: PASSWORD})).token;
-    const entityB = (await callApi(blake, 'POST', '/api/cima/entities', {body: {legalName: 'Fabrikam Funds Ltd', licenceType: LICENCE_TYPE.corporateServices}})).body.entity.id;
-    const danaB = (await callApi(blake, 'POST', '/api/people', {body: {name: 'Dana Leaver', email: 'dana@example.test'}})).body.person;
-    expect((await callApi(blake, 'POST', `/api/cima/entities/${entityB}/risks`, {body: {title: 'Fabrikam hosting', ownerId: danaB.id}})).status).toBe(201);
-    const snapshotB = (await callApi(blake, 'POST', `/api/cima/entities/${entityB}/report-snapshots`)).body.snapshot.id;
-    expect((await callApi(bo, 'POST', `/api/cima/entities/${entityB}/report-snapshots/${snapshotB}/approve`)).status).toBe(200);
+    await insertApproved(workspaceA, entity, 'Dana Leaver');
+    const fabrikam = await otherWorkspace();
+    await insertApproved(fabrikam.workspaceId, fabrikam.entityId, 'Dana Leaver');
     expect(await kept(dana.id)).toBe(1);
+  });
+
+  it('security: the count never depends on a sign-in account that belongs only to another workspace', async () => {
+    const fabrikam = await otherWorkspace();
+    const quinn = newId();
+    await t.db.insert(users).values({id: quinn, name: 'Quinn Hidden', email: 'quinn@fabrikam.test', passwordHash: 'not-a-password-hash'});
+    await t.db.insert(memberships).values({id: newId(), workspaceId: fabrikam.workspaceId, userId: quinn, role: MEMBER_ROLE.admin});
+    // Workspace A guesses the name: its approved snapshot names "Quinn Hidden", and a person of A gets Quinn's email.
+    await insertApproved(workspaceA, entity, 'Quinn Hidden');
+    const probe = await addPerson('Probe Person', 'quinn@fabrikam.test');
+    // An account of this workspace is used: Casey signs in as "Casey Contributor", and People has them as "C. Contributor".
+    await insertApproved(workspaceA, entity, 'Casey Contributor');
+    const casey = await addPerson('C. Contributor', 'casey@example.test');
+    expect({otherWorkspaceAccount: await kept(probe.id), thisWorkspaceAccount: await kept(casey.id)}).toEqual({otherWorkspaceAccount: 0, thisWorkspaceAccount: 1});
   });
 
   it('edge: a person named twice in one snapshot is counted once', async () => {
@@ -184,9 +209,12 @@ describe('[140] approved inspection reports keep the names they hold after a per
     expect(await kept(dana.id)).toBe(1);
   });
 
-  it('edge: a name that is only part of another (Dana Lea in Dana Leaver) is not counted', async () => {
-    await approved();
-    const lea = await addPerson('Dana Lea', 'dana.lea@example.test');
-    expect(await kept(lea.id)).toBe(0);
+  it('edge: the count matches the person’s current name: a snapshot approved before they were renamed is not counted, and keeps the old name', async () => {
+    const before = await insertApproved(workspaceA, entity, 'Dana Leaver');
+    expect((await as('morgan', 'PATCH', `/api/people/${dana.id}`, {name: 'Dana Smith'})).status).toBe(200);
+    expect(await kept(dana.id)).toBe(0);
+    expect((await remove(dana.id)).approvedReportSnapshots).toBe(0);
+    const [snapshot] = await t.db.select({name: cimaReportSnapshots.generatedByName}).from(cimaReportSnapshots).where(eq(cimaReportSnapshots.id, before));
+    expect(snapshot.name).toBe('Dana Leaver');
   });
 });

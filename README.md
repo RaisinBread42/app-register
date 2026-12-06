@@ -67,7 +67,7 @@ E2E_SKIP_BUILD=1 DATABASE_URL=postgres://… npm run e2e   # reuse the last buil
 
 ## Your data ([41])
 
-An Admin can export every record of a workspace from Settings › Data as a ZIP of CSV files. A person who has left can have their name and email removed there: they then read "Removed person" everywhere, and the audit trail stays complete. [140] Approved CIMA inspection reports keep the names they hold, as the regulator's record; before you confirm a removal, Settings › Data says how many name the person. Audit events and score history are kept for good; deadline reminder and digest deliveries are kept for two years, then removed by the daily job. App Register does not claim any compliance certification. Details: [docs/api.md](docs/api.md#export-personal-data-and-retention-41).
+An Admin can export every record of a workspace from Settings › Data as a ZIP of CSV files. A person who has left can have their name and email removed there: they then read "Removed person" everywhere, and the audit trail stays complete. [140] Approved CIMA inspection reports keep the names they hold, as the regulator's record; before you confirm a removal, Settings › Data says how many hold the person's current name. Audit events and score history are kept for good; deadline reminder and digest deliveries are kept for two years, then removed by the daily job. App Register does not claim any compliance certification. Details: [docs/api.md](docs/api.md#export-personal-data-and-retention-41).
 
 ## Checks
 

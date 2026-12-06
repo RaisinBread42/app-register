@@ -1,4 +1,4 @@
-import {and, count, desc, eq, inArray, isNotNull, isNull, lt, or} from 'drizzle-orm';
+import {and, count, desc, eq, exists, inArray, isNotNull, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -33,6 +33,7 @@ import {
   exitTasks,
   findingRetests,
   findings,
+  memberships,
   people,
   recoveryExercises,
   securityResults,
@@ -90,15 +91,36 @@ export async function removalPreview(db: AppDatabase, workspaceId: string, perso
 }
 
 /**
- * The approved report snapshots that name the person: by their name, or as their sign-in account (the user with their
- * email) and its name. None once their data is removed: their name is gone, and "Removed person" names no one.
+ * The approved report snapshots that name the person: by their current name, or as their sign-in account and its name.
+ * A report approved before they were renamed holds the old name and is not counted. None once their data is removed:
+ * their name is gone, and "Removed person" names no one.
  */
 async function approvedSnapshotsOf(db: AppDatabase, workspaceId: string, person: {id: string; name: string; email: string}): Promise<number> {
   if (person.email === removedEmail(person.id)) {
     return 0;
   }
-  const [user] = await db.select({id: users.id, name: users.name}).from(users).where(eq(users.email, person.email));
+  const user = await workspaceAccount(db, workspaceId, person.email);
   return approvedSnapshotsNaming(db, workspaceId, {userId: user?.id ?? null, names: user ? [person.name, user.name] : [person.name]});
+}
+
+/**
+ * The sign-in account with this email, only when it is or was this workspace's: a member now, or who generated or approved
+ * one of its report snapshots. An account of another workspace is never used: its name is not this workspace's to confirm.
+ */
+async function workspaceAccount(db: AppDatabase, workspaceId: string, email: string): Promise<{id: string; name: string} | null> {
+  const member = db
+    .select({id: memberships.id})
+    .from(memberships)
+    .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, users.id)));
+  const onSnapshot = db
+    .select({id: cimaReportSnapshots.id})
+    .from(cimaReportSnapshots)
+    .where(and(eq(cimaReportSnapshots.workspaceId, workspaceId), or(eq(cimaReportSnapshots.generatedByUserId, users.id), eq(cimaReportSnapshots.approvedByUserId, users.id))));
+  const [user] = await db
+    .select({id: users.id, name: users.name})
+    .from(users)
+    .where(and(eq(users.email, email), or(exists(member), exists(onSnapshot))));
+  return user ?? null;
 }
 
 /** [140] AC3: how many approved report snapshots kept the name, as the removal's audit event recorded it. */

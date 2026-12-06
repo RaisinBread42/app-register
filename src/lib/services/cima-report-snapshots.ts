@@ -224,9 +224,10 @@ export async function reportSummaries(db: AppDatabase, workspaceId: string, enti
 }
 
 /**
- * [106] One at a time per workspace: generating a snapshot, and removing a person's data (which deletes every draft). So a
- * draft is either made after the removal, from records without their name, or made before it and deleted by it. Each
- * takes it first in its transaction.
+ * [106] One at a time per workspace: generating a snapshot, approving one, and removing a person's data (which deletes
+ * every draft). So a draft is either made after the removal, from records without their name, or made before it and
+ * deleted by it; and [140] a draft is either approved before the removal, and counted by it as keeping their name, or
+ * deleted by it and never approved. Each takes it first in its transaction.
  */
 export async function lockReportSnapshots(tx: AppDatabase, workspaceId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${REPORT_SNAPSHOT_LOCK}:${workspaceId}`}))`);
@@ -240,8 +241,9 @@ export type NamedPerson = {userId: string | null; names: string[]};
  * (by sign-in account or by the name it copied), as a compliance owner on its cover, or as a whole cell of one of its
  * frozen reports. Its PDFs are drawn from those rows and that cover, so they name no one else. A cell that only mentions
  * the name among other words (a note, a description) is free text, which a removal does not search either ([41]). The
- * database narrows the reports to those whose bytes hold a name (as written, or with its quotes doubled as a CSV writes
- * them) before any is read here, so only those are parsed.
+ * names are matched as given: a name the person no longer goes by is not looked for. The database narrows the reports to
+ * those whose bytes hold a name (as written, or with its quotes doubled as a CSV writes them); they are then read one at
+ * a time, and once one names the person the rest of that snapshot's are not read.
  */
 export async function approvedSnapshotsNaming(db: AppDatabase, workspaceId: string, who: NamedPerson): Promise<number> {
   const approved = and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNotNull(cimaReportSnapshots.approvedAt));
@@ -259,7 +261,7 @@ export async function approvedSnapshotsNaming(db: AppDatabase, workspaceId: stri
   const found = new Set(onCover.map((row) => row.id));
   const written = [...new Set(who.names.flatMap((name) => [name, name.replaceAll('"', '""')]))];
   const candidates = await db
-    .select({snapshotId: cimaReportSnapshotFiles.snapshotId, csv: cimaReportSnapshotFiles.csv})
+    .select({id: cimaReportSnapshotFiles.id, snapshotId: cimaReportSnapshotFiles.snapshotId})
     .from(cimaReportSnapshotFiles)
     .innerJoin(cimaReportSnapshots, eq(cimaReportSnapshots.id, cimaReportSnapshotFiles.snapshotId))
     .where(
@@ -272,7 +274,14 @@ export async function approvedSnapshotsNaming(db: AppDatabase, workspaceId: stri
     );
   const names = new Set(who.names);
   for (const file of candidates) {
-    const [, ...records] = csvRows(Buffer.from(file.csv).toString('utf8'));
+    if (found.has(file.snapshotId)) {
+      continue;
+    }
+    const [{csv}] = await db
+      .select({csv: cimaReportSnapshotFiles.csv})
+      .from(cimaReportSnapshotFiles)
+      .where(and(eq(cimaReportSnapshotFiles.workspaceId, workspaceId), eq(cimaReportSnapshotFiles.id, file.id)));
+    const [, ...records] = csvRows(Buffer.from(csv).toString('utf8'));
     if (records.some((record) => record.some((cell) => names.has(cell)))) {
       found.add(file.snapshotId);
     }
@@ -338,6 +347,7 @@ export async function generateSnapshot(db: AppDatabase, workspaceId: string, ent
 export async function approveSnapshot(db: AppDatabase, workspaceId: string, entityId: string, snapshotId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<SnapshotView> {
   const approver = person(actor);
   return db.transaction(async (tx) => {
+    await lockReportSnapshots(tx, workspaceId);
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.approve);
     const row = await snapshotRow(tx, workspaceId, entityId, snapshotId, true);
     if (row.approvedAt) {

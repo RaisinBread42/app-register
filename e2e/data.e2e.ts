@@ -67,7 +67,7 @@ test('before an Admin removes a leaver’s personal data, the confirmation says 
 
   // AC2: named in one approved snapshot: the confirmation says so, and that it keeps the name.
   await row('Dana Leaver').getByRole('button', {name: 'Remove personal data', exact: true}).click();
-  await expect(confirmation).toContainText('1 approved snapshot of CIMA inspection reports names them. It keeps the name: an approved report is a regulatory record.');
+  await expect(confirmation).toContainText('1 approved CIMA inspection report snapshot holds their current name. It keeps it: approved reports are the regulator’s record.');
   await expectNoAxeViolations(page);
   await confirmation.getByRole('button', {name: 'Remove personal data', exact: true}).click();
   await expect(row('Dana Leaver')).toHaveCount(0);
