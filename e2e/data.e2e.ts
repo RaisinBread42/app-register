@@ -49,17 +49,16 @@ test('before an Admin removes a leaver’s personal data, the confirmation says 
   const reviewer = {email: `reviewer.${suffix}@example.test`, password: `reviewer-${randomUUID()}`};
   await call(token, 'post', '/api/users', {name: 'Riley Reviewer', ...reviewer, role: 'admin'});
   const reviewerToken = (await (await request.post('/api/sessions', {data: reviewer})).json()).token as string;
-  const leaver = async (name: string) => {
-    const person = (await call(token, 'post', '/api/people', {name, email: `${name.split(' ')[0].toLowerCase()}.${suffix}@example.test`})).person;
-    await call(token, 'patch', `/api/people/${person.id}`, {status: 'left', leftOn: '2026-11-01'});
-    return person as {id: string};
-  };
-  const dana = await leaver('Dana Leaver');
-  await leaver('Noor Nowhere');
+  const person = async (name: string) => (await call(token, 'post', '/api/people', {name, email: `${name.split(' ')[0].toLowerCase()}.${suffix}@example.test`})).person.id as string;
+  const [dana, noor] = [await person('Dana Leaver'), await person('Noor Nowhere')];
+  // Dana owns a risk while still active; the approved snapshot's risk register names her.
   const entity = (await call(token, 'post', '/api/cima/entities', {legalName: `Harbour Trust ${suffix} Ltd`, licenceType: 'corporate_services'})).entity.id;
-  await call(token, 'post', `/api/cima/entities/${entity}/risks`, {title: 'Single hosting region', ownerId: dana.id});
+  await call(token, 'post', `/api/cima/entities/${entity}/risks`, {title: 'Single hosting region', ownerId: dana});
   const snapshot = (await call(token, 'post', `/api/cima/entities/${entity}/report-snapshots`)).snapshot.id;
   await call(reviewerToken, 'post', `/api/cima/entities/${entity}/report-snapshots/${snapshot}/approve`);
+  for (const id of [dana, noor]) {
+    await call(token, 'patch', `/api/people/${id}`, {status: 'left', leftOn: '2026-11-01'});
+  }
 
   await page.goto('/settings?section=data');
   await expect(page.getByText('Approved CIMA inspection reports are kept as they were approved, with the names they hold', {exact: false})).toBeVisible();
