@@ -42,11 +42,11 @@ param cognitoClientId string = ''
 @description('[82] The managed-login host name, e.g. name.auth.eu-west-2.amazoncognito.com (the Domain output). Not a secret.')
 param cognitoDomain string = ''
 
-@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. Off by default: it needs 1.5 vCPU and 3 GiB more (ClamAV documents 3 GiB as its minimum; the replica becomes 1.75 vCPU and 3.5 GiB), which raises the UAT bill, so turning it on is a product-owner decision. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
-param clamavEnabled bool = false
+@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. It needs 1.5 vCPU and 3 GiB more (ClamAV documents 3 GiB as its minimum; the replica becomes 1.75 vCPU and 3.5 GiB). [127] On in UAT since 6 Dec 2026, the product owner\'s decision; the Deploy UAT workflow adds the same container, so applying this template keeps it. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
+param clamavEnabled bool = true
 
-@description('[95] The ClamAV image, pinned to a version. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
-param clamavImage string = 'docker.io/clamav/clamav:1.4.3'
+@description('[127] The ClamAV image in this template\'s registry, as repository:tag, pinned to a version. The Deploy UAT workflow copies docker.io/clamav/<repository:tag> there (`az acr import`), so UAT pulls it with the app\'s identity, never from Docker Hub; keep it equal to CLAMAV_IMAGE in .github/workflows/deploy-uat.yml. A new environment needs that copy before the app is deployed with clamavEnabled. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
+param clamavImage string = 'clamav:1.4.3'
 
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
@@ -190,7 +190,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
         // bytes the app streams to it, and answers clean or found.
         {
           name: 'clamav'
-          image: clamavImage
+          image: '${registry.properties.loginServer}/${clamavImage}'
           resources: {cpu: json('1.5'), memory: '3Gi'}
         }
       ] : [])
