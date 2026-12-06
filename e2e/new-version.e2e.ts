@@ -20,9 +20,11 @@ test('[149] an open page asks to reload once a new version runs; the dialog cann
   await page.goto('/applications');
   await expect(page.getByRole('heading', {level: 1, name: 'Applications'})).toBeVisible();
 
-  // AC4: the same version: nothing is shown.
+  // AC4: the same version: nothing is shown, and the prompt's text is not in the page at all (hidden text would be found
+  // by every search of the page's text).
   await comeBack(page);
   await expect(page.getByRole('alertdialog', {name: TITLE})).toHaveCount(0);
+  await expect(page.getByText(/Reload the page to use it/)).toHaveCount(0);
 
   // AC2: the server now runs another build.
   await page.route(VERSION_ROUTE, (route) => route.fulfill({json: {version: 'a-newer-build'}}));
