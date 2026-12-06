@@ -3293,6 +3293,16 @@ export const CLAMAV_REPLY_MAX_BYTES = 1024;
 export const CONNECTION_REFUSED = 'ECONNREFUSED';
 /** [139] The scanner check's public path (no sign-in): the Deploy UAT workflow calls it after every rollout. */
 export const SCANNER_CHECK_PATH = '/api/health/scanner';
+/** [149] The running build's version (Next's build id), public like the scanner check: an open page compares it with its own. */
+export const APP_VERSION_PATH = '/api/health/version';
+/** [149] How often an open, visible page asks which version the server runs (it also asks when the tab is shown or focused). */
+export const APP_VERSION_CHECK_INTERVAL_MS = 60_000;
+/** [149] A server without a build (unit tests, `next dev`) has no version, so no page asks to reload. */
+export const NO_APP_VERSION = '';
+/** [149] The browser events on which an open page asks which version the server runs: its tab shown again, or focused. */
+export const PAGE_RETURN_EVENT = {visibilityChange: 'visibilitychange', focus: 'focus'} as const;
+/** The document's visibility while its tab is the one shown. */
+export const DOCUMENT_VISIBLE = 'visible';
 /**
  * [139] What the scanner check found. Only `detected` passes: clamd answered, has signatures and found the EICAR test
  * string. `unreachable` also covers an answer that is not clamd's.

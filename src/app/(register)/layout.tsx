@@ -1,8 +1,10 @@
 import {redirect} from 'next/navigation';
+import {appVersion} from '@/lib/app-version';
 import {HTTP_STATUS, ROUTES} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
 import {ApiError, apiClient, type CurrentSession, type MyInvitation, type MyWorkspace, type SignedInUser} from '@/lib/ui/api-client';
 import {openCount, todayQueue} from '@/lib/ui/notice-inbox';
+import {NewVersionPrompt} from './_components/NewVersionPrompt';
 import {RegisterShell, type NavCounts} from './_components/RegisterShell';
 
 /** Every register page reads live data from the API on each request. */
@@ -14,6 +16,8 @@ export default async function RegisterLayout({children}: {children: React.ReactN
   return (
     <RegisterShell counts={await navCounts()} user={user} workspaces={workspaces} hasDemoData={await hasDemoData()} hasPasswordSignIn={!isCognitoSignIn()}>
       {children}
+      {/* [149] Asks to reload once a newer version is deployed: the version this page was rendered with. */}
+      <NewVersionPrompt version={appVersion()} />
     </RegisterShell>
   );
 }

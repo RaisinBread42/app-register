@@ -30,7 +30,7 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
-const PUBLIC_ROUTES = ['/api/openapi.json', '/api/health/scanner', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
+const PUBLIC_ROUTES = ['/api/openapi.json', '/api/health/scanner', '/api/health/version', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
 /** [95] A download link's token: B is refused before any token is looked at. */
 const DOWNLOAD_TOKEN = 'ab'.repeat(32);
 /** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */

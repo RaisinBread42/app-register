@@ -39,6 +39,7 @@ import * as deliveryRetry from '@/app/api/notice-alerts/deliveries/[id]/retry/ro
 import * as notificationSettings from '@/app/api/settings/notifications/route';
 import * as openapi from '@/app/api/openapi.json/route';
 import * as healthScanner from '@/app/api/health/scanner/route';
+import * as healthVersion from '@/app/api/health/version/route';
 import * as personById from '@/app/api/people/[id]/route';
 import * as people from '@/app/api/people/route';
 import * as monitoringSources from '@/app/api/settings/monitoring-sources/route';
@@ -454,6 +455,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/users/{id}': userById,
   '/api/openapi.json': openapi,
   '/api/health/scanner': healthScanner,
+  '/api/health/version': healthVersion,
 };
 
 const ajv = new Ajv2020({strict: false, validateFormats: false, allErrors: true});

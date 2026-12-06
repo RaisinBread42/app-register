@@ -329,6 +329,7 @@ import {
 import {
   MS_PER_SECOND,
   SCANNER_CHECK_PATH,
+  APP_VERSION_PATH,
   SCANNER_CHECK_RATE_LIMIT,
   SCANNER_CHECK_RATE_WINDOW_MS,
   SCANNER_CHECK_RUNNING_RETRY_SECONDS,
@@ -971,6 +972,8 @@ const schemas = {
     },
     checkedAt: {...timestamp, description: 'When the real check finished: a call within the rate limit gets an earlier one'},
   }),
+  /** [149] The running build's version: an open page offers a reload once it differs from its own. */
+  AppVersion: strict({version: {...text, description: "The running build's id; empty when the server runs without a build"}}),
   /** [139] The answer to a call made while a scanner check is running. */
   ScannerCheckRunning: strict({error: text, isRunning: {const: true}}),
   /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
@@ -5506,6 +5509,13 @@ export const openApiSpec = {
             `The check failed (status names the reason: not detected, no signatures, unreachable, timeout), or a check is running (isRunning; ask again after Retry-After, ${SCANNER_CHECK_RUNNING_RETRY_SECONDS} s)`,
           ),
         },
+      },
+    },
+    [APP_VERSION_PATH]: {
+      get: {
+        summary: "[149] The running build's version (no token needed; Next already sends it with every page). Takes no input. An open page asks for it when shown or focused and every minute, and asks to be reloaded once it differs. Never cached",
+        security: [],
+        responses: {200: json(ref('AppVersion'), "The running build's version")},
       },
     },
     '/api/openapi.json': {
