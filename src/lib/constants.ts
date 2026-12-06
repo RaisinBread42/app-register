@@ -1628,6 +1628,25 @@ export type DependencySource = (typeof DEPENDENCY_SOURCES)[number];
 export const BYTES_PER_KB = 1024;
 export const BYTES_PER_MB = 1024 * BYTES_PER_KB;
 
+/**
+ * [55] How many rows the workspace export reads at a time while streaming a table into the ZIP.
+ * Small enough that peak memory stays bounded as the audit trail grows; large enough to keep the export moving.
+ */
+export const WORKSPACE_EXPORT_BATCH_SIZE = 1000;
+
+/**
+ * [55] Unread ZIP bytes allowed in the response stream before the producer waits for the consumer (backpressure).
+ */
+export const WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES = 64 * 1024;
+
+/**
+ * [55] Extra JS heap (`heapUsed`) the streaming export may hold while the consumer discards chunks.
+ * Batches, ZIP headers and temporary strings fit under this; buffering the ZIP (or each large CSV) whole again
+ * does not. Native/WASM growth from the database driver is not counted (PGlite's arrayBuffers swell when
+ * reading a long audit trail). ADV41-8 / ADV41-8b assert against this budget.
+ */
+export const WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES = 48 * BYTES_PER_MB;
+
 /** Largest package.json / package-lock.json the import accepts (5 MB of text). */
 export const DEPENDENCY_IMPORT_MAX_BYTES = 5 * BYTES_PER_MB;
 

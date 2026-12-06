@@ -1259,9 +1259,9 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async removePersonalData(id: string): Promise<Person> {
       return (await request<{person: Person}>(HTTP_METHOD.post, `${API_ROUTES.people}/${segment(id)}/${API_SUB_ROUTE.removePersonalData}`)).person;
     },
-    /** [41] Every record of the workspace, as the bytes of a ZIP file. */
-    async exportWorkspace(): Promise<ArrayBuffer> {
-      return request<ArrayBuffer>(HTTP_METHOD.get, API_ROUTES.workspaceExport, {isFileAnswer: true});
+    /** [41]/[55] Every record of the workspace as a ZIP stream; the caller passes the body through (no ArrayBuffer). */
+    async exportWorkspace(): Promise<Response> {
+      return request<Response>(HTTP_METHOD.get, API_ROUTES.workspaceExport, {isRawAnswer: true});
     },
     /** [86] The Azure connection (null when not connected), and whether a secret can be stored at all. */
     async getAzure(): Promise<{azure: AzureConnection | null; isKeySet: boolean}> {

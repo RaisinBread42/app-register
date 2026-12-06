@@ -1,11 +1,11 @@
 import {asc, eq, getTableColumns, getTableName} from 'drizzle-orm';
 import type {PgTable} from 'drizzle-orm/pg-core';
-import {AUDIT_ACTION, AUDIT_SUBJECT, PRODUCT_NAME} from '@/lib/constants';
-import {toCsv} from '@/lib/csv';
+import {AUDIT_ACTION, AUDIT_SUBJECT, PRODUCT_NAME, WORKSPACE_EXPORT_BATCH_SIZE, WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES} from '@/lib/constants';
+import {csvBom, toCsvRow} from '@/lib/csv';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import * as schema from '@/lib/db/schema';
-import {zipStored, type ZipEntry} from '@/lib/zip';
+import {bufferFromZipStream, zipStoredStream, type ZipStreamEntry} from '@/lib/zip';
 import {actorColumns, type Actor} from './actor';
 
 /**
@@ -15,6 +15,9 @@ import {actorColumns, type Actor} from './actor';
  * not the workspace's data; approving and disconnecting an agent are in the audit trail).
  * Users come from their memberships of this workspace. Cells are escaped against spreadsheet formulas, like every
  * CSV export here.
+ *
+ * [55] Rows are read in batches inside one read-only repeatable-read transaction and written into the ZIP as they
+ * come; the HTTP answer is that stream, so peak memory stays bounded as the audit trail grows.
  */
 
 /** Tables that hold this workspace's records, in the order a reader meets them. */
@@ -93,19 +96,43 @@ function cell(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
-/** One table's rows of this workspace as CSV, secrets left out. */
-async function tableCsv(db: AppDatabase, table: PgTable, workspaceId: string): Promise<ZipEntry> {
+/**
+ * ORDER BY for OFFSET batches: prefer `id` when the table has one; otherwise every exported column.
+ * Ordering only by workspace_id ties every row of the workspace, so LIMIT/OFFSET can skip or duplicate.
+ */
+function batchOrderBy(columns: [string, Parameters<typeof asc>[0]][]) {
+  const id = columns.find(([, column]) => 'name' in column && column.name === 'id');
+  const keys = id ? [id[1]] : columns.map(([, column]) => column);
+  return keys.map((column) => asc(column));
+}
+
+/** One table's rows of this workspace as CSV chunks (BOM + header, then batches of rows), secrets left out. */
+async function* tableCsvBody(db: AppDatabase, table: PgTable, workspaceId: string): AsyncGenerator<Uint8Array> {
   const columns = Object.entries(getTableColumns(table)).filter(([, column]) => !SECRET_COLUMNS.has(column.name));
   const scope = getTableColumns(table) as Record<string, Parameters<typeof eq>[0]>;
-  const rows = (await db.select().from(table).where(eq(scope.workspaceId, workspaceId)).orderBy(asc(columns[0][1]))) as Record<string, unknown>[];
-  return {
-    name: `${getTableName(table)}.csv`,
-    content: toCsv([columns.map(([, column]) => column.name), ...rows.map((row) => columns.map(([key]) => cell(row[key])))]),
-  };
+  yield Buffer.from(csvBom() + toCsvRow(columns.map(([, column]) => column.name)), 'utf8');
+  let offset = 0;
+  for (;;) {
+    const rows = (await db
+      .select()
+      .from(table)
+      .where(eq(scope.workspaceId, workspaceId))
+      .orderBy(...batchOrderBy(columns))
+      .limit(WORKSPACE_EXPORT_BATCH_SIZE)
+      .offset(offset)) as Record<string, unknown>[];
+    if (rows.length === 0) {
+      break;
+    }
+    yield Buffer.from(rows.map((row) => toCsvRow(columns.map(([key]) => cell(row[key])))).join(''), 'utf8');
+    offset += rows.length;
+    if (rows.length < WORKSPACE_EXPORT_BATCH_SIZE) {
+      break;
+    }
+  }
 }
 
 /** The workspace's own settings row, and who has access with which role (names and emails, never password hashes). */
-async function workspaceAndUsers(db: AppDatabase, workspaceId: string): Promise<ZipEntry[]> {
+async function* workspaceAndUsers(db: AppDatabase, workspaceId: string): AsyncGenerator<ZipStreamEntry> {
   const [workspace] = await db.select().from(schema.workspaces).where(eq(schema.workspaces.id, workspaceId));
   const members = await db
     .select({userId: schema.users.id, name: schema.users.name, email: schema.users.email, role: schema.memberships.role, addedAt: schema.memberships.createdAt})
@@ -114,10 +141,20 @@ async function workspaceAndUsers(db: AppDatabase, workspaceId: string): Promise<
     .where(eq(schema.memberships.workspaceId, workspaceId))
     .orderBy(asc(schema.users.name));
   const workspaceColumns = Object.entries(getTableColumns(schema.workspaces));
-  return [
-    {name: 'workspace.csv', content: toCsv([workspaceColumns.map(([, column]) => column.name), workspaceColumns.map(([key]) => cell((workspace as Record<string, unknown>)[key]))])},
-    {name: 'users.csv', content: toCsv([['user_id', 'name', 'email', 'role', 'added_at'], ...members.map((member) => [member.userId, member.name, member.email, member.role, cell(member.addedAt)])])},
-  ];
+  yield {
+    name: 'workspace.csv',
+    body:
+      csvBom() +
+      toCsvRow(workspaceColumns.map(([, column]) => column.name)) +
+      toCsvRow(workspaceColumns.map(([key]) => cell((workspace as Record<string, unknown>)[key]))),
+  };
+  yield {
+    name: 'users.csv',
+    body:
+      csvBom() +
+      toCsvRow(['user_id', 'name', 'email', 'role', 'added_at']) +
+      members.map((member) => toCsvRow([member.userId, member.name, member.email, member.role, cell(member.addedAt)])).join(''),
+  };
 }
 
 const readme = (exportedAt: Date) =>
@@ -134,29 +171,69 @@ const readme = (exportedAt: Date) =>
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 
+async function* exportEntries(db: AppDatabase, workspaceId: string, now: Date): AsyncGenerator<ZipStreamEntry> {
+  yield {name: 'README.txt', body: readme(now)};
+  yield* workspaceAndUsers(db, workspaceId);
+  for (const table of WORKSPACE_TABLES) {
+    yield {name: `${getTableName(table)}.csv`, body: tableCsvBody(db, table, workspaceId)};
+  }
+}
+
 /**
- * The whole bundle as a ZIP archive, read as one snapshot (a read-only, repeatable-read transaction), so the ids in one
- * file always find their rows in the others. An audit event records who exported it and when.
+ * [55] The whole bundle as a streaming ZIP: one read-only, repeatable-read transaction so the ids in one file always
+ * find their rows in the others; chunks are enqueued as rows are read. An audit event records who exported it and when
+ * after the snapshot is fully written into the stream. The producer waits when the consumer falls behind so the ZIP
+ * never queues in memory whole.
  */
-export async function exportWorkspace(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date()): Promise<Buffer> {
-  const files = await db.transaction(
-    async (tx) => {
-      const read: ZipEntry[] = [{name: 'README.txt', content: readme(now)}, ...(await workspaceAndUsers(tx, workspaceId))];
-      for (const table of WORKSPACE_TABLES) {
-        read.push(await tableCsv(tx, table, workspaceId));
-      }
-      return read;
+export function exportWorkspaceStream(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date()): ReadableStream<Uint8Array> {
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async start(controller) {
+        try {
+          await db.transaction(
+            async (tx) => {
+              for await (const chunk of zipStoredStream(exportEntries(tx, workspaceId, now))) {
+                if (cancelled) {
+                  throw new Error('Workspace export cancelled');
+                }
+                controller.enqueue(chunk);
+                // enqueue does not block; wait until the consumer has drained past the high-water mark.
+                while (controller.desiredSize !== null && controller.desiredSize <= 0) {
+                  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                  if (cancelled) {
+                    throw new Error('Workspace export cancelled');
+                  }
+                }
+              }
+            },
+            {isolationLevel: 'repeatable read', accessMode: 'read only'},
+          );
+          await db.insert(schema.auditEvents).values({
+            id: newId(),
+            workspaceId,
+            occurredAt: now,
+            ...actorColumns(actor),
+            action: AUDIT_ACTION.workspaceExported,
+            subjectKind: AUDIT_SUBJECT.workspace,
+            subjectId: workspaceId,
+          });
+          controller.close();
+        } catch (error) {
+          if (!cancelled) {
+            controller.error(error);
+          }
+        }
+      },
+      cancel() {
+        cancelled = true;
+      },
     },
-    {isolationLevel: 'repeatable read', accessMode: 'read only'},
+    {highWaterMark: WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES, size: (chunk) => chunk.byteLength},
   );
-  await db.insert(schema.auditEvents).values({
-    id: newId(),
-    workspaceId,
-    occurredAt: now,
-    ...actorColumns(actor),
-    action: AUDIT_ACTION.workspaceExported,
-    subjectKind: AUDIT_SUBJECT.workspace,
-    subjectId: workspaceId,
-  });
-  return zipStored(files);
+}
+
+/** Collect the streamed export into one Buffer (existing tests and callers that still need the whole file). */
+export async function exportWorkspace(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date()): Promise<Buffer> {
+  return bufferFromZipStream(exportWorkspaceStream(db, workspaceId, actor, now));
 }

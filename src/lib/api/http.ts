@@ -79,6 +79,11 @@ export function file(body: Uint8Array, contentType: string, headers?: Record<str
   return {status: HTTP_STATUS.ok, body, contentType, headers};
 }
 
+/** [55] A file answered as a stream (the workspace export ZIP): the body is passed through, never buffered. */
+export function stream(body: ReadableStream<Uint8Array>, contentType: string, headers?: Record<string, string>): ApiResult {
+  return {status: HTTP_STATUS.ok, body, contentType, headers};
+}
+
 export function noContent(): ApiResult {
   return {status: HTTP_STATUS.noContent, body: null};
 }
@@ -462,7 +467,13 @@ function toResponse(result: ApiResult): Response {
     return new Response(null, {status: result.status});
   }
   if (result.contentType) {
-    const body = result.body instanceof Uint8Array ? new Uint8Array(result.body) : String(result.body);
+    // [55] A streamed file (workspace export): pass the body through. [41]/[80] buffered bytes are copied once into the Response.
+    const body =
+      result.body instanceof ReadableStream
+        ? result.body
+        : result.body instanceof Uint8Array
+          ? new Uint8Array(result.body)
+          : String(result.body);
     return new Response(body, {status: result.status, headers: {...result.headers, [API_HEADER.contentType]: result.contentType}});
   }
   return Response.json(result.body, {status: result.status, headers: result.headers});
