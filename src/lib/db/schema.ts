@@ -3312,9 +3312,8 @@ export const cimaAssessmentPersonnel = pgTable(
 );
 
 /**
- * [101] T06: who took part in an assessment, and how (started, changed, attested, submitted, or named among its
- * responsible personnel). Append-only: a return to draft or a new attestation never clears a row, so whoever took part
- * can never approve it where independence is required. User ids only, no names.
+ * [101] T06: who worked on an assessment, and how (started, changed, attested or submitted it). Append-only: a return to
+ * draft or a new attestation never clears a row, so whoever worked on it can never approve it. User ids only, no names.
  */
 export const cimaAssessmentParticipants = pgTable(
   'cima_assessment_participants',

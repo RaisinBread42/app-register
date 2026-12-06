@@ -380,20 +380,35 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(400);
   });
 
-  it('T06: where independence is required nobody named as responsible approves either, and switching independence off is audited and never applies to an assessment already in hand', async () => {
+  it('T06: where independence is required nobody named in its personnel as it stands approves it, so naming every approver and taking them off again never blocks it for good; switching independence off is audited and never applies to an assessment already in hand', async () => {
     const assessment = await started();
-    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {personnel: [{userId: userIds.reviewer, responsibility: 'Prepared the control evidence'}]}})).status).toBe(200);
-    // Taking someone off the list later does not make them independent.
-    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {personnel: [{userId: userIds.contributor, responsibility: 'Ran the assessment'}]}})).status).toBe(200);
+    const name = (personnel: object[]) => callApi(tokens.contributor, 'PATCH', `${base()}/assessments/${assessment.id}`, {body: {personnel}});
+    // The contributor names every approver, takes them off, and names them again.
+    const everyApprover = [
+      {userId: userIds.reviewer, responsibility: 'Prepared the control evidence'},
+      {userId: userIds.owner, responsibility: 'Owns the security policies'},
+      {userId: adminId, responsibility: 'Runs the systems tested'},
+    ];
+    expect((await name(everyApprover)).status).toBe(200);
+    expect((await name([{userId: userIds.contributor, responsibility: 'Ran the assessment'}])).status).toBe(200);
+    expect((await name(everyApprover)).status).toBe(200);
     await attestAll(assessment);
     expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
     expect((await setSchedule({requiresIndependence: false})).status).toBe(200);
     expect(await eventsOf(AUDIT_ACTION.assessmentScheduleSet)).toContainEqual({fromValue: 'true', toValue: 'false', note: 'requiresIndependence', actor: 'Olive Owner'});
-    expect(await current()).toMatchObject({requiresIndependence: true, ineligibleApproverUserIds: expect.arrayContaining([userIds.reviewer, userIds.contributor])});
-    const named = await step(assessment.id, 'approve', tokens.reviewer);
-    expect(named.status).toBe(403);
-    expect(named.body.error).toContain('You took part in this assessment');
-    expect((await step(assessment.id, 'approve', tokens.owner)).status).toBe(200);
+    expect(await current()).toMatchObject({requiresIndependence: true, participantUserIds: [userIds.contributor]});
+    expect((await current()).ineligibleApproverUserIds.sort()).toEqual([userIds.contributor, userIds.reviewer, userIds.owner, adminId].sort());
+    for (const token of [tokens.reviewer, tokens.owner, tokens.admin]) {
+      const named = await step(assessment.id, 'approve', token);
+      expect(named.status).toBe(403);
+      expect(named.body.error).toContain('You took part in this assessment');
+    }
+    // Sent back and the approvers taken off the list, it can be approved: being named once does not bar anyone for good.
+    expect((await step(assessment.id, 'return', tokens.reviewer, {note: 'Keep the approvers off the list: they stay independent'})).status).toBe(200);
+    expect((await name([{userId: userIds.contributor, responsibility: 'Ran the assessment'}])).status).toBe(200);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await current()).ineligibleApproverUserIds).toEqual([userIds.contributor]);
+    expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
   });
 
   it('T06: a board action stays open until someone other than its owner or whoever completed it verifies it', async () => {
@@ -508,6 +523,23 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect((await callApi(keyA, 'GET', `${base()}/assessments`)).status).toBe(200);
   });
 
+  it('T06: a change that changes nothing does not count as working on the assessment: its sender records nothing and may still approve it', async () => {
+    const assessment = await started();
+    const patch = (body: object, token: string) => callApi(token, 'PATCH', `${base()}/assessments/${assessment.id}`, {body});
+    expect((await patch({riskAppetite: 'Low appetite for client data loss.', personnel: [{userId: userIds.contributor, responsibility: 'Ran the assessment'}]}, tokens.contributor)).status).toBe(200);
+    // The owner sends nothing, then the same values again.
+    expect((await patch({}, tokens.owner)).status).toBe(200);
+    expect((await patch({riskAppetite: 'Low appetite for client data loss.', documents: [], personnel: [{userId: userIds.contributor, responsibility: 'Ran the assessment'}]}, tokens.owner)).status).toBe(200);
+    expect((await current()).participantUserIds).toEqual([userIds.contributor]);
+    expect((await eventsOf(AUDIT_ACTION.assessmentChanged)).map((event) => [event.note, event.actor])).toEqual([
+      ['riskAppetite', 'Casey Contributor'],
+      ['personnel', 'Casey Contributor'],
+    ]);
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await step(assessment.id, 'approve', tokens.owner)).status).toBe(200);
+  });
+
   it('edge: an assessment with a control still to decide, or an applicable control not attested, cannot be submitted; a returned one goes back to draft with the reviewer’s note', async () => {
     await activate();
     expect((await setSchedule({firstDueOn: addDaysIso(today, 20)})).status).toBe(200);
@@ -556,6 +588,51 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
     // Once approved, the new schedule applies.
     expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: later});
+  });
+
+  it('T06: a cycle due soon is never put off by moving the schedule: it keeps its due date, and the move applies from the next cycle', async () => {
+    await activate();
+    await decideAll();
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 10)})).status).toBe(200);
+    // The owner alone moves the first date a year out, then further: the cycle due soon stays due when it was.
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 375)})).status).toBe(200);
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 700)})).status).toBe(200);
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.dueSoon, dueOn: addDaysIso(today, 10)});
+    expect((await start()).status).toBe(201);
+    const assessment = await current();
+    expect(assessment.dueOn).toBe(addDaysIso(today, 10));
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: addDaysIso(today, 700)});
+    // A cycle not yet due soon moves with the schedule at once.
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 400)})).status).toBe(200);
+    expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.scheduled, dueOn: addDaysIso(today, 400)});
+  });
+
+  it('edge: two starts that cross: the one that loses to the open assessment the other made is a 400 (an assessment is already open), never a 500, and keeps nothing', async () => {
+    await activate();
+    await decideAll();
+    expect((await setSchedule({firstDueOn: addDaysIso(today, 20)})).status).toBe(200);
+    // The other start commits between this one's check and its insert: a trigger plays it, just before this one's row.
+    await t.client.exec(`
+      create function adv101_other_start() returns trigger language plpgsql as $$
+      begin
+        if pg_trigger_depth() = 1 then
+          insert into cima_assessments (id, workspace_id, entity_id, pack_id, due_on, started_by_name)
+          values (gen_random_uuid(), new.workspace_id, new.entity_id, new.pack_id, new.due_on, 'Casey Contributor');
+        end if;
+        return new;
+      end $$;
+      create trigger adv101_other_start before insert on cima_assessments for each row execute function adv101_other_start();
+    `);
+    const crossed = await start();
+    expect(crossed.status).toBe(400);
+    expect(crossed.body.error).toContain('An assessment is already open for this entity');
+    await t.client.exec('drop trigger adv101_other_start on cima_assessments; drop function adv101_other_start();');
+    expect((await register()).assessments).toEqual([]);
+    expect(await eventsOf(AUDIT_ACTION.assessmentStarted)).toEqual([]);
+    expect((await start()).status).toBe(201);
   });
 
   it('T06: readiness is never green while the latest approved assessment found a control not satisfied (red) or only partly satisfied (amber), or a board action is past due (amber)', async () => {

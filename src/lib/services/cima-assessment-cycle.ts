@@ -10,8 +10,8 @@ export type AssessmentCycle = {state: AssessmentCycleState; dueOn: string | null
 /**
  * [101] T06: where a legal entity stands against its approved assessment schedule on `today` (its own time zone): when
  * the cycle in hand is due and whether it is overdue. Without an approved schedule the due date is unknown: a gap.
- * The cycle in hand is the open assessment's, else one the schedule held when it changed while overdue, else the next on
- * the schedule: a schedule change never moves an open or overdue cycle, it applies from the next one.
+ * The cycle in hand is the open assessment's, else one the schedule held when it changed while due soon or overdue, else
+ * the next on the schedule: a schedule change never moves an open, due-soon or overdue cycle, it applies from the next one.
  * The readiness rules ([94] `controlStatus`) read an overdue cycle as overdue annual controls.
  */
 export async function assessmentCycle(db: AppDatabase, workspaceId: string, entityId: string, today: string): Promise<AssessmentCycle> {

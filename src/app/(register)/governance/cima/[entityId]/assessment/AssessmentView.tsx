@@ -113,9 +113,9 @@ function GapList({labels, tone = 'warning'}: {labels: string[]; tone?: Tone}) {
   );
 }
 
-/** Whether this person may approve: nobody who worked on it; where independence is required, nobody named in it either. */
+/** Whether this person may approve: nobody who worked on it; where independence is required, nobody named in its personnel either. */
 const mayApproveThis = (assessment: Assessment, userId: string | null) => userId !== null && !assessment.ineligibleApproverUserIds.includes(userId);
-const APPROVAL_LINE = {independent: 'Independent: nobody who took part or is named in it approves it', standard: 'Anyone who did not work on it'};
+const APPROVAL_LINE = {independent: 'Independent: nobody who worked on it or is named in it approves it', standard: 'Anyone who did not work on it'};
 
 /**
  * [101] The Assessment & board tab (spec F06, T06): where the entity stands against its schedule first, then the assessment
@@ -197,11 +197,11 @@ function SchedulePanel({entity, register, canStart, mayRecord, mayManage, keys}:
         error={save.error}
         saveLabel="Approve schedule"
         isSaveDisabled={values.firstDueOn === '' || Object.keys(changes).length === 0}>
-        <Text display="block">Saving approves the schedule in your name. A change applies from the next cycle: an assessment already started, or overdue, keeps its due date.</Text>
+        <Text display="block">Saving approves the schedule in your name. A change applies from the next cycle: an assessment already started, due soon or overdue keeps its due date.</Text>
         <DateInput label="First assessment due" description="Each later assessment is due on its anniversary." value={isoDate(values.firstDueOn)} onChange={(value) => setValues({...values, firstDueOn: value ?? ''})} isRequired />
         <CheckboxInput
           label="Independent approval"
-          description="Nobody who took part in an assessment, or is named among its responsible personnel, approves it. Switching it off applies from the next assessment."
+          description="Nobody who worked on an assessment, or is named among its responsible personnel, approves it. Switching it off applies from the next assessment."
           value={values.requiresIndependence}
           onChange={(value) => setValues({...values, requiresIndependence: value})}
         />
@@ -420,7 +420,7 @@ function CurrentAssessment({entity, assessment, evidence, people, userId, mayRec
         ))}
         {assessment.requiresIndependence && (
           <Text type="supporting" color="secondary">
-            Independence is required: anyone named here, now or before, cannot approve this assessment.
+            Independence is required: anyone named here when it is submitted cannot approve this assessment.
           </Text>
         )}
         <HStack>
