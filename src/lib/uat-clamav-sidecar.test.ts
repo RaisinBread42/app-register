@@ -62,6 +62,9 @@ const DAMAGE = {
   },
   'blank-secret-values': () => { configuration.secrets = configuration.secrets.map(({name}) => ({name, value: ''})); },
   'reset-scale': () => { template.scale = {minReplicas: 0, maxReplicas: 10}; },
+  'recompute-ephemeral-storage': () => {
+    for (const c of template.containers) c.resources = {...c.resources, ephemeralStorage: '8Gi'};
+  },
   'drop-secrets-then-unreadable': () => { configuration.secrets = []; },
 };
 if (args[0] === 'rest' && arg('--method') === 'GET') {
@@ -224,6 +227,12 @@ describe('[127] UAT ClamAV sidecar', () => {
     const result = run(uatApp(), 'drop-ingress');
     expect(result.code).toBe(1);
     expect(result.lines).toContain("::error::The PATCH changed the app's ingress. A person must check appreg-uat in the Azure portal: Ingress and Registries.");
+  });
+
+  it('an ephemeralStorage Azure recomputes after the PATCH (read-only) is no change: one PATCH, and the run passes', () => {
+    const result = run(uatApp([{...APP, resources: {...APP.resources, ephemeralStorage: '1Gi'}}]), 'recompute-ephemeral-storage');
+    expect({code: result.code, patches: patches(result.calls).length}).toEqual({code: 0, patches: 1});
+    expect(result.lines.filter((line) => line.startsWith('::warning::') || line.startsWith('::error::'))).toEqual([]);
   });
 
   it('with no container named app, it refuses: no PATCH and no secret read', () => {

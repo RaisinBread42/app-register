@@ -46,9 +46,10 @@ read_app() {
   az rest --method GET --url "$app_url" -o json
 }
 
-# The next three read the app's JSON on stdin. The app container, whole, or null when there is none.
+# The next three read the app's JSON on stdin. The app container as compared before and after the PATCH, or null when
+# there is none: whole, except resources.ephemeralStorage, which is read-only and Azure may recompute once clamav is added.
 app_container_of() {
-  jq -c --arg app "$APP_CONTAINER" '[.properties.template.containers[]? | select(.name == $app)][0]'
+  jq -c --arg app "$APP_CONTAINER" '[.properties.template.containers[]? | select(.name == $app) | del(.resources.ephemeralStorage)][0]'
 }
 
 scale_of() {
