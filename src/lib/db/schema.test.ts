@@ -248,6 +248,8 @@ const TABLES_0058 = ['app_package_file_skips', 'app_package_files'];
 const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
+/** [54] Score snapshots' write order under the app lock. */
+const SCORE_SNAPSHOT_COLUMNS_0060 = ['seq'];
 
 /**
  * Rollback files, newest first: the order they must run in. The migrator only
@@ -286,7 +288,8 @@ const ROLLBACK_0056 = '0056_not_affected.down.sql';
 const ROLLBACK_0057 = '0057_indirect_packages.down.sql';
 const ROLLBACK_0058 = '0058_package_files.down.sql';
 const ROLLBACK_0059 = '0059_yarn_lockfile.down.sql';
-const ROLLBACK_0060 = '0060_code_link.down.sql';
+const ROLLBACK_0060 = '0060_score_snapshot_seq.down.sql';
+const ROLLBACK_0061 = '0061_code_link.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -331,7 +334,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0061, ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -1106,7 +1109,7 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0058));
   });
 
-  it('[143] migration 0060 only widens the audit check for an application linked from its Code link; its rollback keeps every audit event and app', async () => {
+  it('[143] migration 0061 only widens the audit check for an application linked from its Code link; its rollback keeps every audit event and app', async () => {
     const check = async () => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = 'audit_events_action_allowed'`)).rows[0].definition;
     // The widened check keeps every action main has ([129]'s 0056), with the one for a link from a Code link.
     expect(await check()).toEqual(expect.stringContaining("'dependency.not_affected_withdrawn'"));
@@ -1119,7 +1122,7 @@ describe('database schema', () => {
       `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, to_value, note) values ($1, $2, now(), 'System', 'app.repository_linked', 'app', $3, $3, 'github', 'GitHub')`,
       [newId(), workspaceId, appId],
     );
-    await rollBackThrough(t, ROLLBACK_0060);
+    await rollBackThrough(t, ROLLBACK_0061);
     expect(await check()).not.toContain("'app.repository_linked'");
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'app.repository_linked'`)).rows[0].n).toBe(1);
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from apps where id = $1`, [appId])).rows[0].n).toBe(1);
@@ -1734,6 +1737,59 @@ describe('database schema', () => {
     expect(await resourceKinds()).toContain("'source_credential'");
   });
 
+  it('[54] migration 0060 numbers existing score snapshots by created_at, then computed_at, changing no other column, and new ones above them; its rollback drops only seq and keeps every snapshot', async () => {
+    const columns = async () =>
+      (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'score_snapshots'`)).rows.map((row) => row.column_name);
+    const insertSnapshot = (id: string, appId: string, score: number, computedAt: string, createdAt: string) =>
+      t.client.query(
+        `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
+         values ($1, $2, $3, $4, 'ok', 1, 1, 'v1', 'dependency_edit', $5, $6)`,
+        [id, t.workspaceId, appId, score, computedAt, createdAt],
+      );
+    const otherColumns = async () =>
+      (
+        await t.client.query(
+          `select id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at from score_snapshots order by id`,
+        )
+      ).rows;
+    const count = async () => (await t.client.query<{n: number}>(`select count(*)::int as n from score_snapshots`)).rows[0].n;
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    const keptId = newId();
+    await insertSnapshot(keptId, appId, 80, '2026-11-28T07:00:00Z', '2026-11-28T07:00:00Z');
+    const countBefore = await count();
+    expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
+
+    await rollBackThrough(t, ROLLBACK_0060);
+    expect(await columns()).not.toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
+    expect(await count()).toBe(countBefore);
+    // Safe to run twice: nothing it drops is still needed by a later line.
+    await t.client.exec(rollbackSql(ROLLBACK_0060));
+    expect(await count()).toBe(countBefore);
+
+    // Written in this order, but the second has the earlier created_at: the backfill follows created_at.
+    const firstId = newId();
+    const secondId = newId();
+    await insertSnapshot(firstId, appId, 100, '2026-11-28T10:00:00Z', '2026-11-28T09:00:00Z');
+    await insertSnapshot(secondId, appId, 90, '2026-11-28T11:00:00Z', '2026-11-28T08:00:00Z');
+    // Two written in one transaction share created_at: computed_at breaks the tie, ahead of id.
+    const [lowId, highId] = [newId(), newId()].sort();
+    await insertSnapshot(lowId, appId, 70, '2026-11-28T12:30:00Z', '2026-11-28T12:00:00Z');
+    await insertSnapshot(highId, appId, 60, '2026-11-28T12:10:00Z', '2026-11-28T12:00:00Z');
+    const before = await otherColumns();
+
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
+    expect(await otherColumns()).toEqual(before);
+    const ordered = await t.client.query<{id: string; seq: number}>(`select id, seq from score_snapshots where app_id = $1 order by seq`, [appId]);
+    expect(ordered.rows.map((row) => row.id)).toEqual([keptId, secondId, firstId, highId, lowId]);
+    const backfilled = (await t.client.query<{seq: number}>(`select max(seq)::int as seq from score_snapshots`)).rows[0].seq;
+
+    const newerId = newId();
+    await insertSnapshot(newerId, appId, 50, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+    const newer = await t.client.query<{seq: number}>(`select seq::int from score_snapshots where id = $1`, [newerId]);
+    expect(newer.rows[0].seq).toBeGreaterThan(backfilled);
+  });
+
   it('migration 0025 adds the relationships table, its audit actions and its idempotency resource; its rollback drops only that table and keeps the events', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const resourceKinds = async () =>
@@ -2003,7 +2059,7 @@ describe('database schema', () => {
   });
 
   it('every rollback names the hash of the migration file it undoes, so migrating again re-applies it', () => {
-    for (const file of [ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
+    for (const file of [ROLLBACK_0061, ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
       const migration = readFileSync(path.join(MIGRATIONS_FOLDER, file.replace('.down.sql', '.sql')));
       const down = readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
       expect(down, file).toContain(createHash('sha256').update(migration).digest('hex'));

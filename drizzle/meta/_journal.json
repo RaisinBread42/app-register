@@ -425,8 +425,15 @@
     {
       "idx": 60,
       "version": "7",
-      "when": 1796582928723,
-      "tag": "0060_code_link",
+      "when": 1796582900444,
+      "tag": "0060_score_snapshot_seq",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796584398807,
+      "tag": "0061_code_link",
       "breakpoints": true
     }
   ]
