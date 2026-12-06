@@ -1,4 +1,4 @@
-import {CONNECTED_SOURCE_KIND, MCP_PATH, SOURCE_SYNC_STATUS, SOURCE_SYNC_STATUSES, type ConnectedSourceKind, type SourceSyncStatus} from '@/lib/constants';
+import {CODE_LINK_RETRY_DAYS, CONNECTED_SOURCE_KIND, MCP_PATH, SOURCE_SYNC_STATUS, SOURCE_SYNC_STATUSES, type ConnectedSourceKind, type SourceSyncStatus} from '@/lib/constants';
 import type {AppsNamed, ConnectedSource} from './api-client';
 import {formatDateTime, timeAgo} from './register-view';
 
@@ -134,13 +134,16 @@ function namesLine({total, names}: AppsNamed): string {
 }
 
 /**
- * [143] Under a code host's Feeds: the active applications it cannot read, by name. Their Code link names a repository no
- * connected token can read, or they have code and no Code link at all. Empty for every other source, and when there are none.
+ * [143] Under a code host's Feeds: the active applications it cannot read, by name, and when their Code links are tried
+ * again. Their Code link names a repository no connected token can read, or they have code and no Code link at all.
+ * Empty for every other source, and when there are none.
  */
 export function codeLinkLines(source: Pick<ConnectedSource, 'codeLinksNotRead' | 'codeLinksMissing'>): string[] {
   const {codeLinksNotRead: notRead, codeLinksMissing: missing} = source;
   return [
-    ...(notRead && notRead.total > 0 ? [`${plural(notRead.total, 'Code link')} no connected token can read: ${namesLine(notRead)}`] : []),
+    ...(notRead && notRead.total > 0
+      ? [`${plural(notRead.total, 'Code link')} no connected token can read: ${namesLine(notRead)}`, `Tried again every ${CODE_LINK_RETRY_DAYS} days and when a token is added, or at once with Check now`]
+      : []),
     ...(missing && missing.total > 0 ? [`${plural(missing.total, 'application')} with no Code link: ${namesLine(missing)}`] : []),
   ];
 }

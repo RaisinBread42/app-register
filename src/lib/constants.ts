@@ -1675,6 +1675,11 @@ export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
  * it linked and moves on, so Code links no token can read never use a call other workspaces need.
  */
 export const DAILY_JOB_CODE_LINK_SHARE_MS = 90_000;
+/**
+ * [143] How long the daily read waits before it tries again a Code link it tried before (no token could read it), unless
+ * a token was connected since. Saving the application with a changed Code link, and Check now, try it at once.
+ */
+export const CODE_LINK_RETRY_DAYS = 7;
 /** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
 export const DAILY_JOB_NOT_REACHED = 'NotReached';
 /**

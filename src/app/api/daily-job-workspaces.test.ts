@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
+import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   APP_KIND,
@@ -22,6 +23,7 @@ import {
 } from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
+import {apps} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey, revokeApiKey} from '@/lib/services/api-keys';
@@ -141,6 +143,29 @@ describe('[110] the nightly job reads every workspace', () => {
       }
       return response;
     }) as typeof fetch);
+  }
+
+  /** [110] The injected clock: Date only is faked, and GitHub takes 20 s of the call's 240 s to answer each of `paths`. */
+  function twentySecondsEach(paths: string[]) {
+    vi.useFakeTimers({toFake: ['Date']});
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      if (paths.includes(String(input).replace(GITHUB_API_URL, ''))) {
+        vi.setSystemTime(Date.now() + 20_000);
+      }
+      return github.send(input, init);
+    }) as typeof fetch);
+  }
+
+  /** [110] The client on the paid plan with 16 more repositories, each taking 20 s of the call's 240 s: 12 fit in one call. */
+  async function clientTooBigForOneCall(): Promise<string[]> {
+    await setWorkspacePlan(t.db, client, PLAN.paid, SYSTEM_ACTOR);
+    const services = Array.from({length: 16}, (_, index) => `/repos/harbour-org/service-${index + 1}`);
+    for (const [index, path] of services.entries()) {
+      const app = await createApp(t.db, client, {name: `Harbour Service ${index + 1}`, kind: APP_KIND.inHouse, ownerId: rileyId});
+      await linkRepository(t.db, client, app.id, {provider: SOURCE_PROVIDER.github, owner: 'harbour-org', name: path.split('/').pop() as string, credentialId: clientCredentialId});
+    }
+    twentySecondsEach(services);
+    return services;
   }
 
   beforeEach(async () => {
@@ -361,20 +386,7 @@ describe('[110] the nightly job reads every workspace', () => {
 
   it('[110] a workspace too big for one call is read stalest first inside too: over three nights of a call and its retry, the default workspace and every one of its repositories are read each night', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    // The client is on the paid plan with 16 more repositories, each taking 20 s of the call's 240 s: 12 fit in one call.
-    await setWorkspacePlan(t.db, client, PLAN.paid, SYSTEM_ACTOR);
-    const services = Array.from({length: 16}, (_, index) => `/repos/harbour-org/service-${index + 1}`);
-    for (const [index, path] of services.entries()) {
-      const app = await createApp(t.db, client, {name: `Harbour Service ${index + 1}`, kind: APP_KIND.inHouse, ownerId: rileyId});
-      await linkRepository(t.db, client, app.id, {provider: SOURCE_PROVIDER.github, owner: 'harbour-org', name: path.split('/').pop() as string, credentialId: clientCredentialId});
-    }
-    vi.useFakeTimers({toFake: ['Date']});
-    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
-      if (services.includes(String(input).replace(GITHUB_API_URL, ''))) {
-        vi.setSystemTime(Date.now() + 20_000);
-      }
-      return github.send(input, init);
-    }) as typeof fetch);
+    const services = await clientTooBigForOneCall();
     const firstNight = Date.now();
     for (let night = 0; night < 3; night++) {
       vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
@@ -395,13 +407,7 @@ describe('[110] the nightly job reads every workspace', () => {
     for (const [index, path] of legacy.entries()) {
       await createApp(t.db, client, {name: `Harbour Legacy ${index + 1}`, kind: APP_KIND.inHouse, ownerId: rileyId, repositoryUrl: `https://github.com${path.replace('/repos', '')}`});
     }
-    vi.useFakeTimers({toFake: ['Date']});
-    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
-      if (legacy.includes(String(input).replace(GITHUB_API_URL, ''))) {
-        vi.setSystemTime(Date.now() + 20_000);
-      }
-      return github.send(input, init);
-    }) as typeof fetch);
+    twentySecondsEach(legacy);
     const firstNight = Date.now();
     for (let night = 0; night < 3; night++) {
       vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
@@ -411,6 +417,24 @@ describe('[110] the nightly job reads every workspace', () => {
       await callApi(jobKey, 'POST', '/api/sources/sync');
       expect(github.asked, `night ${night + 1}: the default workspace is read`).toContain('/repos/octo-org/portal');
     }
+  }, 60_000);
+
+  it('[143] review: a workspace too big for one call tries its Code links first, so one never tried neither keeps that workspace first every night nor is left untried, and the default workspace is read each night', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await clientTooBigForOneCall();
+    // Its Code link was set before Code links were linked: never tried.
+    const bookings = (await createApp(t.db, client, {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: rileyId, repositoryUrl: 'https://github.com/harbour-org/bookings'})).id;
+    const firstNight = Date.now();
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
+      github.asked.length = 0;
+      // The job's call, then its retry (replicaRetryLimit: 1).
+      await callApi(jobKey, 'POST', '/api/sources/sync');
+      await callApi(jobKey, 'POST', '/api/sources/sync');
+      expect(github.asked, `night ${night + 1}: the default workspace is read`).toContain('/repos/octo-org/portal');
+    }
+    const [app] = await t.db.select({lastAttemptAt: apps.codeLinkLastAttemptAt}).from(apps).where(eq(apps.id, bookings));
+    expect(app.lastAttemptAt, 'Harbour Bookings was tried').not.toBeNull();
   }, 60_000);
 
   it('[110] a workspace with nothing to read goes last in the sources sync, and one with nothing to check goes first in the health refresh', async () => {

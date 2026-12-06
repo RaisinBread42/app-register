@@ -160,12 +160,13 @@ describe('[143] Sources and syncing says each application is read from its Code 
   const codeHost = (fields: Partial<ConnectedSource>) =>
     source({id: 'cred-github', kind: CONNECTED_SOURCE_KIND.github, scope: 'Harbour repositories', appsFed: 3, codeLinksNotRead: {total: 0, names: []}, codeLinksMissing: {total: 0, names: []}, ...fields});
 
-  it("AC5: a GitHub or Azure DevOps row says it reads the repository in each application's Code link, counts the applications it feeds, and names those whose Code link no connected token can read", () => {
+  it("AC5: a GitHub or Azure DevOps row says it reads the repository in each application's Code link, counts the applications it feeds, and names those whose Code link no connected token can read, and when they are tried again", () => {
     const html = readable(page([codeHost({codeLinksNotRead: {total: 2, names: ['Harbour Bookings', 'Harbour Wiki']}})]));
 
     expect(html).toContain("The repository in each application's Code link, and its package file.");
     expect(html).toContain('3 applications');
     expect(html).toContain('2 Code links no connected token can read: Harbour Bookings, Harbour Wiki');
+    expect(html).toContain('Tried again every 7 days and when a token is added, or at once with Check now');
     expect(html).not.toContain('with no Code link');
   });
 
