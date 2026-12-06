@@ -352,7 +352,7 @@ GitHub Actions, with the composite action in this repository (no runtime to inst
 - uses: actions/checkout@v4
 # … build and deploy …
 - name: Tell App Register what was deployed
-  uses: RaisinBread42/app-register/.github/actions/deploy-report@ea45467eaf5285e6b032430f84902e7326a781be # a full commit SHA, never a branch
+  uses: RaisinBread42/app-register/.github/actions/deploy-report@66851b28572c578f326711e32813beb7dc40d2e9 # a full commit SHA, never a branch
   continue-on-error: true # a register outage never fails a deploy
   with:
     url: https://register.example.com
