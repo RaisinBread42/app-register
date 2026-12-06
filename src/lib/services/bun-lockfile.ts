@@ -10,7 +10,7 @@ import {isPlainObject} from './validation';
 /**
  * [134] Bun's text lockfile, bun.lock (Bun 1.2 and later): JSON that allows trailing commas. `workspaces[""]` is the
  * root project, with its dependency lists; `packages` maps each install path (`next`, `next/postcss` for a copy nested
- * under next) to `[resolution, registry, info, integrity]`, where `info` lists what it needs. A name is found the way
+ * under next) to `[resolution, …]` with one object, `info`, that lists what it needs (its place depends on the kind). A name is found the way
  * Node finds it: from the folder that needs it, then each enclosing one, then the top. The other workspaces are listed
  * as not read; a `link:`, `file:` or `workspace:` package is not checkable. Bun's binary bun.lockb is never read.
  * A file that is not this format, or names a package it does not describe, is refused whole.
@@ -170,10 +170,13 @@ function readPackageMap(packages: unknown, fail: (problem: string) => Validation
   }
   return new Map(
     Object.entries(packages).map(([path, value]) => {
-      if (!Array.isArray(value) || typeof value[0] !== 'string' || (value[2] !== undefined && !isPlainObject(value[2]))) {
+      if (!Array.isArray(value) || typeof value[0] !== 'string') {
         throw fail(`describes ${path} in a shape it cannot read`);
       }
-      return [path, {resolution: value[0], info: (value[2] ?? {}) as Record<string, unknown>}];
+      // Where its info is depends on the kind: a registry package [resolution, registry, info, integrity], a git one
+      // [resolution, info, tag], a tarball or folder [resolution, info], a workspace [resolution]: the one object after it.
+      const info = value.slice(1).find((item) => isPlainObject(item));
+      return [path, {resolution: value[0], info: (info ?? {}) as Record<string, unknown>}];
     }),
   );
 }

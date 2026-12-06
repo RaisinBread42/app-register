@@ -49,12 +49,14 @@ export async function chooseManifest(fetchFile: FetchFile, lastChanged: LastChan
   if (candidates.length === 0) {
     return packageJson === null ? null : {file: MANIFEST_FILE.packageJson, text: packageJson, otherLockfiles: [], packageJson, hasBinaryLockfile};
   }
+  // A bun.lockb beside another lockfile still gets its advice: bun.lock, not that other file, is what Bun would keep current.
+  const isBinaryNoted = (file: ManifestFile) => hasBinaryLockfile && file !== MANIFEST_FILE.bunLockfile;
   if (candidates.length === 1) {
-    return {...candidates[0], otherLockfiles: [], packageJson, hasBinaryLockfile: false};
+    return {...candidates[0], otherLockfiles: [], packageJson, hasBinaryLockfile: isBinaryNoted(candidates[0].file)};
   }
   const changed = await Promise.all(candidates.map(({file}) => lastChanged(file)));
   const newest = changed.reduce<number>((best, time, index) => ((time ?? -Infinity) > (changed[best] ?? -Infinity) ? index : best), 0);
-  return {...candidates[newest], otherLockfiles: candidates.filter((_, index) => index !== newest).map(({file}) => file), packageJson, hasBinaryLockfile: false};
+  return {...candidates[newest], otherLockfiles: candidates.filter((_, index) => index !== newest).map(({file}) => file), packageJson, hasBinaryLockfile: isBinaryNoted(candidates[newest].file)};
 }
 
 /** The lockfile package.json's `packageManager` names ("pnpm@9.15.0+sha512…"), or null for none, another tool, or no package.json. */

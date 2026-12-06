@@ -72,6 +72,8 @@ describe('[132] choosing a lockfile when a repository has several', () => {
     const binaryOnly = await read({files: {[BUN_BINARY_LOCKFILE]: '#!/usr/bin/env bun', [MANIFEST_FILE.packageJson]: '{"dependencies":{}}'}});
     expect(binaryOnly).toMatchObject({file: MANIFEST_FILE.packageJson, hasBinaryLockfile: true});
     expect(binaryOnly?.text).not.toContain('#!/usr/bin/env bun');
+    // Beside a stale package-lock.json, the bun.lockb still gets its advice.
+    expect(await read({files: {[BUN_BINARY_LOCKFILE]: '#!/usr/bin/env bun', [MANIFEST_FILE.npmLockfile]: NPM_LOCK}})).toMatchObject({file: MANIFEST_FILE.npmLockfile, hasBinaryLockfile: true});
   });
 
   it('edge: commit dates only are asked for when there are several lockfiles and no packageManager', async () => {

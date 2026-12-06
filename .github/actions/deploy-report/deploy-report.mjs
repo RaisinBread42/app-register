@@ -523,10 +523,11 @@ export function readBunLockfile(text) {
   }
   const packages = new Map(
     Object.entries(file.packages ?? {}).map(([path, value]) => {
-      if (!Array.isArray(value) || typeof value[0] !== 'string' || (value[2] !== undefined && !isPlain(value[2]))) {
+      if (!Array.isArray(value) || typeof value[0] !== 'string') {
         throw fail(`describes ${path} in a shape it cannot read`);
       }
-      return [path, {resolution: value[0], info: value[2] ?? {}}];
+      // A registry package keeps its info third, a git one or a tarball second: the one object after the resolution.
+      return [path, {resolution: value[0], info: value.slice(1).find((item) => isPlain(item)) ?? {}}];
     }),
   );
   const resolveBun = (name, from) => {
