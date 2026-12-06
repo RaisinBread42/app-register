@@ -265,6 +265,7 @@ const ROLLBACK_0050 = '0050_cima_security.down.sql';
 const ROLLBACK_0051 = '0051_cima_assessments.down.sql';
 const ROLLBACK_0052 = '0052_cima_reports.down.sql';
 const ROLLBACK_0053 = '0053_cima_calendar.down.sql';
+const ROLLBACK_0054 = '0054_cima_proposals.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -309,7 +310,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -1051,6 +1052,27 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
   });
 
+  it('[105] S04: migration 0054 only widens the pack keys for the preview packs and adds the migration columns to the change report, every row kept; its rollback drops just those columns and keeps the change rows', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'pack_changes'`)).rows.map((row) => row.column_name);
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const [entityId, packId, previewId] = [newId(), newId(), newId()];
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    const pack = `insert into control_packs (id, workspace_id, entity_id, pack_key, version, title, is_preview) values ($1, $2, $3, $4, 1, 'Pack', $5)`;
+    await t.client.query(pack, [packId, workspaceId, entityId, 'cima_cyber_2023', false]);
+    await t.client.query(pack, [previewId, workspaceId, entityId, 'cima_cyber_2026_proposal', true]);
+    await expect(t.client.query(pack, [newId(), workspaceId, entityId, 'cima_cyber_2099', true])).rejects.toThrow(/control_packs_pack_key_allowed/);
+    const change = `insert into pack_changes (id, workspace_id, entity_id, pack_id, control_ref, change, applicability) values ($1, $2, $3, $4, $5, 'changed', $6)`;
+    await t.client.query(change, [newId(), workspaceId, entityId, packId, 'CIMA-R1-6.2.1', null]);
+    expect((await t.client.query(`select applicability, is_approval_cleared from pack_changes`)).rows).toEqual([{applicability: null, is_approval_cleared: false}]);
+    await expect(t.client.query(change, [newId(), workspaceId, entityId, packId, 'CIMA-R1-6.5.1', 'maybe'])).rejects.toThrow(/pack_changes_applicability_allowed/);
+    await rollBackThrough(t, ROLLBACK_0054);
+    expect(await columns()).not.toContain('applicability');
+    expect(await columns()).not.toContain('is_approval_cleared');
+    expect((await t.client.query(`select control_ref from pack_changes`)).rows).toEqual([{control_ref: 'CIMA-R1-6.2.1'}]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from control_packs`)).rows[0].n).toBe(2);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await columns()).toEqual(expect.arrayContaining(['applicability', 'is_approval_cleared']));
+  });
   it('[102] S04: migration 0053 only adds the CIMA calendar tables and widens the audit and idempotency checks; a reminder goes once per task, recipient and offset, and its rollback drops just those tables and keeps every entity and audit event', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;

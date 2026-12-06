@@ -35,7 +35,7 @@ import {
 import {todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, auditEvents, entityAssets, evidenceAssets, evidenceControls, evidenceDownloadLinks, evidenceItems, evidenceMeasures, evidenceRetention, evidenceVersions, legalEntities, memberships, packControls, users} from '@/lib/db/schema';
+import {apps, auditEvents, controlPacks, entityAssets, evidenceAssets, evidenceControls, evidenceDownloadLinks, evidenceItems, evidenceMeasures, evidenceRetention, evidenceVersions, legalEntities, memberships, packControls, users} from '@/lib/db/schema';
 import type {Scanner} from '@/lib/clamav';
 import {checkEvidenceFile, type CheckedFile} from '@/lib/evidence-files';
 import {sha256Hex} from '@/lib/hash';
@@ -267,18 +267,26 @@ function idList(value: unknown, label: string): string[] {
   return [...new Set(value as string[])];
 }
 
-/** The control references of the entity's controls named by id (any loaded pack version); an unknown id is a 400. */
+/**
+ * The control references of the entity's controls named by id (any loaded in-force pack version), for evidence and
+ * findings; an unknown id is a 400. [105] T13, AC3: so is a control of a preview pack, a proposal not in force, so no
+ * regulator-facing report ever prints a draft reference as if it were in force.
+ */
 export async function controlRefsOf(db: AppDatabase, workspaceId: string, entityId: string, value: unknown): Promise<string[]> {
   const ids = idList(value, 'controlIds');
   const known = ids.filter(isUuid);
   const rows = known.length
     ? await db
-        .select({id: packControls.id, controlRef: packControls.controlRef})
+        .select({id: packControls.id, controlRef: packControls.controlRef, isPreview: controlPacks.isPreview})
         .from(packControls)
+        .innerJoin(controlPacks, eq(controlPacks.id, packControls.packId))
         .where(and(eq(packControls.workspaceId, workspaceId), eq(packControls.entityId, entityId), inArray(packControls.id, known)))
     : [];
   if (rows.length !== ids.length) {
     throw new ValidationError('controlIds must be controls of this legal entity');
+  }
+  if (rows.some((row) => row.isPreview)) {
+    throw new ValidationError('controlIds cannot name a control of a preview pack: it is a proposal, not in force');
   }
   return [...new Set(rows.map((row) => row.controlRef))].sort();
 }

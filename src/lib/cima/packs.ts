@@ -1,6 +1,8 @@
 import {
   LICENCE_TYPE,
+  LICENCE_TYPES,
   PACK_KEY,
+  PROPOSAL_TITLE_PREFIX,
   type ControlCadence,
   type ControlCoverage,
   type LicenceType,
@@ -9,6 +11,7 @@ import {
   type SourceClassification,
 } from '@/lib/constants';
 import cimaCyber2023Controls from './cima-cyber-2023.controls.json';
+import {PROPOSAL_2026_CONTROLS, VASP_PROPOSAL_2026_CONTROLS} from './proposals-2026';
 
 /**
  * [94] The control packs App Register can load for a legal entity, each a numbered version of its source clauses.
@@ -63,7 +66,31 @@ export const CIMA_CYBER_2023: PackDefinition = {
   controls: cimaCyber2023Controls as PackControlDefinition[],
 };
 
-/** The latest version of each pack. */
+/** [105] F13, C3: the 7 October 2026 consultation on Cybersecurity and Incident Reporting, a preview only (T13). */
+export const CIMA_CYBER_PROPOSAL_2026: PackDefinition = {
+  key: PACK_KEY.cimaCyberProposal2026,
+  version: 1,
+  title: `${PROPOSAL_TITLE_PREFIX}: Cybersecurity and Incident Reporting (October 2026 consultation)`,
+  isPreview: true,
+  excludedLicenceTypes: [LICENCE_TYPE.mutualFund, LICENCE_TYPE.privateFund],
+  exclusionNote: 'The draft keeps the exclusion of regulated mutual funds and private funds from its scope (Appendix I).',
+  controls: PROPOSAL_2026_CONTROLS,
+};
+
+/** [105] The VASP profile: the 7 October 2026 consultation on Cybersecurity for VASPs, for VASPs only, a preview only (T13). */
+export const CIMA_VASP_PROPOSAL_2026: PackDefinition = {
+  key: PACK_KEY.cimaVaspProposal2026,
+  version: 1,
+  title: `${PROPOSAL_TITLE_PREFIX}: VASP profile, Cybersecurity for VASPs (October 2026 consultation)`,
+  isPreview: true,
+  excludedLicenceTypes: LICENCE_TYPES.filter((type) => type !== LICENCE_TYPE.vasp),
+  exclusionNote: 'The draft is for virtual asset service providers only.',
+  controls: VASP_PROPOSAL_2026_CONTROLS,
+};
+
+/** The latest version of each pack: the in-force pack first, then the previews. */
 export const PACKS: Record<PackKey, PackDefinition> = {
   [PACK_KEY.cimaCyber2023]: CIMA_CYBER_2023,
+  [PACK_KEY.cimaCyberProposal2026]: CIMA_CYBER_PROPOSAL_2026,
+  [PACK_KEY.cimaVaspProposal2026]: CIMA_VASP_PROPOSAL_2026,
 };

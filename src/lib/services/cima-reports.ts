@@ -5,6 +5,7 @@ import {
   CONTROL_STATUS,
   EXERCISE_RESULT,
   PACK_STATUS,
+  PROPOSAL_CONTROL_REF_PREFIX,
   REDACTED,
   REPORT_BUNDLE_FILE,
   REPORT_COLUMN,
@@ -382,6 +383,14 @@ async function boardRows(db: AppDatabase, workspaceId: string, entityId: string,
   return [...assessments, ...decisions];
 }
 
+/**
+ * [105] T13, AC3: a finding's control references, less any of a preview pack. A finding can no longer be linked to a
+ * proposal, but an older or imported row could be, and a report never prints a draft reference as if it were in force.
+ */
+function inForceRefs(refs: string[]): string {
+  return refs.filter((ref) => !ref.startsWith(PROPOSAL_CONTROL_REF_PREFIX)).join(' ');
+}
+
 async function findingRows(db: AppDatabase, workspaceId: string, entityId: string, vault: Vault, now: Date): Promise<Row[]> {
   const findings = await listFindings(db, workspaceId, entityId, now);
   return findings.map((finding) => {
@@ -395,7 +404,7 @@ async function findingRows(db: AppDatabase, workspaceId: string, entityId: strin
         finding.owner?.name ?? NO_OWNER,
         orBlank(finding.dueOn),
         FINDING_STATUS_LABEL[finding.status],
-        finding.controlRefs.join(' '),
+        inForceRefs(finding.controlRefs),
         latest ? `${RETEST_RESULT_LABEL[latest.result]} ${latest.testedOn}` : '',
       ],
       gaps: finding.gaps.map((gap) => FINDING_GAP_LABEL[gap]),

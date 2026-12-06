@@ -27,7 +27,14 @@ export default async function CimaControlsPage({params}: {params: Promise<{entit
       mayManage={mayManage}
       owners={members}
       userId={user?.id ?? null}
-      keys={{load: crypto.randomUUID(), review: crypto.randomUUID(), publish: crypto.randomUUID(), change: keysFor(view.controls), approve: keysFor(view.controls)}}
+      keys={{
+        load: crypto.randomUUID(),
+        review: crypto.randomUUID(),
+        publish: crypto.randomUUID(),
+        change: keysFor(view.controls),
+        approve: keysFor(view.controls),
+        proposals: Object.fromEntries(view.available.filter((pack) => pack.isPreview).map((pack) => [pack.key, {load: crypto.randomUUID(), review: crypto.randomUUID()}])),
+      }}
     />
   );
 }
