@@ -81,6 +81,9 @@ function githubDeployLines({githubDeploy}: DependencyCheck): string[] {
   if (status === GITHUB_DEPLOY_READ.noLockfile) {
     return [`Did not record ${deploy}: its commit has no lockfile`];
   }
+  if (status === GITHUB_DEPLOY_READ.failed) {
+    return ['Production deploys on GitHub could not be read this time, so none was recorded: Check now again later'];
+  }
   return status === GITHUB_DEPLOY_READ.none
     ? ['No successful production deploy on GitHub, so none was recorded']
     : ["The token can't read Deployments, so production deploys on GitHub were not read: give it read-only Deployments access"];

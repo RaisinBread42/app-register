@@ -168,6 +168,9 @@ async function deploymentsAnswer(path: string, token: string, send: typeof fetch
  * `readRepositoryMetadata`, which refuses a token with write scopes.
  */
 export async function readProductionDeployment(owner: string, name: string, token: string, send: typeof fetch = fetch): Promise<ProductionDeploymentRead> {
+  if (!isRepositoryName(owner, name)) {
+    throw new SourceReadError('Not a GitHub owner and repository name');
+  }
   const base = `${repositoryPath(owner, name)}/deployments`;
   const listed = await deploymentsAnswer(`${base}?per_page=100`, token, send);
   if (listed === null) {
