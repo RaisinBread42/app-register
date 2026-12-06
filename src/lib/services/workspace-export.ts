@@ -89,10 +89,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaIncidentChronology,
   schema.cimaIncidentCorrections,
   schema.cimaIncidentNotifications,
-  // [95] The evidence vault (records, versions with their checksums, links to controls and assets, retention) and findings.
+  // [95] The evidence vault (records, every version with its checksum, size and scan result, links to controls and assets,
+  // the retention measures each was ever linked to, retention) and findings.
   schema.evidenceItems,
   schema.evidenceVersions,
   schema.evidenceControls,
+  schema.evidenceMeasures,
   schema.evidenceAssets,
   schema.evidenceRetention,
   schema.findings,
@@ -101,8 +103,9 @@ const WORKSPACE_TABLES: PgTable[] = [
 ];
 
 /**
- * [95] Evidence files never leave in an export: one may still wait for its malware scan or be quarantined, and a clean
- * one is downloaded from the vault (a short-lived link, an audit event). Its name, size and checksum are exported.
+ * [95] Evidence files never leave in an export: one may still wait for its malware scan or be quarantined, a clean one
+ * is downloaded from the vault (a short-lived link, an audit event), and at up to 4 MB each they would swell the ZIP,
+ * which is built in memory. Its name, size and checksum are exported.
  */
 const WITHHELD_COLUMNS = new Set<unknown>([schema.evidenceVersions.bytes]);
 
@@ -158,8 +161,9 @@ const readme = (exportedAt: Date) =>
     '',
     'Not included: password, API key and session token hashes, encrypted source tokens, signed-in sessions, AI agent',
     'connection requests, and stored Idempotency-Keys. Approving and disconnecting an AI agent are in the audit trail.',
-    'Evidence files are not in it either (evidence_versions has their name, size and SHA-256 checksum): download each',
-    'from the evidence vault. Evidence download links are left out: each download is in the audit trail.',
+    'Evidence files are not in it either: evidence_versions lists every version with its name, size, SHA-256 checksum',
+    'and malware scan result; download each from the evidence vault. Evidence download links are left out: each',
+    'download is in the audit trail.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 

@@ -2699,6 +2699,10 @@ export const OCTET_STREAM = 'application/octet-stream';
 export const DOWNLOAD_CSP = "default-src 'none'; sandbox";
 /** The longest evidence file name kept, after it is cleaned. */
 export const EVIDENCE_FILE_NAME_MAX_LENGTH = 120;
+/** The name kept for a file whose own name cleans down to nothing (one in another script, say): `evidence.pdf`. */
+export const EVIDENCE_FALLBACK_FILE_STEM = 'evidence';
+/** The part every Office Open XML file (DOCX, XLSX) has: a ZIP without it is not one. */
+export const OOXML_CONTENT_TYPES_PART = '[Content_Types].xml';
 export const EVIDENCE_TITLE_MAX_LENGTH = 200;
 export const EVIDENCE_TEXT_MAX_LENGTH = 1000;
 /** Most controls, or assets, one evidence record or finding links to. */

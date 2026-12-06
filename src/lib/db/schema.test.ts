@@ -92,6 +92,7 @@ const ALL_TABLES = [
   'evidence_controls',
   'evidence_download_links',
   'evidence_items',
+  'evidence_measures',
   'evidence_retention',
   'evidence_versions',
   'finding_controls',
@@ -179,7 +180,7 @@ const TABLES_0044 = ['cima_incident_affected', 'cima_incident_chronology', 'cima
 /** [97] CIMA providers, their linked apps, outsourcing arrangements and the arrangements' countries. */
 const TABLES_0045 = ['cima_arrangement_locations', 'cima_arrangements', 'cima_provider_apps', 'cima_providers'];
 /** [95] The CIMA evidence vault and findings. */
-const TABLES_0046 = ['evidence_assets', 'evidence_controls', 'evidence_download_links', 'evidence_items', 'evidence_retention', 'evidence_versions', 'finding_controls', 'finding_retests', 'findings'];
+const TABLES_0046 = ['evidence_assets', 'evidence_controls', 'evidence_download_links', 'evidence_items', 'evidence_measures', 'evidence_retention', 'evidence_versions', 'finding_controls', 'finding_retests', 'findings'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 

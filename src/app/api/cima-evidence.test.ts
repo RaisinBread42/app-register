@@ -36,6 +36,7 @@ import {
 import {openApiSpec} from '@/lib/api/openapi';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
 import {todayIn} from '@/lib/contract-dates';
+import {parseCsv} from '@/lib/csv';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, evidenceVersions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -49,6 +50,7 @@ import {createPerson} from '@/lib/services/people';
 import {removePersonalData} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
+import {readStoredZip} from '@/lib/zip';
 
 let t: TestDb;
 
@@ -74,6 +76,20 @@ const PDF_V2 = Buffer.from('%PDF-1.7\n1 0 obj << /Title (Harbour restore test, s
 const MALWARE_MARKER = 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE';
 const INFECTED_PDF = Buffer.from(`%PDF-1.7\n${MALWARE_MARKER}\n%%EOF\n`);
 const LOG = Buffer.from('2026-11-30 restore of the client database completed in 42 minutes\n');
+
+/** One stored part of a ZIP: its local file header (name length at byte 26, name from byte 30), then its content. */
+function zipPart(name: string, content: string): Buffer {
+  const header = Buffer.alloc(30);
+  const body = Buffer.from(content);
+  header.writeUInt32LE(0x04034b50, 0);
+  header.writeUInt32LE(body.length, 18);
+  header.writeUInt32LE(body.length, 22);
+  header.writeUInt16LE(Buffer.byteLength(name), 26);
+  return Buffer.concat([header, Buffer.from(name), body]);
+}
+/** A fictional DOCX: a ZIP holding [Content_Types].xml. A ZIP signature with anything after it is not one. */
+const DOCX = Buffer.concat([zipPart('[Content_Types].xml', '<Types/>'), zipPart('word/document.xml', '<w:document>Restore policy, fictional</w:document>')]);
+const ZIP_JUNK = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('MZ not really a document')]);
 const INSTREAM = Buffer.from('zINSTREAM\0', 'latin1');
 const NOT_FOUND_PAGE = 'NEXT_HTTP_ERROR_FALLBACK;404';
 /** Words the vault never uses about an entity: it keeps records, it does not judge them. */
@@ -293,12 +309,20 @@ describe('[95] CIMA evidence vault and findings', () => {
     expect((await eventsOf(id)).find((event) => event.action === AUDIT_ACTION.evidenceScanned)).toMatchObject({toValue: SCAN_STATUS.infected, actor: 'System'});
   });
 
-  it('T10 (AC2, AC7): legal hold blocks deleting the files; past its retention and off hold they can be deleted, and the checksum stays', async () => {
+  it('T10 (AC2, AC7): legal hold blocks deleting the files, and so does any measure the evidence was ever linked to (unlinking keeps it); past its retention and off hold they can be deleted, and the checksum stays', async () => {
     const controlId = await activate();
     await scanWithClamd();
+    // ADV-2: evidence never linked to a control has no retention period, so its files are kept.
+    const unlinked = (await add({file: fileOf('restore-2025.pdf', PDF), collectedOn: '2024-01-01', expiresOn: '2024-06-01'})).body.evidence.id;
+    const unlinkedDelete = await callApi(tokens.owner, 'POST', `${base()}/evidence/${unlinked}/delete-files`);
+    expect(unlinkedDelete.status).toBe(400);
+    expect(unlinkedDelete.body.error).toMatch(/never been linked to a control/);
     const id = (await add({file: fileOf('restore-2024.pdf', PDF), collectedOn: '2024-01-01', expiresOn: '2024-06-01', controlIds: [controlId]})).body.evidence.id;
     const deleteFiles = () => callApi(tokens.owner, 'POST', `${base()}/evidence/${id}/delete-files`);
     // No retention period for R1 yet: nothing is assumed, so the files are kept.
+    expect((await deleteFiles()).body.error).toMatch(/Set how long evidence is kept for R1/);
+    // ADV-1: removing the link does not shorten it: R1 still covers the files.
+    expect((await callApi(tokens.owner, 'PATCH', `${base()}/evidence/${id}`, {body: {controlIds: []}})).body.evidence.retention).toEqual({measures: ['R1'], unset: ['R1'], keptUntil: null});
     expect((await deleteFiles()).body.error).toMatch(/Set how long evidence is kept for R1/);
     expect((await callApi(tokens.owner, 'POST', `${base()}/evidence-retention`, {body: {measure: 'R1', retentionMonths: 1}})).status).toBe(200);
     expect((await evidence(id)).retention).toEqual({measures: ['R1'], unset: [], keptUntil: '2024-07-01'});
@@ -321,8 +345,18 @@ describe('[95] CIMA evidence vault and findings', () => {
     const controlId = await activate();
     const finding = (await openFinding({controlIds: [controlId]})).body.finding;
     expect(await control()).toMatchObject({status: CONTROL_STATUS.failed, openFindings: [{id: finding.id, title: 'Restore took longer than the RTO'}]});
+    // ADV-6: while it is open a contributor cannot take its control off (the control would stop reading failed); the compliance owner can, and the history keeps both values.
+    const setControls = (token: string, controlIds: string[]) => callApi(token, 'PATCH', `${base()}/findings/${finding.id}`, {body: {controlIds}});
+    expect((await setControls(tokens.contributor, [])).status).toBe(403);
+    expect((await control()).status).toBe(CONTROL_STATUS.failed);
+    expect((await setControls(tokens.owner, [])).status).toBe(200);
+    expect((await eventsOf(finding.id)).at(-1)).toMatchObject({action: AUDIT_ACTION.findingChanged, note: 'controlRefs', fromValue: CONTROL_REF, toValue: null});
+    expect((await setControls(tokens.contributor, [controlId])).status).toBe(200);
+    expect((await control()).status).toBe(CONTROL_STATUS.failed);
     const close = (token: string, id = finding.id) => callApi(token, 'POST', `${base()}/findings/${id}/close`);
     expect((await close(tokens.reviewer)).status).toBe(400);
+    // ADV-4: a retest is part of the trail a person signs: an API key cannot record one (so no Admin closes on a retest they recorded through a key).
+    expect((await callApi(keyA, 'POST', `${base()}/findings/${finding.id}/retests`, {body: {result: RETEST_RESULT.pass, testedOn: today}})).status).toBe(403);
     const retest = (result: string) => callApi(tokens.owner, 'POST', `${base()}/findings/${finding.id}/retests`, {body: {result, testedOn: today, note: 'Restore re-run'}});
     expect((await retest(RETEST_RESULT.fail)).status).toBe(201);
     expect((await close(tokens.reviewer)).status).toBe(400);
@@ -357,7 +391,11 @@ describe('[95] CIMA evidence vault and findings', () => {
     const traversal = await add({file: fileOf('../../etc/passwd/..\\restore "q4"\r\n.pdf', PDF)});
     expect(traversal.status).toBe(201);
     expect(traversal.body.evidence.current.fileName).toBe('restore _q4_.pdf');
-    expect((await add({file: fileOf('.pdf', PDF)})).status).toBe(400);
+    // ADV-8: a name that cleans down to nothing keeps the file, as evidence.<ext>.
+    expect((await add({file: fileOf('合规报告.pdf', PDF)})).body.evidence.current.fileName).toBe('evidence.pdf');
+    // A DOCX or XLSX is a ZIP holding [Content_Types].xml: a bare ZIP signature is not enough.
+    expect((await add({file: fileOf('policy.docx', ZIP_JUNK)})).body.error).toMatch(/not a DOCX file/);
+    expect((await add({file: fileOf('policy.docx', DOCX)})).status).toBe(201);
     expect((await add({file: fileOf('restore-log.txt', LOG)})).body.evidence.current).toMatchObject({contentType: 'text/plain', scanStatus: SCAN_STATUS.pending});
   });
 
@@ -410,10 +448,13 @@ describe('[95] CIMA evidence vault and findings', () => {
     expect(JSON.stringify(await t.db.select().from(auditEvents))).not.toContain(link.url.split('/').at(-1));
   });
 
-  it('AC5: an uploaded file alone never verifies a control: a person other than who added it, with the right role, must review the current version', async () => {
+  it('AC5: an uploaded file alone never verifies a control: a person other than who added it, with the right role, must review the current version, for every control it is linked to', async () => {
     const controlId = await activate();
     await scanWithClamd();
+    // ADV-3: evidence is added by a person signed in: an Admin's API key cannot add it (and then review it as someone else).
+    expect((await callApi(keyA, 'POST', `${base()}/evidence`, {body: {title: 'Backup restore test', collectedOn: today, expiresOn: addDaysIso(today, 365), url: 'https://hr.example.test/reviews/2026-q4'}})).status).toBe(403);
     const id = (await add({file: fileOf('restore-test.pdf', PDF), controlIds: [controlId]})).body.evidence.id;
+    expect((await callApi(keyA, 'POST', `${base()}/evidence/${id}/versions`, {body: {collectedOn: today, expiresOn: addDaysIso(today, 365), url: 'https://hr.example.test/reviews/2026-q4'}})).status).toBe(403);
     expect(await control()).toMatchObject({status: CONTROL_STATUS.pendingReview, evidence: EVIDENCE_STATE.current});
     const review = (token: string, version = 1) => callApi(token, 'POST', `${base()}/evidence/${id}/review`, {body: {version}});
     expect((await review(tokens.contributor)).status).toBe(403);
@@ -428,6 +469,16 @@ describe('[95] CIMA evidence vault and findings', () => {
     expect((await review(tokens.reviewer, 1)).body.error).toMatch(/Review the current version: version 2/);
     expect((await review(tokens.reviewer, 2)).status).toBe(200);
     expect((await review(tokens.reviewer, 2)).status).toBe(400);
+    // ADV-5: a review covers the controls it was given for. Linking another control clears it: both wait for a new review.
+    const other = (await controls()).find((row) => row.controlRef !== CONTROL_REF && row.status === CONTROL_STATUS.missingEvidence)!;
+    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/evidence/${id}`, {body: {controlIds: [controlId, other.id]}})).body.evidence.current.reviewedAt).toBeNull();
+    expect([(await control()).status, (await control(other.controlRef)).status]).toEqual([CONTROL_STATUS.pendingReview, CONTROL_STATUS.pendingReview]);
+    expect(await eventsOf(id)).toContainEqual(expect.objectContaining({action: AUDIT_ACTION.evidenceChanged, note: 'review', fromValue: '2', toValue: null}));
+    expect((await review(tokens.reviewer, 2)).status).toBe(200);
+    expect([(await control()).status, (await control(other.controlRef)).status]).toEqual([CONTROL_STATUS.verified, CONTROL_STATUS.verified]);
+    // Removing a link keeps the review.
+    expect((await callApi(tokens.contributor, 'PATCH', `${base()}/evidence/${id}`, {body: {controlIds: [controlId]}})).body.evidence.current.reviewedByName).toBe('Ivy Reviewer');
+    expect((await control()).status).toBe(CONTROL_STATUS.verified);
   });
 
   it('AC6: adding, changing, replacing, reviewing and archiving evidence, retention, exports and access changes are audit events; a field keeps its earlier and new value, free text only its name', async () => {
@@ -458,8 +509,15 @@ describe('[95] CIMA evidence vault and findings', () => {
       ['84', '96', 'R2'],
     ]);
     expect((await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.entityRoleGranted))).length).toBe(HOLDERS.length);
-    expect((await callApi(tokens.admin, 'GET', '/api/workspace/export')).status).toBe(200);
+    const exported = await callApi(tokens.admin, 'GET', '/api/workspace/export');
+    expect(exported.status).toBe(200);
     expect((await t.db.select().from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.workspaceExported))).length).toBe(1);
+    // The export accounts for every version (its checksum, size and scan result) without the file bytes, which come in [107]'s evidence bundle.
+    const versionsCsv = readStoredZip(Buffer.from(exported.body)).find((entry) => entry.name === 'evidence_versions.csv')!;
+    const [header, ...rows] = parseCsv(Buffer.from(versionsCsv.content).toString('utf8'));
+    expect(header).toEqual(expect.arrayContaining(['version', 'file_name', 'size_bytes', 'sha256', 'scan_status']));
+    expect(header).not.toContain('bytes');
+    expect(rows).toHaveLength(1);
   });
 
   it('AC7: retention is set per measure by the compliance owner, signed in; evidence is kept until its expiry plus that period, and nothing claims a fixed "five years"', async () => {
@@ -494,8 +552,10 @@ describe('[95] CIMA evidence vault and findings', () => {
     }
   });
 
-  it('AC8: uploads and downloads are rate-limited per person: past the limit a 429 with Retry-After, while someone else can still upload', async () => {
-    for (let upload = 0; upload < EVIDENCE_UPLOAD_RATE_LIMIT; upload += 1) {
+  it('AC8: uploads and downloads are rate-limited per person, refused uploads included: past the limit a 429 with Retry-After, while someone else can still upload', async () => {
+    // ADV-7: an upload counts before its file is decoded or checked, so a refused one counts too.
+    expect((await add({file: fileOf('scan.pdf', LOG)})).status).toBe(400);
+    for (let upload = 1; upload < EVIDENCE_UPLOAD_RATE_LIMIT; upload += 1) {
       expect((await add({file: fileOf(`log-${upload}.txt`, LOG)})).status).toBe(201);
     }
     const limited = await add({file: fileOf('one-more.txt', LOG)});

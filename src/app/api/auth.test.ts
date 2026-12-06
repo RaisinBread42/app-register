@@ -143,8 +143,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [100] An incident on it, with a drafted notification.
     const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
     const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
-    // [95] Evidence linked to its control, and a finding about it.
-    const evidence = (await api('POST', `/api/cima/entities/${entity.id}/evidence`, {title: 'Contoso access review', collectedOn: '2026-11-02', expiresOn: '2027-11-02', url: 'https://evidence.example.test/review', controlIds: [control.id]})).body.evidence;
+    // [95] Evidence linked to its control (added by A's Admin, signed in: an API key cannot add evidence), and a finding about it.
+    const evidence = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/evidence`, {body: {title: 'Contoso access review', collectedOn: '2026-11-02', expiresOn: '2027-11-02', url: 'https://evidence.example.test/review', controlIds: [control.id]}})).body.evidence;
     const finding = (await api('POST', `/api/cima/entities/${entity.id}/findings`, {title: 'Contoso stale accounts', severity: 'high', source: 'Internal audit', controlIds: [control.id]})).body.finding;
     a = {
       app: app.id,

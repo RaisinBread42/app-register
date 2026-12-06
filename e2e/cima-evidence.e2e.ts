@@ -72,8 +72,9 @@ test('an Admin adds evidence for a control and a file that waits for its malware
   await page.getByRole('button', {name: 'Add evidence'}).click();
   let dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Title'}).fill(EVIDENCE);
-  await dialog.getByRole('combobox', {name: 'Controls it is evidence for'}).click();
-  await page.getByPlaceholder('Search...').fill('6.5.1');
+  // A multi-selector's trigger is a button named by its label; its panel opens with a search field.
+  await dialog.getByRole('button', {name: 'Controls it is evidence for'}).click();
+  await page.getByRole('combobox', {name: 'Search options'}).fill('6.5.1');
   await page.getByRole('option', {name: /^Rule 6\.5\.1 ·/}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).click();
   await dialog.getByRole('textbox', {name: 'Link'}).fill('https://docs.example.test/outsourcing-review-2026');
@@ -83,7 +84,8 @@ test('an Admin adds evidence for a control and a file that waits for its malware
   await expect(page.getByRole('heading', {level: 2, name: '1 evidence record has gaps, of 1'})).toBeVisible();
   const row = page.getByRole('row').filter({hasText: EVIDENCE});
   await expect(row.getByText('Awaiting review')).toBeVisible();
-  await expect(row.getByText('No accountable owner')).toBeVisible();
+  // Its Owner cell says so (the Gaps cell lists it too).
+  await expect(row.getByRole('cell', {name: 'No accountable owner', exact: true})).toBeVisible();
 
   // Whoever added it never sees the review step on it.
   await page.getByRole('link', {name: EVIDENCE}).click();

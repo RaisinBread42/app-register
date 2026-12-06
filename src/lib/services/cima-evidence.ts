@@ -35,7 +35,7 @@ import {
 import {todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {apps, auditEvents, entityAssets, evidenceAssets, evidenceControls, evidenceDownloadLinks, evidenceItems, evidenceRetention, evidenceVersions, legalEntities, memberships, packControls, users} from '@/lib/db/schema';
+import {apps, auditEvents, entityAssets, evidenceAssets, evidenceControls, evidenceDownloadLinks, evidenceItems, evidenceMeasures, evidenceRetention, evidenceVersions, legalEntities, memberships, packControls, users} from '@/lib/db/schema';
 import type {Scanner} from '@/lib/clamav';
 import {checkEvidenceFile, type CheckedFile} from '@/lib/evidence-files';
 import {sha256Hex} from '@/lib/hash';
@@ -52,9 +52,11 @@ import {isPlainObject, optionalLine, optionalText, optionalWebUrl, atMost} from 
  * owner, classification, and versions: each a file kept in the database or a link, with its collection and expiry dates,
  * SHA-256 checksum and who added and who reviewed it. Replacing evidence adds a version; older ones keep their checksum.
  * A file waits for its malware scan (ClamAV) and is downloadable only once clean, through a short-lived link, as an
- * attachment; each download is an audit event. Only a person's review lets evidence verify a control. Archived, never
- * deleted; its files can be deleted only past its retention (set per measure) and never on legal hold. Every change is an
- * audit event: non-free-text fields with their earlier and new values, free text by field name only.
+ * attachment; each download is an audit event. Only a person's review lets evidence verify a control, and only for the
+ * controls it was reviewed for: linking another control asks for a new review. Evidence and its versions are added by a
+ * person signed in, never an API key (keys read and download). Archived, never deleted; its files can be deleted only
+ * past the retention of every measure it was ever linked to, and never on legal hold. Every change is an audit event:
+ * non-free-text fields with their earlier and new values, free text by field name only.
  */
 
 export type EvidenceVersionView = {
@@ -103,7 +105,10 @@ export type EvidenceView = {
   versions: EvidenceVersionView[];
   controlRefs: string[];
   assets: {id: string; name: string}[];
-  /** AC7: the measures its controls come from, how long they keep it, and until when; a measure with no period set keeps it until one is. */
+  /**
+   * AC7: every measure its controls have ever come from, those with no period set, and until when its files are kept (null
+   * while it was never linked to a control or a measure has no period: then they are kept until one is).
+   */
   retention: {measures: RetentionMeasure[]; unset: RetentionMeasure[]; keptUntil: string | null};
   gaps: EvidenceGap[];
   createdAt: Date;
@@ -133,6 +138,8 @@ const MONTHS_PER_YEAR = 12;
 const TOKEN_BYTES = 32;
 /** Free-text fields: the history names them, never their text. */
 const FREE_TEXT_FIELDS = ['title', 'source', 'scope'] as const;
+/** The history's name for a review cleared because another control was linked. */
+const REVIEW_FIELD = 'review';
 
 /** AC8: uploads and downloads per person (or API key), in this server's memory. */
 const allowUpload = createRateLimiter(EVIDENCE_UPLOAD_RATE_LIMIT, EVIDENCE_RATE_WINDOW_MS);
@@ -147,7 +154,14 @@ function assertWithinRate(allow: RateLimiter, actor: Actor, what: string): void 
   }
 }
 
-/** The signed-in person behind a decision (a review, a legal hold, a deletion, a retention period): never an API key. */
+/** AC8: an upload counts against the limit before its file is decoded or checked, so refused uploads count too. */
+function assertUploadWithinRate(input: VersionInput, actor: Actor): void {
+  if (input.file !== undefined && input.file !== null) {
+    assertWithinRate(allowUpload, actor, UPLOADS);
+  }
+}
+
+/** The signed-in person behind evidence or a decision (adding, a review, a legal hold, a deletion, a retention period): never an API key. */
 function person(actor: Actor): {userId: string; name: string} {
   if (!actor.userId) {
     throw new ForbiddenError('Only a person signed in to App Register can do that: a script or an API key cannot');
@@ -404,6 +418,24 @@ async function replaceLinks(tx: AppDatabase, owner: {workspaceId: string; entity
   }
 }
 
+/** AC7: remembers each retention measure the linked controls come from. A measure once linked is never forgotten. */
+async function recordMeasures(tx: AppDatabase, owner: {workspaceId: string; entityId: string; evidenceId: string}, controlRefs: string[], now: Date): Promise<void> {
+  if (controlRefs.length === 0) {
+    return;
+  }
+  const sources = await tx
+    .selectDistinct({sourceId: packControls.sourceId})
+    .from(packControls)
+    .where(and(eq(packControls.workspaceId, owner.workspaceId), eq(packControls.entityId, owner.entityId), inArray(packControls.controlRef, controlRefs)));
+  const measures = [...new Set(sources.map((row) => measureOf(row.sourceId)).filter((measure) => measure !== null))];
+  if (measures.length > 0) {
+    await tx
+      .insert(evidenceMeasures)
+      .values(measures.map((measure) => ({id: newId(), ...owner, measure, createdAt: now})))
+      .onConflictDoNothing();
+  }
+}
+
 function versionView(row: VersionRow, today: string): EvidenceVersionView {
   const {id, version, kind, collectedOn, expiresOn, url, fileName, contentType, sizeBytes, sha256, scanStatus, scannedAt, addedByUserId, addedByName, reviewedByUserId, reviewedByName, reviewedAt, filesDeletedAt, createdAt} = row;
   return {
@@ -443,7 +475,7 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
     .where(scope)
     .orderBy(desc(evidenceItems.createdAt), asc(evidenceItems.id));
   const itemIds = items.map((row) => row.item.id);
-  const [versions, controls, assets, retention, sources] = await Promise.all([
+  const [versions, controls, assets, retention, measureRows] = await Promise.all([
     versionsOf(db, workspaceId, itemIds),
     itemIds.length ? db.select().from(evidenceControls).where(and(eq(evidenceControls.workspaceId, workspaceId), inArray(evidenceControls.evidenceId, itemIds))) : [],
     itemIds.length
@@ -456,15 +488,14 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
           .orderBy(asc(apps.name))
       : [],
     listRetention(db, workspaceId, entityId),
-    db.selectDistinct({controlRef: packControls.controlRef, sourceId: packControls.sourceId}).from(packControls).where(and(eq(packControls.workspaceId, workspaceId), eq(packControls.entityId, entityId))),
+    itemIds.length ? db.select({evidenceId: evidenceMeasures.evidenceId, measure: evidenceMeasures.measure}).from(evidenceMeasures).where(and(eq(evidenceMeasures.workspaceId, workspaceId), inArray(evidenceMeasures.evidenceId, itemIds))) : [],
   ]);
-  const measureOfRef = new Map(sources.map((row) => [row.controlRef, measureOf(row.sourceId)]));
   const monthsOf = new Map(retention.map((row) => [row.measure, row.retentionMonths]));
   const evidence = items.map(({item, ownerName, ownerIsMember}) => {
     const own = versions.filter((row) => row.evidenceId === item.id).map((row) => versionView(row, today));
     const [current] = own;
     const controlRefs = controls.filter((row) => row.evidenceId === item.id).map((row) => row.controlRef).sort();
-    const measures = [...new Set(controlRefs.map((ref) => measureOfRef.get(ref)).filter((measure) => measure != null))].sort();
+    const measures = measureRows.filter((row) => row.evidenceId === item.id).map((row) => row.measure).sort();
     const unset = measures.filter((measure) => monthsOf.get(measure) == null);
     const longest = Math.max(0, ...measures.map((measure) => monthsOf.get(measure) ?? 0));
     const lastExpiry = own.map((version) => version.expiresOn).sort().at(-1)!;
@@ -523,8 +554,10 @@ export async function getEvidenceById(db: AppDatabase, workspaceId: string, evid
   return getEvidence(db, workspaceId, row.entityId, evidenceId);
 }
 
-/** AC1, AC3: a contributor (or the compliance owner, or an Admin) adds evidence: a file (it waits for its scan) or a link. */
+/** AC1, AC3: a contributor (or the compliance owner, or an Admin), signed in, adds evidence: a file (it waits for its scan) or a link. */
 export async function addEvidence(db: AppDatabase, workspaceId: string, entityId: string, input: EvidenceInput & VersionInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EvidenceView> {
+  person(actor);
+  assertUploadWithinRate(input, actor);
   const id = newId();
   await db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
@@ -533,9 +566,6 @@ export async function addEvidence(db: AppDatabase, workspaceId: string, entityId
       throw new ValidationError('Title is required');
     }
     const version = checkVersion(input, todayIn(entity.timeZone, now));
-    if (version.file) {
-      assertWithinRate(allowUpload, actor, UPLOADS);
-    }
     await tx.insert(evidenceItems).values({
       id,
       workspaceId,
@@ -551,9 +581,25 @@ export async function addEvidence(db: AppDatabase, workspaceId: string, entityId
     const owner = {workspaceId, entityId, evidenceId: id};
     await insertVersion(tx, owner, 1, version, actor, now);
     await replaceLinks(tx, owner, {controlRefs: fields.controlRefs ?? [], assetIds: fields.assetIds ?? []}, now);
+    await recordMeasures(tx, owner, fields.controlRefs ?? [], now);
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.evidenceAdded, subjectId: id, toValue: version.kind}, actor, now);
   });
   return getEvidence(db, workspaceId, entityId, id, now);
+}
+
+/** AC5: the current version's review no longer covers every linked control: it is cleared, and the history keeps which version lost it. */
+async function clearReview(tx: AppDatabase, workspaceId: string, evidenceId: string, actor: Actor, now: Date): Promise<void> {
+  const [current] = await tx
+    .select({id: evidenceVersions.id, version: evidenceVersions.version, reviewedAt: evidenceVersions.reviewedAt})
+    .from(evidenceVersions)
+    .where(eq(evidenceVersions.evidenceId, evidenceId))
+    .orderBy(desc(evidenceVersions.version))
+    .limit(1);
+  if (!current.reviewedAt) {
+    return;
+  }
+  await tx.update(evidenceVersions).set({reviewedByUserId: null, reviewedByName: null, reviewedAt: null}).where(eq(evidenceVersions.id, current.id));
+  await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.evidenceChanged, subjectId: evidenceId, note: REVIEW_FIELD, fromValue: String(current.version), toValue: null}, actor, now);
 }
 
 /** A field's value as the history keeps it: text, ids joined by spaces, or null for none. */
@@ -566,7 +612,9 @@ function historyValue(value: unknown): string | null {
 
 /**
  * AC1, AC6: changes the fields sent (a field left out keeps its value, so an owner who has left never blocks another
- * change). One audit event per changed field with its earlier and new value; free text by field name only.
+ * change). One audit event per changed field with its earlier and new value; free text by field name only. AC5: a review
+ * covers the controls it was given for, so linking another control clears the current version's review (an audit event)
+ * and every linked control waits for a new one. Removing a link keeps it.
  */
 export async function updateEvidence(db: AppDatabase, workspaceId: string, entityId: string, evidenceId: string, input: EvidenceInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EvidenceView> {
   await db.transaction(async (tx) => {
@@ -592,8 +640,14 @@ export async function updateEvidence(db: AppDatabase, workspaceId: string, entit
       return;
     }
     const {title, source, scope, ownerUserId, classification} = fields;
+    const owner = {workspaceId, entityId, evidenceId};
     await tx.update(evidenceItems).set({title, source, scope, ownerUserId, classification, updatedAt: now}).where(eq(evidenceItems.id, evidenceId));
-    await replaceLinks(tx, {workspaceId, entityId, evidenceId}, {controlRefs: fields.controlRefs, assetIds: fields.assetIds}, now);
+    await replaceLinks(tx, owner, {controlRefs: fields.controlRefs, assetIds: fields.assetIds}, now);
+    const addedRefs = (fields.controlRefs ?? []).filter((ref) => !before.controlRefs.includes(ref));
+    await recordMeasures(tx, owner, addedRefs, now);
+    if (addedRefs.length > 0) {
+      await clearReview(tx, workspaceId, evidenceId, actor, now);
+    }
     const freeText = changed.filter((key) => (FREE_TEXT_FIELDS as readonly string[]).includes(key));
     for (const key of changed.filter((name) => !freeText.includes(name))) {
       await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.evidenceChanged, subjectId: evidenceId, note: key, fromValue: historyValue(before[key]), toValue: historyValue(fields[key])}, actor, now);
@@ -605,15 +659,14 @@ export async function updateEvidence(db: AppDatabase, workspaceId: string, entit
   return getEvidence(db, workspaceId, entityId, evidenceId, now);
 }
 
-/** T10: replacing evidence adds a version (a file or a link, with its dates); every earlier version keeps its checksum. */
+/** T10: replacing evidence adds a version (a file or a link, with its dates), by a person signed in; every earlier version keeps its checksum. */
 export async function replaceEvidence(db: AppDatabase, workspaceId: string, entityId: string, evidenceId: string, input: VersionInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EvidenceView> {
+  person(actor);
+  assertUploadWithinRate(input, actor);
   await db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     await openItem(tx, workspaceId, entityId, evidenceId);
     const version = checkVersion(input, todayIn(entity.timeZone, now));
-    if (version.file) {
-      assertWithinRate(allowUpload, actor, UPLOADS);
-    }
     const [latest] = await tx.select({version: evidenceVersions.version}).from(evidenceVersions).where(eq(evidenceVersions.evidenceId, evidenceId)).orderBy(desc(evidenceVersions.version)).limit(1);
     const next = latest.version + 1;
     await insertVersion(tx, {workspaceId, entityId, evidenceId}, next, version, actor, now);
@@ -698,8 +751,9 @@ export async function setLegalHold(db: AppDatabase, workspaceId: string, entityI
 
 /**
  * AC7, T10: the compliance owner (or an Admin), signed in, deletes the stored files of every version once the evidence is
- * past its retention: never on legal hold, never while a measure its controls come from has no retention period set. The
- * records, their checksums and the history stay, and the evidence is archived. Deleting again is a 400.
+ * past the longest retention of every measure it was ever linked to: never on legal hold, never for evidence never linked
+ * to a control, never while one of its measures has no retention period set. The records, their checksums and the history
+ * stay, and the evidence is archived. Deleting again is a 400.
  */
 export async function deleteEvidenceFiles(db: AppDatabase, workspaceId: string, entityId: string, evidenceId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EvidenceView> {
   person(actor);
@@ -709,13 +763,16 @@ export async function deleteEvidenceFiles(db: AppDatabase, workspaceId: string, 
     if (item.isOnLegalHold) {
       throw new ValidationError('This evidence is on legal hold: its files cannot be deleted');
     }
-    const view = (await evidenceViews(tx, workspaceId, entityId, now, [evidenceId])).evidence[0];
-    if (view.retention.unset.length > 0) {
-      throw new ValidationError(`Set how long evidence is kept for ${view.retention.unset.join(' and ')} first: until then its files are kept`);
+    const {retention} = (await evidenceViews(tx, workspaceId, entityId, now, [evidenceId])).evidence[0];
+    if (retention.measures.length === 0) {
+      throw new ValidationError('This evidence has never been linked to a control, so no retention period covers it: its files are kept');
+    }
+    if (retention.unset.length > 0) {
+      throw new ValidationError(`Set how long evidence is kept for ${retention.unset.join(' and ')} first: until then its files are kept`);
     }
     const today = todayIn(entity.timeZone, now);
-    if (view.retention.keptUntil !== null && view.retention.keptUntil >= today) {
-      throw new ValidationError(`Its files are kept until ${view.retention.keptUntil}: they can be deleted after that`);
+    if (retention.keptUntil !== null && retention.keptUntil >= today) {
+      throw new ValidationError(`Its files are kept until ${retention.keptUntil}: they can be deleted after that`);
     }
     const deleted = await tx
       .update(evidenceVersions)

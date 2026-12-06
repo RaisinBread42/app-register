@@ -42,7 +42,7 @@ param cognitoClientId string = ''
 @description('[82] The managed-login host name, e.g. name.auth.eu-west-2.amazoncognito.com (the Domain output). Not a secret.')
 param cognitoDomain string = ''
 
-@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. Off by default: it needs 1 vCPU and 2 GiB more, which raises the UAT bill, so turning it on is a product-owner decision. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
+@description('[95] C5: run ClamAV (clamd) beside the app, so uploaded CIMA evidence files are scanned for malware over localhost:3310. Off by default: it needs 1.5 vCPU and 3 GiB more (ClamAV documents 3 GiB as its minimum; the replica becomes 1.75 vCPU and 3.5 GiB), which raises the UAT bill, so turning it on is a product-owner decision. Off, every uploaded file waits for its scan and cannot be downloaded or reviewed.')
 param clamavEnabled bool = false
 
 @description('[95] The ClamAV image, pinned to a version. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
@@ -191,7 +191,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
         {
           name: 'clamav'
           image: clamavImage
-          resources: {cpu: json('1.0'), memory: '2Gi'}
+          resources: {cpu: json('1.5'), memory: '3Gi'}
         }
       ] : [])
       // Exactly one replica: always on so the first page load is fast (no cold start),

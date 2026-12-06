@@ -83,7 +83,7 @@ const IN_WRITE = {isLocked: true};
 /** Free-text fields: the history names them, never their text. */
 const FREE_TEXT_FIELDS = ['title', 'source', 'action', 'closureRationale'] as const;
 
-/** The signed-in person behind a decision (closing a finding, writing its rationale): never an API key. */
+/** The signed-in person behind the trail (a retest, a rationale) or a decision (closing a finding): never an API key. */
 function person(actor: Actor): {userId: string; name: string} {
   if (!actor.userId) {
     throw new ForbiddenError('Only a person signed in to App Register can do that: a script or an API key cannot');
@@ -325,8 +325,10 @@ function historyValue(value: unknown): string | null {
 
 /**
  * Changes the fields sent of an open finding (a field left out keeps its value). Writing a closure rationale needs a
- * signed-in person, who is recorded as its writer: someone else approves it by closing the finding. One audit event per
- * changed field with its earlier and new value; free text by field name only.
+ * signed-in person, who is recorded as its writer: someone else approves it by closing the finding. A contributor can only
+ * add controls to an open finding: taking one off needs the approve role too (so the compliance owner or an Admin), so
+ * nobody clears a failed control by unlinking it. One audit event per changed field with its earlier and new
+ * value; free text by field name only.
  */
 export async function updateFinding(db: AppDatabase, workspaceId: string, entityId: string, findingId: string, input: FindingInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<FindingView> {
   const writer = input.closureRationale === undefined ? null : person(actor);
@@ -350,6 +352,9 @@ export async function updateFinding(db: AppDatabase, workspaceId: string, entity
     if (changed.length === 0) {
       return;
     }
+    if (before.controlRefs.some((ref) => fields.controlRefs !== undefined && !fields.controlRefs.includes(ref))) {
+      await assertEntityAccess(tx, workspaceId, entityId, caller, ENTITY_ACTION.approve, IN_WRITE);
+    }
     const {title, severity, source, action, ownerUserId, dueOn, closureRationale} = fields;
     const rationaleBy = writer && changed.includes('closureRationale') ? rationaleWriter(closureRationale ? writer : null, now) : {};
     await tx.update(findings).set({title, severity, source, action, ownerUserId, dueOn, closureRationale, ...rationaleBy, updatedAt: now}).where(eq(findings.id, findingId));
@@ -366,8 +371,9 @@ export async function updateFinding(db: AppDatabase, workspaceId: string, entity
 }
 
 /**
- * T10: records a retest of an open finding: pass or fail, the day it was done (not in the future, not before the finding
- * was opened), a note and, optionally, evidence of it from this entity's vault.
+ * T10: a person signed in records a retest of an open finding (never an API key: a passing retest is what lets someone
+ * else close it): pass or fail, the day it was done (not in the future, not before the finding was opened), a note and,
+ * optionally, evidence of it from this entity's vault.
  */
 export async function recordRetest(
   db: AppDatabase,
@@ -379,6 +385,7 @@ export async function recordRetest(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<FindingView> {
+  const tester = person(actor);
   const result = RETEST_RESULTS.find((allowed) => allowed === input.result);
   if (!result) {
     throw new ValidationError(`result must be one of: ${RETEST_RESULTS.join(', ')}`);
@@ -402,8 +409,8 @@ export async function recordRetest(
       testedOn,
       note,
       evidenceId,
-      recordedByUserId: actor.userId ?? null,
-      recordedByName: actor.name,
+      recordedByUserId: tester.userId,
+      recordedByName: tester.name,
       createdAt: now,
     });
     await tx.update(findings).set({updatedAt: now}).where(eq(findings.id, findingId));

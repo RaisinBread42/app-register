@@ -1,5 +1,5 @@
 {
-  "id": "9813a112-bcbf-4ea4-ae11-99c601680e82",
+  "id": "73d3f027-08f8-46ea-93fe-5e227479e8e1",
   "prevId": "47748939-ed23-489b-8155-d5f2d3881130",
   "version": "7",
   "dialect": "postgresql",
@@ -7473,6 +7473,101 @@
         "evidence_items_classification_allowed": {
           "name": "evidence_items_classification_allowed",
           "value": "\"evidence_items\".\"classification\" in ('public', 'internal', 'confidential', 'restricted')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.evidence_measures": {
+      "name": "evidence_measures",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure": {
+          "name": "measure",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_measures_workspace_id_workspaces_id_fk": {
+          "name": "evidence_measures_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_measures",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_measures_evidence_fk": {
+          "name": "evidence_measures_evidence_fk",
+          "tableFrom": "evidence_measures",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_measures_evidence_measure_unique": {
+          "name": "evidence_measures_evidence_measure_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "evidence_id",
+            "measure"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_measures_measure_allowed": {
+          "name": "evidence_measures_measure_allowed",
+          "value": "\"evidence_measures\".\"measure\" in ('R1', 'R2')"
         }
       },
       "isRLSEnabled": false

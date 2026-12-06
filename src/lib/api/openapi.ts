@@ -3249,7 +3249,7 @@ export const openApiSpec = {
         },
       },
       post: {
-        summary: '[95] Add evidence (compliance owner or contributor): a link, or a file kept in the database. A file waits for its malware scan and cannot be downloaded until it is clean. An audit event',
+        summary: '[95] Add evidence (compliance owner or contributor, signed in: an API key gets 403): a link, or a file kept in the database. A file waits for its malware scan and cannot be downloaded until it is clean. Uploads count against the limit before the file is checked. An audit event',
         description:
           `A file is sent as base64 (contentBase64) with its name: at most ${EVIDENCE_FILE_MAX_BYTES / BYTES_PER_MB} MB, one of ${EVIDENCE_FILE_EXTENSIONS.join(', ')}, and its bytes must match its type. ` +
           `Its name is cleaned (no path). At most ${EVIDENCE_UPLOAD_RATE_LIMIT} uploads per person every ${EVIDENCE_RATE_WINDOW_MS / 60_000} minutes (429). ` +
@@ -3282,7 +3282,7 @@ export const openApiSpec = {
         responses: {200: json(strict({evidence: ref('Evidence')}), 'Evidence'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
       patch: {
-        summary: '[95] Change the fields sent of open evidence (compliance owner or contributor); a field left out keeps its value. An audit event per field changed, with its earlier and new value (free text by name only). Archived evidence is a 400',
+        summary: "[95] Change the fields sent of open evidence (compliance owner or contributor); a field left out keeps its value. Linking another control clears the current version's review, so every linked control waits for a new one; removing a link keeps it. An audit event per field changed, with its earlier and new value (free text by name only). Archived evidence is a 400",
         parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(evidenceInput)}}},
         responses: {200: json(strict({evidence: ref('Evidence')}), 'Changed'), ...entityErrors},
@@ -3290,7 +3290,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/evidence/{evidenceId}/versions': {
       post: {
-        summary: '[95] Replace the evidence with a new version (a link or a file, with its dates); every earlier version keeps its checksum. A file waits for its malware scan. An audit event',
+        summary: '[95] Replace the evidence with a new version (a link or a file, with its dates), signed in (an API key gets 403); every earlier version keeps its checksum. A file waits for its malware scan. An audit event',
         parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
         requestBody: {
           required: true,
@@ -3324,7 +3324,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/evidence/{evidenceId}/delete-files': {
       post: {
-        summary: '[95] Delete the stored files of the evidence once past its retention (compliance owner, signed in): refused on legal hold, and while a measure of its controls has no retention period. The records, checksums and history stay; the evidence is archived. A repeat is a 400',
+        summary: '[95] Delete the stored files of the evidence once past its retention (compliance owner, signed in): refused (400) on legal hold, for evidence never linked to a control, while a measure it was ever linked to has no retention period (unlinking keeps the measure), and until the longest of those periods has passed since it expired. The records, checksums and history stay; the evidence is archived. A repeat is a 400',
         parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
         responses: {200: json(strict({evidence: ref('Evidence')}), 'Files deleted'), ...entityErrors},
       },
@@ -3384,7 +3384,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/findings/{findingId}': {
       patch: {
-        summary: '[95] Change the fields sent of an open finding (compliance owner or contributor). A closure rationale needs a signed-in person, recorded as its writer. An audit event per field changed. A closed finding is a 400',
+        summary: '[95] Change the fields sent of an open finding (compliance owner or contributor). A closure rationale needs a signed-in person, recorded as its writer. A contributor can only add controls: taking one off needs the compliance owner or a tenant admin (403). An audit event per field changed. A closed finding is a 400',
         parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({...findingInput, closureRationale: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH}})}}},
         responses: {200: json(strict({finding: ref('Finding')}), 'Changed'), ...entityErrors},
@@ -3392,7 +3392,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/findings/{findingId}/retests': {
       post: {
-        summary: '[95] Record a retest of an open finding: pass or fail, the day it was done (not in the future, not before the finding was opened), a note and optional evidence of this entity. An audit event',
+        summary: '[95] Record a retest of an open finding, signed in (an API key gets 403): pass or fail, the day it was done (not in the future, not before the finding was opened), a note and optional evidence of this entity. An audit event',
         parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
         requestBody: {
           required: true,

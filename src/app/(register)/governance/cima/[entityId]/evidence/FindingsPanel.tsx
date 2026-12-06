@@ -80,9 +80,17 @@ function changedFinding(values: FindingForm, before: FindingForm): FindingInput 
   };
 }
 
-type FieldsProps = {values: FindingForm; onChange: (values: FindingForm) => void; owners: PersonRef[]; controls: ControlOption[]; isNew: boolean};
+type FieldsProps = {
+  values: FindingForm;
+  onChange: (values: FindingForm) => void;
+  owners: PersonRef[];
+  controls: ControlOption[];
+  isNew: boolean;
+  /** Controls this person cannot take off an open finding: only the approve role can. */
+  lockedControlIds?: string[];
+};
 
-function FindingFields({values, onChange, owners, controls, isNew}: FieldsProps) {
+function FindingFields({values, onChange, owners, controls, isNew, lockedControlIds = []}: FieldsProps) {
   const set =
     <K extends keyof FindingForm>(key: K) =>
     (value: FindingForm[K]) =>
@@ -97,8 +105,8 @@ function FindingFields({values, onChange, owners, controls, isNew}: FieldsProps)
       <DateInput label="Due on" value={isoDate(values.dueOn)} onChange={(value) => set('dueOn')(value ?? '')} hasClear isOptional />
       <MultiSelector
         label="Controls it is about"
-        description="Each reads as failed while the finding is open."
-        options={controls.map((control) => ({value: control.id, label: control.label}))}
+        description={lockedControlIds.length > 0 ? 'Each reads as failed while the finding is open. Only the compliance owner can take one off.' : 'Each reads as failed while the finding is open.'}
+        options={controls.map((control) => ({value: control.id, label: control.label, disabled: lockedControlIds.includes(control.id)}))}
         value={values.controlIds}
         onChange={set('controlIds')}
         triggerDisplay="count"
@@ -320,7 +328,7 @@ function FindingDrawer({entity, finding, evidence, controls, owners, userId, tod
         />
       </VStack>
       <EditDialog title="Change details" subtitle={finding.title} isOpen={dialog === FINDING_DIALOG.edit} onClose={close} onSave={() => step.run(() => updateFindingAction(keys.edit, entity.id, finding.id, changes), close)} isSaving={step.isPending} error={step.error} isSaveDisabled={values.title.trim() === '' || values.source.trim() === '' || Object.keys(changes).length === 0}>
-        <FindingFields values={values} onChange={setValues} owners={owners} controls={controls} isNew={false} />
+        <FindingFields values={values} onChange={setValues} owners={owners} controls={controls} isNew={false} lockedControlIds={mayApprove ? [] : before.controlIds} />
       </EditDialog>
       <EditDialog
         title="Record a retest"

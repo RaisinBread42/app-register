@@ -2569,6 +2569,27 @@ export const evidenceControls = pgTable(
   ],
 );
 
+/**
+ * [95] AC7: every retention measure (R1, R2) an evidence record has ever been linked to through a control. Kept when the
+ * link is removed, so unlinking a control never shortens how long its files are kept.
+ */
+export const evidenceMeasures = pgTable(
+  'evidence_measures',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    measure: text('measure').$type<RetentionMeasure>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'evidence_measures_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    unique('evidence_measures_evidence_measure_unique').on(t.evidenceId, t.measure),
+    check('evidence_measures_measure_allowed', oneOf(t.measure, RETENTION_MEASURES)),
+  ],
+);
+
 /** [95] AC1: an asset of the same entity an evidence record is about. */
 export const evidenceAssets = pgTable(
   'evidence_assets',

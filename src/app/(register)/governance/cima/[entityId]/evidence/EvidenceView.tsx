@@ -243,6 +243,8 @@ function EvidenceDrawer({entity, evidence, controls, controlLabel, assets, owner
   // Nobody reviews what they added; a file waits for a clean scan; an expired version is replaced, not reviewed.
   const mayReviewThis = isOpen && mayApprove && !current.reviewedAt && current.addedByUserId !== userId && isUsable && current.state === EVIDENCE_STATE.current;
   const hasKeptFiles = evidence.versions.some((row) => row.kind === EVIDENCE_KIND.file && !row.filesDeletedAt);
+  // AC7: past the retention of every measure it was ever linked to (none unset), and off legal hold.
+  const isPastRetention = evidence.retention.keptUntil !== null && evidence.retention.keptUntil < today && !evidence.isOnLegalHold;
   const changes = changedDetails(details, before);
   const show = (next: StepDialog) => {
     step.clearError();
@@ -272,7 +274,7 @@ function EvidenceDrawer({entity, evidence, controls, controlLabel, assets, owner
           {isOpen && mayRecord && <Button label="Add a new version" variant={mayReviewThis ? 'secondary' : 'primary'} onClick={() => show(STEP_DIALOG.version)} />}
           {isOpen && mayRecord && <Button label="Change details" variant="secondary" onClick={() => (setDetails(before), show(STEP_DIALOG.details))} />}
           {mayManage && <Button label={evidence.isOnLegalHold ? 'Take off legal hold' : 'Put on legal hold'} variant="secondary" onClick={() => (setHoldReason(''), show(STEP_DIALOG.hold))} />}
-          {mayManage && hasKeptFiles && !evidence.isOnLegalHold && <Button label="Delete stored files" variant="secondary" onClick={() => show(STEP_DIALOG.deleteFiles)} />}
+          {mayManage && hasKeptFiles && isPastRetention && <Button label="Delete stored files" variant="secondary" onClick={() => show(STEP_DIALOG.deleteFiles)} />}
           {isOpen && mayRecord && <Button label="Archive" variant="secondary" onClick={() => show(STEP_DIALOG.archive)} />}
         </HStack>
         {isOpen && (
@@ -359,7 +361,8 @@ function VersionsTable({entityId, evidence}: {entityId: string; evidence: Eviden
               </Link>
             ) : (
               <VStack gap={0.5}>
-                {row.isDownloadable ? <Link href={cimaEvidenceDownloadRoute(entityId, evidence.id, row.version)}>{`Download ${row.fileName}`}</Link> : <Text>{row.fileName}</Text>}
+                {/* A plain page load: nothing prefetches the single-use link, so no download is recorded that nobody made. */}
+                {row.isDownloadable ? <Link onClick={() => window.location.assign(cimaEvidenceDownloadRoute(entityId, evidence.id, row.version))}>{`Download ${row.fileName}`}</Link> : <Text>{row.fileName}</Text>}
                 <Text type="supporting" color="secondary">
                   {`${fileSizeLabel(row.sizeBytes ?? 0)} · SHA-256 ${row.sha256}`}
                 </Text>

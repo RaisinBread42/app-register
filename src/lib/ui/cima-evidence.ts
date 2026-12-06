@@ -101,11 +101,11 @@ export function retentionLine(period: RetentionPeriod): string {
   return period.retentionMonths === null ? `${measure}: not set. Files of evidence for its controls are kept until it is.` : `${measure}: ${period.retentionMonths} months after the evidence expires`;
 }
 
-/** How long one record's files are kept, from the measures of its controls. */
+/** How long one record's files are kept, from every measure its controls have ever come from. */
 export function keptUntilLine(evidence: Evidence): string {
   const {measures, unset, keptUntil} = evidence.retention;
+  if (measures.length === 0) return 'Kept: it has never been linked to a control, so no retention period covers it yet and its files cannot be deleted';
   if (unset.length > 0) return `Kept until a retention period is set for: ${unset.map((measure) => CIMA_SOURCE_LABEL[measure]).join(', ')}`;
-  if (measures.length === 0) return 'No retention applies: it is linked to no control';
   return keptUntil ? `Kept until ${formatDate(keptUntil)}` : 'Kept until a retention period is set';
 }
 

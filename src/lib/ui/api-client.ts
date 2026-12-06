@@ -1041,6 +1041,7 @@ export type Evidence = {
   versions: EvidenceVersion[];
   controlRefs: string[];
   assets: {id: string; name: string}[];
+  /** AC7: every measure its controls have ever come from (kept when a link is removed), those with no period, and until when. */
   retention: {measures: RetentionMeasure[]; unset: RetentionMeasure[]; keptUntil: string | null};
   gaps: EvidenceGap[];
   createdAt: string;

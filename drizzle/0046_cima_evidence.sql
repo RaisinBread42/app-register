@@ -56,6 +56,17 @@ CREATE TABLE "evidence_items" (
 	CONSTRAINT "evidence_items_classification_allowed" CHECK ("evidence_items"."classification" in ('public', 'internal', 'confidential', 'restricted'))
 );
 --> statement-breakpoint
+CREATE TABLE "evidence_measures" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"workspace_id" uuid NOT NULL,
+	"entity_id" uuid NOT NULL,
+	"evidence_id" uuid NOT NULL,
+	"measure" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "evidence_measures_evidence_measure_unique" UNIQUE("evidence_id","measure"),
+	CONSTRAINT "evidence_measures_measure_allowed" CHECK ("evidence_measures"."measure" in ('R1', 'R2'))
+);
+--> statement-breakpoint
 CREATE TABLE "evidence_retention" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"workspace_id" uuid NOT NULL,
@@ -181,6 +192,8 @@ ALTER TABLE "evidence_items" ADD CONSTRAINT "evidence_items_workspace_id_workspa
 ALTER TABLE "evidence_items" ADD CONSTRAINT "evidence_items_owner_user_id_users_id_fk" FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_items" ADD CONSTRAINT "evidence_items_legal_hold_by_user_id_users_id_fk" FOREIGN KEY ("legal_hold_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_items" ADD CONSTRAINT "evidence_items_entity_fk" FOREIGN KEY ("entity_id","workspace_id") REFERENCES "public"."legal_entities"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "evidence_measures" ADD CONSTRAINT "evidence_measures_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "evidence_measures" ADD CONSTRAINT "evidence_measures_evidence_fk" FOREIGN KEY ("evidence_id","entity_id","workspace_id") REFERENCES "public"."evidence_items"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_retention" ADD CONSTRAINT "evidence_retention_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_retention" ADD CONSTRAINT "evidence_retention_set_by_user_id_users_id_fk" FOREIGN KEY ("set_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "evidence_retention" ADD CONSTRAINT "evidence_retention_entity_fk" FOREIGN KEY ("entity_id","workspace_id") REFERENCES "public"."legal_entities"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
