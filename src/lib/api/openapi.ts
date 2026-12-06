@@ -312,6 +312,7 @@ import {
   BOARD_ACTION_STATUSES,
   BOARD_TITLE_MAX_LENGTH,
 } from '@/lib/constants';
+import {INDIRECT_VIA_MAX} from '@/lib/constants';
 import {
   CIMA_REPORT_KINDS,
   CSV_CONTENT_TYPE,
@@ -976,6 +977,7 @@ const schemas = {
     ...appProperties,
     alerts: {type: 'array', items: ref('NoticeAlert')},
     dependencies: {type: 'array', items: ref('Dependency')},
+    indirectPackages: ref('IndirectSummary'),
     hosting: {type: 'array', items: ref('Hosting')},
     contractHistory: {type: 'array', items: ref('ContractVersion'), description: 'Every version of the contract, newest first'},
     contractDecisions: {type: 'array', items: decision, description: 'Every decision recorded at a deadline, newest first'},
@@ -1074,6 +1076,44 @@ const schemas = {
       description:
         'true while the package in use is still `packageName` at `version`: the advisory then counts nowhere (status, score, notices). false once the name or version changed (lapsed): it counts again if it still applies',
     },
+  }),
+  /** [130] An advisory on an indirect package, with the version to move to. */
+  IndirectAdvisory: strict({
+    id: {...text, examples: ['GHSA-p6mc-m468-83gw']},
+    aliases: {type: 'array', items: text},
+    severity: {
+      type: 'string',
+      enum: [...ADVISORY_SEVERITIES],
+      description: 'critical, high and unknown (unrated: a gap, never a pass) count as on a direct dependency; medium and low are shown only',
+    },
+    summary: text,
+    url: {type: 'string', format: 'uri'},
+    fixedVersion: {...nullable('string'), description: 'The first version OSV lists as fixing it above the one installed; null when it lists none'},
+    notAffected: {
+      oneOf: [ref('NotAffected'), {type: 'null'}],
+      description: "[130] AC8: a person's Not affected record in force on it for this name and version (it then counts nowhere); null when there is none",
+    },
+  }),
+  /** [130] A package the lockfile installs that is not a direct dependency: read-only, OSV-checked, no Update available. */
+  IndirectPackage: strict({
+    id,
+    name: text,
+    version: {...text, description: 'The exact version installed; one entry per name and version'},
+    via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text, description: `The direct runtime dependencies that bring it in (at most ${INDIRECT_VIA_MAX})`},
+    viaCount: {...count, description: 'How many direct runtime dependencies bring it in, when more than via lists'},
+    advisories: {type: 'array', items: ref('IndirectAdvisory')},
+    checkedAt: {...nullable('string', {format: 'date-time'}), description: 'When OSV last answered for this name and version; null until then'},
+    checkError: {type: ['string', 'null'], enum: [...DEPENDENCY_CHECK_ERRORS, null]},
+    isAtRisk: {type: 'boolean', description: 'A critical, high or unrated advisory not marked Not affected makes it count in the status, at-risk counts, score and notices'},
+  }),
+  /** [130] What the app detail answer shows of its indirect packages. */
+  IndirectSummary: strict({
+    readAt: {...nullable('string', {format: 'date-time'}), description: 'When a package-lock.json (npm 7 or later) last gave them; null when none has, so they are unknown'},
+    count: {...count, description: 'Indirect packages read'},
+    atRisk: {...count, description: 'Those with a critical, high or unrated advisory not marked Not affected'},
+    notChecked: {...count, description: 'Those OSV has not answered for yet: unknown, never a pass'},
+    failed: {...count, description: 'Those whose latest OSV check failed: they keep their last answer, which is stale, and the check retries'},
+    withAdvisories: {type: 'array', items: ref('IndirectPackage'), description: 'Every one with an advisory, at risk first; the full list is GET /api/apps/{id}/indirect-packages'},
   }),
   Deduction: strict({
     dimension: {type: 'string', enum: [...HEALTH_DIMENSIONS]},
@@ -1902,6 +1942,7 @@ const schemas = {
       ...count,
       description: `Packages whose current version this check did not answer: Check now starts no work after ${CHECK_NOW_DEADLINE_MS / 1000} s, and an answer is dropped when another write moves the package on meanwhile. They keep what they had and go first next time`,
     },
+    indirectNotKnown: {...count, description: '[130] Indirect packages this check did not answer for: never answered, OSV did not answer, or Check now ran out of time first. Their advisories are not known: unknown, never a pass'},
     notices: {
       type: 'string',
       enum: [...CHECK_NOTICES_STATUSES],
@@ -1927,13 +1968,18 @@ const schemas = {
     },
     resolved: {
       type: 'array',
-      description: 'The notice matches on this app that this check closed, each with the package (component) it was about: on a package whose current version this check answered, or one this read removed',
+      description: 'The notice matches on this app that this check closed, each with the package (component) it was about: on a package whose current version this check answered, one this read removed, or [130] an indirect package the app had when the check began',
       items: strict({...checkNowNotice, component: {...text, description: 'The package (or other component) the notice was about'}}),
     },
     stillOpen: {
       type: 'array',
-      description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories, mark them Not affected ([129], a signed-in person) if the version is fixed outside the registry, or record why the risk is accepted. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.notFound`, `refresh.unavailable`, `refresh.invalidVersion` and `notChecked` are 0 and `notices` is updated',
-      items: strict({name: text, currentVersion: text, notices: {type: 'array', items: ref('CheckNowNotice')}}),
+      description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories (an indirect one through the package that brings it in), mark them Not affected ([129], a signed-in person) if the version is fixed outside the registry, or record why the risk is accepted. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.notFound`, `refresh.unavailable`, `refresh.invalidVersion`, `notChecked` and `indirectNotKnown` are 0 and `notices` is updated',
+      items: strict({
+        name: text,
+        currentVersion: {...text, description: 'For an indirect package, the versions its open notices are on, comma separated'},
+        isIndirect: {type: 'boolean', description: '[130] An indirect package, brought in by another package'},
+        notices: {type: 'array', items: ref('CheckNowNotice')},
+      }),
     },
     storedVersions: {
       type: 'array',
@@ -3044,6 +3090,57 @@ export const openApiSpec = {
         responses: {204: {description: 'Removed'}, 401: errors[401], 403: errors[403], 404: errors[404]},
       },
     },
+    '/api/apps/{id}/indirect-packages': {
+      get: {
+        summary: "[130] An app's indirect runtime packages, from its lockfile, at risk first",
+        description:
+          'What the last package-lock.json (an import, a repository read or a production deploy report) installs besides the direct dependencies, ' +
+          'once per name and version, without dev or devOptional packages, each with the direct dependencies that bring it in. Read-only. ' +
+          'A package that is also a direct dependency at the same version is listed as direct only.',
+        parameters: [appId],
+        responses: {
+          200: json(strict({indirectPackages: {type: 'array', items: ref('IndirectPackage')}}), 'Indirect packages'),
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+        },
+      },
+    },
+    '/api/apps/{id}/indirect-packages/{packageId}/not-affected': {
+      post: {
+        summary: "[130] Mark an advisory OSV found Not affected on an indirect package's installed version",
+        description:
+          "[129]'s rules (AC8): a signed-in person only (an API key or an AI agent gets 403). While the app has that name and version " +
+          'installed, the advisory counts nowhere: status, at-risk counts, score, notices (the match closes), alerts and digest. Marking ' +
+          'it again while one applies, or an archived app, is refused; an advisory not on the package, or a package that is also a direct ' +
+          'dependency at that version, is a 404.',
+        parameters: [appId, pathId('packageId', 'Indirect package id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  advisoryId: {...text, description: 'The advisory id, or one of its aliases'},
+                  reason: {type: 'string', minLength: NOT_AFFECTED_REASON_MIN_LENGTH, maxLength: NOT_AFFECTED_REASON_MAX_LENGTH, description: 'Why this version is not affected (trimmed)'},
+                },
+                ['advisoryId', 'reason'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Marked'), ...errors},
+      },
+    },
+    '/api/apps/{id}/indirect-packages/{packageId}/not-affected/withdraw': {
+      post: {
+        summary: "[130] Withdraw the Not affected record that applies to an indirect package's advisory: it counts again at once",
+        description: 'The same callers as marking. One with no record in force on the version installed is a 400.',
+        parameters: [appId, pathId('packageId', 'Indirect package id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({advisoryId: text}, ['advisoryId'])}}},
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Withdrawn'), ...errors},
+      },
+    },
     '/api/apps/{id}/dependencies/{dependencyId}/not-affected': {
       post: {
         summary: '[129] Mark an advisory monitoring found Not affected on the version of the package in use now',
@@ -3514,7 +3611,10 @@ export const openApiSpec = {
           `Only a ${DEPLOY_ENVIRONMENT_PRODUCTION} report (the default) changes the app's packages; another environment's is recorded as facts only. A report removes only packages its component (default ${DEPLOY_COMPONENT_DEFAULT}) reported before. ` +
           'A notice closes only when the check that follows finds its advisory no longer applies to the deployed version. ' +
           `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters. ` +
-          'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal.',
+          'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal. ' +
+          `[130] Optional indirectPackages: the build's indirect runtime packages, held to the same rules and cap as packages, each with via (at most ${INDIRECT_VIA_MAX} direct package names that bring it in) and viaCount; ` +
+          'a production report replaces the app\'s indirect packages of its component with them, another environment\'s is recorded as one fact, and a report without the list leaves them as they are. ' +
+          '400 for the same name and version twice, or a via or viaCount that breaks those rules. One that is also a direct package at the same version is counted once, as direct.',
         parameters: [pathId('id', 'App id')],
         requestBody: {
           required: true,
@@ -3527,6 +3627,20 @@ export const openApiSpec = {
                   component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
                   packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
+                  indirectPackages: {
+                    type: 'array',
+                    maxItems: DEPLOY_REPORT_MAX_PACKAGES,
+                    items: input(
+                      {
+                        ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]},
+                        name: text,
+                        version: text,
+                        via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text},
+                        viaCount: {type: 'integer', minimum: 0},
+                      },
+                      ['ecosystem', 'name', 'version'],
+                    ),
+                  },
                 },
                 ['buildId', 'commit', 'packages'],
               ),

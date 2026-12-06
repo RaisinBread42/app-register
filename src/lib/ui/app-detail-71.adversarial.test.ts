@@ -75,6 +75,7 @@ const app = (extra: Partial<AppDetail> = {}): AppDetail =>
     contract: null,
     contractHistory: [],
     contractDecisions: [],
+    indirectPackages: {readAt: null, count: 0, atRisk: 0, notChecked: 0, failed: 0, withAdvisories: []},
     alerts: [],
     dependencies: [
       {

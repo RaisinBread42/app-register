@@ -26,6 +26,7 @@ import {appDependencies, appEnvironments, appHosting, appIcons, appNoticeMatches
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
+import {countedIndirectPackages, indirectReadingsByApp, indirectSummary, type IndirectSummary} from './indirect-packages';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {enteredNoticesByApp} from './entered-notices';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
@@ -105,6 +106,8 @@ export type AppView = Omit<ValidAppInput, 'ownerId' | 'backupOwnerId'> & IconFac
 export type AppDetailView = AppView & {
   alerts: NoticeAlertView[];
   dependencies: DependencyView[];
+  /** [130] The indirect runtime packages a lockfile gave: when, how many, how many at risk, and every one with an advisory. */
+  indirectPackages: IndirectSummary;
   hosting: HostingView[];
   /** [34] Every contract version and every decision, newest first. */
   contractHistory: ContractVersionView[];
@@ -215,6 +218,8 @@ async function factsByApp(
 ): Promise<Map<string, HealthFacts>> {
   const appIds = rows.map((row) => row.app.id);
   const dependencies = await dependenciesByApp(db, workspaceId, appIds);
+  const indirect = await countedIndirectPackages(db, workspaceId, appIds);
+  const indirectReadings = await indirectReadingsByApp(db, workspaceId, appIds);
   const hosting = await hostingByApp(db, workspaceId, appIds);
   const environments = await environmentsByApp(db, workspaceId, appIds);
   const entered = await enteredNoticesByApp(db, workspaceId, appIds);
@@ -223,6 +228,8 @@ async function factsByApp(
       row.app.id,
       {
         dependencies: dependencies.get(row.app.id) ?? [],
+        indirect: indirect.get(row.app.id) ?? [],
+        indirectReadings: indirectReadings.get(row.app.id),
         hosting: hosting.get(row.app.id) ?? [],
         today,
         app: {criticality: row.app.criticality as AppCriticality | null, environments: environments.get(row.app.id) ?? []},
@@ -356,11 +363,14 @@ export async function getApp(
   const contract = (await contractSummaries(db, workspaceId, [id])).get(id) ?? null;
   const history = await contractHistory(db, workspaceId, id);
   const entered = (await enteredNoticesByApp(db, workspaceId, [id])).get(id) ?? [];
-  const facts: HealthFacts = {dependencies, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
+  const indirect = (await countedIndirectPackages(db, workspaceId, [id])).get(id) ?? [];
+  const indirectReadings = (await indirectReadingsByApp(db, workspaceId, [id])).get(id);
+  const facts: HealthFacts = {dependencies, indirect, indirectReadings, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
   return {
     ...toAppView(row, facts, await getScoringVersion(db, workspaceId), contract),
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
+    indirectPackages: await indirectSummary(db, workspaceId, id),
     hosting,
     contractHistory: history.versions,
     contractDecisions: history.decisions,

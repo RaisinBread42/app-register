@@ -57,6 +57,9 @@ const ALL_TABLES = [
   'app_environments',
   'app_hosting',
   'app_icons',
+  'app_indirect_package_vias',
+  'app_indirect_packages',
+  'app_indirect_reads',
   'app_notice_matches',
   'app_relationships',
   'app_repositories',
@@ -133,6 +136,9 @@ const ALL_TABLES = [
   'findings',
   'hosting_incidents',
   'idempotency_keys',
+  'indirect_advisory_aliases',
+  'indirect_not_affected',
+  'indirect_package_advisories',
   'legal_entities',
   'legal_entity_contacts',
   'legal_entity_roles',
@@ -234,6 +240,8 @@ const TABLES_0052 = ['cima_report_download_links', 'cima_report_snapshot_evidenc
 const TABLES_0053 = ['cima_calendar_reminder_offsets', 'cima_calendar_reminders', 'cima_calendar_tasks'];
 // [129] Not affected records on one advisory of one package version.
 const TABLES_0056 = ['dependency_not_affected'];
+/** [130] The indirect runtime packages, what brings each in, their advisories and when a lockfile last gave them. */
+const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -271,7 +279,8 @@ const ROLLBACK_0053 = '0053_cima_calendar.down.sql';
 const ROLLBACK_0054 = '0054_cima_proposals.down.sql';
 const ROLLBACK_0055 = '0055_demo_entities.down.sql';
 const ROLLBACK_0056 = '0056_not_affected.down.sql';
-const ROLLBACK_0057 = '0057_code_link.down.sql';
+const ROLLBACK_0057 = '0057_indirect_packages.down.sql';
+const ROLLBACK_0058 = '0058_code_link.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -316,7 +325,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -635,7 +644,7 @@ describe('database schema', () => {
     await rollBackThrough(t, ROLLBACK_0005);
     expect(await columns()).toEqual(before.filter((name) => ![...COLUMNS_0005, ...COLUMNS_0011].includes(name)));
     expect(await tables()).toEqual(
-      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056].includes(name)),
+      ALL_TABLES.filter((name) => ![...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(name)),
     );
     const kept = await t.client.query<{end_of_support_on: string}>(`select end_of_support_on::text from app_hosting`);
     expect(kept.rows).toEqual([{end_of_support_on: '2027-02-04'}]);
@@ -758,7 +767,7 @@ describe('database schema', () => {
       `select table_name from information_schema.tables where table_schema = 'public' order by 1`,
     );
     expect(after.rows.map((r) => r.table_name)).toEqual(
-      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056].includes(n)),
+      ALL_TABLES.filter((n) => ![...TABLES_0001, ...TABLES_0003, ...TABLES_0005, ...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(n)),
     );
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
@@ -1058,9 +1067,9 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
   });
 
-  it('[143] migration 0057 only widens the audit check for an application linked from its Code link; its rollback keeps every audit event', async () => {
+  it('[143] migration 0058 only widens the audit check for an application linked from its Code link; its rollback keeps every audit event', async () => {
     const check = async () => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = 'audit_events_action_allowed'`)).rows[0].definition;
-    // The widened check keeps every action [129]'s 0056 added, with the one for a link from a Code link.
+    // The widened check keeps every action main has ([129]'s 0056), with the one for a link from a Code link.
     expect(await check()).toEqual(expect.stringContaining("'dependency.not_affected_withdrawn'"));
     expect(await check()).toEqual(expect.stringContaining("'app.repository_linked'"));
     const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
@@ -1071,11 +1080,49 @@ describe('database schema', () => {
       `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, to_value, note) values ($1, $2, now(), 'System', 'app.repository_linked', 'app', $3, $3, 'github', 'GitHub')`,
       [newId(), workspaceId, appId],
     );
-    await rollBackThrough(t, ROLLBACK_0057);
+    await rollBackThrough(t, ROLLBACK_0058);
     expect(await check()).not.toContain("'app.repository_linked'");
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'app.repository_linked'`)).rows[0].n).toBe(1);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await check()).toEqual(expect.stringContaining("'app.repository_linked'"));
+  });
+
+  it('[130] migration 0057 only adds the indirect package tables and widens the change kind and source checks, keeping every kind and source main has; an app holds a package once per name and version, and one Not affected record in force on each; its rollback drops just those tables and keeps every app and fact', async () => {
+    const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    const count = async (sql: string) => (await t.client.query<{n: number}>(sql)).rows[0].n;
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0057));
+    const kinds = await check('change_log_entries_kind_allowed');
+    for (const kind of ['package_added', 'package_removed', 'package_changed', 'notice_resolved', 'sign_in_people_changed', 'runtime_changed', 'indirect_packages_changed', 'advisory_found']) {
+      expect(kinds).toContain(`'${kind}'`);
+    }
+    for (const name of ['change_log_entries_source_allowed', 'proposals_source_allowed']) {
+      const sources = await check(name);
+      for (const source of ['deploy_report', 'github', 'azure_devops', 'azure', 'entra_id', 'file_import']) {
+        expect(sources).toContain(`'${source}'`);
+      }
+    }
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    const mark = `insert into indirect_not_affected (id, workspace_id, app_id, advisory_id, package_name, version, reason, decided_by_name, decided_at) values ($1, $2, $3, 'GHSA-dbug-1111-aaaa', 'debug', '2.6.9', $4, 'Marina Shore', now())`;
+    await t.client.query(mark, [newId(), t.workspaceId, appId, 'Only the patched build of debug ships here.']);
+    await expect(databaseError(t.client.query(mark, [newId(), t.workspaceId, appId, 'Marked again by someone else.']))).rejects.toThrow(/indirect_not_affected_active_unique/);
+    await expect(databaseError(t.client.query(mark.replace("'2.6.9'", "'4.3.7'"), [newId(), t.workspaceId, appId, 'Too short']))).rejects.toThrow(/indirect_not_affected_reason_length/);
+    const indirect = `insert into app_indirect_packages (id, workspace_id, app_id, name, version) values ($1, $2, $3, $4, $5)`;
+    await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '2.6.9']);
+    await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '4.3.7']);
+    await expect(databaseError(t.client.query(indirect, [newId(), t.workspaceId, appId, 'Debug', '2.6.9']))).rejects.toThrow(/app_indirect_packages_app_name_version_unique/);
+    await t.client.query(`insert into change_log_entries (id, workspace_id, app_id, source, kind, subject, from_value, to_value, occurred_at) values ($1, $2, $3, 'deploy_report', 'advisory_found', 'qs', null, 'GHSA-0000-1300-aaaa', now())`, [newId(), t.workspaceId, appId]);
+    const appsBefore = await count(`select count(*)::int as n from apps`);
+    await rollBackThrough(t, ROLLBACK_0057);
+    expect((await tables()).filter((name) => TABLES_0057.includes(name))).toEqual([]);
+    expect(await check('change_log_entries_kind_allowed')).not.toContain("'advisory_found'");
+    expect(await check('change_log_entries_kind_allowed')).toContain("'runtime_changed'");
+    expect(await check('change_log_entries_source_allowed')).not.toContain("'file_import'");
+    expect(await check('proposals_source_allowed')).toContain("'entra_id'");
+    expect(await count(`select count(*)::int as n from change_log_entries where kind = 'advisory_found'`)).toBe(1);
+    expect(await count(`select count(*)::int as n from apps`)).toBe(appsBefore);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await tables()).toEqual(expect.arrayContaining(TABLES_0057));
   });
 
   it('[129] migration 0056 only adds the Not affected table and widens the audit check; one record applies per package, advisory and version, a reason says why, and its rollback drops just that table and keeps every package and audit event', async () => {
@@ -1838,7 +1885,7 @@ describe('database schema', () => {
       ).rows.map((r) => r.table_name);
     const before = await tables();
     await rollBackThrough(t, ROLLBACK_0008);
-    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056].includes(name)));
+    expect(await tables()).toEqual(before.filter((name) => ![...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(name)));
     expect((await t.client.query<{id: string}>(`select id from apps`)).rows).toEqual([{id: w.appId}]);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(before);
@@ -1861,7 +1908,7 @@ describe('database schema', () => {
 
     await rollBackThrough(t, ROLLBACK_0007);
     expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0007, ...COLUMNS_0029].includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(name)));
     const kept = await t.client.query<{id: string}>(`select id from apps`);
     expect(kept.rows).toEqual([{id: w.appId}]);
 
@@ -1886,7 +1933,7 @@ describe('database schema', () => {
 
     await rollBackThrough(t, ROLLBACK_0006);
     expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0006, ...API_KEY_COLUMNS_0037].includes(name)));
-    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056].includes(name)));
+    expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0006, ...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(name)));
 
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await columns()).toEqual(beforeColumns);
@@ -1916,7 +1963,7 @@ describe('database schema', () => {
   });
 
   it('every rollback names the hash of the migration file it undoes, so migrating again re-applies it', () => {
-    for (const file of [ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
+    for (const file of [ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
       const migration = readFileSync(path.join(MIGRATIONS_FOLDER, file.replace('.down.sql', '.sql')));
       const down = readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
       expect(down, file).toContain(createHash('sha256').update(migration).digest('hex'));

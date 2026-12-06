@@ -1,6 +1,6 @@
 import {CHANGE_KIND, DEPLOY_ENVIRONMENT_PRODUCTION, ENTRA_SIGN_IN_WINDOW_DAYS, PROPOSAL_KIND, SYNC_SOURCE} from '@/lib/constants';
 import type {ChangeFact, Proposal, ResolvedChange} from './api-client';
-import {NOTICE_SEVERITY_LABEL} from './copy';
+import {NOTICE_SEVERITY_LABEL, indirectChangeWords} from './copy';
 
 /** [85] The words of New this week, kept out of the components. */
 
@@ -50,6 +50,10 @@ export function factWords(fact: Pick<ChangeFact, 'kind' | 'subject' | 'fromValue
       return {verb: null, code: `${fact.fromValue} → ${fact.toValue}`};
     case CHANGE_KIND.runtimeChanged:
       return {verb: fact.subject, code: `${fact.fromValue} → ${fact.toValue}`};
+    case CHANGE_KIND.indirectPackagesChanged:
+      return {verb: null, code: indirectChangeWords(fact.toValue)};
+    case CHANGE_KIND.advisoryFound:
+      return {verb: `advisory found on ${fact.subject} (indirect):`, code: fact.toValue ?? ''};
     default:
       return {verb: null, code: `${fact.subject} ${fact.fromValue} → ${fact.toValue}`};
   }

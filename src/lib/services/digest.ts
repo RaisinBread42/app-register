@@ -32,7 +32,7 @@ import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appNoticeMatches, auditEvents, digestDeliveries, digestRecipients, notices, people, workspaces} from '@/lib/db/schema';
 import {addDaysIso} from '@/lib/notice-alerts';
-import {NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
+import {NOTICE_SEVERITY_LABEL, indirectChangeWords} from '@/lib/ui/copy';
 import {staleSources} from '@/lib/ui/freshness';
 import {formatDate} from '@/lib/ui/register-view';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
@@ -363,6 +363,10 @@ function changeWords(change: ChangeFact): string {
       return `${change.subject} runtime ${change.fromValue} → ${change.toValue}`;
     case CHANGE_KIND.signInPeopleChanged:
       return `people who signed in, last ${ENTRA_SIGN_IN_WINDOW_DAYS} days: ${change.fromValue} → ${change.toValue}`;
+    case CHANGE_KIND.indirectPackagesChanged:
+      return indirectChangeWords(change.toValue);
+    case CHANGE_KIND.advisoryFound:
+      return `advisory ${change.toValue} found on ${change.subject} (indirect)`;
     default:
       kind satisfies never;
       return '';

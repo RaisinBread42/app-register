@@ -49,7 +49,7 @@ export function countingAdvisories(dependency: Pick<Dependency, "advisories">): 
 }
 
 /** Advisories with the most severe first (critical, high, medium, low, unrated). */
-export function worstAdvisoriesFirst(advisories: Advisory[]): Advisory[] {
+export function worstAdvisoriesFirst<T extends Advisory>(advisories: T[]): T[] {
   const rank = (advisory: Advisory) => ADVISORY_SEVERITIES.indexOf(advisory.severity);
   return [...advisories].sort((a, b) => rank(a) - rank(b));
 }

@@ -10,7 +10,7 @@ import {createApiKey} from '@/lib/services/api-keys';
 import {sendWeeklyDigests, updateDigestSettings} from '@/lib/services/digest';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
-import {packagesFromLockfile, sendReport} from '../../../.github/actions/deploy-report/deploy-report.mjs';
+import {indirectFromLockfile, packagesFromLockfile, reportBody, sendReport} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 
 let t: TestDb;
 
@@ -155,5 +155,26 @@ describe('[85] deploy reports API', () => {
     // The key goes in a header: never to a plain http address other than this machine.
     await expect(sendReport({url: 'http://register.example.test', apiKey: deployKey, appId, buildId: '2', environment: 'production', commit: 'abc', packages}, fetchFromRoutes as typeof fetch)).rejects.toThrow(/https/);
     await expect(sendReport({url: 'http://localhost', apiKey: 'ar_not-a-real-key', appId, buildId: '1', environment: 'staging', commit: 'abc', packages}, fetchFromRoutes as typeof fetch)).rejects.toThrow(/answered 401/);
+  }, 60_000);
+
+  it('[130] the CI step also posts the indirect packages, which a production report stores and the API lists; past the limits it leaves them out', async () => {
+    const lockfile = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': {dependencies: {express: '^4.21.0'}, devDependencies: {vitest: '^3.2.0'}},
+        'node_modules/express': {version: '4.21.2', dependencies: {'body-parser': '1.20.3'}},
+        'node_modules/body-parser': {version: '1.20.3'},
+        'node_modules/vitest': {version: '3.2.4', dev: true},
+      },
+    });
+    const indirectPackages = indirectFromLockfile(lockfile);
+    expect(indirectPackages).toEqual([{...npm('body-parser', '1.20.3'), via: ['express'], viaCount: 1}]);
+    await sendReport({url: 'http://localhost/', apiKey: deployKey, appId, buildId: '20261206.1', environment: 'production', commit: '9f2c4e1a7b', packages: packagesFromLockfile(lockfile), indirectPackages}, fetchFromRoutes as typeof fetch);
+    const listed = await callApi(admin, 'GET', `/api/apps/${appId}/indirect-packages`);
+    expect(listed.body.indirectPackages.map((item: {name: string; version: string; via: string[]}) => [item.name, item.version, item.via])).toEqual([['body-parser', '1.20.3', ['express']]]);
+    expect((await callApi(admin, 'GET', `/api/apps/${appId}`)).body.app.indirectPackages).toMatchObject({count: 1, atRisk: 0});
+    // A build too big for one report sends its direct packages alone, and says so.
+    const huge = Array.from({length: 5001}, (_, index) => ({...npm(`pkg-${index}`, '1.0.0'), via: ['express'], viaCount: 1}));
+    expect(JSON.parse(reportBody({buildId: '2', environment: 'production', component: 'main', commit: 'abc', packages: [], indirectPackages: huge}).body)).not.toHaveProperty('indirectPackages');
   }, 60_000);
 });

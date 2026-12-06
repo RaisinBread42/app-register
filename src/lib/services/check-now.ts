@@ -19,12 +19,13 @@ import {
   type StoredVersionsOrigin,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
-import {appDependencies, appNoticeMatches, changeLogEntries, deployReports, notices} from '@/lib/db/schema';
+import {appDependencies, appIndirectPackages, appNoticeMatches, changeLogEntries, deployReports, notices} from '@/lib/db/schema';
 import {DeadlinePassedError, sendBefore, timeLeft, unlessOutOfTime} from '@/lib/source-read';
 import {assertActiveApp} from './app-scope';
 import {checkDependenciesNow, type RefreshSummary} from './dependency-health';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError} from './errors';
+import {indirectNotAnsweredSince, indirectVersionsOf, isIndirectMatch} from './indirect-packages';
 import {effectiveStatus} from './notice-actions';
 import type {ResolvedMatch} from './notices';
 import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
@@ -35,7 +36,8 @@ import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type Reposito
  * was read, what this read changed, the notices this check closed and the packages still at risk, and what it could not
  * find out. With no repository, or a read that failed, it checks the versions stored and says where they came from. Safe
  * to repeat: every answer is this request's own, from what its read and its check did. It starts no work after
- * CHECK_NOW_DEADLINE_MS, and says what that left out.
+ * CHECK_NOW_DEADLINE_MS, and says what that left out. [130] Indirect packages count too: one with a notice still open is
+ * still open, a notice on one this check closed is resolved, and one OSV has not answered for makes the answer incomplete.
  */
 
 /** What the repository read came to. On a failed read, `file` and `lastGoodReadAt` are those of the last good read. */
@@ -54,10 +56,15 @@ export type CheckRead = {
 /** A notice match this check closed. */
 export type ResolvedNotice = {noticeId: string; component: string; title: string; externalId: string | null; severity: NoticeSeverity};
 
-/** A package with notices still open for this app (new or reviewing, or a snooze whose date has come), and those notices. */
+/**
+ * A package with notices still open for this app (new or reviewing, or a snooze whose date has come), and those notices.
+ * [130] `isIndirect`: an indirect package, brought in by another package; `currentVersion` then lists the versions the
+ * notices are on.
+ */
 export type OpenPackage = {
   name: string;
   currentVersion: string;
+  isIndirect: boolean;
   notices: {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity}[];
 };
 
@@ -74,6 +81,8 @@ export type CheckNowResult = {
    * them on while it asked. They keep what they had and go first next time.
    */
   notChecked: number;
+  /** [130] Indirect packages this check did not answer for: never answered, OSV's last try failed, or it ran out of time first. */
+  indirectNotKnown: number;
   /** Whether the notices were updated; when not, what is resolved and still open may be out of date. */
   notices: CheckNoticesStatus;
   read: CheckRead;
@@ -99,21 +108,26 @@ const REPOSITORY_SOURCES = Object.values(SYNC_SOURCE_OF_PROVIDER);
 export async function checkNow(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch): Promise<CheckNowResult> {
   const deadline = new Date(Date.now() + CHECK_NOW_DEADLINE_MS);
   await assertActiveApp(db, workspaceId, appId);
+  const indirectBefore = await indirectNamesOf(db, workspaceId, appId);
   const {read, sync} = await readRepository(db, workspaceId, appId, sendBefore(deadline, send));
+  const checkStartedAt = new Date();
   const check = await checkBefore(db, workspaceId, appId, deadline);
   const packages = await packagesOf(db, workspaceId, appId);
   const answered = new Set(check.answered.map(({name, version}) => packageKey(name, version)));
   const fromRead = new Set((sync?.packages ?? []).map(({name, currentVersion}) => packageKey(name, currentVersion)));
   const current = new Map(packages.map((row) => [row.name.toLowerCase(), packageKey(row.name, row.currentVersion)]));
   const removedByRead = new Set((sync?.changes ?? []).filter((change) => change.kind === CHANGE_KIND.packageRemoved).map((change) => change.name.toLowerCase()));
-  // A match this check closed: on a package whose current version it answered, or one this read removed.
+  // A match this check closed: on a package whose current version it answered, one this read removed, or [130] an
+  // indirect package the app had when the check began (this read moved or removed it, or OSV no longer lists it).
   const isThisChecks = ({component}: ResolvedMatch) => {
-    const key = current.get(component.toLowerCase());
-    return key === undefined ? removedByRead.has(component.toLowerCase()) : answered.has(key);
+    const name = component.toLowerCase();
+    const key = current.get(name);
+    return key === undefined ? removedByRead.has(name) || indirectBefore.has(name) : answered.has(key);
   };
   return {
     refresh: check.summary,
     notChecked: packages.filter((row) => !answered.has(packageKey(row.name, row.currentVersion))).length,
+    indirectNotKnown: await indirectNotAnsweredSince(db, workspaceId, appId, checkStartedAt),
     notices: check.notices,
     read,
     changes: byName(sync?.changes ?? []),
@@ -186,6 +200,15 @@ async function checkBefore(db: AppDatabase, workspaceId: string, appId: string, 
 
 type StoredPackage = {name: string; currentVersion: string};
 
+/** [130] The names of the app's indirect packages, in lower case. */
+async function indirectNamesOf(db: AppDatabase, workspaceId: string, appId: string): Promise<Set<string>> {
+  const rows = await db
+    .selectDistinct({name: appIndirectPackages.name})
+    .from(appIndirectPackages)
+    .where(and(eq(appIndirectPackages.workspaceId, workspaceId), eq(appIndirectPackages.appId, appId)));
+  return new Set(rows.map((row) => row.name.toLowerCase()));
+}
+
 function packagesOf(db: AppDatabase, workspaceId: string, appId: string): Promise<StoredPackage[]> {
   return db
     .select({name: appDependencies.name, currentVersion: appDependencies.currentVersion})
@@ -223,21 +246,35 @@ async function resolvedNotices(db: AppDatabase, workspaceId: string, matches: Re
     .sort((a, b) => a.component.localeCompare(b.component) || a.title.localeCompare(b.title));
 }
 
-/** Each package with a notice still open for this app, by name: open as the notice inbox reads it (`effectiveStatus`). */
+/**
+ * Each package with a notice still open for this app, by name: open as the notice inbox reads it (`effectiveStatus`).
+ * [130] A notice on an indirect package is listed apart, with the versions it is on: the match's version says which,
+ * as a name can be both a direct package and an indirect one at another version (`isIndirectMatch`).
+ */
 async function stillOpen(db: AppDatabase, workspaceId: string, appId: string, packages: StoredPackage[]): Promise<OpenPackage[]> {
   const rows = await db
-    .select({...noticeColumns, component: appNoticeMatches.component, status: appNoticeMatches.status, snoozedUntil: appNoticeMatches.snoozedUntil})
+    .select({...noticeColumns, component: appNoticeMatches.component, version: appNoticeMatches.version, status: appNoticeMatches.status, snoozedUntil: appNoticeMatches.snoozedUntil})
     .from(appNoticeMatches)
     .innerJoin(notices, and(eq(notices.id, appNoticeMatches.noticeId), eq(notices.workspaceId, appNoticeMatches.workspaceId)))
     .where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.appId, appId), isNull(appNoticeMatches.resolvedAt)));
   const byName = new Map(packages.map((row) => [row.name, row]));
-  const open = new Map<string, OpenPackage>();
-  for (const {component, status, snoozedUntil, ...notice} of rows) {
+  const indirect = await indirectVersionsOf(db, workspaceId, appId, rows.map((row) => row.component));
+  const packageOf = (component: string, version: string | null) => {
     const stored = byName.get(component);
+    const versions = indirect.get(component.toLowerCase());
+    if (versions !== undefined && isIndirectMatch(version, stored?.currentVersion, versions)) {
+      return {name: component, currentVersion: version ?? versions, isIndirect: true};
+    }
+    return stored ? {name: stored.name, currentVersion: stored.currentVersion, isIndirect: false} : null;
+  };
+  const open = new Map<string, OpenPackage>();
+  for (const {component, version, status, snoozedUntil, ...notice} of rows) {
+    const stored = packageOf(component, version);
     if (stored && OPEN_MATCH_STATUSES.includes(effectiveStatus({status, snoozedUntil}))) {
-      const entry = open.get(component) ?? {name: stored.name, currentVersion: stored.currentVersion, notices: []};
+      const key = `${component}:${stored.isIndirect}`;
+      const entry = open.get(key) ?? {...stored, notices: []};
       entry.notices.push({...notice, severity: notice.severity as NoticeSeverity});
-      open.set(component, entry);
+      open.set(key, entry);
     }
   }
   return [...open.values()].sort((a, b) => a.name.localeCompare(b.name));

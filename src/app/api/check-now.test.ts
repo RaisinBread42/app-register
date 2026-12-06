@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
@@ -148,7 +148,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
       {kind: CHANGE_KIND.packageAdded, name: 'react', from: null, to: '19.2.0'},
     ]);
     expect(body.resolved).toEqual([expect.objectContaining({component: 'left-pad', externalId: LEFT_PAD_ADVISORY.id, severity: 'high'})]);
-    expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
+    expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', isIndirect: false, notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
     expect(body).toMatchObject({notChecked: 0, notices: CHECK_NOTICES.updated, notApplied: [], productionDeploy: null, storedVersions: []});
   }, 60_000);
 
@@ -405,6 +405,112 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     ]);
     expect(answer).toMatchObject({changes: [], notChecked: 2, resolved: []});
     expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+  }, 60_000);
+
+  it('[130] edge: an indirect package with a notice open is still open, its notice closing is resolved, and one OSV did not answer leaves the answer incomplete: never "nothing to do" while either is so', async () => {
+    const WORDWRAP_ADVISORY: FakeAdvisory = {id: 'GHSA-ww00-0003-0003', severity: 'CRITICAL', summary: 'wordwrap wraps forever'};
+    const advisories = {'wordwrap@0.0.2': [WORDWRAP_ADVISORY]};
+    // left-pad brings in wordwrap: an indirect package, read from the same lockfile.
+    const withIndirect = (wordwrap: string) =>
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {dependencies: {'left-pad': '^1.3.0'}},
+          'node_modules/left-pad': {version: '1.3.0', dependencies: {wordwrap: `^${wordwrap}`}},
+          'node_modules/wordwrap': {version: wordwrap},
+        },
+      });
+    const appId = await linkedApp();
+    repositoryNowHas({lock: withIndirect('0.0.2')}, {advisories});
+
+    const atRisk = asJson((await checkNow(appId)).body);
+
+    expect(atRisk.stillOpen).toEqual([{name: 'wordwrap', currentVersion: '0.0.2', isIndirect: true, notices: [expect.objectContaining({externalId: WORDWRAP_ADVISORY.id, severity: 'critical'})]}]);
+    expect(checkResultView(atRisk)).toMatchObject({status: 'warning', title: 'Checked: 1 package still at risk'});
+
+    // The fix lands, but OSV does not answer for the indirect packages: the notice closes, and what is not known is said.
+    const outside = fakeOutside({lock: withIndirect('0.0.3')}, {advisories});
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith(OSV_API_URL) && String(init?.body).includes('wordwrap') ? Response.json({error: 'unavailable'}, {status: 503}) : outside.send(input, init),
+    );
+    const fixed = asJson((await checkNow(appId)).body);
+
+    expect(fixed.resolved).toEqual([expect.objectContaining({component: 'wordwrap', externalId: WORDWRAP_ADVISORY.id})]);
+    expect(fixed).toMatchObject({stillOpen: [], indirectNotKnown: 1, notChecked: 0});
+    expect(checkResultView(fixed)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+  }, 60_000);
+
+  it('[130] edge: when Check now runs out of time before OSV answers for the indirect packages, they count as not known and it never says "nothing to do"', async () => {
+    const WORDWRAP_ADVISORY: FakeAdvisory = {id: 'GHSA-ww00-0003-0003', severity: 'CRITICAL', summary: 'wordwrap wraps forever'};
+    const lock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {'': {dependencies: {'left-pad': '^1.3.0'}}, 'node_modules/left-pad': {version: '1.3.0', dependencies: {wordwrap: '^0.0.2'}}, 'node_modules/wordwrap': {version: '0.0.2'}},
+    });
+    repo = {lock};
+    vi.stubGlobal('fetch', fakeOutside(repo).send);
+    const appId = await linkedApp();
+    // A first Check now: wordwrap 0.0.2 is clean, and OSV answered for it.
+    expect(checkResultView(asJson((await checkNow(appId)).body))).toMatchObject({status: 'success', title: 'Checked: nothing to do'});
+
+    // OSV now lists a Critical on it, but answers the indirect batch slowly: the check's time runs out while it waits.
+    const realNow = Date.now.bind(Date);
+    const outside = fakeOutside(repo, {advisories: {'wordwrap@0.0.2': [WORDWRAP_ADVISORY]}}, async (url) => {
+      if (url.includes('/contents/')) {
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS - 3_000);
+      }
+    });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(OSV_API_URL) && String(init?.body).includes('wordwrap')) {
+        await new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+      }
+      return outside.send(input, init);
+    });
+
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, (input, init) => fetch(input, init)));
+
+    expect(answer).toMatchObject({notChecked: 0, indirectNotKnown: 1, stillOpen: []});
+    expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+  }, 60_000);
+
+  it('[130] review: an indirect package whose reported version is not exact cannot be asked about, so Check now never says "nothing to do"', async () => {
+    const appId = await newApp('Harbour Bookings');
+    const {report} = await receiveDeployReport(t.db, t.workspaceId, appId, {
+      buildId: 'build-801',
+      environment: APP_ENVIRONMENT.production,
+      commit: '9f2c4e1',
+      packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.3.0'}],
+      // A hand-written report: lockfiles and the deploy action always send exact versions.
+      indirectPackages: [{ecosystem: 'npm', name: 'wordwrap', version: '^0.0.2', via: ['left-pad'], viaCount: 1}],
+    });
+    await checkDeployedVersions(t.db, t.workspaceId, report.id);
+
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, fakeOutside({}).send));
+
+    expect(answer.indirectNotKnown).toBe(1);
+    expect(checkResultView(answer).title).not.toMatch(/nothing to do/);
+  }, 60_000);
+
+  it('[130] edge: a name that is both a direct package and an indirect one at another version is told apart by the notice\'s version: the indirect one is still open as indirect', async () => {
+    const DEBUG_ADVISORY: FakeAdvisory = {id: 'GHSA-dbug-2222-bbbb', severity: 'HIGH', summary: 'ReDoS in debug'};
+    // The app uses debug 4.3.4 itself, and left-pad brings in debug 2.6.9.
+    const lock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': {dependencies: {'left-pad': '^1.3.0', debug: '^4.3.4'}},
+        'node_modules/debug': {version: '4.3.4'},
+        'node_modules/left-pad': {version: '1.3.0', dependencies: {debug: '^2.6.9'}},
+        'node_modules/left-pad/node_modules/debug': {version: '2.6.9'},
+      },
+    });
+    const appId = await linkedApp();
+    repositoryNowHas({lock}, {latest: {'left-pad': '1.3.0', debug: '4.3.4'}, advisories: {'debug@2.6.9': [DEBUG_ADVISORY]}});
+
+    const answer = asJson((await checkNow(appId)).body);
+
+    expect(answer.stillOpen).toEqual([{name: 'debug', currentVersion: '2.6.9', isIndirect: true, notices: [expect.objectContaining({externalId: DEBUG_ADVISORY.id})]}]);
+    expect(checkResultView(answer).sections.find((section) => section.heading === 'Still open')?.lines).toEqual([
+      'debug 2.6.9 (indirect): GHSA-dbug-2222-bbbb. Update the package that brings it in to a version that brings in a fixed one, mark it Not affected, or record why the risk is accepted.',
+    ]);
   }, 60_000);
 
   it('security: another workspace cannot check, read or learn about this app, and a key limited to dependencies is refused', async () => {
