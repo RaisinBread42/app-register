@@ -27,6 +27,10 @@ async function openIncidentsTab(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/incidents$/);
 }
 
+/** The date field (a combobox beside its calendar button) and the time field (a textbox) are named by their label. */
+const dateField = (dialog: Locator, label: string) => dialog.getByRole('combobox', {name: new RegExp(`^${label}\\b`)});
+const timeField = (dialog: Locator) => dialog.getByRole('textbox', {name: /^At\b/});
+
 /** Types into an Astryx date or time field, as a person does. */
 async function typeInto(page: Page, field: Locator, value: string): Promise<void> {
   await field.click();
@@ -51,8 +55,8 @@ test('an Admin records a material incident, sees the 72-hour clock and its sourc
   // Discovered yesterday at 09:00 on the entity's clock: well inside the 72 hours.
   const yesterday = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
   await dialog.getByRole('textbox', {name: 'Title'}).fill('Ransomware on the file server');
-  await typeInto(page, dialog.getByLabel('Discovered on', {exact: true}), yesterday);
-  await typeInto(page, dialog.getByLabel('At', {exact: true}), '09:00');
+  await typeInto(page, dateField(dialog, 'Discovered on'), yesterday);
+  await typeInto(page, timeField(dialog), '09:00');
   await choose(page, dialog, 'Severity', 'High');
   await choose(page, dialog, 'Materiality', 'Material');
   await expectNoAxeViolations(page);
@@ -77,8 +81,8 @@ test('an Admin records a material incident, sees the 72-hour clock and its sourc
 
   await page.getByRole('button', {name: 'Record as sent'}).first().click();
   // Sent an hour after discovery: inside the limit, and never in the future.
-  await typeInto(page, dialog.getByLabel('Sent on', {exact: true}), yesterday);
-  await typeInto(page, dialog.getByLabel('At', {exact: true}), '10:00');
+  await typeInto(page, dateField(dialog, 'Sent on'), yesterday);
+  await typeInto(page, timeField(dialog), '10:00');
   await dialog.getByRole('button', {name: 'Record as sent'}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('The notification was recorded as sent within the 72-hour limit.')).toBeVisible();

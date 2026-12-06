@@ -93,7 +93,7 @@ export function DateTimeFields({label, date, time, timeZone, onChange}: {label: 
   return (
     <HStack gap={3} wrap="wrap">
       <DateInput label={label} description={timeZone} value={isoDate(date)} onChange={(value) => onChange(value ?? '', time)} isRequired />
-      <TimeInput label="At" description="24-hour clock" value={time ? (time as ISOTimeString) : undefined} onChange={(value) => onChange(date, value ?? '')} isRequired />
+      <TimeInput label="At" description="24-hour clock" hourFormat="24h" value={time ? (time as ISOTimeString) : undefined} onChange={(value) => onChange(date, value ?? '')} isRequired />
     </HStack>
   );
 }
