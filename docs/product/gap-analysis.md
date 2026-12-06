@@ -77,6 +77,7 @@ The product owner's handoff (`docs/research/cima/handoff-2026-12-05.md`) adds a 
 | C7 | Reminders go through the existing email port, which is only `sink` today. A real email provider is a separate follow-up; the calendar shows everything in the app. |
 | C8 | The daily job covers every workspace. |
 | C9 | A new legal entity's time zone defaults to America/Cayman. Each cadence cites a verified clause or is labelled "policy". No universal monthly report or five-year retention is assumed. |
+| C10 | ([140], the product owner's decision on 6 Dec 2026, issue #268) Approved inspection reports keep the names they hold after a person's personal-data removal ([41]). This covers the CIMA report snapshots of [106]: who generated and approved them, the compliance owners on their cover, and the names in their frozen CSV and PDF reports. Reason: an approved report is the regulator's record of what the entity reported that day, and it never changes afterwards. Draft snapshots are still deleted by a removal, and nothing else keeps a removed person's name because of this decision. Before an Admin confirms a removal, Settings › Data says how many approved snapshots hold the person's current name and that they keep it; the removal's answer and its audit event record that number, never a name. The count matches the name as it is now: a report approved before the person was renamed holds the old name and is not counted (it keeps that name all the same). Retention and deletion of other personal data stay as D10 and D17 set them. |
 
 ## 4. Plan
 

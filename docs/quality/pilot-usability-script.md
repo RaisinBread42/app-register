@@ -50,7 +50,7 @@ File each major failure (a task not done, or done wrongly without the participan
   - the alert on a failed daily run (`docs/operations.md`).
 - [ ] `infra/main.bicep` re-applied in UAT, so the daily job syncs, sends digests and applies retention, with `credentialsKey` set.
 - [ ] Email provider approved and configured (D7); until then reminders stay in the sink.
-- [ ] Retention periods (D10, D17) and the lawful basis for owner names and emails confirmed by whoever is responsible for data protection.
+- [ ] Retention periods (D10, D17), [140]'s decision that approved CIMA inspection reports keep the names they hold (C10), and the lawful basis for owner names and emails confirmed by whoever is responsible for data protection.
 - [ ] PROD environment approved (CLAUDE.md: UAT only until then).
 
 Signed off by: ____________________   Date: __________

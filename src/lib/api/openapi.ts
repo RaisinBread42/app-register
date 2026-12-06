@@ -4993,11 +4993,24 @@ export const openApiSpec = {
       },
     },
     '/api/people/{id}/remove-personal-data': {
+      get: {
+        summary:
+          '[140] Before a removal is confirmed (Admin only): how many approved CIMA inspection report snapshots hold the person\'s current name, or name their sign-in account (the user with their email, counted only when it is or was a member of this workspace). Those keep the name as the regulator\'s record; drafts are deleted by the removal. A report approved before the person was renamed is not counted. A count, never the names; 0 once their data is removed',
+        parameters: [pathId('id', 'Person id')],
+        responses: {200: json(strict({approvedReportSnapshots: {type: 'integer', minimum: 0}}), 'What the removal keeps'), 401: errors[401], 403: errors[403], 404: errors[404]},
+      },
       post: {
         summary:
-          '[41] Replaces the person\'s name and email (Admin only): they then read "Removed person" everywhere, and the audit trail stays as it was, with one more event. Refused while they own or back up an active application. A repeat changes nothing',
+          '[41] Replaces the person\'s name and email (Admin only): they then read "Removed person" everywhere, and the audit trail stays as it was, with one more event. Refused while they own or back up an active application. A repeat changes nothing. [140] `approvedReportSnapshots`: how many approved CIMA inspection report snapshots kept their name, as the removal\'s audit event recorded it (null for a removal made before that was counted)',
         parameters: [pathId('id', 'Person id')],
-        responses: {200: json(strict({person: ref('Person')}), 'Removed'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
+        responses: {
+          200: json(strict({person: ref('Person'), approvedReportSnapshots: nullable('integer', {minimum: 0})}), 'Removed'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+        },
       },
     },
     '/api/notice-alerts/{id}/acknowledge': {

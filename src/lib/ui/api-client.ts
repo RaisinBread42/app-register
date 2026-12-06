@@ -2238,6 +2238,10 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listPeopleWhoLeft(): Promise<Person[]> {
       return (await get<{people: Person[]}>(`${API_ROUTES.people}?${new URLSearchParams({[API_QUERY.status]: PERSON_STATUS.left})}`)).people;
     },
+    /** [140] Before a removal is confirmed: how many approved CIMA inspection report snapshots name the person and keep the name. */
+    async removalPreview(id: string): Promise<{approvedReportSnapshots: number}> {
+      return get<{approvedReportSnapshots: number}>(`${API_ROUTES.people}/${segment(id)}/${API_SUB_ROUTE.removePersonalData}`);
+    },
     /** [41] Replaces a person's name and email; a repeat changes nothing, so no Idempotency-Key. */
     async removePersonalData(id: string): Promise<Person> {
       return (await request<{person: Person}>(HTTP_METHOD.post, `${API_ROUTES.people}/${segment(id)}/${API_SUB_ROUTE.removePersonalData}`)).person;

@@ -6,8 +6,9 @@ import {redirect} from 'next/navigation';
 import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type PackKey, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {visitorAddress} from '@/lib/rate-limit';
-import {runAction, type ActionResult} from '@/lib/ui/action-result';
+import {ACTION_MESSAGE, runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
+import {REMOVAL_CHECK_FAILED} from '@/lib/ui/personal-data';
 import {forgetSignInReference} from '@/lib/ui/session-cookie';
 import {
   apiClient,
@@ -525,6 +526,21 @@ export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
     dryRun = await apiClient().dryRunDigest();
   });
   return {...result, dryRun};
+}
+
+export type RemovalPreviewResult = ActionResult & {approvedReportSnapshots?: number};
+
+/** [140] Before an Admin confirms a removal: how many approved CIMA inspection report snapshots name the person and keep the name. */
+export async function removalPreviewAction(id: string): Promise<RemovalPreviewResult> {
+  let approvedReportSnapshots: number | undefined;
+  const result = await runAction(async () => {
+    approvedReportSnapshots = (await apiClient().removalPreview(id)).approvedReportSnapshots;
+  });
+  // The check failed, not a save: say so.
+  if (!result.ok && result.error === ACTION_MESSAGE.unexpected) {
+    return {ok: false, error: REMOVAL_CHECK_FAILED};
+  }
+  return {...result, approvedReportSnapshots};
 }
 
 /** [41] Replaces a person's name and email; they then read "Removed person" everywhere. */
