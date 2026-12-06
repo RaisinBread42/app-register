@@ -1,4 +1,4 @@
-# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 6 shards, e2e in 6 shards)
+# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 8 shards, e2e in 6 shards)
 # so the whole run stays within the 4-minute CI budget (CLAUDE.md; docs/quality/build-speed.md).
 # [126] A PR runs only the e2e files it adds or changes (all of them when the e2e setup changes); every push to main
 # (each merge) runs the whole e2e suite, checked with each batch gate (docs/quality/build-speed.md).
@@ -68,7 +68,7 @@ jobs:
       # which files each shard's list picks: together they must be every test file, each exactly once.
       - name: Every unit and e2e test file runs in exactly one shard
         run: |
-          node scripts/test-shards.mjs check unit 6
+          node scripts/test-shards.mjs check unit 8
           node scripts/test-shards.mjs check e2e 6
 
       - name: Apply migrations to Postgres 18 (twice, to prove re-running is a no-op)
@@ -119,7 +119,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
 
@@ -133,9 +133,9 @@ jobs:
       # [114] Shards of about equal recorded run time (scripts/test-shards.mjs); Vitest's --shard splits by file count,
       # so slow files clustered on one shard. The files go through xargs: a path holds [id], which the shell would expand.
       # Each file's run time on CI's own runners is kept, to refresh scripts/test-durations.json from.
-      - name: Unit tests (shard ${{ matrix.shard }} of 6)
+      - name: Unit tests (shard ${{ matrix.shard }} of 8)
         run: |
-          files="$(node scripts/test-shards.mjs list unit ${{ matrix.shard }} 6)"
+          files="$(node scripts/test-shards.mjs list unit ${{ matrix.shard }} 8)"
           xargs npx vitest run --reporter=default --reporter=./scripts/unit-durations-reporter.mjs \
             --outputFile=unit-durations.json <<< "$files"
 
