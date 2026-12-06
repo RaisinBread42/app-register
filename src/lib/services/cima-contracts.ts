@@ -1,6 +1,8 @@
 import {and, asc, desc, eq, inArray} from 'drizzle-orm';
 import {
   AGREEMENT_ARRANGEMENTS_MAX,
+  AGREEMENT_DATE_MAX_YEAR,
+  AGREEMENT_DATE_MIN_YEAR,
   AGREEMENT_GAP,
   AGREEMENT_TEXT_MAX_LENGTH,
   AGREEMENT_TITLE_MAX_LENGTH,
@@ -12,6 +14,7 @@ import {
   CLAUSE_SOURCES,
   CLAUSE_STATUS,
   CLAUSE_STATUSES,
+  CONTRACT_CLAUSE,
   CONTRACT_CLAUSES,
   CONTRACT_NOTICE_PERIOD_MAX_DAYS,
   CONTRACT_REMINDER_MAX_DAYS,
@@ -22,6 +25,7 @@ import {
   OBLIGATION_STATUS,
   PERSON_STATUS,
   REMOVED_EMAIL_DOMAIN,
+  RENEWAL_TYPE,
   RENEWAL_TYPES,
   type AgreementGap,
   type ArrangementStatus,
@@ -61,9 +65,10 @@ import {atMost, optionalDate, optionalLine, optionalText} from './validation';
  * outsourcing arrangements; its terms are numbered versions (as app contracts are, [34]), each with its own clause
  * checklist, so a new version never overwrites an earlier review. The notice deadline is the end date less the notice
  * period, worked out by `contract-dates.ts` as the Licences tab does, and its reminders fall the entity's reminder
- * offsets before it (the notice alerts' 90/60/30 unless the entity set its own); [102] sends them. A clause read by an
- * AI, or recorded without a signed-in person, stays unverified until a person approves it, never the one who recorded
- * it. Every change is an audit event: one per field with its earlier and new value (a person by id), free text by name
+ * offsets before it (the notice alerts' 90/60/30 unless the entity set its own); [102] sends them. Only a signed-in
+ * person records a clause. A clause read by an AI, and audit and regulator access marked not applicable, stay unverified
+ * until another person approves them, never the one who recorded them. Moving an overdue obligation later is an approval
+ * too. Every change is an audit event: one per field with its earlier and new value (a person by id), free text by name
  * only. Every write checks the caller's entity role again inside its own transaction, and an archived entity, a
  * superseded version and a met obligation are closed to writes.
  */
@@ -252,12 +257,22 @@ function idList(value: unknown, label: string, max: number): string[] {
   return ids;
 }
 
+/** A strict ISO date in a year from AGREEMENT_DATE_MIN_YEAR to AGREEMENT_DATE_MAX_YEAR, or null when none is sent. */
+function contractDate(value: unknown, label: string): string | null {
+  const date = optionalDate(value, label);
+  const year = date === null ? null : Number(date.slice(0, 4));
+  if (year !== null && (year < AGREEMENT_DATE_MIN_YEAR || year > AGREEMENT_DATE_MAX_YEAR)) {
+    throw new ValidationError(`The ${label} must be in a year from ${AGREEMENT_DATE_MIN_YEAR} to ${AGREEMENT_DATE_MAX_YEAR}`);
+  }
+  return date;
+}
+
 /** A version's terms from `input`; a field left out is unknown, and shows as a gap. */
 function newTerms(input: TermsInput): Terms {
   const terms: Terms = {
     reference: optionalLine(input.reference, 'reference', AGREEMENT_TITLE_MAX_LENGTH),
-    startsOn: optionalDate(input.startsOn, 'start date'),
-    endsOn: optionalDate(input.endsOn, 'end date'),
+    startsOn: contractDate(input.startsOn, 'start date'),
+    endsOn: contractDate(input.endsOn, 'end date'),
     renewalType: nullOrOneOf(input.renewalType, RENEWAL_TYPES, 'Renewal type'),
     noticePeriodDays: wholeNumber(input.noticePeriodDays, 'Notice period (days)', CONTRACT_NOTICE_PERIOD_MAX_DAYS),
     currency: currencyCode(input.currency),
@@ -285,8 +300,15 @@ export function remindersFor(noticeDeadline: string | null, offsetDays: readonly
 
 type ClauseRow = typeof cimaAgreementClauses.$inferSelect;
 
-/** Recorded by a signed-in person as their own reading, or approved by one: never an AI's reading on its own. */
-const isVerifiedClause = (row: ClauseRow) => row.approvedAt !== null || (row.source === CLAUSE_SOURCE.person && row.recordedByUserId !== null);
+/**
+ * T04: what only counts once another person approves it: an AI's reading, one recorded without a signed-in person
+ * (before recording needed one), and audit and regulator access marked not applicable (the regulator's own access).
+ */
+const needsApproval = (row: ClauseRow) =>
+  row.source === CLAUSE_SOURCE.ai || row.recordedByUserId === null || (row.clause === CONTRACT_CLAUSE.auditAccess && row.status === CLAUSE_STATUS.notApplicable);
+
+/** Approved by a person, or recorded by a signed-in person as their own reading of a clause that needs no approval. */
+const isVerifiedClause = (row: ClauseRow) => row.approvedAt !== null || !needsApproval(row);
 
 /** T04: why a clause is a gap, or null: missing, pending, or not yet verified by a person. */
 export function clauseGap(row: Pick<ClauseRow, 'status'> & {isVerified: boolean}): ClauseGap | null {
@@ -450,8 +472,10 @@ const ownerRef = (id: string | null, name: string | null) => (id && name !== nul
 /** What an agreement is missing (T04, AC1, AC4). A gap is shown, never filled with a default. */
 export function agreementGaps(agreement: {
   arrangements: unknown[];
-  current: Pick<AgreementVersionView, 'endsOn' | 'renewalType' | 'noticePeriodDays' | 'currency' | 'annualCostCents' | 'clauses'>;
+  current: Pick<AgreementVersionView, 'startsOn' | 'endsOn' | 'renewalType' | 'noticePeriodDays' | 'noticeDeadline' | 'currency' | 'annualCostCents' | 'clauses'>;
   isOwnerMissing: boolean;
+  /** The end date's day is over in the entity's time zone. */
+  isEndDatePassed: boolean;
   obligations: (ObligationView & {isOwnerMissing: boolean})[];
 }): AgreementGap[] {
   const open = agreement.obligations.filter((obligation) => obligation.status === OBLIGATION_STATUS.open);
@@ -466,6 +490,8 @@ export function agreementGaps(agreement: {
     [current.clauses.some((clause) => clause.gap !== null), AGREEMENT_GAP.clausesOpen],
     [open.some((obligation) => obligation.isOverdue), AGREEMENT_GAP.obligationOverdue],
     [open.some((obligation) => obligation.isOwnerMissing), AGREEMENT_GAP.obligationOwnerMissing],
+    [current.noticeDeadline !== null && current.startsOn !== null && current.noticeDeadline < current.startsOn, AGREEMENT_GAP.noticeBeforeStart],
+    [current.renewalType === RENEWAL_TYPE.automatic && agreement.isEndDatePassed, AGREEMENT_GAP.renewalDatePassed],
   ];
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }
@@ -554,7 +580,13 @@ async function agreementRecords(db: AppDatabase, workspaceId: string, entityId: 
       isNoticeDeadlinePassed: noticeDeadline !== null && isDeadlinePassed(noticeDeadline, timeZone, now),
       reminders: remindersFor(noticeDeadline, reminders.offsetDays),
       obligations: owned.map(({id, description, owner, dueOn, status, metOn, isOverdue}) => ({id, description, owner, dueOn, status, metOn, isOverdue})),
-      gaps: agreementGaps({arrangements, current, isOwnerMissing: agreement.ownerId === null || isRemoved(ownerEmail), obligations: owned}),
+      gaps: agreementGaps({
+        arrangements,
+        current,
+        isOwnerMissing: agreement.ownerId === null || isRemoved(ownerEmail),
+        isEndDatePassed: current.endsOn !== null && isDeadlinePassed(current.endsOn, timeZone, now),
+        obligations: owned,
+      }),
       createdAt: agreement.createdAt,
       updatedAt: agreement.updatedAt,
       versions: [...own].reverse(),
@@ -747,10 +779,11 @@ async function clauseAgreement(db: AppDatabase, workspaceId: string, entityId: s
 }
 
 /**
- * AC2, T04: records a clause of the current version: its status, page reference, evidence and who read it (`source`:
- * a person, unless an AI extraction is named). Only the fields sent change. Recording it again replaces the earlier
- * reading and any approval; a person's own reading is verified, an AI's or one recorded without a signed-in person is
- * not, until a person approves it.
+ * AC2, T04: a signed-in person records a clause of the current version: its status, page reference, evidence and who
+ * read it (`source`). Only the fields sent change. A clause an AI read stays the AI's reading, not verified, until a
+ * person approves it or records their own reading, which takes its status chosen afresh (`status` sent with
+ * `source: "person"`): changing its page or evidence alone keeps it the AI's. Recording it again replaces the earlier
+ * reading and any approval.
  */
 export async function recordClause(
   db: AppDatabase,
@@ -762,22 +795,27 @@ export async function recordClause(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<AgreementDetail> {
+  if (!actor.userId) {
+    throw new ForbiddenError('Only a person signed in to App Register can record a clause, not an API key or an AI agent');
+  }
   const agreementId = await clauseAgreement(db, workspaceId, entityId, clauseId);
   await db.transaction(async (tx) => {
     await assertOpenEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const {row: before} = await lockedCurrentClause(tx, workspaceId, entityId, clauseId);
+    const isAiReading = before.source === CLAUSE_SOURCE.ai;
+    const source = input.source === undefined ? (isAiReading ? CLAUSE_SOURCE.ai : CLAUSE_SOURCE.person) : (nullOrOneOf(input.source, CLAUSE_SOURCES, 'Source') ?? CLAUSE_SOURCE.person);
+    if (isAiReading && source === CLAUSE_SOURCE.person && input.status === undefined) {
+      throw new ValidationError("An AI read this clause: to record your own reading, choose its status yourself. Otherwise a person approves the AI's reading");
+    }
     const after = {
       status: input.status === undefined ? before.status : (nullOrOneOf(input.status, CLAUSE_STATUSES, 'Status') ?? CLAUSE_STATUS.pending),
-      source: input.source === undefined ? CLAUSE_SOURCE.person : (nullOrOneOf(input.source, CLAUSE_SOURCES, 'Source') ?? CLAUSE_SOURCE.person),
+      source,
       pageReference: input.pageReference === undefined ? before.pageReference : optionalLine(input.pageReference, 'page reference', AGREEMENT_TITLE_MAX_LENGTH),
       evidence: input.evidence === undefined ? before.evidence : optionalNote(input.evidence, 'evidence'),
     };
     const changed = CLAUSE_FIELDS.filter((field) => !sameValue(before[field], after[field]));
     if (changed.length === 0) {
       return;
-    }
-    if (before.source === CLAUSE_SOURCE.ai && changed.every((field) => field === 'source')) {
-      throw new ValidationError("An AI's reading is verified by a person approving it, not by relabelling it: record the clause yourself, or approve it");
     }
     await tx
       .update(cimaAgreementClauses)
@@ -791,8 +829,8 @@ export async function recordClause(
 
 /**
  * T04: a compliance owner or an independent reviewer (or an Admin), signed in, approves a clause that is not verified
- * yet (an AI's reading, or one recorded without a signed-in person). Never the person who recorded it: no reading
- * approves itself. Approving it again is refused.
+ * yet: an AI's reading, audit and regulator access marked not applicable, or one recorded without a signed-in person.
+ * Never the person who recorded it: no reading approves itself. Approving it again is refused.
  */
 export async function approveClause(db: AppDatabase, workspaceId: string, entityId: string, clauseId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<AgreementDetail> {
   if (!actor.userId) {
@@ -830,7 +868,7 @@ export async function addObligation(
 ): Promise<AgreementDetail> {
   const description = optionalNote(input.description, 'description');
   const ownerId = personId(input.ownerId, 'Owner');
-  const dueOn = optionalDate(input.dueOn, 'due date');
+  const dueOn = contractDate(input.dueOn, 'due date');
   if (!description || !ownerId || !dueOn) {
     throw new ValidationError('An obligation needs a description, an owner and a due date');
   }
@@ -848,6 +886,8 @@ export async function addObligation(
 /**
  * AC4: changes an open obligation (only the fields sent), or records it met (`status: "met"`, on `metOn` or today in the
  * entity's time zone, never in the future). A met obligation is closed: every change, and meeting it again, is refused.
+ * Moving an overdue obligation to a later date is an approval: it takes the approve role (the compliance owner or an
+ * Admin, as only they also record), signed in. The history keeps the earlier and new due date.
  */
 export async function updateObligation(
   db: AppDatabase,
@@ -888,17 +928,23 @@ export async function updateObligation(
     const after = {
       description: input.description === undefined ? before.description : sent(optionalNote(input.description, 'description'), 'a description'),
       ownerId: input.ownerId === undefined ? before.ownerId : sent(personId(input.ownerId, 'Owner'), 'an owner'),
-      dueOn: input.dueOn === undefined ? before.dueOn : sent(optionalDate(input.dueOn, 'due date'), 'a due date'),
+      dueOn: input.dueOn === undefined ? before.dueOn : sent(contractDate(input.dueOn, 'due date'), 'a due date'),
     };
     const changed = OBLIGATION_FIELDS.filter((field) => !sameValue(before[field], after[field]));
     if (after.ownerId !== before.ownerId) {
       await assertOwner(tx, workspaceId, after.ownerId);
     }
+    const [entity] = await tx.select({timeZone: legalEntities.timeZone}).from(legalEntities).where(eq(legalEntities.id, entityId));
+    if (after.dueOn > before.dueOn && isDeadlinePassed(before.dueOn, entity.timeZone, now)) {
+      if (!actor.userId) {
+        throw new ForbiddenError('Only a person signed in to App Register can move an overdue obligation later, not an API key or an AI agent');
+      }
+      await assertEntityAccess(tx, workspaceId, entityId, caller, ENTITY_ACTION.approve, IN_WRITE);
+    }
     let metOn: string | null = null;
     if (isMeeting) {
-      const [entity] = await tx.select({timeZone: legalEntities.timeZone}).from(legalEntities).where(eq(legalEntities.id, entityId));
       const today = todayIn(entity.timeZone, now);
-      metOn = optionalDate(input.metOn, 'date met') ?? today;
+      metOn = contractDate(input.metOn, 'date met') ?? today;
       if (metOn > today) {
         throw new ValidationError('The date met cannot be in the future');
       }

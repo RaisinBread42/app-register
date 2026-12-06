@@ -48,7 +48,7 @@ const PASSWORD = 'a long enough password';
 const NOT_FOUND_PAGE = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const CONTRACT_TEMPLATES = Object.keys(ROUTES).filter((template) => ['/agreements', '/clauses', '/obligations', '/contract-reminders'].some((part) => template.includes(part)));
 const methodsOf = (template: string) => (['GET', 'POST', 'PATCH', 'DELETE'] as const).filter((method) => typeof ROUTES[template][method] === 'function');
-type Clause = {id: string; clause: string; status: string; gap: string | null; isVerified: boolean; reviewer: string | null; pageReference: string | null; evidence: string | null};
+type Clause = {id: string; clause: string; status: string; source: string | null; gap: string | null; isVerified: boolean; reviewer: string | null; pageReference: string | null; evidence: string | null};
 
 describe('[98] CIMA contract obligations and renewals API', () => {
   let tokens: Record<'admin' | 'contributor' | 'reviewer' | 'auditor' | 'noRole' | 'otherAdmin', string>;
@@ -211,7 +211,7 @@ describe('[98] CIMA contract obligations and renewals API', () => {
     expect((await t.db.select({status: cimaAgreementClauses.status}).from(cimaAgreementClauses).where(eq(cimaAgreementClauses.id, first.id)))[0].status).toBe(CLAUSE_STATUS.present);
   });
 
-  it('T04: clauses an AI extracts stay unverified until a person approves them; nobody approves their own reading, and neither an API key nor a contributor can approve', async () => {
+  it('T04: clauses an AI extracts stay unverified until a person approves them; nobody approves their own reading, an API key can neither record nor approve, and a contributor cannot approve', async () => {
     const agreement = await addAgreement();
     const audit = clauseOf(agreement, CONTRACT_CLAUSE.auditAccess);
     const extracted = (await record('contributor', audit.id, {status: CLAUSE_STATUS.present, pageReference: 'p. 22', source: CLAUSE_SOURCE.ai})).body.agreement;
@@ -224,9 +224,10 @@ describe('[98] CIMA contract obligations and renewals API', () => {
     const {key} = await createApiKey(t.db, workspaceA, 'Contract extractor');
     expect((await callApi(key, 'POST', `${base()}/clauses/${audit.id}/approve`)).status).toBe(403);
     expect((await approve('contributor')).status).toBe(403);
-    // What a key records is not a person's reading either, so it waits for approval too.
+    // Nor can a key record a clause: an Admin cannot record through their key and then approve the reading signed in.
     const security = clauseOf(agreement, CONTRACT_CLAUSE.security);
-    expect((await callApi(key, 'PATCH', `${base()}/clauses/${security.id}`, {body: {status: CLAUSE_STATUS.present}})).body.agreement.current.clauses.find((row: Clause) => row.id === security.id)).toMatchObject({isVerified: false, gap: CLAUSE_GAP.unverified});
+    expect((await callApi(key, 'PATCH', `${base()}/clauses/${security.id}`, {body: {status: CLAUSE_STATUS.present, source: CLAUSE_SOURCE.ai}})).status).toBe(403);
+    expect((await t.db.select({status: cimaAgreementClauses.status}).from(cimaAgreementClauses).where(eq(cimaAgreementClauses.id, security.id)))[0].status).toBe(CLAUSE_STATUS.pending);
     // The reviewer approves it; approving it again is refused.
     const approved = await approve('reviewer');
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
@@ -236,6 +237,81 @@ describe('[98] CIMA contract obligations and renewals API', () => {
     const privacy = clauseOf(agreement, CONTRACT_CLAUSE.privacy);
     expect((await record('admin', privacy.id, {status: CLAUSE_STATUS.present, source: CLAUSE_SOURCE.ai})).status).toBe(200);
     expect((await as('admin', 'POST', `${base()}/clauses/${privacy.id}/approve`)).status).toBe(403);
+  });
+
+  it('T04: an AI’s reading stays unverified when its recorder changes only its evidence or page, and becomes a person’s own reading only with its status chosen afresh', async () => {
+    const agreement = await addAgreement();
+    const audit = clauseOf(agreement, CONTRACT_CLAUSE.auditAccess);
+    await record('contributor', audit.id, {status: CLAUSE_STATUS.present, pageReference: 'p. 22', source: CLAUSE_SOURCE.ai});
+    // The Record dialog sends only what changed: the evidence alone keeps it the AI's reading, still a gap.
+    const touched = await record('contributor', audit.id, {evidence: 'Signed MSA in the contracts folder'});
+    expect(touched.status).toBe(200);
+    expect(clauseOf(touched.body.agreement, CONTRACT_CLAUSE.auditAccess)).toMatchObject({status: CLAUSE_STATUS.present, source: CLAUSE_SOURCE.ai, isVerified: false, gap: CLAUSE_GAP.unverified});
+    // Relabelling it with a one-character page change is refused: a person's own reading takes its status.
+    expect((await record('contributor', audit.id, {source: CLAUSE_SOURCE.person, pageReference: 'p. 22 '})).status).toBe(400);
+    const own = await record('contributor', audit.id, {source: CLAUSE_SOURCE.person, status: CLAUSE_STATUS.present});
+    expect(clauseOf(own.body.agreement, CONTRACT_CLAUSE.auditAccess)).toMatchObject({source: CLAUSE_SOURCE.person, isVerified: true, reviewer: 'Casey Contributor', gap: null});
+  });
+
+  it('T04: audit and regulator access marked not applicable is a gap until another person with the approve role approves it', async () => {
+    const agreement = await addAgreement();
+    const audit = clauseOf(agreement, CONTRACT_CLAUSE.auditAccess);
+    const marked = (await record('admin', audit.id, {status: CLAUSE_STATUS.notApplicable, pageReference: 'Schedule 1'})).body.agreement;
+    expect(clauseOf(marked, CONTRACT_CLAUSE.auditAccess)).toMatchObject({isVerified: false, gap: CLAUSE_GAP.unverified});
+    expect(marked.gaps).toContain(AGREEMENT_GAP.clausesOpen);
+    const approve = (who: keyof typeof tokens) => as(who, 'POST', `${base()}/clauses/${audit.id}/approve`);
+    expect((await approve('admin')).status).toBe(403);
+    expect((await approve('contributor')).status).toBe(403);
+    const approved = await approve('reviewer');
+    expect(clauseOf(approved.body.agreement, CONTRACT_CLAUSE.auditAccess)).toMatchObject({status: CLAUSE_STATUS.notApplicable, isVerified: true, reviewer: 'Ivy Reviewer', gap: null});
+  });
+
+  it('a notice deadline before the start date, and an automatic renewal whose end date has passed, are gaps until the dates or a new term are recorded', async () => {
+    const short = await addAgreement({startsOn: '2027-01-01', endsOn: '2027-01-31', noticePeriodDays: 90, renewalType: RENEWAL_TYPE.none});
+    expect(short.noticeDeadline).toBe('2026-11-02');
+    expect(short.gaps).toContain(AGREEMENT_GAP.noticeBeforeStart);
+    const lapsed = await addAgreement({title: 'Northwind support plan', startsOn: '2024-01-01', endsOn: '2025-12-31', renewalType: RENEWAL_TYPE.automatic, noticePeriodDays: 30});
+    expect(lapsed.gaps).toContain(AGREEMENT_GAP.renewalDatePassed);
+    expect(lapsed.gaps).not.toContain(AGREEMENT_GAP.noticeBeforeStart);
+    const renewed = (await as('contributor', 'POST', `${base()}/agreements/${lapsed.id}/versions`, {startsOn: '2026-01-01', endsOn: '2099-12-31'})).body.agreement;
+    expect(renewed.gaps).not.toContain(AGREEMENT_GAP.renewalDatePassed);
+    // One that does not renew automatically has simply ended: no renewal to record.
+    const ended = await addAgreement({title: 'Northwind migration project', startsOn: '2024-01-01', endsOn: '2025-12-31', renewalType: RENEWAL_TYPE.byAgreement, noticePeriodDays: 30});
+    expect(ended.gaps).not.toContain(AGREEMENT_GAP.renewalDatePassed);
+  });
+
+  it('dates: a year outside 1900–2999, such as a typed 0999, is a 400 for an agreement and an obligation, never a 500, and the register stays readable', async () => {
+    const good = await addAgreement({title: 'Northwind support plan', endsOn: '2027-12-31', noticePeriodDays: 60});
+    const url = `${base()}/agreements`;
+    for (const endsOn of ['0999-12-31', '3000-01-01']) {
+      expect((await as('contributor', 'POST', url, {providerId, title: 'Northwind hosting schedule', endsOn, noticePeriodDays: 60})).status).toBe(400);
+    }
+    expect((await as('contributor', 'POST', `${url}/${good.id}/versions`, {startsOn: '1899-12-31'})).status).toBe(400);
+    expect((await as('contributor', 'POST', `${url}/${good.id}/obligations`, {description: 'Annual service review', ownerId, dueOn: '0999-01-15'})).status).toBe(400);
+    expect((await t.db.select({title: cimaAgreements.title}).from(cimaAgreements)).map((row) => row.title)).toEqual(['Northwind support plan']);
+    expect((await as('auditor', 'GET', url)).status).toBe(200);
+    expect((await as('auditor', 'GET', `${url}/${good.id}`)).body.agreement.versionCount).toBe(1);
+  });
+
+  it('moving an overdue obligation to a later date takes the approve role and a signed-in person; a contributor and an API key get 403, and the history keeps both dates', async () => {
+    const agreement = await addAgreement();
+    const added = (await as('contributor', 'POST', `${base()}/agreements/${agreement.id}/obligations`, {description: 'Restore test of the client portal', ownerId, dueOn: '2026-01-15'})).body.agreement;
+    const id = added.obligations[0].id;
+    expect(added.gaps).toContain(AGREEMENT_GAP.obligationOverdue);
+    const url = `${base()}/obligations/${id}`;
+    expect((await as('contributor', 'PATCH', url, {dueOn: '2099-01-15'})).status).toBe(403);
+    const {key} = await createApiKey(t.db, workspaceA, 'Contract scheduler');
+    expect((await callApi(key, 'PATCH', url, {body: {dueOn: '2099-01-15'}})).status).toBe(403);
+    // Moving it earlier, or changing another field, is still the contributor's to do.
+    expect((await as('contributor', 'PATCH', url, {dueOn: '2026-01-10', description: 'Restore test of the client portal and the archive'})).status).toBe(200);
+    expect((await t.db.select({dueOn: cimaAgreementObligations.dueOn}).from(cimaAgreementObligations).where(eq(cimaAgreementObligations.id, id)))[0].dueOn).toBe('2026-01-10');
+    const moved = await as('admin', 'PATCH', url, {dueOn: '2099-01-15'});
+    expect(moved.status).toBe(200);
+    expect(moved.body.agreement.gaps).not.toContain(AGREEMENT_GAP.obligationOverdue);
+    expect((await historyOf(agreement.id)).filter(([action, note]: string[]) => action === AUDIT_ACTION.obligationChanged && note === 'dueOn')).toEqual([
+      [AUDIT_ACTION.obligationChanged, 'dueOn', '2026-01-10', '2099-01-15'],
+      [AUDIT_ACTION.obligationChanged, 'dueOn', '2026-01-15', '2026-01-10'],
+    ]);
   });
 
   it('AC4: reminder offsets are set per entity through the notice alerts’ default (90/60/30) by its compliance owner, and obligations need an owner and a due date', async () => {
@@ -324,6 +400,18 @@ describe('[98] CIMA contract obligations and renewals API', () => {
     const current = (await as('auditor', 'GET', `${base()}/agreements/${agreement.id}`)).body.agreement.current;
     expect(clauseOf({current}, CONTRACT_CLAUSE.backup)).toMatchObject({recordedBy: REMOVED_PERSON_NAME, reviewer: REMOVED_PERSON_NAME, isVerified: true});
     expect(current.createdBy).toBe(REMOVED_PERSON_NAME);
+  });
+
+  it("a leaver's agreements, open obligations and [97] arrangements on an archived entity leave their checklist and the leavers list, so the checklist can finish", async () => {
+    const agreement = await addAgreement();
+    await as('contributor', 'POST', `${base()}/agreements/${agreement.id}/obligations`, {description: 'Quarterly service review', ownerId, dueOn: '2099-03-31'});
+    await as('contributor', 'POST', `${base()}/providers/${providerId}/arrangements`, {service: 'Backup of the client portal', ownerId});
+    await updatePerson(t.db, workspaceA, ownerId, {status: PERSON_STATUS.left, leftOn: '2026-11-30'});
+    expect((await as('admin', 'GET', '/api/leavers')).body.leavers).toMatchObject([{id: ownerId, arrangements: 1, agreements: 1, obligations: 1}]);
+    await callApi(tokens.admin, 'POST', `${base()}/archive`);
+    expect((await as('admin', 'GET', '/api/leavers')).body.leavers.find((leaver: {id: string}) => leaver.id === ownerId)).toBeUndefined();
+    const footprint = (await as('admin', 'GET', `/api/people/${ownerId}/footprint`)).body.footprint;
+    expect([footprint.arrangements, footprint.agreements, footprint.obligations, footprint.progress]).toEqual([[], [], [], {done: 0, total: 0}]);
   });
 
   it("S01: workspace B's Admin and a member without a role reach nothing of the entity's contracts on any route, even with real ids", async () => {

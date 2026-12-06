@@ -2432,6 +2432,9 @@ export const AGREEMENT_TITLE_MAX_LENGTH = 200;
 export const AGREEMENT_TEXT_MAX_LENGTH = 2000;
 /** Most arrangements one agreement covers. */
 export const AGREEMENT_ARRANGEMENTS_MAX = 50;
+/** The years an agreement's or an obligation's date may fall in: a typo such as 0999 or 20277 is refused, not worked with. */
+export const AGREEMENT_DATE_MIN_YEAR = 1900;
+export const AGREEMENT_DATE_MAX_YEAR = 2999;
 /** How the agreement renews at its end date. Null until someone records it: a gap. */
 export const RENEWAL_TYPE = {automatic: 'automatic', byAgreement: 'by_agreement', none: 'none'} as const;
 export const RENEWAL_TYPES = Object.values(RENEWAL_TYPE);
@@ -2460,7 +2463,10 @@ export type ClauseStatus = (typeof CLAUSE_STATUSES)[number];
 export const CLAUSE_SOURCE = {person: 'person', ai: 'ai'} as const;
 export const CLAUSE_SOURCES = Object.values(CLAUSE_SOURCE);
 export type ClauseSource = (typeof CLAUSE_SOURCES)[number];
-/** Why a clause is a gap: missing from the contract, not reviewed yet, or read by an AI and not approved by a person. */
+/**
+ * Why a clause is a gap: missing from the contract, not reviewed yet, or not verified: read by an AI (or recorded
+ * without a signed-in person), or audit and regulator access marked not applicable, until another person approves it.
+ */
 export const CLAUSE_GAP = {missing: 'missing', pending: 'pending', unverified: 'unverified'} as const;
 export const CLAUSE_GAPS = Object.values(CLAUSE_GAP);
 export type ClauseGap = (typeof CLAUSE_GAPS)[number];
@@ -2479,6 +2485,10 @@ export const AGREEMENT_GAP = {
   clausesOpen: 'clauses_open',
   obligationOverdue: 'obligation_overdue',
   obligationOwnerMissing: 'obligation_owner_missing',
+  /** The notice period is longer than the term: the deadline falls before the start date. */
+  noticeBeforeStart: 'notice_before_start',
+  /** It renews automatically and its end date has passed: the new term is not recorded. */
+  renewalDatePassed: 'renewal_date_passed',
 } as const;
 export const AGREEMENT_GAPS = Object.values(AGREEMENT_GAP);
 export type AgreementGap = (typeof AGREEMENT_GAPS)[number];

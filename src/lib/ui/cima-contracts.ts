@@ -63,8 +63,27 @@ export const CLAUSE_SOURCE_OPTIONS = [CLAUSE_SOURCE.person, CLAUSE_SOURCE.ai].ma
 export const CLAUSE_GAP_LABEL: Record<ClauseGap, string> = {
   [CLAUSE_GAP.missing]: 'Missing from the contract',
   [CLAUSE_GAP.pending]: 'Not reviewed yet',
-  [CLAUSE_GAP.unverified]: 'Waiting for a person to approve',
+  [CLAUSE_GAP.unverified]: 'Waiting for another person to approve',
 };
+
+type BadgeTone = 'success' | 'error' | 'neutral' | 'warning';
+
+/** Colour means state: in the contract, missing, not applicable, not reviewed yet. */
+const CLAUSE_STATUS_TONE: Record<ClauseStatus, BadgeTone> = {
+  [CLAUSE_STATUS.present]: 'success',
+  [CLAUSE_STATUS.missing]: 'error',
+  [CLAUSE_STATUS.notApplicable]: 'neutral',
+  [CLAUSE_STATUS.pending]: 'warning',
+};
+
+/** A clause's badge. One waiting for approval is a warning whatever its status says, never a pass. */
+export function clauseBadge(clause: {status: ClauseStatus; source: ClauseSource | null; gap: ClauseGap | null}): {label: string; variant: BadgeTone} {
+  if (clause.gap !== CLAUSE_GAP.unverified) {
+    return {label: CLAUSE_STATUS_LABEL[clause.status], variant: CLAUSE_STATUS_TONE[clause.status]};
+  }
+  const waiting = clause.source === CLAUSE_SOURCE.ai ? 'AI reading, not approved' : 'not approved yet';
+  return {label: `${CLAUSE_STATUS_LABEL[clause.status]} (${waiting})`, variant: 'warning'};
+}
 
 export const AGREEMENT_GAP_LABEL: Record<AgreementGap, string> = {
   [AGREEMENT_GAP.noArrangement]: 'Covers no arrangement',
@@ -76,6 +95,8 @@ export const AGREEMENT_GAP_LABEL: Record<AgreementGap, string> = {
   [AGREEMENT_GAP.clausesOpen]: 'Clauses missing or not reviewed',
   [AGREEMENT_GAP.obligationOverdue]: 'An obligation is overdue',
   [AGREEMENT_GAP.obligationOwnerMissing]: 'An obligation has no owner',
+  [AGREEMENT_GAP.noticeBeforeStart]: 'Notice deadline is before the start date: check the dates',
+  [AGREEMENT_GAP.renewalDatePassed]: 'Renewal date passed: record the new term',
 };
 
 export const OBLIGATION_STATUS_LABEL: Record<ObligationStatus, string> = {

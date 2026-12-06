@@ -22,12 +22,12 @@ import {
   AGREEMENT_GAP_LABEL,
   CLAUSE_GAP_LABEL,
   CLAUSE_SOURCE_OPTIONS,
-  CLAUSE_STATUS_LABEL,
   CLAUSE_STATUS_OPTIONS,
   CONTRACT_CLAUSE_LABEL,
   OBLIGATION_STATUS_LABEL,
   RENEWAL_TYPE_LABEL,
   annualCost,
+  clauseBadge,
   clauseDetail,
   contractHistoryChange,
   dateOrUnknown,
@@ -65,14 +65,6 @@ type AgreementForm = {title: string; ownerId: string | null; arrangementIds: str
 type ClauseForm = {clause: AgreementClause; status: ClauseStatus | null; pageReference: string | null; evidence: string | null; source: ClauseSource};
 type ObligationForm = {obligation: AgreementObligation | null; description: string; ownerId: string | null; dueOn: string | null};
 
-/** Colour means state: in the contract, missing, not applicable, not reviewed yet. */
-const CLAUSE_STATUS_TONE: Record<ClauseStatus, 'success' | 'error' | 'neutral' | 'warning'> = {
-  [CLAUSE_STATUS.present]: 'success',
-  [CLAUSE_STATUS.missing]: 'error',
-  [CLAUSE_STATUS.notApplicable]: 'neutral',
-  [CLAUSE_STATUS.pending]: 'warning',
-};
-
 const agreementForm = (agreement: CimaAgreementDetail): AgreementForm => ({title: agreement.title, ownerId: agreement.owner?.id ?? null, arrangementIds: agreement.arrangements.map((arrangement) => arrangement.id)});
 
 /** Only what changed is sent, so an owner who has since left is kept when another field changes. */
@@ -92,14 +84,18 @@ function changedObligation(form: ObligationForm, before: AgreementObligation) {
   };
 }
 
-/** Only what changed is sent; a person's reading is the default, so the source goes only when it is an AI's. */
+/** Who read the clause as the dialog opens: the AI, if it was the AI's reading, else the person recording it. */
+const readerOf = (clause: AgreementClause): ClauseSource => (clause.source === CLAUSE_SOURCE.ai ? CLAUSE_SOURCE.ai : CLAUSE_SOURCE.person);
+
+/** Only what changed is sent. A new reader goes with the status chosen for them: a person's own reading of an AI's clause needs both. */
 function changedClause(form: ClauseForm) {
   const {clause} = form;
+  const isNewReader = form.source !== readerOf(clause);
   return {
-    ...(form.status && form.status !== clause.status ? {status: form.status} : {}),
+    ...(form.status && (form.status !== clause.status || isNewReader) ? {status: form.status} : {}),
     ...(form.pageReference !== clause.pageReference ? {pageReference: form.pageReference} : {}),
     ...(form.evidence !== clause.evidence ? {evidence: form.evidence} : {}),
-    ...(form.source === CLAUSE_SOURCE.ai ? {source: form.source} : {}),
+    ...(isNewReader ? {source: form.source} : {}),
   };
 }
 
@@ -150,7 +146,7 @@ export function AgreementView({entity, agreement, mayRecord, mayApprove, myUserI
 
   const clauseColumns = (isCurrent: boolean) => [
     {key: 'clause', header: 'Clause', renderCell: (row: AgreementClause) => <Text weight="semibold">{CONTRACT_CLAUSE_LABEL[row.clause]}</Text>},
-    {key: 'status', header: 'In the contract', renderCell: (row: AgreementClause) => <Badge label={CLAUSE_STATUS_LABEL[row.status]} variant={CLAUSE_STATUS_TONE[row.status]} />},
+    {key: 'status', header: 'In the contract', renderCell: (row: AgreementClause) => <Badge {...clauseBadge(row)} />},
     {key: 'detail', header: 'Page and evidence', renderCell: (row: AgreementClause) => clauseDetail(row)},
     {key: 'reviewer', header: 'Reviewer', renderCell: (row: AgreementClause) => readerText(row)},
     {key: 'gap', header: 'Missing', renderCell: (row: AgreementClause) => (row.gap ? <Text color="secondary">{CLAUSE_GAP_LABEL[row.gap]}</Text> : <Text color="secondary">{gapCountText(0)}</Text>)},
@@ -166,7 +162,7 @@ export function AgreementView({entity, agreement, mayRecord, mayApprove, myUserI
                     label={`Record ${CONTRACT_CLAUSE_LABEL[row.clause]}`}
                     variant="ghost"
                     size="sm"
-                    onClick={() => (saveClause.clearError(), setRecording({clause: row, status: row.status === CLAUSE_STATUS.pending ? null : row.status, pageReference: row.pageReference, evidence: row.evidence, source: CLAUSE_SOURCE.person}))}
+                    onClick={() => (saveClause.clearError(), setRecording({clause: row, status: row.status === CLAUSE_STATUS.pending ? null : row.status, pageReference: row.pageReference, evidence: row.evidence, source: readerOf(row)}))}
                   />
                 )}
                 {mayApproveClause(row) && (
@@ -207,7 +203,7 @@ export function AgreementView({entity, agreement, mayRecord, mayApprove, myUserI
       </Card>
       <FormError error={approve.error} />
 
-      <PanelCard title={`Clauses in version ${current.number}`} subtitle="Each clause the contract should hold. An AI’s reading, or one recorded by a script, counts only once a person other than its recorder approves it." isFlush>
+      <PanelCard title={`Clauses in version ${current.number}`} subtitle="Each clause the contract should hold. An AI’s reading, and audit and regulator access marked not applicable, count only once a person other than their recorder approves them." isFlush>
         <Table aria-label={`Clauses in version ${current.number}`} data={current.clauses} idKey="id" columns={clauseColumns(true)} />
       </PanelCard>
 
@@ -378,7 +374,18 @@ export function AgreementView({entity, agreement, mayRecord, mayApprove, myUserI
             <Selector label="In the contract" options={CLAUSE_STATUS_OPTIONS} value={recording.status ?? undefined} onChange={(status) => setRecording({...recording, status: status as ClauseStatus})} isRequired />
             <TextInput label="Page reference" description="Such as Clause 18.2, page 14." value={recording.pageReference ?? ''} onChange={(value) => setRecording({...recording, pageReference: value || null})} isOptional />
             <TextArea label="Evidence" description="Where the signed contract or the reading is kept." value={recording.evidence ?? ''} onChange={(value) => setRecording({...recording, evidence: value || null})} isOptional />
-            <Selector label="Read by" options={CLAUSE_SOURCE_OPTIONS} value={recording.source} onChange={(source) => setRecording({...recording, source: (source as ClauseSource | null) ?? CLAUSE_SOURCE.person})} isRequired />
+            <Selector
+              label="Read by"
+              description={recording.clause.source === CLAUSE_SOURCE.ai ? 'An AI read this clause. To record your own reading, read the contract and choose its status again.' : undefined}
+              options={CLAUSE_SOURCE_OPTIONS}
+              value={recording.source}
+              onChange={(value) => {
+                const source = (value as ClauseSource | null) ?? CLAUSE_SOURCE.person;
+                const isOwnReadingOfAi = source === CLAUSE_SOURCE.person && recording.clause.source === CLAUSE_SOURCE.ai;
+                setRecording({...recording, source, status: isOwnReadingOfAi ? null : recording.status});
+              }}
+              isRequired
+            />
           </>
         )}
       </EditDialog>
@@ -404,7 +411,13 @@ export function AgreementView({entity, agreement, mayRecord, mayApprove, myUserI
               hasSearch
               isRequired
             />
-            <DateInput label="Due" value={isoDate(editingObligation.dueOn ?? '')} onChange={(dueOn) => setEditingObligation({...editingObligation, dueOn: dueOn ?? null})} isRequired />
+            <DateInput
+              label="Due"
+              description={editingObligation.obligation?.isOverdue && !mayApprove ? 'It is overdue: only the compliance owner or an Admin can move it to a later date.' : undefined}
+              value={isoDate(editingObligation.dueOn ?? '')}
+              onChange={(dueOn) => setEditingObligation({...editingObligation, dueOn: dueOn ?? null})}
+              isRequired
+            />
           </>
         )}
       </EditDialog>

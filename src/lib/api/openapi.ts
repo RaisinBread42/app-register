@@ -3154,7 +3154,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/clauses/{clauseId}': {
       patch: {
-        summary: "[98] Record a clause of an agreement's current version; only the fields sent change. A reading with source ai, or one recorded without a signed-in person, stays unverified until a person approves it. An earlier version's clause is refused",
+        summary: "[98] Record a clause of an agreement's current version, as a signed-in person (an API key or AI agent gets 403); only the fields sent change. A reading with source ai stays the AI's, unverified, until another person approves it or records their own reading with a status (source person without a status is a 400); audit and regulator access marked not_applicable also waits for another person's approval. An earlier version's clause is refused",
         parameters: [pathId('id', 'Legal entity id'), pathId('clauseId', 'Clause id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({status: {type: 'string', enum: [...CLAUSE_STATUSES]}, pageReference: nullable('string', {maxLength: AGREEMENT_TITLE_MAX_LENGTH}), evidence: agreementNote, source: {type: 'string', enum: [...CLAUSE_SOURCES], description: 'A person unless an AI extraction is named'}})}}},
         responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Recorded'), ...entityErrors},
@@ -3169,7 +3169,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/obligations/{obligationId}': {
       patch: {
-        summary: `[98] Change an open obligation (only the fields sent), or record it met (status ${OBLIGATION_STATUS.met}, on metOn or today in the entity's time zone, never in the future). A met obligation refuses every change`,
+        summary: `[98] Change an open obligation (only the fields sent), or record it met (status ${OBLIGATION_STATUS.met}, on metOn or today in the entity's time zone, never in the future). A met obligation refuses every change. Moving an overdue obligation to a later due date also needs the approve role and a signed-in person (403 otherwise)`,
         parameters: [pathId('id', 'Legal entity id'), pathId('obligationId', 'Obligation id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({description: {type: 'string', minLength: 1, maxLength: AGREEMENT_TEXT_MAX_LENGTH}, ownerId: id, dueOn: day, status: {type: 'string', enum: [OBLIGATION_STATUS.met]}, metOn: day})}}},
         responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Changed'), ...entityErrors},

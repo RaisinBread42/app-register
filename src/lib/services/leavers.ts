@@ -32,9 +32,9 @@ import {recordAppEvent, recordMatchEvent} from './notice-actions';
 
 export type AppRef = {id: string; name: string};
 export type NoticeRef = {matchId: string; noticeId: string; title: string; appId: string; appName: string};
-/** [97] An open outsourcing arrangement they are the accountable owner of, on an entity the caller may read. */
+/** [97] An open outsourcing arrangement they are the accountable owner of, on an open (not archived) entity the caller may read. */
 export type ArrangementRef = {id: string; entityId: string; providerId: string; providerName: string; service: string};
-/** [98] A contract agreement they are the accountable owner of, and an open contract obligation they own, on an entity the caller may read. */
+/** [98] A contract agreement they are the accountable owner of, and an open contract obligation they own, on an open entity the caller may read. */
 export type AgreementRef = {id: string; entityId: string; title: string; providerName: string};
 export type ObligationRef = {id: string; entityId: string; agreementId: string; description: string; dueOn: string};
 
@@ -123,9 +123,17 @@ async function doneItems(db: AppDatabase, workspaceId: string, personId: string)
   return moved.n + removed.n;
 }
 
-/** [97] The open arrangements the people own, on the entities the caller may read. */
+/**
+ * [97][98] The entities the caller may read that are not archived. An archived entity's records can no longer change,
+ * so its items are left off a leaver's checklist: otherwise the checklist could never finish.
+ */
+async function openEntityIds(db: AppDatabase, workspaceId: string, caller: EntityCaller): Promise<string[]> {
+  return (await listLegalEntities(db, workspaceId, caller)).filter((entity) => entity.archivedAt === null).map((entity) => entity.id);
+}
+
+/** [97] The open arrangements the people own, on the open entities the caller may read. */
 async function ownedArrangements(db: AppDatabase, workspaceId: string, personIds: string[], caller: EntityCaller) {
-  const entityIds = (await listLegalEntities(db, workspaceId, caller)).map((entity) => entity.id);
+  const entityIds = await openEntityIds(db, workspaceId, caller);
   if (entityIds.length === 0 || personIds.length === 0) {
     return [];
   }
@@ -144,9 +152,9 @@ async function ownedArrangements(db: AppDatabase, workspaceId: string, personIds
     .orderBy(asc(cimaProviders.legalName), asc(cimaArrangements.service));
 }
 
-/** [98] The agreements and open obligations the people own, on the entities the caller may read. */
+/** [98] The agreements and open obligations the people own, on the open entities the caller may read. */
 async function ownedContractItems(db: AppDatabase, workspaceId: string, personIds: string[], caller: EntityCaller) {
-  const entityIds = (await listLegalEntities(db, workspaceId, caller)).map((entity) => entity.id);
+  const entityIds = await openEntityIds(db, workspaceId, caller);
   if (entityIds.length === 0 || personIds.length === 0) {
     return {agreements: [], obligations: []};
   }
@@ -182,7 +190,7 @@ async function ownedContractItems(db: AppDatabase, workspaceId: string, personId
 
 /**
  * Every active app the person owns or backs up, their active access, their open notices and ([97]) the open outsourcing
- * arrangements and ([98]) contract agreements and open obligations they own on entities the caller may read, with the checklist's progress.
+ * arrangements and ([98]) contract agreements and open obligations they own on open entities the caller may read, with the checklist's progress.
  */
 export async function personFootprint(db: AppDatabase, workspaceId: string, personId: string, caller = NO_ENTITY_CALLER): Promise<PersonFootprint> {
   const person = await findPerson(db, workspaceId, personId);
