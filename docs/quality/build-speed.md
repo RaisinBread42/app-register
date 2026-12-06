@@ -95,6 +95,18 @@ times again and commit `scripts/test-durations.json`:
 - e2e: download the six `e2e-artifacts-N` artifacts of a recent CI run, then
   `node scripts/test-shards.mjs record e2e e2e-artifacts-*/report.json`.
 
+## Batched local gate (6 Dec 2026, the product owner's call)
+
+- **Why:** with several PRs and review rounds in flight, each change's local gate took 8–11 min (most touched files
+  that many tests import), and only one gate runs at a time, so builders and reviewers queued behind it. CI already
+  runs the full unit and e2e suites on every PR, in about 3.5 min.
+- **Rule** (`CLAUDE.md`, Workflow 4): a change on its own still runs `bash scripts/gate.sh` before its PR. When several
+  are in flight, each PR merges on green CI and a clean review, and after every 3–4 merges, or at the end of the wave,
+  `bash scripts/gate.sh --full` (lint, type check and the whole unit suite) runs on main. A failure there is fixed
+  before the next merge. No check is dropped: every test runs on every PR in CI, and the whole suite runs again
+  locally on main after each batch.
+- **Batch gate runs** (main sha, result, time): none yet.
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry

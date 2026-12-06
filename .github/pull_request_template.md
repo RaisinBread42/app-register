@@ -63,7 +63,7 @@ Write it as markdown, NOT inside a code block (``` renders as one unwrapped line
 
 ## Gate
 
-- [ ] `bash scripts/gate.sh` passes locally
+- [ ] `bash scripts/gate.sh` passes locally, or this PR is in a batch (`CLAUDE.md`, Workflow 4): CI is green, and `bash scripts/gate.sh --full` runs on main after the batch
 - [ ] Timings: local gate __ min, CI __ min (budgets in `CLAUDE.md`; over budget means telling the product owner, see the `build-speed` skill)
 - [ ] `bash scripts/magic-strings.sh` is clean, or each finding left is listed here with why it's fine:
 

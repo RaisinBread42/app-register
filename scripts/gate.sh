@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lint + type check + tests, one command. Exit 0 only when all pass.
+# Lint + type check + tests, one command. Exit 0 only when all pass. `--full` runs the whole test suite.
 # Commands come from .claude/gate.conf (written by the project-setup skill):
 #   LINT_CMD="npm run lint"
 #   TYPECHECK_CMD="npx tsc --noEmit"
@@ -15,9 +15,11 @@ if [ ! -f "$conf" ]; then
   exit 1
 fi
 
-LINT_CMD="" TYPECHECK_CMD="" TEST_CMD=""
+LINT_CMD="" TYPECHECK_CMD="" TEST_CMD="" FULL_TEST_CMD=""
 # shellcheck disable=SC1090
 . "./$conf"
+# --full: the whole test suite instead of the tests affected by changes (the batch gate on main).
+if [ "${1:-}" = "--full" ]; then TEST_CMD="$FULL_TEST_CMD"; fi
 
 # One gate at a time: a second run (the Stop hook while another gate is going) waits for the first to finish.
 # The checks get no copy of the lock (9>&- below), so a process they leave behind cannot hold it.
