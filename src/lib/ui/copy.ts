@@ -205,7 +205,7 @@ export const NO_BACKUP_OWNER = "No backup owner";
 export const CRITICALITY_NOT_SET = "Not set";
 
 export const APP_LIST_SORT_LABEL: Record<AppListSort, string> = {
-  [APP_LIST_SORT.attention]: "Needs attention first",
+  [APP_LIST_SORT.attention]: "Highest priority first",
   [APP_LIST_SORT.name]: "Name (A–Z)",
   [APP_LIST_SORT.health]: "Health (lowest)",
   [APP_LIST_SORT.deadline]: "Next date (soonest)",

@@ -65,3 +65,16 @@ describe('[77] Applications header and view switch', () => {
     expect(html).toContain('last check unknown');
   });
 });
+
+describe('[117] Applications flat inventory row', () => {
+  it('an owner who is no longer active here is flagged "Left organisation"; an active owner is not', async () => {
+    expect(await render({people: []})).toContain('Left organisation');
+    expect(await render({people: [{value: APP.owner.id, label: APP.owner.name}]})).not.toContain('Left organisation');
+  });
+
+  it('with no open notice, a score that needs attention says so in the status and is never called calm', async () => {
+    const html = await render({people: [{value: APP.owner.id, label: APP.owner.name}]});
+    expect(html).toMatch(/>Needs attention</);
+    expect(html).not.toContain('No active issues');
+  });
+});

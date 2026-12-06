@@ -6,19 +6,23 @@ import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /**
- * [77] Applications matches its approved mockup: the header's counts and freshness, a quiet AI agent guide, Import CSV
- * and the one primary Add application; the view switch with counts beside the search; the compact filter bar on the
- * muted surface; five columns; group headers with their dots; the foot. Each test makes its own workspace
- * (e2e/fresh-workspace.ts), so the counts are exact. Fictional data only.
+ * [77] Applications matches its approved mockup; [117] rebuilt to the Figma "Recommended" frame (30:2598 light): the
+ * header's counts and freshness on one quiet line, a quiet AI agent guide, Import CSV and the one primary Add
+ * application; the view switch as tabs with counts beside the search; the filter row of secondary controls on the
+ * page; the flat inventory row (status dot and word, issue, health, owner, next date, chevron); group headers with
+ * their dots; the foot. Each test makes its own workspace (e2e/fresh-workspace.ts), so the counts are exact.
+ * Fictional data only.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_PRIMARY = 'rgb(30, 24, 48)';
-const TEXT_WARNING = 'rgb(143, 84, 7)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
-const TEXT_SUCCESS = 'rgb(19, 112, 63)';
-const MUTED = 'rgb(242, 240, 246)';
+/** The [115] theme's light colours as the browser reports them (docs/design/tokens.md). */
+const ACCENT = 'rgb(88, 99, 201)';
+const TEXT_ACCENT = 'rgb(82, 93, 189)';
+const TEXT_PRIMARY = 'rgb(32, 38, 53)';
+const TEXT_SECONDARY = 'rgb(90, 103, 124)';
+const TEXT_WARNING = 'rgb(146, 96, 10)';
+const TEXT_ERROR = 'rgb(184, 50, 73)';
+const TEXT_SUCCESS = 'rgb(38, 122, 91)';
+const MUTED = 'rgb(240, 243, 248)';
 
 /** A UTC date `days` from today, as the API takes dates. */
 const isoDay = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -82,12 +86,14 @@ const primaries = (page: Page) =>
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);
 
-test('AC1 header: "5 active · 3 need attention · checked …" with the count in the warning colour; then a quiet AI agent guide with its tooltip, Import CSV and the one primary, Add application', async ({browser}) => {
+test('AC1 header: "5 active · 3 need attention · checked …" as one quiet line; then a quiet AI agent guide with its tooltip, Import CSV and the one primary, Add application', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
   await expect(page.getByRole('heading', {level: 1, name: 'Applications'})).toBeVisible();
-  await expect(page.getByText(/^5 active · 3 need attention · (checked .+|not checked yet)$/)).toBeVisible();
-  expect(await colour(page.getByText('3 need attention', {exact: true})), 'the count that needs attention is amber').toBe(TEXT_WARNING);
+  const meta = page.getByText(/^5 active · 3 need attention · (checked .+|not checked yet)$/);
+  await expect(meta).toBeVisible();
+  // [117] The Figma frame sets the whole line in one quiet colour: the list's Status column carries the state.
+  expect(await colour(meta), 'the header line is quiet meta text').toBe(TEXT_SECONDARY);
 
   const guide = page.getByRole('button', {name: 'AI agent guide', exact: true});
   const importCsv = page.getByRole('button', {name: 'Import CSV'});
@@ -95,7 +101,7 @@ test('AC1 header: "5 active · 3 need attention · checked …" with the count i
   const [guideBox, importBox, addBox] = [await guide.boundingBox(), await importCsv.boundingBox(), await add.boundingBox()];
   expect(guideBox!.x, 'the AI agent guide comes first').toBeLessThan(importBox!.x);
   expect(importBox!.x, 'then Import CSV, then Add application').toBeLessThan(addBox!.x);
-  expect(await colour(guide), 'the guide reads as a link (brand purple text, no fill)').toBe(ACCENT);
+  expect(await colour(guide), 'the guide reads as a link (accent text, no fill)').toBe(TEXT_ACCENT);
   expect(await primaries(page), 'one primary').toEqual(['Add application']);
   await expect(async () => {
     await page.mouse.move(0, 0);
@@ -107,12 +113,12 @@ test('AC1 header: "5 active · 3 need attention · checked …" with the count i
   await page.context().close();
 });
 
-test('AC2 view switch: a segmented control with plain counts beside "Filter by name"; each view keeps its URL and opens from it', async ({browser}) => {
+test('AC2 view switch: tabs with plain counts, All first, beside "Filter by name"; each view keeps its URL and opens from it', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
-  const views = page.getByRole('radiogroup', {name: 'Applications view'});
-  await expect(views.getByRole('radio', {name: 'All 5', checked: true})).toBeVisible();
-  expect(await views.getByRole('radio').allInnerTexts()).toEqual(['Needs attention 3', 'All 5', 'Not monitored 1', 'Archived 1']);
+  const views = page.getByRole('tablist', {name: 'Applications view'});
+  await expect(views.getByRole('tab', {name: 'All 5', selected: true})).toBeVisible();
+  expect((await views.getByRole('tab').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['All 5', 'Needs attention 3', 'Not monitored 1', 'Archived 1']);
   const search = page.getByRole('textbox', {name: 'Filter applications by name'});
   await expect(search).toHaveAttribute('placeholder', 'Filter by name');
   const [viewsBox, searchBox] = [await views.boundingBox(), await search.boundingBox()];
@@ -123,18 +129,18 @@ test('AC2 view switch: a segmented control with plain counts beside "Filter by n
     [/^Not monitored/, /[?&]health=not_monitored/],
     [/^Archived/, /[?&]state=archived/],
   ] as const) {
-    await views.getByRole('radio', {name}).click();
+    await views.getByRole('tab', {name}).click();
     await expect(page).toHaveURL(query);
     await page.reload();
-    await expect(views.getByRole('radio', {name, checked: true}), `${query} opens its view`).toBeVisible();
+    await expect(views.getByRole('tab', {name, selected: true}), `${query} opens its view`).toBeVisible();
   }
   await expect(page.getByRole('table', {name: 'Archived applications'})).toContainText('Old Intranet');
-  await views.getByRole('radio', {name: /^All/}).click();
+  await views.getByRole('tab', {name: /^All/}).click();
   await expect(page).toHaveURL(/\/applications$/);
   await page.context().close();
 });
 
-test('AC3 filter bar on the muted surface: Type: any, Owner: anyone, Criticality: any, and Sort: needs attention first at the right; Health and Notices from a link show while set and clear', async ({browser}) => {
+test('AC3 filter row of secondary controls on the page, above the list: Type: any, Owner: anyone, Criticality: any, Health: any, and Sort: highest priority first at the right; Notices from a link shows while set and clears', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
   const type = page.getByRole('combobox', {name: 'Type'});
@@ -144,16 +150,37 @@ test('AC3 filter bar on the muted surface: Type: any, Owner: anyone, Criticality
   await expect(type).toHaveText('Type: any');
   await expect(owner).toHaveText('Owner: anyone');
   await expect(criticality).toHaveText('Criticality: any');
-  await expect(sort).toHaveText('Sort: needs attention first');
-  // The bar is the nearest box holding both the first filter and Sort.
+  await expect(sort).toHaveText('Sort: highest priority first');
+  // [117] The row sits on the page itself (no muted band, as the Figma frame shows) and each control is a filled,
+  // secondary one, so it reads apart from the page around it.
+  const pageColour = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const bar = await type.evaluate((element, sortElement) => {
     let node = element.parentElement;
     while (node && !node.contains(sortElement)) node = node.parentElement;
-    return node ? getComputedStyle(node).backgroundColor : null;
+    for (; node; node = node.parentElement) {
+      const background = getComputedStyle(node).backgroundColor;
+      if (background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent') return background;
+    }
+    return getComputedStyle(document.body).backgroundColor;
   }, await sort.elementHandle());
-  expect(bar, 'the filter bar is the muted surface').toBe(MUTED);
+  expect(bar, 'the filter row is on the page, not a muted band').toBe(pageColour);
+  expect(bar).not.toBe(MUTED);
+  for (const control of [type, owner, criticality, sort]) {
+    const fill = await control.evaluate((element) => {
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        const background = getComputedStyle(node).backgroundColor;
+        if (background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent') return background;
+      }
+      return null;
+    });
+    expect(fill, 'a filled secondary control').not.toBe(pageColour);
+  }
+  const listTop = (await table(page).boundingBox())!.y;
+  expect((await sort.boundingBox())!.y + (await sort.boundingBox())!.height, 'the filter row sits above the list').toBeLessThanOrEqual(listTop);
+  const list = page.getByRole('tabpanel', {name: 'Applications list'});
+  expect(await list.evaluate((panel, sortElement) => panel.contains(sortElement as Node), await sort.elementHandle()), 'not inside the list').toBe(false);
   expect((await sort.boundingBox())!.x, 'Sort sits at the right').toBeGreaterThan((await criticality.boundingBox())!.x + 200);
-  await expect(page.getByRole('combobox', {name: 'Health'}), 'no Health filter until a link sets it').toHaveCount(0);
+  await expect(page.getByRole('combobox', {name: 'Health'}), '[117] Health shows in the row, as the Figma frame has it').toHaveText('Health: any');
   await expect(page.getByRole('combobox', {name: 'Notices'})).toHaveCount(0);
 
   await type.click();
@@ -169,7 +196,7 @@ test('AC3 filter bar on the muted surface: Type: any, Owner: anyone, Criticality
   await health.click();
   await page.getByRole('option', {name: 'All health'}).click();
   await expect(page).not.toHaveURL(/health=/);
-  await expect(health).toHaveCount(0);
+  await expect(health).toHaveText('Health: any');
   await page.getByRole('combobox', {name: 'Notices'}).click();
   await page.getByRole('option', {name: 'Any notices'}).click();
   await expect(page).toHaveURL(/\/applications$/);
@@ -177,47 +204,59 @@ test('AC3 filter bar on the muted surface: Type: any, Owner: anyone, Criticality
   await page.context().close();
 });
 
-test('AC4 the five columns: the name over "type · category · vendor", health in its state\'s colour, the highest issue (a deadline as "Due in 6 days"), the owner and the next date with the date bold', async ({browser}) => {
+test('AC4 the flat inventory row: the name over "type · category · vendor", the status as a dot and word in its state\'s colour (a deadline as "Due in 6 days"), the highest issue, the score with its verdict and coverage, the owner, the next date over its kind, and a chevron to the application', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
   await expect(row(page, 'Harbour Bookings')).toBeVisible();
   const headers = (await table(page).getByRole('columnheader').allInnerTexts()).map((text) => text.trim()).filter(Boolean);
-  expect(headers).toEqual(['Application', 'Health', 'Highest issue', 'Owner', 'Next date']);
+  expect(headers).toEqual(['Application', 'Status', 'Highest issue', 'Health', 'Owner', 'Next date']);
+  /** The Status cell's word, read from the row's second cell. */
+  const status = (locator: Locator) => locator.locator('td').nth(1).getByText(/\S/).first();
 
   const harbour = row(page, 'Harbour Bookings');
   await expect(harbour).toContainText('In-house · Bookings');
-  expect(await colour(harbour.getByText(/^\d+$/)), 'a critical score is red').toBe(TEXT_ERROR);
-  expect(await colour(harbour.getByText('Critical', {exact: true}).first())).toBe(TEXT_ERROR);
-  expect(await badges(harbour)).toContain('Critical=error');
+  await expect(status(harbour)).toHaveText('Critical');
+  expect(await colour(status(harbour)), 'a critical notice is red').toBe(TEXT_ERROR);
+  await expect(harbour.locator('td').nth(1).locator('[role="img"][aria-hidden="true"]'), 'with its dot').toHaveCount(1);
+  expect(await colour(harbour.getByText(/^\d+$/)), '[117] the score itself is plain, as in the Figma row').toBe(TEXT_PRIMARY);
+  expect(await colour(harbour.locator('td').nth(3).getByText('Critical', {exact: true})), 'its verdict beside it is red').toBe(TEXT_ERROR);
   await expect(harbour.getByRole('link', {name: 'Booking fee triples'})).toBeVisible();
+  await expect(harbour.locator('td').nth(3), 'the coverage under the score').toContainText(/\d+ of \d+ checked/);
+  await expect(harbour.getByRole('link', {name: 'Open Harbour Bookings'}), 'the chevron opens the application').toHaveAttribute('href', /^\/applications\/[0-9a-f-]+$/);
 
   const ledger = row(page, 'Ledger Cloud');
   await expect(ledger).toContainText('SaaS (bought) · Finance · Contoso');
-  expect(await colour(ledger.getByText(/^\d+$/)), 'a score that needs attention is amber').toBe(TEXT_WARNING);
-  expect(await colour(ledger.getByText('Needs attention', {exact: true}))).toBe(TEXT_WARNING);
-  expect(await badges(ledger)).toContain('High=red');
+  await expect(status(ledger)).toHaveText('High');
+  expect(await colour(status(ledger)), 'a high notice is red too').toBe(TEXT_ERROR);
+  expect(await colour(ledger.getByText('Needs attention', {exact: true})), 'a score that needs attention says so in amber').toBe(TEXT_WARNING);
 
   const payroll = row(page, 'Payroll Cloud');
-  expect(await badges(payroll), 'a deadline shows when it is due, not a severity').toContain('Due in 6 days=warning');
+  await expect(status(payroll), 'a deadline shows when it is due, not a severity').toHaveText('Due in 6 days');
+  expect(await colour(status(payroll))).toBe(TEXT_WARNING);
   const deadline = payroll.getByText(/^\d{1,2} \w{3} \d{4}$/);
-  expect(Number(await deadline.evaluate((element) => getComputedStyle(element).fontWeight)), 'the date is bold').toBeGreaterThanOrEqual(600);
-  await expect(payroll).toContainText('notice deadline');
+  expect(Number(await deadline.evaluate((element) => getComputedStyle(element).fontWeight)), 'the date stands out (medium)').toBeGreaterThanOrEqual(500);
+  expect(await colour(payroll.getByText('notice deadline', {exact: true})), 'its kind is quiet below it').toBe(TEXT_SECONDARY);
 
   const crm = row(page, 'Fabrikam CRM');
   expect(await colour(crm.getByText(/^\d+$/)), 'a healthy score is plain').toBe(TEXT_PRIMARY);
   expect(await badges(crm)).toContain('Healthy=green');
-  await expect(crm).toContainText('No active issues');
+  await expect(status(crm)).toHaveText('No active issues');
+  expect(await colour(status(crm)), 'calm, in the success colour').toBe(TEXT_SUCCESS);
   await expect(crm).toContainText('renewal');
   await expect(crm).toContainText('Avery Owner');
+  await expect(crm, 'an owner still here is not flagged').not.toContainText('Left organisation');
 
   const wiki = row(page, 'Contoso Wiki');
   await expect(wiki).toContainText('Citizen-built · Knowledge');
-  expect(await badges(wiki), 'nothing checked is a grey badge with its word').toContain('Not monitored=neutral');
+  await expect(status(wiki), 'nothing checked says so in words, in grey').toHaveText('Not monitored');
+  expect(await colour(status(wiki))).toBe(TEXT_SECONDARY);
+  await expect(wiki.locator('td').nth(3)).toHaveText(/^—\s*No checks$/);
+  await expect(wiki.getByRole('link', {name: 'Set up monitoring to start checks'})).toBeVisible();
   await expect(wiki).toContainText('None ahead');
   await page.context().close();
 });
 
-test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", "Looking good · 1" in that order, each in its state\'s colour on the list\'s surface; the foot says "Showing 5 of 5 · needs attention first"', async ({browser}) => {
+test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", "Looking good · 1" in that order, each in its state\'s colour on the list\'s surface; the foot says "Showing 5 of 5 applications" and the order', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
   const headers = [page.getByText('Need attention · 3', {exact: true}), page.getByText('Not monitored · 1', {exact: true}), page.getByText('Looking good · 1', {exact: true})];
@@ -240,9 +279,11 @@ test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", 
     return null;
   });
   expect(surface, 'on the list\'s own surface, not the page colour').toBe('rgb(255, 255, 255)');
-  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 · needs attention first'})).toBeVisible();
+  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'})).toBeVisible();
+  await expect(page.getByText('Sorted by highest priority first', {exact: true})).toBeVisible();
   await page.goto('/applications?sort=name');
-  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 · name (A–Z)'})).toBeVisible();
+  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'})).toBeVisible();
+  await expect(page.getByText('Sorted by name (A–Z)', {exact: true})).toBeVisible();
   await page.context().close();
 });
 
@@ -253,7 +294,7 @@ test('AC6 every view at 360, 768 and 1280 px: no sideways scroll, axe clean and 
     await page.setViewportSize({width: viewport.width, height: viewport.height});
     for (const url of ['/applications', '/applications?attention=1', '/applications?health=not_monitored', '/applications?state=archived', '/applications?q=zzz-none']) {
       await page.goto(url);
-      await expect(page.getByRole('radiogroup', {name: 'Applications view'})).toBeVisible();
+      await expect(page.getByRole('tablist', {name: 'Applications view'})).toBeVisible();
       await expectNoHorizontalScroll(page);
       expect(await primaries(page), `${viewport.width} px ${url}`).toEqual(['Add application']);
       await expectNoAxeViolations(page);
