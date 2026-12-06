@@ -39,6 +39,9 @@ function stillHolds(leaver: Leaver): string {
     leaver.backs > 0 && `backs up ${leaver.backs}`,
     leaver.activeAccess > 0 && `has access to ${leaver.activeAccess}`,
     leaver.openNotices > 0 && `${leaver.openNotices} open ${leaver.openNotices === 1 ? 'notice' : 'notices'}`,
+    leaver.arrangements > 0 && `owns ${leaver.arrangements} outsourcing ${leaver.arrangements === 1 ? 'arrangement' : 'arrangements'}`,
+    leaver.agreements > 0 && `owns ${leaver.agreements} ${leaver.agreements === 1 ? 'contract' : 'contracts'}`,
+    leaver.obligations > 0 && `${leaver.obligations} open contract ${leaver.obligations === 1 ? 'obligation' : 'obligations'}`,
   ].filter(Boolean);
   return parts.join(', ');
 }

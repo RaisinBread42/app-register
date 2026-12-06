@@ -109,6 +109,13 @@ import {
   type DueDiligenceStatus,
   type Materiality,
   type ProviderSuggestionSource,
+  type AgreementGap,
+  type ClauseGap,
+  type ClauseSource,
+  type ClauseStatus,
+  type ContractClause,
+  type ObligationStatus,
+  type RenewalType,
 } from '@/lib/constants';
 
 /**
@@ -626,12 +633,15 @@ export type Footprint = {
   notices: {matchId: string; noticeId: string; title: string; appId: string; appName: string}[];
   /** [97] Open CIMA arrangements they own, on entities the caller may read. */
   arrangements: {id: string; entityId: string; providerId: string; providerName: string; service: string}[];
+  /** [98] CIMA contract agreements and open obligations they own, on entities the caller may read. */
+  agreements: {id: string; entityId: string; title: string; providerName: string}[];
+  obligations: {id: string; entityId: string; agreementId: string; description: string; dueOn: string}[];
   progress: {done: number; total: number};
 };
 /** [79] Hand over the items named, or everything when `items` is left out. */
 export type HandOverInput = {toPersonId: string; items?: {kind: HandOverItem; id: string}[]};
 /** [79] Someone who left with something still to hand over or remove (OpenAPI `Leaver`). */
-export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number};
+export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number; agreements: number; obligations: number};
 
 export type AuditEvent = {
   id: string;
@@ -902,6 +912,61 @@ export type ProviderRegister = {
   };
   suggestions: ProviderSuggestion[];
 };
+/** [98] A contract agreement's terms, as a form sends them; null is unknown, a gap. */
+export type AgreementTerms = {
+  reference: string | null;
+  startsOn: string | null;
+  endsOn: string | null;
+  renewalType: RenewalType | null;
+  noticePeriodDays: number | null;
+  currency: string | null;
+  annualCostCents: number | null;
+};
+/** [98] What adding or changing an agreement sends; a field left out keeps its value. */
+export type AgreementInput = Partial<AgreementTerms> & {providerId?: string; title?: string; ownerId?: string | null; arrangementIds?: string[]};
+/** [98] One clause of a version's checklist, as the OpenAPI `CimaAgreementVersion` lists it. */
+export type AgreementClause = {
+  id: string;
+  clause: ContractClause;
+  status: ClauseStatus;
+  pageReference: string | null;
+  evidence: string | null;
+  source: ClauseSource | null;
+  recordedBy: string | null;
+  recordedByUserId: string | null;
+  recordedAt: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  isVerified: boolean;
+  reviewer: string | null;
+  gap: ClauseGap | null;
+};
+export type ClauseInput = {status?: ClauseStatus; pageReference?: string | null; evidence?: string | null; source?: ClauseSource};
+export type AgreementVersion = AgreementTerms & {id: string; number: number; noticeDeadline: string | null; createdBy: string; createdAt: string; clauses: AgreementClause[]};
+export type AgreementObligation = {id: string; description: string; owner: PersonRef | null; dueOn: string; status: ObligationStatus; metOn: string | null; isOverdue: boolean};
+export type ObligationInput = {description?: string; ownerId?: string | null; dueOn?: string; status?: ObligationStatus; metOn?: string | null};
+/** [98] An agreement with a provider (`CimaAgreementSummary`), and with every version and its history (`CimaAgreement`). */
+export type CimaAgreement = {
+  id: string;
+  providerId: string;
+  providerName: string;
+  title: string;
+  owner: PersonRef | null;
+  arrangements: {id: string; service: string; status: ArrangementStatus}[];
+  current: AgreementVersion;
+  versionCount: number;
+  noticeDeadline: string | null;
+  isNoticeDeadlinePassed: boolean;
+  reminders: {offsetDays: number; dueOn: string}[];
+  obligations: AgreementObligation[];
+  gaps: AgreementGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type AgreementHistoryEvent = {id: string; occurredAt: string; actor: string; action: AuditAction; clauseId: string | null; obligationId: string | null; note: string | null; fromValue: string | null; toValue: string | null};
+export type CimaAgreementDetail = CimaAgreement & {versions: AgreementVersion[]; history: AgreementHistoryEvent[]};
+export type ContractReminders = {offsetDays: number[]; isDefault: boolean};
+export type ContractRegister = {agreements: CimaAgreement[]; reminders: ContractReminders};
 /** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
 export type AssetFactsInput = {
   businessFunction: string | null;
@@ -1352,6 +1417,39 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return (await post<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.terminate}`, idempotencyKey, input)).arrangement;
     },
     /** [97] The outsourcing register as CSV text. */
+    /** [98] A legal entity's contract agreements, soonest notice deadline first, and its reminder offsets. */
+    async getContractRegister(id: string): Promise<ContractRegister> {
+      return get<ContractRegister>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}`);
+    },
+    async getAgreement(id: string, agreementId: string): Promise<CimaAgreementDetail> {
+      return (await get<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}/${segment(agreementId)}`)).agreement;
+    },
+    async createAgreement(idempotencyKey: string, id: string, input: AgreementInput): Promise<CimaAgreementDetail> {
+      return (await post<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}`, idempotencyKey, input)).agreement;
+    },
+    async updateAgreement(idempotencyKey: string, id: string, agreementId: string, input: AgreementInput): Promise<CimaAgreementDetail> {
+      return (await patch<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}/${segment(agreementId)}`, idempotencyKey, input)).agreement;
+    },
+    /** [98] A new version of the terms, with a fresh clause checklist; what is left out is kept from the current one. */
+    async addAgreementVersion(idempotencyKey: string, id: string, agreementId: string, input: Partial<AgreementTerms>): Promise<CimaAgreementDetail> {
+      return (await post<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}/${segment(agreementId)}/${API_SUB_ROUTE.versions}`, idempotencyKey, input)).agreement;
+    },
+    async addObligation(idempotencyKey: string, id: string, agreementId: string, input: ObligationInput): Promise<CimaAgreementDetail> {
+      return (await post<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.agreements}/${segment(agreementId)}/${API_SUB_ROUTE.obligations}`, idempotencyKey, input)).agreement;
+    },
+    async updateObligation(idempotencyKey: string, id: string, obligationId: string, input: ObligationInput): Promise<CimaAgreementDetail> {
+      return (await patch<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.obligations}/${segment(obligationId)}`, idempotencyKey, input)).agreement;
+    },
+    async recordClause(idempotencyKey: string, id: string, clauseId: string, input: ClauseInput): Promise<CimaAgreementDetail> {
+      return (await patch<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.clauses}/${segment(clauseId)}`, idempotencyKey, input)).agreement;
+    },
+    /** [98] A signed-in person, not the one who recorded it, approves a clause's reading. */
+    async approveClause(idempotencyKey: string, id: string, clauseId: string): Promise<CimaAgreementDetail> {
+      return (await post<{agreement: CimaAgreementDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.clauses}/${segment(clauseId)}/${API_SUB_ROUTE.approve}`, idempotencyKey, {})).agreement;
+    },
+    async setContractReminders(idempotencyKey: string, id: string, offsetDays: number[]): Promise<ContractReminders> {
+      return (await patch<{reminders: ContractReminders}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.contractReminders}`, idempotencyKey, {offsetDays})).reminders;
+    },
     async exportProviders(id: string): Promise<string> {
       return request<string>(HTTP_METHOD.get, `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${API_SUB_ROUTE.export}`, {isTextAnswer: true});
     },

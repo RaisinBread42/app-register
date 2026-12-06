@@ -532,6 +532,15 @@ export const API_SUB_ROUTE = {
   /** [96] `/api/cima/entities/:id/assets` (`/:assetId`, `/:assetId/remove`, `/:assetId/evidence`, `/import`, `/import/dry-run`). */
   assets: 'assets',
   evidence: 'evidence',
+  /**
+   * [98] `/api/cima/entities/:id/agreements` (and `/:agreementId`, `/:agreementId/versions`, `/:agreementId/obligations`),
+   * `/api/cima/entities/:id/clauses/:clauseId` (and `/approve`), `/obligations/:obligationId` and `/contract-reminders`.
+   */
+  agreements: 'agreements',
+  versions: 'versions',
+  obligations: 'obligations',
+  clauses: 'clauses',
+  contractReminders: 'contract-reminders',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -904,6 +913,19 @@ export const AUDIT_ACTION = {
   notificationExported: 'cima.notification_exported',
   notificationApproved: 'cima.notification_approved',
   notificationSent: 'cima.notification_sent',
+  /** [98] A contract agreement was added, changed (one event per field: from, to; notes by name), or given a new version (to: its number). */
+  agreementAdded: 'cima.agreement_added',
+  agreementChanged: 'cima.agreement_changed',
+  agreementVersionAdded: 'cima.agreement_version_added',
+  /** [98] A clause of the checklist was recorded (one event per field: from, to; page and evidence by name), or a person approved an extracted one. */
+  clauseRecorded: 'cima.clause_recorded',
+  clauseApproved: 'cima.clause_approved',
+  /** [98] A contract obligation was added, changed (one event per field), or met (to: the date). */
+  obligationAdded: 'cima.obligation_added',
+  obligationChanged: 'cima.obligation_changed',
+  obligationMet: 'cima.obligation_met',
+  /** [98] The entity's contract reminder offsets were changed (from, to: the days before the notice deadline, largest first). */
+  contractRemindersChanged: 'cima.contract_reminders_changed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -931,6 +953,10 @@ export const AUDIT_SUBJECT = {
   /** [100] A CIMA incident, and a regulator notification drafted for one. */
   cimaIncident: 'cima_incident',
   incidentNotification: 'incident_notification',
+  /** [98] A contract agreement with a provider, one clause of a version's checklist, and one obligation. */
+  cimaAgreement: 'cima_agreement',
+  agreementClause: 'agreement_clause',
+  agreementObligation: 'agreement_obligation',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1631,6 +1657,9 @@ export const RESOURCE_KIND = {
   entityAsset: 'entity_asset',
   /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
   cimaIncident: 'cima_incident',
+  /** [98] A contract agreement: every write to it, its versions, clauses and obligations answers with it. And an entity's contract reminders. */
+  cimaAgreement: 'cima_agreement',
+  contractReminders: 'contract_reminders',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2264,6 +2293,10 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   // [97]
   AUDIT_SUBJECT.cimaProvider,
   AUDIT_SUBJECT.cimaArrangement,
+  // [98]
+  AUDIT_SUBJECT.cimaAgreement,
+  AUDIT_SUBJECT.agreementClause,
+  AUDIT_SUBJECT.agreementObligation,
 ];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
@@ -2391,6 +2424,70 @@ export function cimaProviderRoute(entityId: string, providerId: string): string 
 /** [97] `/governance/cima/:id/providers/export`: the outsourcing register as a CSV file. */
 export function cimaProvidersExportRoute(entityId: string): string {
   return `${cimaEntityRoute(entityId, CIMA_TAB.providers)}/${API_SUB_ROUTE.export}`;
+}
+
+// [98] CIMA contract obligations and renewals (spec F04; R2 outsourcing guidance)
+export const AGREEMENT_TITLE_MAX_LENGTH = 200;
+/** Free text on an agreement: a clause's page reference and evidence, an obligation. */
+export const AGREEMENT_TEXT_MAX_LENGTH = 2000;
+/** Most arrangements one agreement covers. */
+export const AGREEMENT_ARRANGEMENTS_MAX = 50;
+/** How the agreement renews at its end date. Null until someone records it: a gap. */
+export const RENEWAL_TYPE = {automatic: 'automatic', byAgreement: 'by_agreement', none: 'none'} as const;
+export const RENEWAL_TYPES = Object.values(RENEWAL_TYPE);
+export type RenewalType = (typeof RENEWAL_TYPES)[number];
+/** An ISO 4217 currency code, upper case; the server checks it against the runtime's list of currencies. */
+export const CURRENCY_CODE_PATTERN = /^[A-Z]{3}$/;
+/** The clause checklist every version of an agreement carries (F04), in this order. */
+export const CONTRACT_CLAUSE = {
+  serviceLevels: 'service_levels',
+  security: 'security',
+  privacy: 'privacy',
+  auditAccess: 'audit_and_regulator_access',
+  incidentNotification: 'incident_notification',
+  subcontracting: 'subcontracting',
+  continuity: 'continuity',
+  backup: 'backup',
+  exitAndData: 'exit_and_data_return',
+} as const;
+export const CONTRACT_CLAUSES = Object.values(CONTRACT_CLAUSE);
+export type ContractClause = (typeof CONTRACT_CLAUSES)[number];
+/** Where a clause stands in the contract. Pending until someone records it: a gap, never a pass. */
+export const CLAUSE_STATUS = {present: 'present', missing: 'missing', notApplicable: 'not_applicable', pending: 'pending'} as const;
+export const CLAUSE_STATUSES = Object.values(CLAUSE_STATUS);
+export type ClauseStatus = (typeof CLAUSE_STATUSES)[number];
+/** Who read the clause: a person, or an AI extraction, which stays unverified until a person approves it (C4). */
+export const CLAUSE_SOURCE = {person: 'person', ai: 'ai'} as const;
+export const CLAUSE_SOURCES = Object.values(CLAUSE_SOURCE);
+export type ClauseSource = (typeof CLAUSE_SOURCES)[number];
+/** Why a clause is a gap: missing from the contract, not reviewed yet, or read by an AI and not approved by a person. */
+export const CLAUSE_GAP = {missing: 'missing', pending: 'pending', unverified: 'unverified'} as const;
+export const CLAUSE_GAPS = Object.values(CLAUSE_GAP);
+export type ClauseGap = (typeof CLAUSE_GAPS)[number];
+/** An obligation is open until someone records it met (a one-way step; a met obligation is closed). */
+export const OBLIGATION_STATUS = {open: 'open', met: 'met'} as const;
+export const OBLIGATION_STATUSES = Object.values(OBLIGATION_STATUS);
+export type ObligationStatus = (typeof OBLIGATION_STATUSES)[number];
+/** What an agreement is missing. Each shows as a gap, never as a pass. */
+export const AGREEMENT_GAP = {
+  noArrangement: 'no_arrangement',
+  endDateUnknown: 'end_date_unknown',
+  renewalTypeUnknown: 'renewal_type_unknown',
+  noticePeriodUnknown: 'notice_period_unknown',
+  costUnknown: 'cost_unknown',
+  ownerMissing: 'owner_missing',
+  clausesOpen: 'clauses_open',
+  obligationOverdue: 'obligation_overdue',
+  obligationOwnerMissing: 'obligation_owner_missing',
+} as const;
+export const AGREEMENT_GAPS = Object.values(AGREEMENT_GAP);
+export type AgreementGap = (typeof AGREEMENT_GAPS)[number];
+/** An entity's contract reminders: at most this many offsets, each 1 to this many days before the notice deadline. */
+export const CONTRACT_REMINDERS_MAX = 6;
+export const CONTRACT_REMINDER_MAX_DAYS = 365;
+/** [98] `/governance/cima/:id/contracts/:agreementId`: one agreement's page. */
+export function cimaAgreementRoute(entityId: string, agreementId: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.contracts)}/${encodeURIComponent(agreementId)}`;
 }
 
 // [94] CIMA control packs, applicability, review and readiness (spec F01, §4, §6, F13; decisions C3, C4 and C9)

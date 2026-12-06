@@ -36,6 +36,10 @@ import {
   type LegalEntityInput,
   type ArrangementInput,
   type ProviderInput,
+  type AgreementInput,
+  type AgreementTerms,
+  type ClauseInput,
+  type ObligationInput,
   type AssetFactsInput,
   type EntityControlInput,
   type StatusChangeInput,
@@ -792,6 +796,62 @@ export async function terminateArrangementAction(
   input: {terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null},
 ): Promise<ActionResult> {
   const result = await runAction(() => apiClient().terminateArrangement(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records a contract agreement with one of the entity's providers, with its first version of the terms. */
+export async function createAgreementAction(idempotencyKey: string, entityId: string, input: AgreementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createAgreement(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Changes an agreement's title, accountable owner or the arrangements it covers. */
+export async function updateAgreementAction(idempotencyKey: string, entityId: string, agreementId: string, input: AgreementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateAgreement(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records a new version of an agreement's terms; the earlier version and its clause review stay as they were. */
+export async function addAgreementVersionAction(idempotencyKey: string, entityId: string, agreementId: string, input: Partial<AgreementTerms>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addAgreementVersion(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Records whether a clause of the current version is present, with its page and evidence. */
+export async function recordClauseAction(idempotencyKey: string, entityId: string, clauseId: string, input: ClauseInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().recordClause(idempotencyKey, entityId, clauseId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] A person approves a clause someone else recorded, such as an AI extraction. */
+export async function approveClauseAction(idempotencyKey: string, entityId: string, clauseId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveClause(idempotencyKey, entityId, clauseId));
+  refreshCima();
+  return result;
+}
+
+/** [98] Adds an obligation under an agreement, with its owner and due date. */
+export async function addObligationAction(idempotencyKey: string, entityId: string, agreementId: string, input: ObligationInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().addObligation(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] Changes an open obligation, or marks it met. */
+export async function updateObligationAction(idempotencyKey: string, entityId: string, obligationId: string, input: ObligationInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateObligation(idempotencyKey, entityId, obligationId, input));
+  refreshCima();
+  return result;
+}
+
+/** [98] The compliance owner sets how many days before each notice deadline the entity is reminded. */
+export async function setContractRemindersAction(idempotencyKey: string, entityId: string, offsetDays: number[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().setContractReminders(idempotencyKey, entityId, offsetDays));
   refreshCima();
   return result;
 }
