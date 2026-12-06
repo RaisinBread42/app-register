@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {eq} from 'drizzle-orm';
+import {eq, sql} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CHECK_READ_STATUS, CODE_LINK_MAX_TOKENS, GITHUB_API_URL, MANIFEST_FILES, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
@@ -11,7 +11,7 @@ import {archiveApp, createApp, updateApp} from './apps';
 import {checkNow} from './check-now';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
-import {addCredential, linkCodeLinkAfterSave, linkRepository, listCredentials, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
+import {addCredential, linkCodeLinkAfterSave, linkRepository, listCredentials, listWorkspaceIdsBySourceStaleness, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
 
 /** [42] Read-only GitHub sync against a fake GitHub API: what is read, encrypted tokens, rotation and revocation. Fictional data only. */
 
@@ -130,6 +130,12 @@ function fakeCodeLinkHost(readers: Record<string, string[]>) {
     return rest === '/contents/package-lock.json?ref=main' ? new Response(LOCK) : new Response('{"message":"Not Found"}', {status: 404});
   });
   return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/'))};
+}
+
+/** [143] A daily call with room for this many calls to the code host (a read is two): the next one is past its deadline. */
+function callWithRoomFor(calls: number, send: typeof fetch): typeof fetch {
+  let room = calls;
+  return (input, init) => (room-- > 0 ? send(input, init) : Promise.reject(new DeadlinePassedError()));
 }
 
 describe('[143] each Code link a connected token can read is linked and read, with no linking by hand', () => {
@@ -312,18 +318,65 @@ describe('[143] each Code link a connected token can read is linked and read, wi
       await newApp(`Harbour Legacy ${n}`, `https://github.com/harbour-digital/harbour-legacy-${n}`);
     }
     const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
-    /** A daily call with room for three calls to the code host (a read is two): the next one is past its deadline. */
-    const callWithRoomForThree = (): typeof fetch => {
-      let room = 3;
-      return (input, init) => (room-- > 0 ? host.send(input, init) : Promise.reject(new DeadlinePassedError()));
-    };
 
     const runs = [];
-    for (const send of [callWithRoomForThree(), callWithRoomForThree(), callWithRoomForThree()]) {
+    for (const send of [callWithRoomFor(3, host.send), callWithRoomFor(3, host.send), callWithRoomFor(3, host.send)]) {
       runs.push(await syncAllRepositories(t.db, t.workspaceId, send));
     }
 
-    expect(runs).toEqual(Array(3).fill({synced: 1, failed: 0, notRead: 0}));
-    expect(host.calls.map((call) => call.path).filter((path) => path.includes('legacy'))).toEqual([1, 2, 3].map((n) => `/repos/harbour-digital/harbour-legacy-${n}`));
+    // Each call reads the linked repository, tries one Code link, and leaves two (the one it stopped, the one not reached).
+    expect(runs).toEqual(Array(3).fill({synced: 1, failed: 0, notRead: 2}));
+    expect(host.calls.map((call) => call.path).filter((path) => path.includes('legacy')).sort()).toEqual([1, 2, 3].map((n) => `/repos/harbour-digital/harbour-legacy-${n}`));
+  }, 60_000);
+
+  it("[143] review: a link made meanwhile (by Check now) is kept: a save's follow-up still reading links nothing more, so history has one link and Check now's read stays", async () => {
+    await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    const slow = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      await githubAnswers;
+      return host.send(input, init);
+    });
+
+    // The create's follow-up is still waiting on GitHub when Check now links the Code link and reads it.
+    const followUp = linkCodeLinkAfterSave(t.db, t.workspaceId, appId, null, slow as unknown as typeof fetch);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+    expect((await checkNow(t.db, t.workspaceId, appId, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read});
+    answer();
+    await followUp;
+
+    expect(await history()).toHaveLength(1);
+    expect(await t.db.select({manifestFile: appRepositories.manifestFile, isRead: sql<boolean>`${appRepositories.syncedAt} is not null`}).from(appRepositories)).toEqual([{manifestFile: 'package-lock.json', isRead: true}]);
+  }, 60_000);
+
+  it('[143] review: an attempt the deadline cut short goes to the back, so a slow Code link never keeps first place, and link work the deadline left undone counts as not read', async () => {
+    await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    await token('Any repository', OTHER_TOKEN);
+    await newApp('Harbour Monorepo', 'https://github.com/harbour-digital/harbour-monorepo');
+    const bookings = await newApp('Harbour Bookings', HARBOUR_URL);
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]});
+
+    // Room for one call: the monorepo's first token is tried, and the deadline stops its second; Harbour Bookings is not reached.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(1, host.send))).toEqual({synced: 0, failed: 0, notRead: 2});
+    // Room for two: Harbour Bookings goes first now and is linked; its read and the monorepo are left for the next call.
+    expect(await syncAllRepositories(t.db, t.workspaceId, callWithRoomFor(2, host.send))).toEqual({synced: 0, failed: 0, notRead: 2});
+    expect((await links()).map((link) => link.appId)).toEqual([bookings]);
+  }, 60_000);
+
+  it('[143] review: in the daily job, a workspace whose only work is a Code link never tried goes before one read just now', async () => {
+    const other = newId();
+    await t.db.insert(workspaces).values({id: other, name: 'Fabrikam', slug: 'fabrikam'});
+    const otherToken = await addCredential(t.db, other, {label: 'Fabrikam', token: OTHER_TOKEN}, ACTOR);
+    const otherOwner = (await createPerson(t.db, other, {name: 'Quinn Owner', email: 'quinn@example.test'})).id;
+    const otherApp = (await createApp(t.db, other, {name: 'Fabrikam Drive', kind: APP_KIND.inHouse, ownerId: otherOwner, repositoryUrl: null})).id;
+    await linkRepository(t.db, other, otherApp, {owner: 'fabrikam', name: 'drive', credentialId: otherToken.id});
+    await syncAllRepositories(t.db, other, fakeCodeLinkHost({'fabrikam/drive': [OTHER_TOKEN]}).send);
+    await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    await newApp('Harbour Bookings', HARBOUR_URL);
+
+    expect((await listWorkspaceIdsBySourceStaleness(t.db)).filter((id) => id === t.workspaceId || id === other)).toEqual([t.workspaceId, other]);
   }, 60_000);
 });

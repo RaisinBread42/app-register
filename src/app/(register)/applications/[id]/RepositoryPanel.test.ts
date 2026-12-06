@@ -103,6 +103,14 @@ describe('[143] the Source repository status', () => {
     }
   });
 
+  it('[143] review: an application linked before, with no Code link, that is still read says so, and to add the Code link, with a way to edit it', () => {
+    const html = panel({...APP, repositoryUrl: null}, repository());
+
+    expect(html).toContain('Linked before the Code link was read, with the GitHub token Harbour Digital; it is still read.');
+    expect(html).toContain('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.');
+    expect(linkTo(html, 'Edit details')).toBe(editAppRoute(APP.id));
+  });
+
   it('edge: an archived application is not read and offers no fix', () => {
     const html = panel({...APP, repositoryUrl: null, archivedAt: '2026-11-20T10:00:00.000Z'}, null);
 

@@ -104,8 +104,8 @@ export type RepositoryStatusApp = Pick<AppDetail, 'id' | 'repositoryUrl' | 'arch
  * link names), with which source and when it was last read; or why none is: no Code link (or one on another host), or no
  * connected source can read it. A Code link that names another repository than the one linked is read once a token can
  * read it; until then the old link is read and this says why. An application linked before Code links were read keeps
- * its link ([143] AC7) while it is read; once it is not (its token revoked, or its last read failed) this says to add the
- * Code link. A link whose token was revoked is not read, and this says so. A read that failed is the `syncError` the
+ * its link ([143] AC7) and is read while it can be; with no Code link, this says to add it, and why when the link is not
+ * read (its token revoked, or its last read failed). A link whose token was revoked is not read, and this says so. A read that failed is the `syncError` the
  * panel shows. An archived application is not read and offers no fix.
  */
 export function repositoryStatus(
@@ -141,7 +141,9 @@ export function repositoryStatus(
       const why = isRevoked ? `Linked before the Code link was read, with ${source}, which was revoked: it is not read.` : `Linked before the Code link was read, with ${source}; its last read failed.`;
       return {title, lines: [why, noCodeLink, read], fix: editDetails};
     }
-    return {title, lines: [`Linked before the Code link was read, with ${source}; it is still read.`, read], fix: null};
+    const stillRead = `Linked before the Code link was read, with ${source}; it is still read.`;
+    // The Code link is the one place that says where the code is: with none, the tab says to add it.
+    return codeLabel ? {title, lines: [stillRead, read], fix: null} : {title, lines: [stillRead, noCodeLink, read], fix: editDetails};
   }
   if (isRevoked) {
     return isCodeLinks
