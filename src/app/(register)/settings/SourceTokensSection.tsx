@@ -112,7 +112,7 @@ export function SourceTokensSection({provider, credentials, isKeySet, isFull = f
         aria-label={`${copy.title} tokens`}
         data={credentials}
         idKey="id"
-        emptyState={<EmptyState title="No token yet" description="Add a read-only token, then link repositories on each application's Dependencies tab." isCompact />}
+        emptyState={<EmptyState title="No token yet" description="Add a read-only token: each application whose Code link names a repository it can read is linked and read by itself." isCompact />}
         columns={[
           {key: 'label', header: 'Token'},
           {key: 'hint', header: 'Ends with', renderCell: (row: SourceCredential) => `…${row.hint}`},

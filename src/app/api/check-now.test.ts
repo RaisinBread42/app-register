@@ -527,4 +527,49 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const versions = await t.db.select({version: appDependencies.currentVersion}).from(appDependencies).where(eq(appDependencies.appId, appId));
     expect(versions.map((row) => row.version).sort()).toEqual(['1.1.0', '3.9.0']);
   }, 60_000);
+
+  it('[143] AC1: saving a Code link a connected token can read links it, and Check now links one and reads it straight away', async () => {
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    const owner = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery-143@example.test'})).body.person;
+    const codeLink = 'https://github.com/octo-org/portal';
+    const linkedRepository = async (appId: string) => (await api('GET', `/api/apps/${appId}/repository`)).body.repository;
+    const saved = await newApp('Northwind Portal');
+    expect((await api('PATCH', `/api/apps/${saved}`, {repositoryUrl: codeLink})).status).toBe(200);
+    // The link is made after the save has answered (the next test), so it is waited for.
+    await vi.waitFor(async () => expect(await linkedRepository(saved)).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
+
+    // GitHub refuses the token when the app is created, so nothing is linked until Check now.
+    const refused = repositoryNowHas({status: 401});
+    const created = (await api('POST', '/api/apps', {name: 'Harbour Portal', kind: APP_KIND.inHouse, ownerId: owner.id, repositoryUrl: codeLink})).body.app.id as string;
+    await vi.waitFor(() => expect(githubCalls(refused)).toEqual([REPO]), {timeout: 10_000});
+    expect(await linkedRepository(created)).toBeNull();
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+
+    const {body} = await checkNow(created);
+
+    expect(body.read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'octo-org/portal', file: 'package-lock.json'});
+    expect(body.changes).toEqual([{kind: CHANGE_KIND.packageAdded, name: 'left-pad', from: null, to: '1.3.0'}]);
+  }, 60_000);
+
+  it('[143] saving an application answers without waiting on the code host: its Code link is linked after the answer, once GitHub answers', async () => {
+    await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN});
+    const appId = await newApp('Northwind Portal');
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0'})});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    // GitHub does not answer until the test says so; a save that waited on it would never answer.
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(GITHUB_API_URL)) await githubAnswers;
+      return outside.send(input, init);
+    });
+    vi.stubGlobal('fetch', send);
+
+    const saved = await api('PATCH', `/api/apps/${appId}`, {repositoryUrl: 'https://github.com/octo-org/portal'});
+
+    expect(saved.status).toBe(200);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(REPO, expect.anything()), {timeout: 10_000});
+    expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
+    answer();
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
 });

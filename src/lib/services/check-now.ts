@@ -20,7 +20,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {appDependencies, appIndirectPackages, appNoticeMatches, changeLogEntries, deployReports, notices} from '@/lib/db/schema';
-import {DeadlinePassedError, sendBefore, timeLeft} from '@/lib/source-read';
+import {DeadlinePassedError, sendBefore, timeLeft, unlessOutOfTime} from '@/lib/source-read';
 import {assertActiveApp} from './app-scope';
 import {checkDependenciesNow, type RefreshSummary} from './dependency-health';
 import type {PackageChange} from './dependency-import';
@@ -28,10 +28,10 @@ import {NotFoundError} from './errors';
 import {indirectNotAnsweredSince, indirectVersionsOf, isIndirectMatch} from './indirect-packages';
 import {effectiveStatus} from './notice-actions';
 import type {ResolvedMatch} from './notices';
-import {getRepository, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
+import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
 
 /**
- * [131] Check now on an application's Dependencies tab: it reads the linked repository's package file first (as the
+ * [131] Check now on an application's Dependencies tab: it links the Code link's repository when it can ([143]), and reads the linked repository's package file first (as the
  * repository sync does), then checks the packages against the npm registry and OSV, and answers what came of it: what
  * was read, what this read changed, the notices this check closed and the packages still at risk, and what it could not
  * find out. With no repository, or a read that failed, it checks the versions stored and says where they came from. Safe
@@ -152,6 +152,8 @@ function failedRead(repository: RepositoryView, error: string | null): CheckRead
 
 /** Reads the linked repository now (`send` stops at the deadline); a read that brought no package file counts as failed. */
 async function readRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch): Promise<{read: CheckRead; sync: SyncReport | null}> {
+  // [143] The Code link's repository is linked first when a connected token can read it, so it is read straight away.
+  await unlessOutOfTime(() => linkFromCodeLinks(db, workspaceId, send, appId));
   // Only to know whether one is linked, and to name it if the read cannot start; the read names the row it read.
   const before = await getRepository(db, workspaceId, appId);
   if (!before) {

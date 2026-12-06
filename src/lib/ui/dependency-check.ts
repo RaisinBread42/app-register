@@ -1,5 +1,7 @@
 import {CHANGE_KIND, CHECK_NOTICES, CHECK_READ_STATUS, STORED_VERSIONS_ORIGIN, SYNC_SOURCE_LABEL, SYNC_SOURCE_OF_PROVIDER, type CheckNoticesStatus, type StoredVersionsOrigin} from '@/lib/constants';
+import {codeLinkRepository} from '@/lib/code-link';
 import type {CheckNowChange, DependencyCheck} from './api-client';
+import {repositoryLabel} from './app-detail';
 import {formatDate} from './register-view';
 
 /**
@@ -17,7 +19,7 @@ export type CheckResultView = {
   status: (typeof CHECK_TONE)[keyof typeof CHECK_TONE];
   title: string;
   sections: CheckSection[];
-  /** No repository linked: offer the actions that bring current versions (Link a repository, Import package file). */
+  /** No repository linked: offer the actions that bring current versions (See Source repository, Import package file). */
   isOfferingSources: boolean;
 };
 
@@ -55,7 +57,22 @@ function deployLines({productionDeploy, notApplied}: DependencyCheck): string[] 
     : [`${source} The repository read found no other versions.`];
 }
 
-function whatWasRead(check: DependencyCheck): string[] {
+/**
+ * [143] Why no repository was read, in terms of the Code link (as the page labels it): no connected source can read it,
+ * it is not on GitHub or Azure DevOps, or there is none.
+ */
+function notLinkedLine(codeUrl: string | null): string {
+  const stored = 'checked the versions stored, which may be out of date.';
+  if (!codeUrl) {
+    return `No Code link: ${stored} Add the Code link in Edit details.`;
+  }
+  const label = repositoryLabel(codeUrl);
+  return codeLinkRepository(codeUrl)
+    ? `No connected source can read the Code link ${label}: ${stored} Connect it in Settings › Sources and syncing.`
+    : `The Code link ${label} is not on GitHub or Azure DevOps: ${stored} Add its GitHub or Azure DevOps address as the Code link in Edit details.`;
+}
+
+function whatWasRead(check: DependencyCheck, codeUrl: string | null): string[] {
   const {read} = check;
   const host = read.provider ? SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[read.provider]] : '';
   if (read.status === CHECK_READ_STATUS.read) {
@@ -67,7 +84,7 @@ function whatWasRead(check: DependencyCheck): string[] {
     const lastGood = read.lastGoodReadAt ? `The last good read was on ${formatDate(read.lastGoodReadAt)}${read.file ? ` (${read.file})` : ''}.` : 'No read has worked yet.';
     return [`The read of ${host} repository ${read.repository} failed: ${read.error ?? 'no reason given'}`, `${lastGood} Checked the versions stored instead, which may be out of date:`, ...storedLines(check)];
   }
-  return ['No repository is linked: checked the versions stored, which may be out of date.', ...storedLines(check)];
+  return [notLinkedLine(codeUrl), ...storedLines(check)];
 }
 
 function whatChanged({changes}: DependencyCheck): string[] {
@@ -130,15 +147,15 @@ function titleOf(check: DependencyCheck, open: number, isComplete: boolean): str
 /**
  * "Nothing to do" only when nothing is open and the answer is complete: the read worked or no repository is linked (and
  * the first section says so), OSV answered for every package's current version and [130] every indirect package, and the
- * notices were updated. Otherwise
- * it says what is not known.
+ * notices were updated. Otherwise it says what is not known. [143] `codeUrl` is the application's Code link, which says
+ * why no repository was read.
  */
-export function checkResultView(check: DependencyCheck): CheckResultView {
+export function checkResultView(check: DependencyCheck, codeUrl: string | null = null): CheckResultView {
   const open = check.stillOpen.length;
   const notKnown = notKnownLines(check);
   const isComplete = check.read.status !== CHECK_READ_STATUS.failed && notKnown.length === 0;
   const sections: CheckSection[] = [
-    {heading: 'What was read', lines: whatWasRead(check)},
+    {heading: 'What was read', lines: whatWasRead(check, codeUrl)},
     {heading: 'What changed', lines: whatChanged(check)},
     {heading: 'Resolved', lines: check.resolved.length > 0 ? resolvedLines(check) : ['No notice closed this time']},
     open > 0

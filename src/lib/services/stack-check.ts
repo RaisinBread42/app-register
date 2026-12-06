@@ -3,6 +3,7 @@ import {
   ADVISORY_SEVERITIES,
   BYTES_PER_KB,
   END_OF_LIFE_PAGE_URL,
+  GIT_SUFFIX,
   GITHUB_WEB_HOSTS,
   HTTPS_PROTOCOL,
   NPM_PACKAGE_PAGE_URL,
@@ -66,7 +67,6 @@ export type StackSources = {packages: PackageSources; fetchText: FetchText};
 
 const TOO_LONG = 'The check took too long: try again in a minute';
 const NOT_A_PACKAGE_JSON = 'Paste a package.json, or the address of a public GitHub repository (https://github.com/owner/repository)';
-const GIT_SUFFIX = '.git';
 const REGISTRY_DOWN = 'The npm registry did not answer: try again in a minute';
 const LOCAL_SPEC = /^(file|link|portal):|^[.~/]/;
 const GIT_SPEC = /^(git(\+[a-z]+)?|github|gitlab|bitbucket|gist):|\.git(#.*)?$/;

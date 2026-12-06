@@ -7,7 +7,7 @@ import {APP_KIND, AZURE_LINK, AZURE_RESOURCE_KIND, CONNECTED_SOURCE_KIND, DAILY_
 import {newId} from '@/lib/db/ids';
 import {appRepositories, azureConnections, azureResources, deployReports, entraApps, entraConnections, userSessions} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {archiveApp, createApp} from './apps';
+import {archiveApp, createApp, updateApp} from './apps';
 import {listConnectedSources, nextDailyRun} from './connected-sources';
 import {createPerson} from './people';
 import {addCredential, linkRepository, revokeCredential, rotateCredential, syncRepository} from './source-sync';
@@ -105,7 +105,9 @@ describe('[88] connected sources', () => {
     await t.db.insert(userSessions).values([session(at('2026-12-05T09:45:00Z'), at('2026-12-05T10:45:00Z'), null), session(at('2026-12-04T15:00:00Z'), at('2026-12-04T16:00:00Z'), at('2026-12-04T15:20:00Z'))]);
 
     const sources = await listConnectedSources(t.db, workspaceId, NOW);
-    const notToken = {repositories: null, repositoriesNotRead: null, isRevoked: false};
+    const notToken = {repositories: null, repositoriesNotRead: null, isRevoked: false, codeLinksNotRead: null, codeLinksMissing: null};
+    // [143] None of these applications has a Code link yet.
+    const codeLinks = {codeLinksNotRead: {total: 0, names: []}, codeLinksMissing: {total: 3, names: ['Fabrikam Payroll', 'Harbour Bookings', 'Northwind Portal']}};
     const failing = {status: SOURCE_SYNC_STATUS.failing, lastSyncAt: at('2026-12-02T05:17:00Z'), lastFailedAt: at('2026-12-05T05:18:00Z'), nextRunAt: NEXT_RUN, appsFed: 1, appsNotUpdated: 1};
     const upToDate = {status: SOURCE_SYNC_STATUS.upToDate, lastSyncAt: TONIGHT, lastFailedAt: null, error: null, nextRunAt: NEXT_RUN, appsNotUpdated: 0, connectedNow: null, ...notToken};
     expect(sources).toEqual([
@@ -119,8 +121,9 @@ describe('[88] connected sources', () => {
         repositories: 1,
         repositoriesNotRead: 0,
         isRevoked: false,
+        ...codeLinks,
       },
-      {id: github.id, kind: CONNECTED_SOURCE_KIND.github, scope: 'Read-only portal token', ...upToDate, appsFed: 2, repositories: 2, repositoriesNotRead: 0},
+      {id: github.id, kind: CONNECTED_SOURCE_KIND.github, scope: 'Read-only portal token', ...upToDate, appsFed: 2, repositories: 2, repositoriesNotRead: 0, ...codeLinks},
       {id: CONNECTED_SOURCE_KIND.azure, kind: CONNECTED_SOURCE_KIND.azure, scope: TENANT, ...upToDate, appsFed: 2},
       {id: CONNECTED_SOURCE_KIND.entra, kind: CONNECTED_SOURCE_KIND.entra, scope: TENANT, ...upToDate, appsFed: 1},
       {id: CONNECTED_SOURCE_KIND.deployReports, kind: CONNECTED_SOURCE_KIND.deployReports, scope: null, ...upToDate, lastSyncAt: at('2026-12-05T09:30:00Z'), nextRunAt: null, appsFed: 1},
@@ -201,7 +204,7 @@ describe('[88] connected sources', () => {
         status: SOURCE_SYNC_STATUS.failing,
         lastSyncAt: expect.any(Date),
         lastFailedAt: expect.any(Date),
-        error: 'The token was revoked: link each application to another token on its Dependencies tab',
+        error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it on the next read',
         nextRunAt: null,
         appsFed: 1,
         appsNotUpdated: 2,
@@ -209,8 +212,33 @@ describe('[88] connected sources', () => {
         repositories: 2,
         repositoriesNotRead: 2,
         isRevoked: true,
+        codeLinksNotRead: {total: 0, names: []},
+        codeLinksMissing: {total: 4, names: ['Fabrikam Payroll', 'Harbour Bookings', 'Northwind Portal', 'Old Intranet']},
       },
     ]);
+  }, 60_000);
+
+  it('[143] AC5/AC8: a code host names the active applications whose Code link there no token reads, and those with code but no Code link; never a bought, infrastructure or archived one', async () => {
+    const github = await token(SOURCE_PROVIDER.github, 'Harbour repositories');
+    await token(SOURCE_PROVIDER.azureDevOps, 'Contoso code read');
+    const codeLink = (name: string, repositoryUrl: string) => updateApp(t.db, workspaceId, apps[name], {repositoryUrl});
+    await codeLink('Harbour Bookings', 'https://github.com/harbour-digital/harbour-bookings');
+    await codeLink('Northwind Portal', 'https://github.com/octo-org/portal');
+    await link('Northwind Portal', github.id);
+    await codeLink('Fabrikam Payroll', 'https://dev.azure.com/contoso/Payroll/_git/payroll-api');
+    await codeLink('Old Intranet', 'https://github.com/octo-org/intranet');
+    await archiveApp(t.db, workspaceId, apps['Old Intranet']);
+    const ownerId = (await createPerson(t.db, workspaceId, {name: 'Casey Owner', email: 'casey@example.test'})).id;
+    for (const [name, kind] of [['Tide Tables', APP_KIND.inHouse], ['Crew Rota', APP_KIND.saas], ['Core Network', APP_KIND.infrastructure]]) {
+      await createApp(t.db, workspaceId, {name, kind, ownerId});
+    }
+
+    const codeHosts = (await listConnectedSources(t.db, workspaceId, NOW)).filter((source) => source.kind === CONNECTED_SOURCE_KIND.github || source.kind === CONNECTED_SOURCE_KIND.azureDevOps);
+    const missing = {total: 1, names: ['Tide Tables']};
+    expect(Object.fromEntries(codeHosts.map(({kind, codeLinksNotRead, codeLinksMissing}) => [kind, {codeLinksNotRead, codeLinksMissing}]))).toEqual({
+      [CONNECTED_SOURCE_KIND.github]: {codeLinksNotRead: {total: 1, names: ['Harbour Bookings']}, codeLinksMissing: missing},
+      [CONNECTED_SOURCE_KIND.azureDevOps]: {codeLinksNotRead: {total: 1, names: ['Fabrikam Payroll']}, codeLinksMissing: missing},
+    });
   }, 60_000);
 
   it('Entra ID that listed its apps but could not count sign-ins is partly read, not up to date', async () => {

@@ -952,6 +952,8 @@ export const AUDIT_ACTION = {
   shareLinkRevoked: 'share_link.revoked',
   /** [84] An application was added from what a source found (to: the source; the note names what it found there). */
   appAddedFromSource: 'app.added_from_source',
+  /** [143] An application was linked to the repository its Code link names (to: the code host; never the repository's name, which may name a person). */
+  repositoryLinked: 'app.repository_linked',
   /** [93] A CIMA legal entity was added (to: its licence type), its profile changed (the note names the fields), or it was archived. */
   entityCreated: 'cima.entity_created',
   entityChanged: 'cima.entity_changed',
@@ -2207,8 +2209,19 @@ export type StoredVersionsOrigin = (typeof STORED_VERSIONS_ORIGINS)[number];
  * inside the 240 s a request may take, so the writes after the last read and the answer always fit.
  */
 export const CHECK_NOW_DEADLINE_MS = 120_000;
-/** [131] The Dependencies tab's repository panel, which Check now's "Link a repository" scrolls to. */
+/** [131] The Dependencies tab's repository panel, which Check now's "See Source repository" scrolls to. */
 export const REPOSITORY_PANEL_ANCHOR = 'source-repository';
+/** [143] The most connected tokens tried, one after another, to read the repository an application's Code link names. */
+export const CODE_LINK_MAX_TOKENS = 5;
+/** [143] How long saving an application may spend linking its Code link's repository before it answers; the daily read tries again. */
+export const CODE_LINK_ON_SAVE_DEADLINE_MS = 30_000;
+/** [143] Applications Sources and syncing names on a code host's row before "and N more". */
+export const CODE_LINK_APPS_NAMED = 5;
+/** [143] A Code link's web hosts: Azure DevOps (`dev.azure.com/{organization}/{project}/_git/{repository}`), its older `{organization}.visualstudio.com/{project}/_git/{repository}`, and a clone address's suffix. */
+export const AZURE_DEVOPS_WEB_HOST = 'dev.azure.com';
+export const AZURE_DEVOPS_LEGACY_HOST_SUFFIX = '.visualstudio.com';
+export const AZURE_DEVOPS_GIT_SEGMENT = '_git';
+export const GIT_SUFFIX = '.git';
 /** [42] Labels and owner or repository names are short. */
 export const SOURCE_NAME_MAX_LENGTH = 100;
 /** [42] How long a call to a code host may take. */
