@@ -51,7 +51,8 @@ describe('[142] freshclam on UAT', () => {
     const sidecar = SIDECAR.match(/^FRESHCLAM_CHECKS=(\d+)$/m)?.[1];
     const template = TEMPLATE.match(/^param freshclamChecks int = (\d+)$/m)?.[1];
     expect({sidecar, template}).toEqual({sidecar: '12', template: '12'});
-    expect(TEMPLATE).toContain("env: [{name: 'FRESHCLAM_CHECKS', value: string(freshclamChecks)}]");
+    // On the clamav container itself: its name, its image, then its environment.
+    expect(TEMPLATE).toMatch(/name: 'clamav'\n\s*image: [^\n]+\n\s*env: \[\{name: 'FRESHCLAM_CHECKS', value: string\(freshclamChecks\)\}\]/);
   });
 
   it('AC1: the log workflow asks for the system log as JSON, the only format Azure serves it in', () => {

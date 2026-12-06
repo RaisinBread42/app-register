@@ -1,7 +1,8 @@
 import {setTimeout as sleep} from 'node:timers/promises';
-import {clamdReload, clamdScanner, clamdVersion, ClamdTimeoutError, type ClamdAddress} from '@/lib/clamav';
+import {clamdReload, clamdScanner, clamdVersion, ClamdTimeoutError, parseClamdAddress, type ClamdAddress} from '@/lib/clamav';
 import {
   CONNECTION_REFUSED,
+  ENV,
   MS_PER_DAY,
   SCANNER_CHECK_RATE_LIMIT,
   SCANNER_CHECK_RATE_WINDOW_MS,
@@ -12,6 +13,7 @@ import {
   SCANNER_RELOAD_INTERVAL_MS,
   SCANNER_SIGNATURES_RELOAD_DAYS,
   SCANNER_SIGNATURES_STALE_DAYS,
+  SCANNER_SIGNATURES_WATCH_MS,
   type ScannerCheckStatus,
 } from '@/lib/constants';
 import {createRateLimiter} from '@/lib/rate-limit';
@@ -26,7 +28,7 @@ import {errorCode} from '@/lib/services/errors';
 
 export type ScannerSignatures = {version: number; date: string; isStale: boolean};
 
-/** One count for the whole server: the limits are on clamd, not on a visitor. */
+/** One count for the whole server: the limits are on clamd, not on a visitor or a caller. */
 const WHOLE_SERVER = 'scanner-check';
 
 /** [142] Reloads are limited for the whole server too: a reload briefly doubles clamd's memory. */
@@ -45,8 +47,8 @@ export type ScannerCheck = {
   /** How long the scan itself took once clamd took the connection (VERSION, then INSTREAM), in milliseconds. */
   scanMs: number;
   /**
-   * [142] The signatures were more than SCANNER_SIGNATURES_RELOAD_DAYS old, so clamd was asked to load its database again
-   * after the scan (it answered RELOADING). Ask again in a few minutes to see what it loaded.
+   * [142] The signatures were more than SCANNER_SIGNATURES_RELOAD_DAYS days old, so clamd was asked to load its database
+   * again after the scan (it answered RELOADING). Ask again in a few minutes to see what it loaded.
    */
   isReloadRequested: boolean;
   checkedAt: string;
@@ -161,6 +163,37 @@ async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures,
     console.error('Scanner reload failed', {code: errorCode(error)});
     return false;
   }
+}
+
+/**
+ * [142] One look at clamd's signatures (VERSION), reloading them when more than SCANNER_SIGNATURES_RELOAD_DAYS days old,
+ * if allowed: true when clamd was asked. It never throws: clamd not answering is left to the next look and to the
+ * deploy's scanner check.
+ */
+export async function reloadOldSignatures(
+  address: ClamdAddress,
+  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, isReloadAllowed = () => allowReload(WHOLE_SERVER).isAllowed}: Omit<ScannerCheckOptions, 'startupWaitMs'> = {},
+): Promise<boolean> {
+  try {
+    const signatures = readSignatures(await clamdVersion(address, timeoutMs), new Date());
+    return signatures ? await reloadIfOld(address, signatures, timeoutMs, isReloadAllowed, new Date()) : false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * [142] Started once when the server starts (src/instrumentation.ts): with a scanner set up, looks at its signatures every
+ * SCANNER_SIGNATURES_WATCH_MS, so a replica or clamav container that restarts without a deploy still loads what freshclam
+ * fetched. The timer never keeps the process alive. Null when no scanner is set up.
+ */
+export function watchScannerSignatures(address = parseClamdAddress(process.env[ENV.clamavAddress])): NodeJS.Timeout | null {
+  if (!address) {
+    return null;
+  }
+  const timer = setInterval(() => void reloadOldSignatures(address), SCANNER_SIGNATURES_WATCH_MS);
+  timer.unref();
+  return timer;
 }
 
 /**

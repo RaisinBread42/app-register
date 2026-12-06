@@ -104,7 +104,7 @@ describe('[139] Deploy UAT: prove a real ClamAV scan', () => {
     const result = await runStep(answer(HTTP_STATUS.ok, reloading));
     expect(result.code).toBe(0);
     expect(result.lines.at(-1)).toMatch(
-      /^The signatures are more than a day old, so ClamAV was asked to load the ones freshclam has fetched since it started\. Ask http:\/\/127\.0\.0\.1:\d+\/api\/health\/scanner again in a few minutes to see them\.$/,
+      /^The signatures are more than 2 days old, so ClamAV was asked to load the ones freshclam has fetched since it started\. Ask http:\/\/127\.0\.0\.1:\d+\/api\/health\/scanner again in a few minutes to see them\.$/,
     );
   });
 

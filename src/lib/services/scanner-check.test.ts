@@ -12,9 +12,10 @@ import {
   SCANNER_CHECK_RATE_WINDOW_MS,
   SCANNER_CHECK_RUNNING_RETRY_SECONDS,
   SCANNER_CHECK_STATUS,
+  SCANNER_SIGNATURES_WATCH_MS,
 } from '@/lib/constants';
 import {sha256Hex} from '@/lib/hash';
-import {checkScanner, eicarTestFile, limitedScannerCheck, SCANNER_CHECK_RUNNING, type ScannerCheck} from './scanner-check';
+import {checkScanner, eicarTestFile, limitedScannerCheck, reloadOldSignatures, SCANNER_CHECK_RUNNING, watchScannerSignatures, type ScannerCheck} from './scanner-check';
 
 /**
  * [139] The scanner check against a fake clamd on 127.0.0.1, which answers VERSION and INSTREAM as clamd does. The EICAR
@@ -130,7 +131,7 @@ describe('[139] the scanner check', () => {
       // Timed on the monotonic clock; the edge case below measures them.
       startupWaitMs: expect.any(Number),
       scanMs: expect.any(Number),
-      // Exactly one day old is not more than one day: clamd is not asked to reload.
+      // A day old is not more than 2 days: clamd is not asked to reload.
       isReloadRequested: false,
       checkedAt: new Date(built.getTime() + MS_PER_DAY).toISOString(),
     });
@@ -185,8 +186,8 @@ describe('[139] the scanner check', () => {
     ]);
   });
 
-  it('[142] AC3: signatures more than 1 day old: after the scan, clamd is asked to load its database again (RELOAD) and the check says so; 1 day less a minute is not', async () => {
-    const at = (minutes: number) => new Date(Date.now() - MS_PER_DAY - minutes * 60_000);
+  it('[142] AC3: signatures more than 2 days old: after the scan, clamd is asked to load its database again (RELOAD) and the check says so; 2 days less a minute is not', async () => {
+    const at = (minutes: number) => new Date(Date.now() - 2 * MS_PER_DAY - minutes * 60_000);
     const old = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(at(1))}`});
     const recent = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(at(-1))}`});
     const always = () => true;
@@ -196,6 +197,33 @@ describe('[139] the scanner check', () => {
       {isPassed: true, isReloadRequested: false},
     ]);
     expect([old.commands, recent.commands]).toEqual([[VERSION, INSTREAM, RELOAD], [VERSION, INSTREAM]]);
+  });
+
+  it('[142] AC3: without a deploy, the server looks at clamd every 5 minutes and reloads signatures more than 2 days old', async () => {
+    vi.useFakeTimers({toFake: ['setInterval']});
+    const clamd = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - 7 * MS_PER_DAY))}`});
+    const timer = watchScannerSignatures(clamd.address);
+    expect(timer).not.toBeNull();
+    vi.advanceTimersByTime(SCANNER_SIGNATURES_WATCH_MS - 1);
+    expect(clamd.commands).toEqual([]);
+    vi.advanceTimersByTime(1);
+    await vi.waitFor(() => expect(clamd.commands.length).toBeGreaterThanOrEqual(1));
+    clearInterval(timer!);
+    // One look: VERSION, then RELOAD unless another test used this hour's reload; never a scan.
+    expect(clamd.commands[0]).toBe(VERSION);
+    expect(clamd.commands).not.toContain(INSTREAM);
+    expect(await reloadOldSignatures(clamd.address, {isReloadAllowed: () => true})).toBe(true);
+    expect(clamd.commands.at(-1)).toBe(RELOAD);
+  });
+
+  it('[142] the watch does nothing without a scanner set up, never throws when clamd is not there, and leaves recent signatures alone', async () => {
+    vi.stubEnv(ENV.clamavAddress, '');
+    expect(watchScannerSignatures()).toBeNull();
+    const gone = {host: '127.0.0.1', port: await freePort()};
+    const recent = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - MS_PER_DAY))}`});
+    const always = () => true;
+    expect([await reloadOldSignatures(gone, {isReloadAllowed: always}), await reloadOldSignatures(recent.address, {isReloadAllowed: always})]).toEqual([false, false]);
+    expect(recent.commands).toEqual([VERSION]);
   });
 
   it('[142] clamd is asked to reload at most once an hour for the whole server, as a reload briefly doubles its memory', async () => {

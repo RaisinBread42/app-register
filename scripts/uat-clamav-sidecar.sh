@@ -70,9 +70,10 @@ clamav_container() {
     '{name: $name, image: $image, env: [{name: "FRESHCLAM_CHECKS", value: $checks}], resources: {cpu: $cpu, memory: $memory}}'
 }
 
-# The clamav container's image and environment, as compared with the wanted ones; null when there is none.
+# The clamav container's image and environment (each variable's name and value only), as compared with the wanted ones;
+# null when there is none.
 clamav_settings_of() {
-  jq -cS --arg name "$CLAMAV_CONTAINER" '[.properties.template.containers[]? | select(.name == $name) | {image, env: (.env // [])}][0]'
+  jq -cS --arg name "$CLAMAV_CONTAINER" '[.properties.template.containers[]? | select(.name == $name) | {image, env: [(.env // [])[] | {name, value}]}][0]'
 }
 
 # Only `location` (the Update operation requires it; same value) and the containers: the current ones without any
@@ -160,7 +161,7 @@ if [ "$app_before" = null ]; then
   exit 1
 fi
 clamav_now="$(jq -r --arg name "$CLAMAV_CONTAINER" '[.properties.template.containers[] | select(.name == $name) | .image][0] // ""' <<<"$app")"
-clamav_wanted="$(clamav_container | jq -cS '{image, env}')"
+clamav_wanted="$(clamav_container | jq -cS '{image, env: [.env[] | {name, value}]}')"
 if [ "$(clamav_settings_of <<<"$app")" = "$clamav_wanted" ]; then
   echo "The $CLAMAV_CONTAINER container is already in $APP_NAME on $CLAMAV_IMAGE with FRESHCLAM_CHECKS=$FRESHCLAM_CHECKS: nothing to change."
   exit 0

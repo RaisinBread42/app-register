@@ -4,7 +4,7 @@
 # detected it. While another call's check is still running, the app answers 503 with isRunning: the step asks again
 # every 5 s (never past its 150 s limit). It logs how long the check waited for clamd to start and how long the scan
 # took. Signatures more than 3 days old are a warning, not a failure, and so is a scan slower than its 15 s budget.
-# [142] When the app asked clamd to reload signatures more than a day old, the step says so.
+# [142] When the app asked clamd to reload signatures more than 2 days old, the step says so.
 # Reads no secret and prints none: the check is public, takes no input and answers nothing about where clamd is.
 # Usage: url=https://<UAT host> bash scripts/uat-scanner-check.sh
 set -uo pipefail
@@ -55,7 +55,7 @@ if holds '.signatures.isStale == true'; then
 fi
 if holds '.isReloadRequested == true'; then
   # [142] freshclam may have fetched newer signatures before clamd was listening, so clamd was never told to load them.
-  echo "The signatures are more than a day old, so ClamAV was asked to load the ones freshclam has fetched since it started. Ask $check again in a few minutes to see them."
+  echo "The signatures are more than 2 days old, so ClamAV was asked to load the ones freshclam has fetched since it started. Ask $check again in a few minutes to see them."
 fi
 if holds ".scanMs > $budget_ms"; then
   echo "::warning::The scan took $(field .scanMs) ms, over its ${budget_ms} ms budget."

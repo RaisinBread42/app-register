@@ -197,6 +197,12 @@ describe('[127] UAT ClamAV sidecar', () => {
     expect(result.app.properties.template.containers).toEqual([APP, CLAMAV]);
   });
 
+  it('[142] review: an env entry Azure answers with extra fields (a null secretRef beside the value) is no change: no PATCH', () => {
+    const result = run(uatApp([APP, {...CLAMAV, env: [{name: 'FRESHCLAM_CHECKS', value: '12', secretRef: null}]}]));
+    expect(result.code).toBe(0);
+    expect(patches(result.calls)).toEqual([]);
+  });
+
   it('AC4: secrets the PATCH loses are set again from the saved copy, and the run fails naming them', () => {
     const result = run(uatApp(), 'drop-secrets');
     expect(result.code).toBe(1);

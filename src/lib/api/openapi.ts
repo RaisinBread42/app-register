@@ -964,7 +964,7 @@ const schemas = {
     scanMs: {type: 'integer', minimum: 0, description: 'How long the scan took once ClamAV took the connection (VERSION, then INSTREAM), in ms'},
     isReloadRequested: {
       type: 'boolean',
-      description: `[142] true when the signatures were more than ${SCANNER_SIGNATURES_RELOAD_DAYS} day old and ClamAV was asked to load its database again after the scan (at most once an hour): ask again in a few minutes to see what it loaded`,
+      description: `[142] true when the signatures were more than ${SCANNER_SIGNATURES_RELOAD_DAYS} days old and ClamAV was asked to load its database again after the scan (at most once an hour): ask again in a few minutes to see what it loaded`,
     },
     checkedAt: {...timestamp, description: 'When the real check finished: a call within the rate limit gets an earlier one'},
   }),
