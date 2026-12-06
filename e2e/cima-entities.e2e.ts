@@ -14,7 +14,7 @@ const EMPTY_TITLES: Record<string, string> = {
   Risks: 'No risks yet',
   Calendar: 'No dates yet',
   Incidents: 'No incidents yet',
-  'Evidence & Findings': 'No evidence or findings yet',
+  'Evidence & Findings': 'No evidence yet',
   // [101] No schedule is set and nothing is assessed yet.
   'Assessment & board': 'No assessment yet',
   Reports: 'No reports yet',
