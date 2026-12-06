@@ -3,6 +3,7 @@
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Grid} from '@astryxdesign/core/Grid';
+import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {List, ListItem} from '@astryxdesign/core/List';
 import {Text} from '@astryxdesign/core/Text';
@@ -40,6 +41,7 @@ export function PricingView({plan, contactHref}: {plan: PlanUsage; contactHref: 
             : 'This workspace is on the paid plan: no limits.'
         }
       />
+      <CurrentPlan plan={plan} />
       <Grid columns={{minWidth: 280}} gap={4}>
         {PLAN_ORDER.map((name) => (
           <PlanCard key={name} name={name} isCurrent={plan.plan === name} />
@@ -66,10 +68,37 @@ export function PricingView({plan, contactHref}: {plan: PlanUsage; contactHref: 
   );
 }
 
+/** Figma 30:3775: the plan this workspace is on and its applications as a figure, before what each plan includes. */
+function CurrentPlan({plan}: {plan: PlanUsage}) {
+  const isFree = plan.plan === PLAN.free;
+  return (
+    <Card padding={4}>
+      <HStack gap={6} hAlign="between" vAlign="center" wrap="wrap">
+        <VStack gap={1} style={{flex: '1 1 20rem', minWidth: 0}}>
+          <Heading level={2}>{`${PLAN_COPY[plan.plan].title} plan`}</Heading>
+          <Text type="supporting" color="secondary">
+            {isFree
+              ? `Your current workspace · limited to ${FREE_PLAN_LIMIT.apps} applications and ${FREE_PLAN_LIMIT.sources} connected source`
+              : 'Your current workspace · no application or connected-source limits'}
+          </Text>
+        </VStack>
+        <VStack gap={0.5}>
+          <Text weight="semibold" size="2xl" hasTabularNumbers>
+            {isFree ? `${plan.apps.used} of ${plan.apps.limit}` : plan.apps.used}
+          </Text>
+          <Text type="supporting" color="secondary">
+            Active applications
+          </Text>
+        </VStack>
+      </HStack>
+    </Card>
+  );
+}
+
 function PlanCard({name, isCurrent}: {name: Plan; isCurrent: boolean}) {
   const copy = PLAN_COPY[name];
   return (
-    <Card padding={5} elevation={isCurrent ? 'med' : 'none'}>
+    <Card padding={5}>
       <VStack gap={2}>
         <HStack gap={2} hAlign="between" vAlign="center">
           <Text weight="semibold" size="lg">

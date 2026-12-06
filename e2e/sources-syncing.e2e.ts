@@ -21,7 +21,7 @@ const primaryActions = (page: Page) => page.locator('main, [role="main"]').first
 test('[88] a failing source leads Sources and syncing with its fix; each source shows its status, next run and what it feeds; the deploy steps and MCP address copy', async ({page, baseURL}) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/settings?section=sources');
-  await expect(page.getByRole('tab', {name: 'Sources and syncing', selected: true})).toBeVisible();
+  await expect(page.getByRole('navigation').first().getByRole('link', {name: 'Sources and syncing', exact: true})).toHaveAttribute('aria-current', 'page');
   const table = page.getByRole('table', {name: 'Connected sources'});
   const row = (name: string) => table.getByRole('row').filter({hasText: name});
   await expect(row('Deploy reports')).toContainText('On every deploy');

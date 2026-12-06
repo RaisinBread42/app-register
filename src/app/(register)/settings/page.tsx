@@ -1,6 +1,7 @@
 import {headers} from 'next/headers';
 import {VStack} from '@astryxdesign/core/VStack';
-import {MEMBER_ROLE, PLAN_ALLOWANCE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIONS, SOURCE_PROVIDER, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {MEMBER_ROLE, PLAN_ALLOWANCE, SETTINGS_SECTION, SOURCE_PROVIDER, UI_QUERY, type SettingsSection} from '@/lib/constants';
+import {openSettingsSection, settingsSectionsFor} from '@/lib/ui/settings-sections';
 import {isCognitoSignIn} from '@/lib/auth-provider';
 import {publicOriginOfPage} from '@/lib/public-origin';
 import {areInvitationsOn} from '@/lib/invitations-mode';
@@ -12,7 +13,7 @@ import {ApiKeysSection} from './ApiKeysSection';
 import {MonitoringSourcesSection} from './MonitoringSourcesSection';
 import {PeopleSection} from './PeopleSection';
 import {DataSection} from './DataSection';
-import {DigestSection} from './DigestSection';
+import {DigestHistory, DigestSection} from './DigestSection';
 import {SourcesAndSyncing} from './SourcesAndSyncing';
 import {fullAllowance} from '@/lib/ui/plan-limits';
 import {NotificationsSection} from './NotificationsSection';
@@ -26,11 +27,9 @@ import {WorkspaceSection} from './WorkspaceSection';
 /** Settings loads only the open section's data. A Member sees only the sections they may use ([37]). */
 export default async function SettingsPage({searchParams}: {searchParams: Promise<SearchParams>}) {
   const {user, workspace} = await apiClient().currentSession();
-  const sections = user?.role === MEMBER_ROLE.admin ? SETTINGS_SECTIONS : MEMBER_SETTINGS_SECTIONS;
-  const asked = settingsSection((await searchParams)[UI_QUERY.section]);
-  const section = sections.includes(asked) ? asked : sections[0];
+  const section = openSettingsSection(settingsSection((await searchParams)[UI_QUERY.section]), settingsSectionsFor(user?.role));
   return (
-    <SettingsView section={section} sections={sections}>
+    <SettingsView section={section}>
       {await sectionContent(section, user?.id ?? '', user?.role === MEMBER_ROLE.admin, workspace.name)}
     </SettingsView>
   );
@@ -73,10 +72,13 @@ async function sectionContent(section: SettingsSection, currentUserId: string, i
     const [view, digest, people] = await Promise.all([client.getNotifications(), client.getDigest(), client.listPeople()]);
     const options = people.map(({id, name}) => ({id, name}));
     return (
-      <VStack gap={6}>
-        <NotificationsSection view={view} people={options} keys={{save: crypto.randomUUID(), dryRun: crypto.randomUUID(), retry: crypto.randomUUID()}} />
-        <DigestSection view={digest} people={options} />
-      </VStack>
+      <NotificationsSection
+        view={view}
+        people={options}
+        keys={{save: crypto.randomUUID(), dryRun: crypto.randomUUID(), retry: crypto.randomUUID()}}
+        digest={<DigestSection view={digest} people={options} />}
+        digestHistory={<DigestHistory deliveries={digest.deliveries} />}
+      />
     );
   }
   if (section === SETTINGS_SECTION.data) {
