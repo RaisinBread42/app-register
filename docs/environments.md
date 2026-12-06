@@ -82,7 +82,7 @@ What is stored: each SaaS app's name and application id and the number of people
 
 ## Moving to AWS Cognito ([82])
 
-Off until configured: UAT keeps local sign-in while `AUTH_PROVIDER` is `local` (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces. Sign-up on Cognito is open, but only people in a workspace (invited by an Admin) can use App Register.
+UAT signs in with Cognito since 6 Dec 2026, set on the app container with `az containerapp update` ([auth-cognito.md](auth-cognito.md) step 4), not through the template: any apply of `infra/main.bicep` must pass `authProvider=cognito` and the four Cognito values, or UAT goes back to local sign-in (the Bicep default). The product owner's steps, what to check after each and how to roll back are in [auth-cognito.md](auth-cognito.md). Existing users are linked by their verified email the first time they sign in with Cognito, so they keep their workspaces. Sign-up on Cognito is open, but only people in a workspace (invited by an Admin) can use App Register.
 
 ## Connecting Azure ([86])
 
