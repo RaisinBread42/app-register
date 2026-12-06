@@ -105,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -151,6 +151,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
+    // [103] Its technical security evidence tasks (set up by A's Admin, signed in: an API key cannot); one of them.
+    const securityTask = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
     // [104] A continuity plan covering that asset and provider, a recovery exercise scheduled for it, and an exit task of the arrangement.
     const plan = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans`, {title: 'Contoso Trust continuity plan', assetIds: [asset.id], providerIds: [provider.id]})).body.plan;
     const exercise = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans/${plan.id}/exercises`, {title: 'Restore the CRM', assetId: asset.id, scheduledOn: '2027-01-15'})).body.exercise;
@@ -180,6 +182,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       agreement: agreement.id,
       clause: agreement.current.clauses[0].id,
       obligation: obligation.id,
+      securityTask: securityTask.id,
       plan: plan.id,
       exercise: exercise.id,
       exitTask: exitTask.id,
@@ -220,7 +223,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{obligationId}', a.obligation)
       .replace('{planId}', a.plan)
       .replace('{exerciseId}', a.exercise)
-      .replace('{taskId}', a.exitTask)
+      // Two kinds of task share the parameter name: [103] security evidence tasks and [104] exit tasks.
+      .replace('{taskId}', template.includes('/security/') ? a.securityTask : a.exitTask)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

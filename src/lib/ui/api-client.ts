@@ -30,6 +30,13 @@ import {
   type RetentionMeasure,
   type RetestResult,
   type ScanStatus,
+  type CadenceBasis,
+  type NoticeRemediationGap,
+  type SecurityArea,
+  type SecurityResult as SecurityResultKind,
+  type SecurityRowAction,
+  type SecurityTaskGap,
+  type SecurityTaskState,
   type IncidentAffectedKind,
   type IncidentCheck,
   type IncidentCheckStatus,
@@ -1301,6 +1308,70 @@ export type Finding = {
 /** [95] What the finding forms send; a field left out keeps its value. */
 export type FindingInput = {title?: string; severity?: FindingSeverity; source?: string; action?: string | null; ownerUserId?: string | null; dueOn?: string | null; controlIds?: string[]; closureRationale?: string | null};
 export type RetestInput = {result: RetestResult; testedOn: string; note?: string | null};
+/** [103] Vault evidence linked to a technical security task (`SecurityTask.evidence`). */
+export type SecurityEvidence = {id: string; title: string; collectedOn: string; expiresOn: string; state: EvidenceState; isReviewed: boolean};
+/** [103] One technical security evidence task of a legal entity (`SecurityTask`). A null owner is a gap. */
+export type SecurityTask = {
+  id: string;
+  entityId: string;
+  area: SecurityArea;
+  controlRef: string;
+  coverage: ControlCoverage | null;
+  isExternalOnly: boolean;
+  cadenceMonths: number;
+  cadenceBasis: CadenceBasis;
+  /** The cadence staleness is judged by; a policy waiting for approval never changes it. */
+  cadenceInForceMonths: number;
+  cadenceClause: string | null;
+  cadenceSetByUserId: string | null;
+  cadenceSetByName: string | null;
+  cadenceApprovedByName: string | null;
+  cadenceApprovedAt: string | null;
+  owner: PersonRef | null;
+  evidence: SecurityEvidence[];
+  lastEvidencedOn: string | null;
+  dueOn: string | null;
+  state: SecurityTaskState;
+  openFindings: {id: string; title: string; severity: FindingSeverity}[];
+  gaps: SecurityTaskGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+/** [103] An outside scanner's or tester's result, as imported (`SecurityResult`). */
+export type SecurityResultRow = {
+  id: string;
+  taskId: string;
+  area: SecurityArea;
+  tool: string;
+  reference: string;
+  scope: string;
+  performedOn: string;
+  result: SecurityResultKind;
+  severity: FindingSeverity | null;
+  remediation: string | null;
+  findingId: string | null;
+  isRetest: boolean;
+  importedByName: string;
+  createdAt: string;
+};
+/** [103] A critical dependency notice on the entity's applications, each with the remediation assigned (`CriticalDependencyNotice`). */
+export type CriticalNotice = {
+  id: string;
+  title: string;
+  externalId: string | null;
+  sourceUrl: string | null;
+  apps: {appId: string; name: string; status: MatchStatus; assignee: PersonRef | null; gap: NoticeRemediationGap | null}[];
+};
+/** [103] `noticeSource`: OSV.dev for the entity's applications only, so no notice reads as nothing only while it is current. */
+export type SecurityOverview = {tasks: SecurityTask[]; results: SecurityResultRow[]; notices: CriticalNotice[]; noticeSource: MonitoringSource};
+/** [103] What the task form sends; a field left out keeps its value. */
+export type SecurityTaskInput = {ownerUserId?: string | null; cadenceMonths?: number; evidenceIds?: string[]};
+/** [103] What a results import would do with each row (`SecurityImportPlan`). */
+export type SecurityImportPlan = {
+  rows: {line: number; area: string; reference: string; result: string; action: SecurityRowAction; errors: string[]}[];
+  counts: Record<SecurityRowAction, number>;
+  planHash: string;
+};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -1665,6 +1736,29 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [95] A step on one finding: `retests` (with the retest) or `close`. */
     async findingStep(idempotencyKey: string, entityId: string, findingId: string, step: string, body?: unknown): Promise<Finding> {
       return (await post<{finding: Finding}>(cimaEntityPath(entityId, API_SUB_ROUTE.findings, segment(findingId), step), idempotencyKey, body)).finding;
+    },
+    /** [103] The entity's technical security evidence: its tasks, imported outside results and critical dependency notices. */
+    async getSecurityOverview(entityId: string): Promise<SecurityOverview> {
+      return get<SecurityOverview>(cimaEntityPath(entityId, API_SUB_ROUTE.security));
+    },
+    async setUpSecurityTasks(idempotencyKey: string, entityId: string): Promise<SecurityTask[]> {
+      return (await post<{tasks: SecurityTask[]}>(cimaEntityPath(entityId, API_SUB_ROUTE.security, API_SUB_ROUTE.tasks), idempotencyKey)).tasks;
+    },
+    async updateSecurityTask(idempotencyKey: string, entityId: string, taskId: string, input: SecurityTaskInput): Promise<SecurityTask> {
+      return (await patch<{task: SecurityTask}>(cimaEntityPath(entityId, API_SUB_ROUTE.security, API_SUB_ROUTE.tasks, segment(taskId)), idempotencyKey, input)).task;
+    },
+    async approveSecurityCadence(idempotencyKey: string, entityId: string, taskId: string): Promise<SecurityTask> {
+      return (await post<{task: SecurityTask}>(cimaEntityPath(entityId, API_SUB_ROUTE.security, API_SUB_ROUTE.tasks, segment(taskId), API_SUB_ROUTE.approve), idempotencyKey)).task;
+    },
+    /** [103] What a results CSV import would do with each row; writes nothing. */
+    async dryRunSecurityImport(entityId: string, csv: string): Promise<SecurityImportPlan> {
+      const path = cimaEntityPath(entityId, API_SUB_ROUTE.security, API_SUB_ROUTE.results, API_SUB_ROUTE.import, API_SUB_ROUTE.dryRun);
+      return (await request<{plan: SecurityImportPlan}>(HTTP_METHOD.post, path, {text: csv})).plan;
+    },
+    /** [103] Applies the dry run's plan; refused (400) if the file or the register changed since, or a row has an error. */
+    async importSecurityResults(idempotencyKey: string, entityId: string, csv: string, planHash: string): Promise<AppImportCounts> {
+      const path = `${cimaEntityPath(entityId, API_SUB_ROUTE.security, API_SUB_ROUTE.results, API_SUB_ROUTE.import)}?${new URLSearchParams({[API_QUERY.planHash]: planHash})}`;
+      return (await request<{import: AppImportCounts}>(HTTP_METHOD.post, path, {idempotencyKey, text: csv})).import;
     },
     /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
     async listLegalEntities(): Promise<LegalEntity[]> {

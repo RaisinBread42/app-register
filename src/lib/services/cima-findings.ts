@@ -373,7 +373,8 @@ export async function updateFinding(db: AppDatabase, workspaceId: string, entity
 /**
  * T10: a person signed in records a retest of an open finding (never an API key: a passing retest is what lets someone
  * else close it): pass or fail, the day it was done (not in the future, not before the finding was opened), a note and,
- * optionally, evidence of it from this entity's vault.
+ * optionally, evidence of it from this entity's vault. [103] `foundOn`, the day an imported failing result was performed,
+ * lets a retest be dated from then: an outside tool's history can come in after the fact.
  */
 export async function recordRetest(
   db: AppDatabase,
@@ -384,6 +385,7 @@ export async function recordRetest(
   actor: Actor,
   caller: EntityCaller,
   now = new Date(),
+  foundOn?: string,
 ): Promise<FindingView> {
   const tester = person(actor);
   const result = RETEST_RESULTS.find((allowed) => allowed === input.result);
@@ -396,8 +398,9 @@ export async function recordRetest(
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const row = await openFindingRow(tx, workspaceId, entityId, findingId);
     const opened = openedOn(row, entity.timeZone);
-    if (testedOn > todayIn(entity.timeZone, now) || testedOn < opened) {
-      throw new ValidationError(`testedOn must be between ${opened}, the day the finding was opened, and today`);
+    const earliest = foundOn && foundOn < opened ? foundOn : opened;
+    if (testedOn > todayIn(entity.timeZone, now) || testedOn < earliest) {
+      throw new ValidationError(`testedOn must be between ${earliest}, the day ${earliest === opened ? 'the finding was opened' : 'the failure was found'}, and today`);
     }
     const evidenceId = input.evidenceId === undefined || input.evidenceId === null ? null : await evidenceOf(tx, workspaceId, entityId, input.evidenceId);
     await tx.insert(findingRetests).values({

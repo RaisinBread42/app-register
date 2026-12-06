@@ -260,6 +260,10 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.exerciseRecorded]: "recorded the result of a recovery exercise",
   [AUDIT_ACTION.exitTaskAdded]: "added an exit task",
   [AUDIT_ACTION.exitTaskCompleted]: "completed an exit task",
+  [AUDIT_ACTION.securityTasksSetUp]: "set up the technical security evidence tasks of",
+  [AUDIT_ACTION.securityTaskChanged]: "changed a technical security evidence task",
+  [AUDIT_ACTION.securityCadenceApproved]: "approved the policy cadence of a technical security evidence task",
+  [AUDIT_ACTION.securityResultsImported]: "imported outside security results for",
 };
 
 /** [34] What was decided at a cancellation deadline. */
