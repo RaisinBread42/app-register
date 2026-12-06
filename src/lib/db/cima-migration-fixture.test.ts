@@ -5,15 +5,14 @@ import {PGlite} from '@electric-sql/pglite';
 import {drizzle} from 'drizzle-orm/pglite';
 import {migrate} from 'drizzle-orm/pglite/migrator';
 import {describe, expect, it} from 'vitest';
-import {APP_CRITICALITY, APP_KIND, LICENCE_TYPE, RELATIONSHIP_TARGET, RELATIONSHIP_VERIFICATION} from '@/lib/constants';
+import {APP_CRITICALITY, APP_KIND, AUDIT_ACTION, AUDIT_SUBJECT, LICENCE_TYPE, RELATIONSHIP_TARGET, RELATIONSHIP_VERIFICATION} from '@/lib/constants';
 import {seedDemoData} from '@/lib/seed/demo-seed';
-import {archiveApp, createApp} from '@/lib/services/apps';
 import {listEntityAssets, linkEntityAsset} from '@/lib/services/entity-assets';
 import {createLegalEntity} from '@/lib/services/legal-entities';
-import {createPerson} from '@/lib/services/people';
-import {addRelationship, listRelationships} from '@/lib/services/relationships';
+import {listRelationships} from '@/lib/services/relationships';
 import {ensureDefaultWorkspace} from '@/lib/services/workspaces';
 import {MIGRATIONS_FOLDER} from './client';
+import {newId} from './ids';
 import * as schema from './schema';
 import {createTestDb, type TestDb} from './test-db';
 
@@ -89,17 +88,32 @@ async function contents(client: PGlite, shape: Shape): Promise<Record<string, st
   return result;
 }
 
-/** A register as it stood before CIMA: people, a critical and an archived app, and relationships between them. */
+/**
+ * A register as it stood before CIMA: people, a critical and an archived app, relationships between them, and the audit
+ * events those writes made. Written as rows, as a 0040 database holds them: today's services also read tables later
+ * migrations add (such as [130]'s indirect packages), which a 0040 database does not have.
+ */
 async function preCimaRegister(t: TestDb) {
-  const ada = await createPerson(t.db, t.workspaceId, {name: 'Ada Owner', email: 'ada@example.test'});
-  const portal = (await createApp(t.db, t.workspaceId, {name: 'Harbour Portal', kind: APP_KIND.inHouse, ownerId: ada.id, criticality: APP_CRITICALITY.critical})).id;
-  const billing = (await createApp(t.db, t.workspaceId, {name: 'Harbour Billing', kind: APP_KIND.saas, ownerId: ada.id})).id;
-  const fax = (await createApp(t.db, t.workspaceId, {name: 'Old Fax Gateway', kind: APP_KIND.saas, ownerId: ada.id})).id;
-  const toApp = await addRelationship(t.db, t.workspaceId, portal, {targetKind: RELATIONSHIP_TARGET.app, targetAppId: billing, verification: RELATIONSHIP_VERIFICATION.person, description: 'Invoices page'}, ACTOR);
-  const toStore = await addRelationship(t.db, t.workspaceId, portal, {targetKind: RELATIONSHIP_TARGET.dataStore, targetName: 'Client database', verification: RELATIONSHIP_VERIFICATION.source, sourceName: 'Architecture review 2026'}, ACTOR);
-  await addRelationship(t.db, t.workspaceId, fax, {targetKind: RELATIONSHIP_TARGET.app, targetAppId: portal, verification: RELATIONSHIP_VERIFICATION.person}, ACTOR);
-  await archiveApp(t.db, t.workspaceId, fax, ACTOR);
-  return {portal, billing, fax, relationships: [toApp.id, toStore.id]};
+  const [ada, portal, billing, fax, toApp, toStore, fromFax] = Array.from({length: 7}, () => newId());
+  await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Ada Owner', 'ada@example.test')`, [ada, t.workspaceId]);
+  const app = `insert into apps (id, workspace_id, name, kind, owner_id, criticality, archived_at) values ($1, $2, $3, $4, $5, $6, $7)`;
+  await t.client.query(app, [portal, t.workspaceId, 'Harbour Portal', APP_KIND.inHouse, ada, APP_CRITICALITY.critical, null]);
+  await t.client.query(app, [billing, t.workspaceId, 'Harbour Billing', APP_KIND.saas, ada, null, null]);
+  await t.client.query(app, [fax, t.workspaceId, 'Old Fax Gateway', APP_KIND.saas, ada, null, new Date().toISOString()]);
+  const relationship = `insert into app_relationships (id, workspace_id, app_id, target_kind, target_app_id, target_name, description, verification, verified_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`;
+  await t.client.query(relationship, [toApp, t.workspaceId, portal, RELATIONSHIP_TARGET.app, billing, null, 'Invoices page', RELATIONSHIP_VERIFICATION.person, ACTOR.name]);
+  await t.client.query(relationship, [toStore, t.workspaceId, portal, RELATIONSHIP_TARGET.dataStore, null, 'Client database', null, RELATIONSHIP_VERIFICATION.source, 'Architecture review 2026']);
+  await t.client.query(relationship, [fromFax, t.workspaceId, fax, RELATIONSHIP_TARGET.app, portal, null, null, RELATIONSHIP_VERIFICATION.person, ACTOR.name]);
+  const event = `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, to_value) values ($1, $2, now(), $3, $4, $5, $6, $6, $7)`;
+  for (const [appId, action, toValue] of [
+    [portal, AUDIT_ACTION.relationshipAdded, RELATIONSHIP_TARGET.app],
+    [portal, AUDIT_ACTION.relationshipAdded, RELATIONSHIP_TARGET.dataStore],
+    [fax, AUDIT_ACTION.relationshipAdded, RELATIONSHIP_TARGET.app],
+    [fax, AUDIT_ACTION.appArchived, null],
+  ]) {
+    await t.client.query(event, [newId(), t.workspaceId, ACTOR.name, action, AUDIT_SUBJECT.app, appId, toValue]);
+  }
+  return {portal, billing, fax, relationships: [toApp, toStore]};
 }
 
 describe('[107] S04 CIMA migrations on an existing register', () => {
