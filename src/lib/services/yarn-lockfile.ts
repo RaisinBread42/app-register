@@ -44,7 +44,8 @@ const VERSION_KEY = 'version';
 /** The failsafe schema reads every YAML value as text, `true` included. */
 const YAML_TRUE = 'true';
 
-type Entry = {version: string; resolution: string | null; needs: Record<string, string>; optional: Set<string>};
+/** `id`: the entry's first descriptor, its one key in the graph however many ranges ask for it. */
+type Entry = {id: string; version: string; resolution: string | null; needs: Record<string, string>; optional: Set<string>};
 type Lockfile = {format: string; entries: Map<string, Entry>; fail: (problem: string) => ValidationError};
 
 /** Whether a package file's text is a yarn.lock (classic or Berry). */
@@ -101,8 +102,9 @@ function readClassic(text: string): Lockfile {
       if (!content.endsWith(':')) {
         throw fail(`could not be read ${where}: a package should end with ":"`);
       }
-      current = {version: '', resolution: null, needs: {}, optional: new Set()};
-      for (const descriptor of tokens(content.slice(0, -1), DESCRIPTOR_SEPARATOR, fail, where)) {
+      const descriptors = tokens(content.slice(0, -1), DESCRIPTOR_SEPARATOR, fail, where);
+      current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
+      for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
           throw fail(`lists ${descriptor} twice`);
         }
@@ -215,15 +217,19 @@ function readBerry(text: string): Lockfile {
     if (!isPlainObject(value) || typeof value.version !== 'string' || typeof value.resolution !== 'string') {
       throw fail(`describes ${key} in a shape it cannot read`);
     }
-    const needs = isPlainObject(value.dependencies) ? value.dependencies : {};
-    if (Object.values(needs).some((range) => typeof range !== 'string')) {
+    const needs = value.dependencies ?? {};
+    if (!isPlainObject(needs) || Object.values(needs).some((range) => typeof range !== 'string')) {
       throw fail(`gives a dependency of ${key} with no range`);
     }
-    const meta = isPlainObject(value.dependenciesMeta) ? value.dependenciesMeta : {};
+    const meta = value.dependenciesMeta ?? {};
+    if (!isPlainObject(meta)) {
+      throw fail(`describes the dependencies of ${key} in a shape it cannot read`);
+    }
     const optional = new Set(Object.keys(meta).filter((name) => isPlainObject(meta[name]) && meta[name].optional === YAML_TRUE));
-    const entry: Entry = {version: value.version, resolution: value.resolution, needs: needs as Record<string, string>, optional};
-    for (const descriptor of key.split(DESCRIPTOR_SEPARATOR)) {
-      entries.set(descriptor.trim(), entry);
+    const descriptors = key.split(DESCRIPTOR_SEPARATOR).map((descriptor) => descriptor.trim());
+    const entry: Entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs: needs as Record<string, string>, optional};
+    for (const descriptor of descriptors) {
+      entries.set(descriptor, entry);
     }
   }
   return {format, entries, fail};
@@ -287,9 +293,15 @@ function resolve(listedAs: string, range: string, lockfile: Lockfile, isClassic:
     return {name: listedAs, version: range, key: null};
   }
   const asWritten = `${listedAs}@${range}`;
-  const key = isClassic || PROTOCOL.test(range) || lockfile.entries.has(asWritten) ? asWritten : `${listedAs}@${NPM_PROTOCOL}${range}`;
-  const entry = lockfile.entries.get(key);
-  return {name: realName(listedAs, range, entry), version: entry?.version ?? range, key};
+  const descriptor = isClassic || PROTOCOL.test(range) || lockfile.entries.has(asWritten) ? asWritten : `${listedAs}@${NPM_PROTOCOL}${range}`;
+  const entry = lockfile.entries.get(descriptor);
+  // A workspace that a plain range resolves to (Berry files it beside its workspace: descriptor) is local: not checkable.
+  const workspace = entry?.resolution?.indexOf(`@${WORKSPACE_PROTOCOL}`) ?? -1;
+  if (entry && workspace > 0) {
+    return {name: listedAs, version: entry.resolution!.slice(workspace + 1), key: null};
+  }
+  // One key per entry, so a package asked for with several ranges is one package in the graph (and a direct one stops a walk).
+  return {name: realName(listedAs, range, entry), version: entry?.version ?? range, key: entry?.id ?? descriptor};
 }
 
 /** An alias (`npm:quill-forms@^3.9.0`) installs another package: its name; in Berry, the name the resolution gives. */

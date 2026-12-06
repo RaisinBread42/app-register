@@ -326,12 +326,16 @@ function resolveYarn(listedAs, range, lockfile, isClassic, isDirect) {
     return {name: listedAs, version: range, key: null};
   }
   const asWritten = `${listedAs}@${range}`;
-  const key = isClassic || /^[a-z]+:/.test(range) || lockfile.entries.has(asWritten) ? asWritten : `${listedAs}@npm:${range}`;
-  const entry = lockfile.entries.get(key);
+  const descriptor = isClassic || /^[a-z]+:/.test(range) || lockfile.entries.has(asWritten) ? asWritten : `${listedAs}@npm:${range}`;
+  const entry = lockfile.entries.get(descriptor);
+  const workspace = entry?.resolution?.indexOf('@workspace:') ?? -1;
+  if (entry && workspace > 0) {
+    return {name: listedAs, version: entry.resolution.slice(workspace + 1), key: null};
+  }
   const named = entry?.resolution ?? (range.startsWith('npm:') ? range.slice('npm:'.length) : null);
   const at = named ? named.indexOf('@', named.startsWith('@') ? 1 : 0) : -1;
   const realName = at > 0 && isPackageName(named.slice(0, at)) ? named.slice(0, at) : listedAs;
-  return {name: realName, version: entry?.version ?? range, key};
+  return {name: realName, version: entry?.version ?? range, key: entry?.id ?? descriptor};
 }
 
 /** Classic yarn.lock: `descriptor[, descriptor…]:` blocks with indented `key value` lines and dependency lists. */
@@ -351,8 +355,9 @@ function readClassicYarn(text) {
       if (!content.endsWith(':')) {
         throw fail(`could not be read ${where}: a package should end with ":"`);
       }
-      current = {version: '', resolution: null, needs: {}, optional: new Set()};
-      for (const descriptor of yarnTokens(content.slice(0, -1), ', ', fail, where)) {
+      const descriptors = yarnTokens(content.slice(0, -1), ', ', fail, where);
+      current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
+      for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
           throw fail(`lists ${descriptor} twice`);
         }
@@ -455,15 +460,19 @@ function readBerryYarn(text) {
     if (!isPlain(value) || typeof value.version !== 'string' || typeof value.resolution !== 'string') {
       throw fail(`describes ${key} in a shape it cannot read`);
     }
-    const needs = isPlain(value.dependencies) ? value.dependencies : {};
-    if (Object.values(needs).some((range) => typeof range !== 'string')) {
+    const needs = value.dependencies ?? {};
+    if (!isPlain(needs) || Object.values(needs).some((range) => typeof range !== 'string')) {
       throw fail(`gives a dependency of ${key} with no range`);
     }
-    const meta = isPlain(value.dependenciesMeta) ? value.dependenciesMeta : {};
+    const meta = value.dependenciesMeta ?? {};
+    if (!isPlain(meta)) {
+      throw fail(`describes the dependencies of ${key} in a shape it cannot read`);
+    }
     const optional = new Set(Object.keys(meta).filter((name) => isPlain(meta[name]) && meta[name].optional === 'true'));
-    const entry = {version: value.version, resolution: value.resolution, needs, optional};
-    for (const descriptor of key.split(', ')) {
-      entries.set(descriptor.trim(), entry);
+    const descriptors = key.split(', ').map((descriptor) => descriptor.trim());
+    const entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs, optional};
+    for (const descriptor of descriptors) {
+      entries.set(descriptor, entry);
     }
   }
   return {entries, fail};
