@@ -527,6 +527,17 @@ export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
   return {...result, dryRun};
 }
 
+export type RemovalPreviewResult = ActionResult & {approvedReportSnapshots?: number};
+
+/** [140] Before an Admin confirms a removal: how many approved CIMA inspection report snapshots name the person and keep the name. */
+export async function removalPreviewAction(id: string): Promise<RemovalPreviewResult> {
+  let approvedReportSnapshots: number | undefined;
+  const result = await runAction(async () => {
+    approvedReportSnapshots = (await apiClient().removalPreview(id)).approvedReportSnapshots;
+  });
+  return {...result, approvedReportSnapshots};
+}
+
 /** [41] Replaces a person's name and email; they then read "Removed person" everywhere. */
 export async function removePersonalDataAction(id: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().removePersonalData(id));

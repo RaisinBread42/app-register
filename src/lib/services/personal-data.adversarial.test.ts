@@ -55,7 +55,7 @@ describe('ADV41 personal data, retention and export', () => {
     await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     // Decided after the review: a removed record cannot be edited, so the old name can never be typed back in.
     await expect(updatePerson(t.db, t.workspaceId, blake.id, {name: 'Blake Backup'})).rejects.toThrow(/personal data was removed/);
-    const again = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
+    const {person: again} = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     const listed = (await listPeopleWhoLeft(t.db, t.workspaceId)).map((person) => person.id);
     expect({name: again.name, isListedForRemoval: listed.includes(blake.id)}).toEqual({name: REMOVED_PERSON_NAME, isListedForRemoval: false});
   }, 60_000);
@@ -65,7 +65,7 @@ describe('ADV41 personal data, retention and export', () => {
     // Decided after the review: the reserved domain is refused for anyone, so no leaver can be given such an address.
     await expect(updatePerson(t.db, t.workspaceId, casey.id, {email: `removed-${casey.id}@removed.invalid`, status: PERSON_STATUS.left, leftOn: '2026-11-01'})).rejects.toThrow(/valid email/);
     await updatePerson(t.db, t.workspaceId, casey.id, {status: PERSON_STATUS.left, leftOn: '2026-11-01'});
-    const removed = await removePersonalData(t.db, t.workspaceId, casey.id, ACTOR, TODAY);
+    const {person: removed} = await removePersonalData(t.db, t.workspaceId, casey.id, ACTOR, TODAY);
     expect(removed.name).toBe(REMOVED_PERSON_NAME);
   }, 60_000);
 

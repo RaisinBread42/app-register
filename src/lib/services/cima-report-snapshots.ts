@@ -1,5 +1,5 @@
 import {randomBytes} from 'node:crypto';
-import {and, asc, desc, eq, gt, inArray, isNull, sql} from 'drizzle-orm';
+import {and, asc, desc, eq, gt, inArray, isNotNull, isNull, notInArray, or, sql} from 'drizzle-orm';
 import {
   API_ROUTES,
   API_SUB_ROUTE,
@@ -230,6 +230,54 @@ export async function reportSummaries(db: AppDatabase, workspaceId: string, enti
  */
 export async function lockReportSnapshots(tx: AppDatabase, workspaceId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${REPORT_SNAPSHOT_LOCK}:${workspaceId}`}))`);
+}
+
+/** Someone as a report may name them: their sign-in account (null: none) and every name they go by. */
+export type NamedPerson = {userId: string | null; names: string[]};
+
+/**
+ * [140] How many approved snapshots of the workspace name someone, each counted once: as who generated or approved it
+ * (by sign-in account or by the name it copied), as a compliance owner on its cover, or as a whole cell of one of its
+ * frozen reports. Its PDFs are drawn from those rows and that cover, so they name no one else. A cell that only mentions
+ * the name among other words (a note, a description) is free text, which a removal does not search either ([41]). The
+ * database narrows the reports to those whose bytes hold a name (as written, or with its quotes doubled as a CSV writes
+ * them) before any is read here, so only those are parsed.
+ */
+export async function approvedSnapshotsNaming(db: AppDatabase, workspaceId: string, who: NamedPerson): Promise<number> {
+  const approved = and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNotNull(cimaReportSnapshots.approvedAt));
+  const byAccount = who.userId ? [eq(cimaReportSnapshots.generatedByUserId, who.userId), eq(cimaReportSnapshots.approvedByUserId, who.userId)] : [];
+  const onCover = await db
+    .selectDistinct({id: cimaReportSnapshots.id})
+    .from(cimaReportSnapshots)
+    .leftJoin(cimaReportSnapshotOwners, eq(cimaReportSnapshotOwners.snapshotId, cimaReportSnapshots.id))
+    .where(
+      and(
+        approved,
+        or(...byAccount, inArray(cimaReportSnapshots.generatedByName, who.names), inArray(cimaReportSnapshots.approvedByName, who.names), inArray(cimaReportSnapshotOwners.name, who.names)),
+      ),
+    );
+  const found = new Set(onCover.map((row) => row.id));
+  const written = [...new Set(who.names.flatMap((name) => [name, name.replaceAll('"', '""')]))];
+  const candidates = await db
+    .select({snapshotId: cimaReportSnapshotFiles.snapshotId, csv: cimaReportSnapshotFiles.csv})
+    .from(cimaReportSnapshotFiles)
+    .innerJoin(cimaReportSnapshots, eq(cimaReportSnapshots.id, cimaReportSnapshotFiles.snapshotId))
+    .where(
+      and(
+        approved,
+        eq(cimaReportSnapshotFiles.workspaceId, workspaceId),
+        ...(found.size > 0 ? [notInArray(cimaReportSnapshotFiles.snapshotId, [...found])] : []),
+        or(...written.map((name) => sql`position(convert_to(${name}::text, 'UTF8') in ${cimaReportSnapshotFiles.csv}) > 0`)),
+      ),
+    );
+  const names = new Set(who.names);
+  for (const file of candidates) {
+    const [, ...records] = csvRows(Buffer.from(file.csv).toString('utf8'));
+    if (records.some((record) => record.some((cell) => names.has(cell)))) {
+      found.add(file.snapshotId);
+    }
+  }
+  return found.size;
 }
 
 /**

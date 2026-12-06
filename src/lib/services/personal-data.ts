@@ -1,4 +1,4 @@
-import {and, count, eq, inArray, isNotNull, isNull, lt, or} from 'drizzle-orm';
+import {and, count, desc, eq, inArray, isNotNull, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
@@ -41,7 +41,7 @@ import {
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
-import {lockReportSnapshots} from './cima-report-snapshots';
+import {approvedSnapshotsNaming, lockReportSnapshots} from './cima-report-snapshots';
 import {NotFoundError, ValidationError} from './errors';
 import {getPerson, type PersonView} from './people';
 
@@ -62,6 +62,10 @@ import {getPerson, type PersonView} from './people';
  * schedules, assessments, attestations, board decisions and board actions (who approved, started, submitted, attested,
  * recorded, completed and verified them).
  *
+ * [140] The product owner's decision (6 Dec 2026, C10): an approved CIMA inspection report snapshot keeps every name it
+ * holds, as the regulator's record; draft snapshots are deleted ([106]). Before the removal is confirmed, and in its
+ * result and audit event, how many approved snapshots name the person is counted: a number, never a name.
+ *
  * Retention: audit events and score history are kept for good; alert and digest deliveries, and calendar reminders
  * of closed or escalated tasks, older than DELIVERY_RETENTION_YEARS are removed by the daily job. Archived
  * applications are kept (they hold the history).
@@ -70,7 +74,45 @@ import {getPerson, type PersonView} from './people';
 /** The address a removed person gets: unique per person, on a domain reserved never to resolve (RFC 2606). */
 const removedEmail = (personId: string) => `removed-${personId}@${REMOVED_EMAIL_DOMAIN}`;
 
-export async function removePersonalData(db: AppDatabase, workspaceId: string, personId: string, actor: Actor, today = todayIso()): Promise<PersonView> {
+/** [140] What removing a person's personal data leaves as it is: how many approved CIMA report snapshots name them. */
+export type RemovalPreview = {approvedReportSnapshots: number};
+
+/**
+ * [140] The removal's answer: the person, now "Removed person", and how many approved report snapshots kept their name,
+ * as its audit event recorded it (null for a removal made before [140] counted them).
+ */
+export type RemovalResult = {person: PersonView; approvedReportSnapshots: number | null};
+
+/** [140] AC2: before an Admin confirms a removal, how many approved report snapshots name the person and will keep the name. */
+export async function removalPreview(db: AppDatabase, workspaceId: string, personId: string): Promise<RemovalPreview> {
+  const person = await getPerson(db, workspaceId, personId);
+  return {approvedReportSnapshots: await approvedSnapshotsOf(db, workspaceId, person)};
+}
+
+/**
+ * The approved report snapshots that name the person: by their name, or as their sign-in account (the user with their
+ * email) and its name. None once their data is removed: their name is gone, and "Removed person" names no one.
+ */
+async function approvedSnapshotsOf(db: AppDatabase, workspaceId: string, person: {id: string; name: string; email: string}): Promise<number> {
+  if (person.email === removedEmail(person.id)) {
+    return 0;
+  }
+  const [user] = await db.select({id: users.id, name: users.name}).from(users).where(eq(users.email, person.email));
+  return approvedSnapshotsNaming(db, workspaceId, {userId: user?.id ?? null, names: user ? [person.name, user.name] : [person.name]});
+}
+
+/** [140] AC3: how many approved report snapshots kept the name, as the removal's audit event recorded it. */
+async function recordedKept(db: AppDatabase, workspaceId: string, personId: string): Promise<number | null> {
+  const [event] = await db
+    .select({toValue: auditEvents.toValue})
+    .from(auditEvents)
+    .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.action, AUDIT_ACTION.personDataRemoved), eq(auditEvents.subjectId, personId)))
+    .orderBy(desc(auditEvents.seq))
+    .limit(1);
+  return event?.toValue ? Number(event.toValue) : null;
+}
+
+export async function removePersonalData(db: AppDatabase, workspaceId: string, personId: string, actor: Actor, today = todayIso()): Promise<RemovalResult> {
   if (!isUuid(personId)) {
     throw new NotFoundError('Person not found');
   }
@@ -103,6 +145,8 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
     if (access > 0) {
       throw new ValidationError(`They still have access to ${access} ${access === 1 ? 'application' : 'applications'}: Mark their access removed first`);
     }
+    // [140] Counted while their name is still here: approved snapshots keep it (C10).
+    const kept = await approvedSnapshotsOf(tx, workspaceId, person);
     await tx
       .update(people)
       .set({name: REMOVED_PERSON_NAME, email: removedEmail(personId), status: PERSON_STATUS.left, leftOn: person.leftOn ?? today})
@@ -122,11 +166,11 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
       subjectKind: AUDIT_SUBJECT.person,
       subjectId: personId,
       fromValue: null,
-      toValue: null,
+      toValue: String(kept),
       note: null,
     });
   });
-  return getPerson(db, workspaceId, personId);
+  return {person: await getPerson(db, workspaceId, personId), approvedReportSnapshots: await recordedKept(db, workspaceId, personId)};
 }
 
 async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, email: string): Promise<void> {

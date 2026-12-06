@@ -62,6 +62,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['POST', '/api/digests/send'],
   ['GET', '/api/workspace/export'],
   ['POST', '/api/retention/apply'],
+  ['GET', '/api/people/{id}/remove-personal-data'],
   ['POST', '/api/people/{id}/remove-personal-data'],
   ['GET', '/api/settings/source-credentials'],
   ['POST', '/api/settings/source-credentials'],
