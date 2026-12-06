@@ -2252,6 +2252,17 @@ export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
  * checked. [133] Nor a yarn `portal:` folder, a `patch:` applied to a package, or a `workspace:` package.
  */
 export const LOCAL_VERSION_PREFIXES = ['link:', 'file:', 'portal:', 'patch:', 'workspace:'] as const;
+/**
+ * [155] What a GitHub repository read found of its production deploys (GitHub deployments): the newest successful one was
+ * read, its commit has no lockfile, there is none, or the token cannot read Deployments.
+ */
+export const GITHUB_DEPLOY_READ = {read: 'read', noLockfile: 'no_lockfile', none: 'none', noAccess: 'no_access'} as const;
+export const GITHUB_DEPLOY_READS = Object.values(GITHUB_DEPLOY_READ);
+export type GithubDeployRead = (typeof GITHUB_DEPLOY_READS)[number];
+/** [155] The build id of a deploy report recorded from a GitHub deployment: this prefix, then the deployment's id. */
+export const GITHUB_DEPLOYMENT_BUILD_PREFIX = 'github-deployment-';
+/** [155] Most production deployments, newest first, whose latest status one read asks for. */
+export const GITHUB_DEPLOYMENT_STATUS_READS_MAX = 5;
 /** [131] What Check now's repository read came to: read a package file, failed (or found none), or no repository is linked. */
 export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'not_linked'} as const;
 export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);

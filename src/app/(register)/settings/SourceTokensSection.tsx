@@ -24,8 +24,9 @@ import {useAction} from '../_components/use-action';
 const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: string; placeholder: string}> = {
   [SOURCE_PROVIDER.github]: {
     title: 'GitHub',
-    read: `The repository's metadata (default branch, last push, whether it is archived), and ${MANIFEST_FILES.join(', ')} at its root on the default branch (with several lockfiles and no packageManager, the date of the last commit to each, to read the newest). No code, issues or other files are read or stored. With an organisation, also its list of repositories and each one's latest commit author, whose email is only matched to People and never stored.`,
-    token: 'Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link. A classic token with scopes is refused.',
+    read: `The repository's metadata (default branch, last push, whether it is archived), and ${MANIFEST_FILES.join(', ')} at its root on the default branch (with several lockfiles and no packageManager, the date of the last commit to each, to read the newest). Its newest successful production deployment, and the same files at that deployment's commit, recorded as a production deploy. No code, issues or other files are read or stored, nor who made a deployment. With an organisation, also its list of repositories and each one's latest commit author, whose email is only matched to People and never stored.`,
+    token:
+      'Use a fine-grained token with read-only access to Metadata, Contents and Deployments, for only the repositories you link. Deployments lets App Register read what production runs from the deploys GitHub records (Vercel, Netlify, Render and GitHub Actions environments record them), with no CI step. A classic token with scopes is refused.',
     placeholder: 'Read-only, portal repositories',
   },
   [SOURCE_PROVIDER.azureDevOps]: {

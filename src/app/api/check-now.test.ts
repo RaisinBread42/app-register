@@ -116,9 +116,10 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const check = await checkNow(appId);
 
     expect(check.status).toBe(200);
-    expect(githubCalls(outside)).toEqual([REPO, ...MANIFEST_READ_ORDER.map((file) => `${REPO}/contents/${file}?ref=main`)]);
+    // [155] The read ends with the production deployments, which this token cannot read (404).
+    expect(githubCalls(outside)).toEqual([REPO, ...MANIFEST_READ_ORDER.map((file) => `${REPO}/contents/${file}?ref=main`), `${REPO}/deployments?per_page=100`]);
     const firstRegistryCall = outside.urls.findIndex((url) => !url.startsWith(GITHUB_API_URL));
-    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/contents/${MANIFEST_READ_ORDER.at(-1)}?ref=main`));
+    expect(firstRegistryCall).toBeGreaterThan(outside.urls.lastIndexOf(`${REPO}/deployments?per_page=100`));
     const app = (await api('GET', `/api/apps/${appId}`)).body.app;
     expect(app.dependencies.map((d: {name: string; currentVersion: string; checkedAt: string | null}) => [d.name, d.currentVersion, d.checkedAt !== null])).toEqual([
       ['left-pad', '1.3.0', true],
@@ -318,7 +319,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
       {origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 1, at: expect.any(String)},
       {origin: STORED_VERSIONS_ORIGIN.repository, packages: 1, at: expect.any(String)},
     ]);
-    expect(checkResultView(body).sections[0].lines[1]).toMatch(/^Versions come from production deploys \(latest build build-9, .+\)\. The repository read found these differences, which will show once deployed:$/);
+    expect(checkResultView(body).sections[0].lines.find((line) => line.startsWith('Versions come from'))).toMatch(/^Versions come from production deploys \(latest build build-9, .+\)\. The repository read found these differences, which will show once deployed:$/);
   }, 60_000);
 
   it('a repository unlinked while it is being read keeps its name in the answer, which says the link changed during the check', async () => {
@@ -339,8 +340,8 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const appId = await linkedApp();
     const realNow = Date.now.bind(Date);
     const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
-      // [132] The read's last file: the lockfile choice asks for package.json and each lockfile.
-      if (url.includes(`/contents/${MANIFEST_READ_ORDER.at(-1)}`)) {
+      // [155] The read's last call: its production deployments, after [132] package.json and each lockfile.
+      if (url.includes('/deployments?')) {
         vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS + 1);
       }
     });

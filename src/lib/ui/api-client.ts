@@ -81,6 +81,7 @@ import {
   type SourceProvider,
   type CheckNoticesStatus,
   type CheckReadStatus,
+  type GithubDeployRead,
   type StoredVersionsOrigin,
   type AzureResourceKind,
   type DiscoverySource,
@@ -362,6 +363,7 @@ export type DependencyCheck = {
   changes: CheckNowChange[];
   notApplied: CheckNowChange[];
   productionDeploy: {buildId: string; receivedAt: string} | null;
+  githubDeploy: {status: GithubDeployRead; deployedAt: string | null; commit: string | null} | null;
   resolved: (CheckNowNotice & {component: string})[];
   stillOpen: {name: string; currentVersion: string; isIndirect: boolean; notices: CheckNowNotice[]}[];
   storedVersions: {origin: StoredVersionsOrigin; packages: number; at: string | null}[];

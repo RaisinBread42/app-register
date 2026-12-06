@@ -61,6 +61,7 @@ import {
   MANIFEST_FILES,
   LOCKFILES,
   CHECK_READ_STATUSES,
+  GITHUB_DEPLOY_READS,
   CHECK_NOTICES_STATUSES,
   STORED_VERSIONS_ORIGINS,
   RELATIONSHIP_TARGETS,
@@ -1981,6 +1982,14 @@ const schemas = {
       description: 'The latest production deploy report while deploys say what runs, else null',
       properties: {buildId: text, receivedAt: timestamp},
       required: ['buildId', 'receivedAt'],
+      additionalProperties: false,
+    },
+    githubDeploy: {
+      ...nullable('object'),
+      description:
+        "[155] What a GitHub read found of the repository's production deploys (GitHub deployments): read (the newest successful one, recorded as a production deploy report unless recorded before), no_lockfile (its commit has no lockfile: nothing recorded), none, or no_access (the token can't read Deployments). Null on Azure DevOps, or with no read or a failed one",
+      properties: {status: {type: 'string', enum: [...GITHUB_DEPLOY_READS]}, deployedAt: nullable('string', {format: 'date-time'}), commit: nullable('string')},
+      required: ['status', 'deployedAt', 'commit'],
       additionalProperties: false,
     },
     resolved: {

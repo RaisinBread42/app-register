@@ -53,7 +53,7 @@ describe('[42] GitHub sync', () => {
     return credential;
   };
 
-  it('AC1/AC4: a sync reads the repository metadata and the agreed manifest files only, nothing else, read-only', async () => {
+  it('AC1/AC4: a sync reads the repository metadata, the agreed manifest files and [155] its production deployments only, nothing else, read-only', async () => {
     await linked();
     const github = fakeGitHub({'package-lock.json': LOCK, 'README.md': 'secret plans'});
     await syncRepository(t.db, t.workspaceId, appId, github.send);
@@ -61,6 +61,8 @@ describe('[42] GitHub sync', () => {
     expect(github.calls.map((call) => call.url.replace(GITHUB_API_URL, ''))).toEqual([
       '/repos/octo-org/portal',
       ...MANIFEST_READ_ORDER.map((file) => `/repos/octo-org/portal/contents/${file}?ref=main`),
+      // [155] GitHub answers 404 here: the token cannot read Deployments, so nothing more is read.
+      '/repos/octo-org/portal/deployments?per_page=100',
     ]);
     expect(github.calls.every((call) => call.headers.authorization === `Bearer ${TOKEN}`)).toBe(true);
   }, 60_000);
@@ -75,7 +77,7 @@ describe('[42] GitHub sync', () => {
 
     const onlyPackage = fakeGitHub({'package.json': JSON.stringify({dependencies: {express: '4.21.2'}})});
     expect(await syncAllRepositories(t.db, t.workspaceId, onlyPackage.send)).toEqual({synced: 1, failed: 0, notRead: 0});
-    expect(onlyPackage.calls.map((call) => call.url.split('/contents/')[1] ?? 'metadata')).toEqual(['metadata', ...MANIFEST_READ_ORDER.map((file) => `${file}?ref=main`)]);
+    expect(onlyPackage.calls.map((call) => call.url.split('/contents/')[1] ?? call.url.split('/portal/')[1] ?? 'metadata')).toEqual(['metadata', ...MANIFEST_READ_ORDER.map((file) => `${file}?ref=main`), 'deployments?per_page=100']);
   }, 60_000);
 
   it('AC3: the token is stored only encrypted and shown by its last four characters; rotating replaces it; revoking stops every sync', async () => {
@@ -132,7 +134,7 @@ function fakeCodeLinkHost(readers: Record<string, string[]>) {
     if (rest === '') return Response.json({default_branch: 'main', pushed_at: '2026-12-01T10:00:00Z', archived: false});
     return rest === '/contents/package-lock.json?ref=main' ? new Response(LOCK) : new Response('{"message":"Not Found"}', {status: 404});
   });
-  return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/'))};
+  return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/') && !call.path.includes('/deployments'))};
 }
 
 /** [143] A follow-up with room for this many calls to the code host: the next one is past its deadline. */

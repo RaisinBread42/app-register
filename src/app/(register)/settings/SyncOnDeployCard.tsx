@@ -27,6 +27,9 @@ export function SyncOnDeployCard({origin, reportingApps}: {origin: string; repor
   return (
     <PanelCard title="Sync on every deploy" subtitle="Add one step after your deploy. Each deploy then tells the register which packages it shipped, within a minute.">
       <VStack gap={3}>
+        <Text size="sm">
+          Deploying production through something that records GitHub deployments (Vercel, Netlify, Render, a GitHub Actions environment)? You need no step: with read-only Deployments access, the GitHub token reads what production runs at each repository read. Add the step only when production isn&apos;t deployed through something that records GitHub deployments, or for Azure DevOps.
+        </Text>
         {steps.map((step) => (
           <CodeBlock
             key={step.title}
