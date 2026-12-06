@@ -47,6 +47,19 @@ describe('[132] choosing a lockfile when a repository has several', () => {
     expect(await read(stale)).toMatchObject({file: MANIFEST_FILE.pnpmLockfile, text: PNPM_LOCK, otherLockfiles: [MANIFEST_FILE.npmLockfile]});
   });
 
+  it('[133] AC3: packageManager yarn@… reads yarn.lock with package.json beside it; with two lockfiles and no field, the newer one', async () => {
+    const yarn = '# yarn lockfile v1\n';
+    const packageJson = JSON.stringify({packageManager: 'yarn@4.5.3'});
+    expect(await read({files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.yarnLockfile]: yarn, [MANIFEST_FILE.packageJson]: packageJson}})).toEqual({
+      file: MANIFEST_FILE.yarnLockfile,
+      text: yarn,
+      otherLockfiles: [],
+      packageJson,
+    });
+    const stale = {files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.yarnLockfile]: yarn}, changed: {[MANIFEST_FILE.npmLockfile]: '2026-11-30T09:00:00Z', [MANIFEST_FILE.yarnLockfile]: '2026-12-05T09:00:00Z'}};
+    expect(await read(stale)).toMatchObject({file: MANIFEST_FILE.yarnLockfile, otherLockfiles: [MANIFEST_FILE.npmLockfile]});
+  });
+
   it('edge: commit dates only are asked for when there are several lockfiles and no packageManager', async () => {
     const fake = github({files: {[MANIFEST_FILE.pnpmLockfile]: PNPM_LOCK, [MANIFEST_FILE.packageJson]: '{"name":"portal"}'}});
     await readRepository('octo-org', 'portal', TOKEN, fake.send);

@@ -2007,7 +2007,7 @@ const schemas = {
   PackageFile: {
     type: 'object',
     description:
-      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), or [132] a pnpm-lock.yaml (lockfileVersion 6 or 9: the root project is read, other workspace projects are listed as not read), sent as it is on disk. ' +
+      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), or [132] a pnpm-lock.yaml (lockfileVersion 6 or 9: the root project is read, other workspace projects are listed as not read), sent as it is on disk; [133] or a yarn.lock (classic or Berry) with its package.json as one JSON body `{"lockfile": "<yarn.lock text>", "packageJson": "<package.json text>"}`. ' +
       'A JSON file must have `lockfileVersion` and `packages`, or at least one of `dependencies`, `devDependencies` and ' +
       `\`optionalDependencies\` (an empty one counts). At most ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB.`,
   },

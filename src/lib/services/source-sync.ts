@@ -362,7 +362,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
         // [131] Worked out under the app's lock first, so it is what the import applies, whatever else writes meanwhile.
         await lockActiveApp(tx, workspaceId, appId);
-        const packages = parsePackageFile(read.manifest.text);
+        const packages = parsePackageFile(read.manifest.text, read.manifest.packageJson);
         const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
         // Only another version is a difference to show: a package the file lacks may be another deploy component's.
         applied = {
@@ -374,6 +374,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         await importDependencies(tx, workspaceId, appId, read.manifest.text, {
           isNewPackagesOnly,
           otherLockfiles: read.manifest.otherLockfiles,
+          packageJson: read.manifest.packageJson,
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });
       }

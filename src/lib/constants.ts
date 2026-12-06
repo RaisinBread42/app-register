@@ -2187,14 +2187,16 @@ export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
  * versions), else package.json (decision D18). [132] Which lockfile, when there are several, follows `chooseManifest`
  * (`src/lib/lockfile-choice.ts`). No other content is read or stored.
  */
-export const MANIFEST_FILE = {npmLockfile: 'package-lock.json', pnpmLockfile: 'pnpm-lock.yaml', packageJson: 'package.json'} as const;
+export const MANIFEST_FILE = {npmLockfile: 'package-lock.json', pnpmLockfile: 'pnpm-lock.yaml', yarnLockfile: 'yarn.lock', packageJson: 'package.json'} as const;
 export const MANIFEST_FILES = Object.values(MANIFEST_FILE);
 export type ManifestFile = (typeof MANIFEST_FILES)[number];
 /** [132] The lockfiles a repository may hold, in the order a tie between them is settled. */
-export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile] as const;
+export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile, MANIFEST_FILE.yarnLockfile] as const;
 export type Lockfile = (typeof LOCKFILES)[number];
+/** [133] The files a repository read asks for, in order, when package.json names no lockfile (`chooseManifest`). */
+export const MANIFEST_READ_ORDER = [MANIFEST_FILE.packageJson, ...LOCKFILES] as const;
 /** [132] package.json's `packageManager` field ("pnpm@9.15.0") names the tool, and so the lockfile, the project uses. */
-export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile};
+export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile, yarn: MANIFEST_FILE.yarnLockfile};
 /** [132] The pnpm-lock.yaml formats read: pnpm 8 writes 6.0 (6.1 by some), pnpm 9 and 10 write 9.0. */
 export const PNPM_LOCKFILE_FORMATS = ['6.0', '6.1', '9.0'] as const;
 /** [132] The importer of a pnpm workspace that is the project at the repository root; the others are not read. */
@@ -2205,8 +2207,11 @@ export const UNREAD_IMPORTERS_MAX = 50;
 export const PACKAGE_FILE_SKIP = {otherLockfile: 'other_lockfile', unreadImporter: 'unread_importer'} as const;
 export const PACKAGE_FILE_SKIPS = Object.values(PACKAGE_FILE_SKIP);
 export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
-/** [132] A dependency on a local folder or file (pnpm `link:` and `file:`, npm `file:`): no registry knows it, so it cannot be checked. */
-export const LOCAL_VERSION_PREFIXES = ['link:', 'file:'] as const;
+/**
+ * [132] A dependency on a local folder or file (pnpm `link:` and `file:`, npm `file:`): no registry knows it, so it cannot be
+ * checked. [133] Nor a yarn `portal:` folder, a `patch:` applied to a package, or a `workspace:` package.
+ */
+export const LOCAL_VERSION_PREFIXES = ['link:', 'file:', 'portal:', 'patch:', 'workspace:'] as const;
 /** [131] What Check now's repository read came to: read a package file, failed (or found none), or no repository is linked. */
 export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'not_linked'} as const;
 export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);
@@ -2555,7 +2560,7 @@ export const DEPLOY_ACTION = {
   repository: 'RaisinBread42/app-register',
   path: '.github/actions/deploy-report',
   script: 'deploy-report.mjs',
-  sha: '52feafcab5fdf51473a1384a9b8d0f48d5dab996',
+  sha: 'f23e323f055c339f627465641fd78fe35cf37de1',
 } as const;
 /** Where a file of the action is shown on GitHub (`/<repository>/blob/<sha>/<path>`). */
 export const GITHUB_WEB_URL = 'https://github.com';

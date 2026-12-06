@@ -293,7 +293,7 @@ describe('App Register UI', () => {
     expect(second.summary).toEqual({added: 0, updated: 1, unchanged: 0, removed: 2});
     expect(await actions.importDependenciesAction(key(), appId, 'not a package file')).toEqual({
       ok: false,
-      error: 'The file must be package.json, package-lock.json or pnpm-lock.yaml, sent as the request body',
+      error: 'The file must be package.json, package-lock.json, pnpm-lock.yaml or yarn.lock (with its package.json), sent as the request body',
     });
 
     const app = await api.getApp(appId);

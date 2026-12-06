@@ -122,7 +122,7 @@ const CODE_HOST: Record<
   {
     list: (connection: Connection, token: string, send: typeof fetch) => Promise<RepositoryList>;
     isName: (connection: Connection, name: string) => boolean;
-    read: (connection: Connection, name: string, token: string, send: typeof fetch) => Promise<{manifest: {text: string} | null}>;
+    read: (connection: Connection, name: string, token: string, send: typeof fetch) => Promise<{manifest: {text: string; packageJson: string | null} | null}>;
     author: (connection: Connection, name: string, token: string, send: typeof fetch) => Promise<string | null>;
   }
 > = {
@@ -189,7 +189,7 @@ async function readDetail(connection: Connection, repo: FoundRepository, token: 
   const host = CODE_HOST[connection.provider];
   try {
     const read = await host.read(connection, repo.name, token, send);
-    const packageCount = read.manifest ? parsePackageFile(read.manifest.text).length : null;
+    const packageCount = read.manifest ? parsePackageFile(read.manifest.text, read.manifest.packageJson).length : null;
     return {packageCount, ownerEmail: await host.author(connection, repo.name, token, send), readError: null};
   } catch (error: unknown) {
     return {packageCount: null, ownerEmail: null, readError: cleanText(safeMessage(error), DELIVERY_ERROR_MAX_LENGTH)};
