@@ -20,6 +20,9 @@ type EditDialogProps = {
   children: React.ReactNode;
 };
 
+/** [88] Key a connect dialog by its connection's ids, so a new connection starts a new form with its ids filled in. */
+export const connectionKey = (connection: {tenantId: string; clientId: string} | null) => (connection ? `${connection.tenantId}/${connection.clientId}` : 'new');
+
 /**
  * Every form dialog's one layout ([30]): the title with a close control at the top,
  * then a body that scrolls on its own and holds the fields and any error, then Cancel

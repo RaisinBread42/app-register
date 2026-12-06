@@ -33,7 +33,7 @@ const call = (path: string, token: string, accept: string, send: typeof fetch) =
 
 function failure(status: number): SourceReadError {
   if (status === HTTP_STATUS.unauthorized) {
-    return new SourceReadError('GitHub refused the token: rotate it in Settings › Monitoring sources');
+    return new SourceReadError('GitHub refused the token: rotate it in Settings › Sources and syncing');
   }
   if (status === HTTP_STATUS.forbidden) {
     return new SourceReadError('GitHub refused the request: the token lacks read access to this repository, or its rate limit is spent');

@@ -133,9 +133,9 @@ describe('[113] Pick the source repository from the ones the token can see', () 
     codeHost = fakeCodeHosts(HARBOUR, {listStatus: 401});
     const refused = await repositories(credentialId);
     expect(refused.status).toBe(503);
-    expect(refused.body).toEqual({error: 'GitHub refused the token: rotate it in Settings › Monitoring sources'});
+    expect(refused.body).toEqual({error: 'GitHub refused the token: rotate it in Settings › Sources and syncing'});
     const viaPage = await listRepositoryChoicesAction(credentialId, {});
-    expect(viaPage).toEqual({ok: false, error: 'GitHub refused the token: rotate it in Settings › Monitoring sources'});
+    expect(viaPage).toEqual({ok: false, error: 'GitHub refused the token: rotate it in Settings › Sources and syncing'});
 
     codeHost = {send: vi.fn(async () => Promise.reject(new TypeError('fetch failed'))) as unknown as typeof fetch, calls: []};
     const down = await repositories(credentialId);

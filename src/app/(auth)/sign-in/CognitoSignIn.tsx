@@ -5,6 +5,7 @@ import {Button} from '@astryxdesign/core/Button';
 import {Divider} from '@astryxdesign/core/Divider';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
+import {ENTRY_CONTROL_SIZE} from '@/lib/ui/forms';
 import type {MyInvitation} from '@/lib/ui/api-client';
 import {signOutAction} from '../../(register)/actions';
 import {FormError} from '../../(register)/_components/FormError';
@@ -22,7 +23,7 @@ export function CognitoSignIn({href, error}: {href: string; error: string | null
           <Banner status="error" title="Not signed in" description={error} collapsible={false} />
         </VStack>
       )}
-      <Button label="Sign in or create an account" variant="primary" size="lg" href={href} />
+      <Button label="Sign in or create an account" variant="primary" size={ENTRY_CONTROL_SIZE} href={href} />
     </VStack>
   );
 }
@@ -46,7 +47,7 @@ export function NoWorkspace({invitations}: {invitations: MyInvitation[]}) {
               <Button
                 label={`Join ${invitation.workspaceName}`}
                 variant={isOnlyOne ? 'primary' : 'secondary'}
-                size="lg"
+                size={ENTRY_CONTROL_SIZE}
                 isLoading={join.isPending}
                 onClick={() => join.run(() => joinInvitedWorkspaceAction(invitation.id))}
               />
@@ -62,7 +63,7 @@ export function NoWorkspace({invitations}: {invitations: MyInvitation[]}) {
         <Text size="sm" color="secondary">
           Expecting an invitation? Ask an Admin to invite this email, then sign in again.
         </Text>
-        <Button label="Sign out" variant="ghost" size="lg" onClick={() => void signOutAction()} />
+        <Button label="Sign out" variant="ghost" size={ENTRY_CONTROL_SIZE} onClick={() => void signOutAction()} />
       </CreateWorkspaceForm>
     </VStack>
   );

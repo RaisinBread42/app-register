@@ -78,6 +78,7 @@ const ADMIN_ONLY: [string, string][] = [
   ['DELETE', '/api/settings/azure'],
   ['POST', '/api/sources/azure/sync'],
   ['POST', '/api/settings/azure/resources/{id}/link'],
+  ['GET', '/api/settings/connected-sources'],
   ['POST', '/api/apps/{id}/access/{accessId}/remove'],
   ['POST', '/api/access/import/dry-run'],
   ['POST', '/api/access/import'],

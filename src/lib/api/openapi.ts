@@ -82,6 +82,8 @@ import {
   HOSTING_VERSION_MAX_LENGTH,
   MONITORING_FOLLOW_UP_BUDGET_MS,
   MONITORING_SOURCE_STATUSES,
+  CONNECTED_SOURCE_KINDS,
+  SOURCE_SYNC_STATUSES,
   DEPENDENCY_IMPORT_MAX_BYTES,
   DEPENDENCY_NAME_MAX_LENGTH,
   DEPENDENCY_VERSION_MAX_LENGTH,
@@ -912,6 +914,27 @@ const schemas = {
     lastError: {...nullable('string'), description: 'Why the latest attempt failed; null when it answered'},
     appNames: {type: 'array', items: text, description: 'The active apps whose findings come from it'},
     url: text,
+  }),
+  ConnectedSource: strict({
+    id: {...text, description: "A code-host token's id; the kind for Azure, Entra ID, deploy reports and assistants"},
+    kind: {type: 'string', enum: [...CONNECTED_SOURCE_KINDS]},
+    scope: {...nullable('string'), description: "A token's label, or the tenant id of Azure or Entra ID; null for deploy reports and assistants"},
+    status: {
+      type: 'string',
+      enum: [...SOURCE_SYNC_STATUSES],
+      description:
+        'failing: the last read failed, or a revoked token is still used by active applications (never shown as fine); partial: part of it could not be read; not_read_yet: not read since it was connected or its secret or token was replaced (lastSyncAt then keeps the read before), a repository of the token not read yet, no deploy report yet, or no assistant connected now (its sessions expired)',
+    },
+    lastSyncAt: {...nullable('string', {format: 'date-time'}), description: 'When it last answered: the last good read, deploy report, or assistant that connected'},
+    lastFailedAt: {...nullable('string', {format: 'date-time'}), description: 'When the failing read was tried; null unless failing'},
+    error: {...nullable('string'), description: 'What went wrong (failing) or could not be read (partial), and how to fix it where the source says; never a secret'},
+    nextRunAt: {...nullable('string', {format: 'date-time'}), description: 'The daily job’s next run; null for deploy reports (sent by each build), assistants (they ask) and a revoked token (no run can fix it)'},
+    appsFed: {...nullable('integer'), description: 'Active applications it feeds through real links (repositories read, Azure resources, Entra ID apps, deploy reports); null for assistants'},
+    appsNotUpdated: {type: 'integer', description: 'Active applications not being updated from it while it fails'},
+    connectedNow: {...nullable('integer'), description: 'Assistants connected now; null for every other source'},
+    repositories: {...nullable('integer'), description: "A token's repositories of active applications; null for every other source"},
+    repositoriesNotRead: {...nullable('integer'), description: 'Of those, the ones not read yet: never read, or not since the token was replaced; null for every other source'},
+    isRevoked: {type: 'boolean', description: 'A revoked token that active applications still use: relink each one to another token (POST /api/apps/{id}/repository)'},
   }),
   PlannedEmail: strict({
     appId: id,
@@ -2837,6 +2860,13 @@ export const openApiSpec = {
           {name: 'before', in: 'query', schema: text, description: 'The nextCursor of the previous page'},
         ],
         responses: {200: json(strict({history: ref('HistoryPage')}), 'One page'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/settings/connected-sources': {
+      get: {
+        summary:
+          '[88] Every connected source (code-host tokens not revoked, Azure, Microsoft Entra ID, deploy reports, AI assistants over MCP) with its status, last sync, next run and how many active applications it feeds; failing ones first (Admin only)',
+        responses: {200: json(strict({sources: {type: 'array', items: ref('ConnectedSource')}}), 'Sources'), 401: errors[401], 403: errors[403], 500: errors[500]},
       },
     },
     '/api/settings/monitoring-sources': {
