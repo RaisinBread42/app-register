@@ -233,7 +233,7 @@ export async function lockReportSnapshots(tx: AppDatabase, workspaceId: string):
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${REPORT_SNAPSHOT_LOCK}:${workspaceId}`}))`);
 }
 
-/** Someone as a report may name them: their sign-in account (null: none) and every name they go by. */
+/** Someone as a report may name them: their sign-in account (null: none) and their current name (with their account's). */
 export type NamedPerson = {userId: string | null; names: string[]};
 
 /**

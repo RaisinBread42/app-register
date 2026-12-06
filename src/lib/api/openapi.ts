@@ -4963,7 +4963,7 @@ export const openApiSpec = {
     '/api/people/{id}/remove-personal-data': {
       get: {
         summary:
-          '[140] Before a removal is confirmed (Admin only): how many approved CIMA inspection report snapshots name the person. Those keep the name as the regulator\'s record; drafts are deleted by the removal. A count, never the names; 0 once their data is removed',
+          '[140] Before a removal is confirmed (Admin only): how many approved CIMA inspection report snapshots hold the person\'s current name, or name their sign-in account (the user with their email, counted only when it is or was a member of this workspace). Those keep the name as the regulator\'s record; drafts are deleted by the removal. A report approved before the person was renamed is not counted. A count, never the names; 0 once their data is removed',
         parameters: [pathId('id', 'Person id')],
         responses: {200: json(strict({approvedReportSnapshots: {type: 'integer', minimum: 0}}), 'What the removal keeps'), 401: errors[401], 403: errors[403], 404: errors[404]},
       },

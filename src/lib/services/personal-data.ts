@@ -104,22 +104,30 @@ async function approvedSnapshotsOf(db: AppDatabase, workspaceId: string, person:
 }
 
 /**
- * The sign-in account with this email, only when it is or was this workspace's: a member now, or who generated or approved
- * one of its report snapshots. An account of another workspace is never used: its name is not this workspace's to confirm.
+ * The sign-in account with this email, only when it is or was a member of this workspace: a membership now, or one its
+ * audit trail records (added, or removed: a leaver's sign-in access is often removed before their personal data). An
+ * account of another workspace only is never used: its name is not this workspace's to confirm.
  */
 async function workspaceAccount(db: AppDatabase, workspaceId: string, email: string): Promise<{id: string; name: string} | null> {
   const member = db
     .select({id: memberships.id})
     .from(memberships)
     .where(and(eq(memberships.workspaceId, workspaceId), eq(memberships.userId, users.id)));
-  const onSnapshot = db
-    .select({id: cimaReportSnapshots.id})
-    .from(cimaReportSnapshots)
-    .where(and(eq(cimaReportSnapshots.workspaceId, workspaceId), or(eq(cimaReportSnapshots.generatedByUserId, users.id), eq(cimaReportSnapshots.approvedByUserId, users.id))));
+  const wasMember = db
+    .select({id: auditEvents.id})
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.workspaceId, workspaceId),
+        eq(auditEvents.subjectKind, AUDIT_SUBJECT.user),
+        eq(auditEvents.subjectId, users.id),
+        inArray(auditEvents.action, [AUDIT_ACTION.userAdded, AUDIT_ACTION.userRemoved]),
+      ),
+    );
   const [user] = await db
     .select({id: users.id, name: users.name})
     .from(users)
-    .where(and(eq(users.email, email), or(exists(member), exists(onSnapshot))));
+    .where(and(eq(users.email, email), or(exists(member), exists(wasMember))));
   return user ?? null;
 }
 

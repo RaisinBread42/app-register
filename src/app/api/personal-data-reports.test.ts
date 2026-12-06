@@ -9,7 +9,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {sha256Hex} from '@/lib/hash';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {signIn} from '@/lib/services/sessions';
-import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
 import {removalDescription} from '@/lib/ui/personal-data';
 
 let t: TestDb;
@@ -35,6 +35,7 @@ type Person = {id: string; name: string};
 describe('[140] approved inspection reports keep the names they hold after a personal-data removal', () => {
   let tokens: Record<Who, string>;
   let workspaceA: string;
+  let morganUserId: string;
   let entity: string;
   let dana: Person;
 
@@ -54,8 +55,8 @@ describe('[140] approved inspection reports keep the names they hold after a per
     expect((await as('riley', 'POST', `${base()}/report-snapshots/${id}/approve`)).status).toBe(200);
     return id;
   };
-  const kept = async (personId: string): Promise<number> => {
-    const call = await as('morgan', 'GET', `/api/people/${personId}/remove-personal-data`);
+  const kept = async (personId: string, who: Who = 'morgan'): Promise<number> => {
+    const call = await as(who, 'GET', `/api/people/${personId}/remove-personal-data`);
     expect(call.status, JSON.stringify(call.body)).toBe(200);
     return call.body.approvedReportSnapshots;
   };
@@ -94,6 +95,7 @@ describe('[140] approved inspection reports keep the names they hold after a per
     t = await createTestDb();
     const first = await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP);
     workspaceA = first.workspaceId;
+    morganUserId = first.userId;
     for (const [name, email] of [
       ['Casey Contributor', 'casey@example.test'],
       ['Riley Reviewer', 'riley@example.test'],
@@ -201,6 +203,16 @@ describe('[140] approved inspection reports keep the names they hold after a per
     await insertApproved(workspaceA, entity, 'Casey Contributor');
     const casey = await addPerson('C. Contributor', 'casey@example.test');
     expect({otherWorkspaceAccount: await kept(probe.id), thisWorkspaceAccount: await kept(casey.id)}).toEqual({otherWorkspaceAccount: 0, thisWorkspaceAccount: 1});
+  });
+
+  it('edge: a leaver whose sign-in access was removed first is still counted on the name they signed in with', async () => {
+    // People has Morgan as "M. Admin"; Morgan signs in as "Morgan Admin", the name an approved snapshot's cover holds.
+    const leaver = await addPerson('M. Admin', 'morgan@example.test');
+    await insertApproved(workspaceA, entity, 'Morgan Admin');
+    expect(await kept(leaver.id, 'casey')).toBe(1);
+    // The usual leaver order: their sign-in access goes first, their personal data after.
+    await removeUser(t.db, workspaceA, morganUserId, SYSTEM_ACTOR);
+    expect(await kept(leaver.id, 'casey')).toBe(1);
   });
 
   it('edge: a person named twice in one snapshot is counted once', async () => {
