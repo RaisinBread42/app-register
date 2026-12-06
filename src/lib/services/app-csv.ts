@@ -4,6 +4,7 @@ import {
   BYTES_PER_MB,
   APP_CSV_COLUMNS,
   APP_CSV_REQUIRED,
+  ASSET_CSV_COLUMNS,
   CSV_IMPORT_MAX_BYTES,
   CSV_IMPORT_MAX_ROWS,
   CSV_LIST_SEPARATOR,
@@ -35,10 +36,13 @@ import {assertNoDemoData, DEMO_DATA_NOT_EXPORTED} from './workspaces';
  * someone not there yet is added with the name in the file. Imported text is only ever stored, never run.
  */
 
-type Column = (typeof APP_CSV_COLUMNS)[number];
-type CsvRecord = Record<Column, string>;
+type AppColumn = (typeof APP_CSV_COLUMNS)[number];
+/** [96] Any column an import may name: the application's, and the asset import's CIMA columns. */
+type Column = (typeof ASSET_CSV_COLUMNS)[number];
+type CsvRecord = Record<AppColumn, string>;
 /** One data row of the file: its line, and the value of each column the file has (a column it leaves out is absent). */
-type FileRow = {line: number; values: Partial<CsvRecord>; hasExtraCells: boolean};
+export type FileValues = Partial<Record<Column, string>>;
+type FileRow = {line: number; values: FileValues; hasExtraCells: boolean};
 
 export type ImportRowPlan = {line: number; name: string; action: ImportRowAction; appId: string | null; errors: string[]};
 
@@ -54,9 +58,9 @@ export type ImportPlan = {
 };
 
 /** A row's plan and what the commit writes: the fields the file gives (an update keeps the others) and when its target last changed. */
-type PlannedRow = ImportRowPlan & {input: UpdateAppInput | null; targetUpdatedAt: string | null};
+export type PlannedRow = ImportRowPlan & {input: UpdateAppInput | null; targetUpdatedAt: string | null; values: FileValues};
 /** The plan, the people it adds (email to name) and the stand-in id each new email has until the commit adds them. */
-type Plan = {rows: PlannedRow[]; newPeople: Map<string, string>; placeholders: Map<string, string>; planHash: string};
+export type Plan = {rows: PlannedRow[]; newPeople: Map<string, string>; placeholders: Map<string, string>; planHash: string};
 
 const CENTS = 100;
 const COST_PATTERN = /^\d+(\.\d{1,2})?$/;
@@ -74,7 +78,7 @@ const blankToNull = (value: string) => (value.trim() === '' ? null : value.trim(
 const placeholderId = (index: number) => `${PLACEHOLDER_PREFIX}${index.toString(HEX).padStart(PLACEHOLDER_DIGITS, '0')}`;
 const withoutUndefined = <T extends object>(value: T) => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as Partial<T>;
 
-function onDuplicateOf(value: string | null | undefined): OnDuplicate {
+export function onDuplicateOf(value: string | null | undefined): OnDuplicate {
   if (!value) {
     return ON_DUPLICATE.skip;
   }
@@ -85,11 +89,11 @@ function onDuplicateOf(value: string | null | undefined): OnDuplicate {
 }
 
 /** The header's columns; a 400 for one that is unknown, named twice or required and missing. */
-function readColumns(header: string[]): Column[] {
+function readColumns(header: string[], allowed: readonly Column[]): Column[] {
   const columns = header.map((name) => name.trim().toLowerCase());
-  const unknown = columns.filter((name) => !(APP_CSV_COLUMNS as readonly string[]).includes(name));
+  const unknown = columns.filter((name) => !(allowed as readonly string[]).includes(name));
   if (unknown.length > 0) {
-    throw new ValidationError(`Unknown columns: ${unknown.join(', ')}. The columns are: ${APP_CSV_COLUMNS.join(', ')}`);
+    throw new ValidationError(`Unknown columns: ${unknown.join(', ')}. The columns are: ${allowed.join(', ')}`);
   }
   const twice = columns.filter((name, index) => columns.indexOf(name) !== index);
   if (twice.length > 0) {
@@ -103,7 +107,7 @@ function readColumns(header: string[]): Column[] {
 }
 
 /** The file's data rows with their line in the file; a 400 for a file that is too big, not CSV, or has bad columns. */
-function readRows(text: string): FileRow[] {
+function readRows(text: string, allowed: readonly Column[]): FileRow[] {
   if (Buffer.byteLength(text) > CSV_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
   }
@@ -117,7 +121,7 @@ function readRows(text: string): FileRow[] {
   if (!header) {
     throw new ValidationError('The file is empty: the first line must name the columns');
   }
-  const columns = readColumns(header.cells);
+  const columns = readColumns(header.cells, allowed);
   if (data.length > CSV_IMPORT_MAX_ROWS) {
     throw new ValidationError(`The file has ${data.length} rows; at most ${CSV_IMPORT_MAX_ROWS} can be imported at once`);
   }
@@ -139,8 +143,11 @@ function costCents(value: string): number | null {
 }
 
 /** The row's values as application fields: a column the file leaves out stays undefined (an update keeps it), a blank cell is null. */
-function appFields(values: Partial<CsvRecord>, ownerId: string | null | undefined, backupOwnerId: string | null | undefined): UpdateAppInput {
-  const text = (column: Column) => (values[column] === undefined ? undefined : blankToNull(values[column]));
+function appFields(values: FileValues, ownerId: string | null | undefined, backupOwnerId: string | null | undefined): UpdateAppInput {
+  const text = (column: AppColumn) => {
+    const value = values[column];
+    return value === undefined ? undefined : blankToNull(value);
+  };
   const environments = values[APP_CSV_COLUMN.environments];
   const cost = values[APP_CSV_COLUMN.cost];
   return {
@@ -176,8 +183,8 @@ type Person = {id: string; name: string; isActive: boolean};
  * A row that is skipped is not checked further and adds no one; a person who has left only blocks a row that
  * assigns them anew.
  */
-async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplicate: OnDuplicate): Promise<Plan> {
-  const fileRows = readRows(text);
+export async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplicate: OnDuplicate, allowed: readonly Column[] = APP_CSV_COLUMNS): Promise<Plan> {
+  const fileRows = readRows(text, allowed);
   await assertNoDemoData(db, workspaceId);
   const everyone = await db.select({id: people.id, name: people.name, email: people.email, status: people.status}).from(people).where(eq(people.workspaceId, workspaceId));
   const byEmail = new Map<string, Person>(everyone.map((person) => [normalised(person.email), {...person, isActive: person.status === PERSON_STATUS.active}]));
@@ -204,11 +211,11 @@ async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplic
     }
     const isSkipped = match !== undefined && onDuplicate === ON_DUPLICATE.skip;
     if (isSkipped) {
-      return {line, name, action: errors.length > 0 ? IMPORT_ROW_ACTION.error : IMPORT_ROW_ACTION.skip, appId: match.id, errors, input: null, targetUpdatedAt: null};
+      return {line, name, action: errors.length > 0 ? IMPORT_ROW_ACTION.error : IMPORT_ROW_ACTION.skip, appId: match.id, errors, input: null, targetUpdatedAt: null, values};
     }
 
     // The person an email column names: someone in People, someone this import adds, or undefined when the column is not in the file.
-    const assign = (emailColumn: Column, nameColumn: Column, label: string): string | null | undefined => {
+    const assign = (emailColumn: AppColumn, nameColumn: AppColumn, label: string): string | null | undefined => {
       const email = values[emailColumn];
       if (email === undefined || email === '') {
         return email === undefined ? undefined : null;
@@ -253,7 +260,7 @@ async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplic
       errors.push(error.message);
     }
     const action = errors.length > 0 ? IMPORT_ROW_ACTION.error : match ? IMPORT_ROW_ACTION.update : IMPORT_ROW_ACTION.create;
-    return {line, name, action, appId: match?.id ?? null, errors, input: errors.length > 0 ? null : input, targetUpdatedAt: match ? match.updatedAt.toISOString() : null};
+    return {line, name, action, appId: match?.id ?? null, errors, input: errors.length > 0 ? null : input, targetUpdatedAt: match ? match.updatedAt.toISOString() : null, values};
   });
 
   // The plan the commit must still be applying: the choice, each row's action, target and its last change, and the values it writes.
@@ -261,7 +268,7 @@ async function plan(db: AppDatabase, workspaceId: string, text: string, onDuplic
   return {rows, newPeople, placeholders, planHash};
 }
 
-function summary(rows: PlannedRow[], newPeople: Map<string, string>, planHash: string, room: number | null): ImportPlan {
+export function summary(rows: PlannedRow[], newPeople: Map<string, string>, planHash: string, room: number | null): ImportPlan {
   const counts = {create: 0, update: 0, skip: 0, error: 0} satisfies Record<ImportRowAction, number>;
   for (const row of rows) {
     counts[row.action] += 1;
@@ -289,8 +296,7 @@ export async function commitAppImport(
   actor: Actor,
   today = todayIso(),
 ): Promise<{counts: ImportSummary; appIds: string[]}> {
-  // One import at a time per workspace, so two commits cannot both create the same application.
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`app-import:${workspaceId}`}))`);
+  await lockAppImports(tx, workspaceId);
   const current = await plan(tx, workspaceId, text, onDuplicateOf(onDuplicateValue));
   if (!planHash || planHash !== current.planHash) {
     throw new ValidationError('The file or the register changed since the dry run: run the dry run again');
@@ -299,30 +305,47 @@ export async function commitAppImport(
   if (failed.length > 0) {
     throw new ValidationError(`Fix the rows with errors first (lines ${failed.map((row) => row.line).join(', ')})`);
   }
-  // [83] All or nothing: an import that would cross the free plan's limit says how many fit and writes nothing.
-  await assertRoomForApps(tx, workspaceId, current.rows.filter((row) => row.action === IMPORT_ROW_ACTION.create).length);
+  const written = await writePlannedRows(tx, workspaceId, current, current.rows, actor, today);
+  const appIds = [...written.values()];
+  const added = current.rows.filter((row) => row.action === IMPORT_ROW_ACTION.create).length;
+  const updated = current.rows.filter((row) => row.action === IMPORT_ROW_ACTION.update).length;
+  return {counts: {added, updated, unchanged: current.rows.length - added - updated, removed: 0}, appIds};
+}
+
+/** One import at a time per workspace (applications or [96] assets), so two commits cannot both create the same application. */
+export async function lockAppImports(tx: AppDatabase, workspaceId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`app-import:${workspaceId}`}))`);
+}
+
+/**
+ * Writes the chosen rows of a plan (create and update rows; any other is left alone): adds the new people those rows
+ * name, then creates and updates their applications. [83] All or nothing: rows that would cross the free plan's limit
+ * write nothing. Returns each written row's application id, by line.
+ */
+export async function writePlannedRows(tx: AppDatabase, workspaceId: string, current: Plan, rows: PlannedRow[], actor: Actor, today: string): Promise<Map<number, string>> {
+  await assertRoomForApps(tx, workspaceId, rows.filter((row) => row.action === IMPORT_ROW_ACTION.create).length);
+  const named = new Set(rows.flatMap((row) => [row.input?.ownerId, row.input?.backupOwnerId]));
   const idOf = new Map<string, string>();
   for (const [email, name] of current.newPeople) {
-    idOf.set(current.placeholders.get(email)!, (await createPerson(tx, workspaceId, {name, email})).id);
+    const placeholder = current.placeholders.get(email)!;
+    if (named.has(placeholder)) {
+      idOf.set(placeholder, (await createPerson(tx, workspaceId, {name, email})).id);
+    }
   }
   const resolve = (input: UpdateAppInput): UpdateAppInput => {
     const swap = (id: string | null | undefined) => (id && idOf.has(id) ? idOf.get(id) : id);
     return withoutUndefined({...input, ownerId: swap(input.ownerId) ?? undefined, backupOwnerId: swap(input.backupOwnerId)});
   };
-  const appIds: string[] = [];
-  let added = 0;
-  let updated = 0;
-  for (const row of current.rows) {
+  const written = new Map<number, string>();
+  for (const row of rows) {
     if (row.action === IMPORT_ROW_ACTION.create && row.input) {
-      appIds.push((await createApp(tx, workspaceId, resolve(row.input) as CreateAppInput, today, actor)).id);
-      added += 1;
+      written.set(row.line, (await createApp(tx, workspaceId, resolve(row.input) as CreateAppInput, today, actor)).id);
     } else if (row.action === IMPORT_ROW_ACTION.update && row.appId && row.input) {
       await updateApp(tx, workspaceId, row.appId, resolve(row.input), today, actor);
-      appIds.push(row.appId);
-      updated += 1;
+      written.set(row.line, row.appId);
     }
   }
-  return {counts: {added, updated, unchanged: current.rows.length - added - updated, removed: 0}, appIds};
+  return written;
 }
 
 /** Every active application as CSV, in the APP_CSV_COLUMNS order; every cell escaped against spreadsheet formulas. Refused while the workspace holds demo data ([38]). */

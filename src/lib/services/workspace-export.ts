@@ -74,6 +74,9 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.packControls,
   schema.packChanges,
   schema.entityControls,
+  // [96] The applications linked to each entity as its assets, with their CIMA facts and evidence links.
+  schema.entityAssets,
+  schema.entityAssetEvidence,
 ];
 
 /** Columns that are secrets: never exported. */

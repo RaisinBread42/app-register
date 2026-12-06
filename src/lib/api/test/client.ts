@@ -125,6 +125,12 @@ import * as cimaControlApproveRoute from '@/app/api/cima/entities/[id]/controls/
 import * as cimaPacksRoute from '@/app/api/cima/entities/[id]/packs/route';
 import * as cimaPackReviewRoute from '@/app/api/cima/entities/[id]/packs/[packId]/review/route';
 import * as cimaPackPublishRoute from '@/app/api/cima/entities/[id]/packs/[packId]/publish/route';
+import * as cimaAssetsRoute from '@/app/api/cima/entities/[id]/assets/route';
+import * as cimaAssetRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/route';
+import * as cimaAssetRemoveRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/remove/route';
+import * as cimaAssetEvidenceRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/evidence/route';
+import * as cimaAssetImportRoute from '@/app/api/cima/entities/[id]/assets/import/route';
+import * as cimaAssetImportDryRunRoute from '@/app/api/cima/entities/[id]/assets/import/dry-run/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -207,6 +213,13 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/packs': cimaPacksRoute,
   '/api/cima/entities/{id}/packs/{packId}/review': cimaPackReviewRoute,
   '/api/cima/entities/{id}/packs/{packId}/publish': cimaPackPublishRoute,
+  // [96] The static import paths come before /{assetId}, as Next.js matches them.
+  '/api/cima/entities/{id}/assets': cimaAssetsRoute,
+  '/api/cima/entities/{id}/assets/import': cimaAssetImportRoute,
+  '/api/cima/entities/{id}/assets/import/dry-run': cimaAssetImportDryRunRoute,
+  '/api/cima/entities/{id}/assets/{assetId}': cimaAssetRoute,
+  '/api/cima/entities/{id}/assets/{assetId}/remove': cimaAssetRemoveRoute,
+  '/api/cima/entities/{id}/assets/{assetId}/evidence': cimaAssetEvidenceRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,

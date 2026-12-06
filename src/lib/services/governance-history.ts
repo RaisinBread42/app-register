@@ -114,6 +114,11 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.packPublished]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.controlChanged]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.controlApproved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.entityAssetLinked]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.entityAssetChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.entityAssetRemoved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.entityAssetEvidenceAdded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.entityAssetsImported]: HISTORY_CHANGE.workspace,
 };
 
 const CURSOR_SEPARATOR = '~';

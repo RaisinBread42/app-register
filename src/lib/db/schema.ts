@@ -39,7 +39,9 @@ import {
   DEFAULT_ENTITY_TIME_ZONE,
   ENTITY_RISK_PROFILES,
   ENTITY_ROLES,
-  LICENCE_TYPES,
+  ASSET_LIFECYCLES,
+  DATA_CLASSIFICATIONS,
+  RECOVERY_HOURS_MAX,
   APPLICABILITIES,
   CONTROL_CADENCES,
   CONTROL_COVERAGES,
@@ -57,6 +59,7 @@ import {
   type PackKey,
   type PackStatus,
   type SourceClassification,
+  LICENCE_TYPES,
   REGULATED_STATUSES,
   DEFAULT_SCORING_VERSION,
   DELIVERY_ERROR_MAX_LENGTH,
@@ -125,6 +128,8 @@ import {
   type EndOfSupportSource,
   type EntityRiskProfile,
   type EntityRole,
+  type AssetLifecycle,
+  type DataClassification,
   type LicenceType,
   type RegulatedStatus,
   type HealthDimension,
@@ -1922,6 +1927,76 @@ export const legalEntityRoles = pgTable(
 );
 
 /**
+ * [96] An application of the register linked to one legal entity as its asset (spec F02), with the CIMA facts the
+ * entity records about it. The application itself (owner, criticality, environments, hosting, dependencies) stays in
+ * the register and is edited there. A null fact is a gap. Removed, never deleted, and kept when the application is
+ * archived, so what a report said stays traceable.
+ */
+export const entityAssets = pgTable(
+  'entity_assets',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    appId: uuid('app_id').notNull(),
+    businessFunction: text('business_function'),
+    lifecycle: text('lifecycle').$type<AssetLifecycle>(),
+    dataClassification: text('data_classification').$type<DataClassification>(),
+    /** Recovery time and point objectives, in hours. */
+    rtoHours: integer('rto_hours'),
+    rpoHours: integer('rpo_hours'),
+    lastReviewedOn: date('last_reviewed_on', {mode: 'string'}),
+    /** Where the item is also listed outside App Register: the system, its id there and a link. */
+    inventorySystem: text('inventory_system'),
+    inventoryRef: text('inventory_ref'),
+    inventoryUrl: text('inventory_url'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    removedAt: timestamp('removed_at', {withTimezone: true}),
+  },
+  (t) => [
+    unique('entity_assets_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'entity_assets_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'entity_assets_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    check('entity_assets_lifecycle_allowed', oneOf(t.lifecycle, ASSET_LIFECYCLES)),
+    check('entity_assets_data_classification_allowed', oneOf(t.dataClassification, DATA_CLASSIFICATIONS)),
+    check('entity_assets_rto_range', sql`${t.rtoHours} between 0 and ${sql.raw(String(RECOVERY_HOURS_MAX))}`),
+    check('entity_assets_rpo_range', sql`${t.rpoHours} between 0 and ${sql.raw(String(RECOVERY_HOURS_MAX))}`),
+    uniqueIndex('entity_assets_one_active_per_app').on(t.entityId, t.appId).where(sql`${t.removedAt} is null`),
+    index('entity_assets_app_idx').on(t.workspaceId, t.appId),
+  ],
+);
+
+/** [96] A link to evidence about one entity asset (a recovery test, a review record): kept as a link, never a file. */
+export const entityAssetEvidence = pgTable(
+  'entity_asset_evidence',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    url: text('url').notNull(),
+    label: text('label').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'entity_asset_evidence_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'entity_asset_evidence_asset_fk', columns: [t.assetId, t.workspaceId], foreignColumns: [entityAssets.id, entityAssets.workspaceId]}).onDelete('cascade'),
+    index('entity_asset_evidence_asset_idx').on(t.assetId),
+  ],
+);
+
+export type WorkspaceRow = typeof workspaces.$inferSelect;
+export type PersonRow = typeof people.$inferSelect;
+export type AppAccessRow = typeof appAccess.$inferSelect;
+export type AppRow = typeof apps.$inferSelect;
+export type NoticeAlertRow = typeof noticeAlerts.$inferSelect;
+export type AppDependencyRow = typeof appDependencies.$inferSelect;
+export type AppHostingRow = typeof appHosting.$inferSelect;
+export type NoticeRow = typeof notices.$inferSelect;
+export type AppNoticeMatchRow = typeof appNoticeMatches.$inferSelect;
+
+/**
  * [94] One version of a control pack loaded for a legal entity (spec F01, F13; C4). It starts unreviewed; a compliance
  * owner or an Admin reviews its source mapping (who and when kept here), then publishes it, which makes it the active
  * version and supersedes the one before. Nothing is deleted: superseded versions and their controls stay as history.
@@ -2054,13 +2129,3 @@ export const entityControls = pgTable(
     check('entity_controls_applicability_allowed', oneOf(t.applicability, APPLICABILITIES)),
   ],
 );
-
-export type WorkspaceRow = typeof workspaces.$inferSelect;
-export type PersonRow = typeof people.$inferSelect;
-export type AppAccessRow = typeof appAccess.$inferSelect;
-export type AppRow = typeof apps.$inferSelect;
-export type NoticeAlertRow = typeof noticeAlerts.$inferSelect;
-export type AppDependencyRow = typeof appDependencies.$inferSelect;
-export type AppHostingRow = typeof appHosting.$inferSelect;
-export type NoticeRow = typeof notices.$inferSelect;
-export type AppNoticeMatchRow = typeof appNoticeMatches.$inferSelect;
