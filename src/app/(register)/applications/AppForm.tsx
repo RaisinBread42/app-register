@@ -15,15 +15,25 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {NOTICE_ALERT_OFFSET_DAYS, appRoute} from '@/lib/constants';
+import {APP_FORM_SECTION, NOTICE_ALERT_OFFSET_DAYS, appRoute, type AppFormSection} from '@/lib/constants';
 import {CRITICALITY_OPTIONS, ENVIRONMENT_OPTIONS, KIND_OPTIONS} from '@/lib/ui/copy';
-import type {AppFormValues} from '@/lib/ui/forms';
+import {APP_FORM_SECTIONS, type AppFormValues} from '@/lib/ui/forms';
 import {updateAppAction} from '../actions';
 import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
 import {isoDate} from '../_components/iso-date';
 
 export type PersonOption = {value: string; label: string; description?: string};
+
+const SECTION_TITLE = Object.fromEntries(APP_FORM_SECTIONS.map(({id, title}) => [id, title])) as Record<AppFormSection, string>;
+
+function SectionHeading({id}: {id: AppFormSection}) {
+  return (
+    <Heading level={2} id={id}>
+      {SECTION_TITLE[id]}
+    </Heading>
+  );
+}
 
 type AppFormProps = {
   /** Rendered once per page view, so a double-click or retry of this Save reuses it. */
@@ -46,9 +56,9 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
   }
 
   return (
-    <VStack gap={6} maxWidth={640}>
+    <VStack gap={6}>
       <FormLayout defaultOptionality="optional">
-        <Heading level={2}>Identity and ownership</Heading>
+        <SectionHeading id={APP_FORM_SECTION.identity} />
         <TextInput label="Application name" value={values.name} onChange={text('name')} placeholder="e.g. Atlas Board" isRequired />
         <Selector label="Application type" options={KIND_OPTIONS} value={values.kind} onChange={text('kind')} isRequired />
         <Selector
@@ -101,7 +111,7 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
         <TextInput label="Category" value={values.category} onChange={text('category')} placeholder="e.g. Finance, HR" />
         <TextArea label="Description" value={values.description} onChange={text('description')} />
 
-        <Heading level={2}>Licence and dates</Heading>
+        <SectionHeading id={APP_FORM_SECTION.licence} />
         {/* Two equal columns with no helper text inside, so the inputs line up even when one shows its own error below. */}
         <Grid columns={{minWidth: 190, max: 2}} gap={3} align="start">
           <DateInput label="Notice deadline" value={isoDate(values.noticeDeadline)} onChange={text('noticeDeadline')} hasClear width="100%" />
@@ -120,7 +130,7 @@ export function AppForm({idempotencyKey, initial, people, appId}: AppFormProps) 
           />
         </HStack>
 
-        <Heading level={2}>Runtime</Heading>
+        <SectionHeading id={APP_FORM_SECTION.runtime} />
         <TextInput
           label="Where it runs"
           description="Optional. Most useful for in-house and citizen-built apps."
