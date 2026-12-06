@@ -11,7 +11,7 @@ import {createStaticSource, Typeahead, TypeaheadItem} from '@astryxdesign/core/T
 import {VStack} from '@astryxdesign/core/VStack';
 import {MEMBER_ROLE, SOURCE_PROVIDER, SOURCE_PROVIDERS, type SourceProvider} from '@/lib/constants';
 import type {Repository, RepositoryChoices, SourceCredential} from '@/lib/ui/api-client';
-import {repositoryChoiceItems, repositoryListNote, repositoryToLink, type RepositoryChoiceItem} from '@/lib/ui/app-detail';
+import {repositoryChoiceItems, repositoryListNote, repositoryNameHints, repositoryToLink, type RepositoryChoiceItem} from '@/lib/ui/app-detail';
 import {formatDateTime} from '@/lib/ui/register-view';
 import {linkRepositoryAction, listRepositoryChoicesAction, syncRepositoryAction, unlinkRepositoryAction} from '../../actions';
 import {FootNote, PanelCard} from '../../_components/Cards';
@@ -51,6 +51,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
   const items = useMemo(() => repositoryChoiceItems(choices?.repositories ?? []), [choices]);
   const source = useMemo(() => createStaticSource(items), [items]);
   const capNote = choices ? repositoryListNote(choices) : null;
+  const nameHints = repositoryNameHints(provider, repo, choices !== null);
   // Why the list is missing or short: said on the field and above it, never as "no repositories". A name can always be typed.
   const listWarning = list.error
     ? {title: 'Could not list the repositories: type the name instead', description: list.error}
@@ -68,9 +69,14 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
     forgetList();
     list.run(() => listRepositoryChoicesAction(id, scope), (result) => setChoices(result.choices ?? null));
   };
-  /** Picking a token reads its list at once, unless it names no organisation: then the Admin names one first. */
+  /**
+   * Picking a token (or a code host, which picks its first token) reads its list at once, unless it names no
+   * organisation: then the Admin names one first. What was named for the token before is forgotten.
+   */
   const pickToken = (id: string) => {
     setCredentialId(id);
+    setOrganization('');
+    setProject('');
     if (credentials.find((credential) => credential.id === id)?.organization) {
       listRepositories(id, {});
     } else {
@@ -113,7 +119,8 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
                 onChange={setPicked}
                 onChangeQuery={setRepo}
                 placeholder={choices ? `Search ${choices.repositories.length} repositories` : isAzure ? 'contoso/Portal/portal-web' : 'octo-org/portal'}
-                emptySearchText={choices ? 'No listed repository matches: Link and read uses the name as typed' : 'Link and read uses the name as typed'}
+                description={nameHints.description}
+                emptySearchText={nameHints.emptyText}
                 renderItem={(item: RepositoryChoiceItem) => <TypeaheadItem item={item} description={item.auxiliaryData.isArchived ? 'Archived or disabled' : undefined} />}
                 status={listWarning ? {type: 'warning'} : undefined}
                 hasEntriesOnFocus
@@ -152,7 +159,7 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
                 variant="ghost"
                 isDisabled={isReadOnly || !credentialId || (needsScope && !hasScope)}
                 isLoading={list.isPending}
-                onClick={() => listRepositories(credentialId, needsScope ? {organization, project} : {})}
+                onClick={() => listRepositories(credentialId, !needsScope ? {} : isAzure ? {organization, project} : {organization})}
               />
               <Button
                 label="Link and read"

@@ -423,7 +423,8 @@ function sameRepository(appId?: typeof discoveredRepositories.appId) {
 /**
  * [113] The repositories a token can see, for the Repository field on an application's Dependencies tab: [84]'s list of
  * the token's organisation (or Azure DevOps project), or of the one the Admin names for a token that names none, checked
- * as [84] checks it. Only the list is read (nothing per repository), and nothing is stored. A list that cannot be read is
+ * as [84] checks it. A token that names its own lists only that one: any organisation or project in the query is refused
+ * before any call. Only the list is read (nothing per repository), and nothing is stored. A list that cannot be read is
  * a SourceUnavailableError with the code host's reason, never an empty list; past the cap, the first
  * DISCOVERY_MAX_REPOSITORIES come with `isCapped`. Names the code host could not have are left out, the rest by name.
  */
@@ -439,6 +440,9 @@ export async function listRepositoryChoices(
     throw new ValidationError('That token is revoked: choose another');
   }
   const named = validScope(credential.provider, input);
+  if (credential.organization && named.organization) {
+    throw new ValidationError('organization: this token names its own organisation and lists only that one, so leave organization and project out');
+  }
   const connection = named.organization ? {...credential, ...named} : credential;
   const {organization, project} = connection;
   if (!organization) {

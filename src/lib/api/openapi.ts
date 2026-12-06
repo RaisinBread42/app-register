@@ -1996,11 +1996,11 @@ export const openApiSpec = {
         summary: '[113] The repositories this token can see, read from the code host now for the Repository field (Admin only). Nothing is stored and the token is never answered',
         description:
           `[84]'s list: a GitHub organisation's repositories, or an Azure DevOps project's, at most ${DISCOVERY_MAX_REPOSITORIES} (isCapped says more were left unread; total says how many in all when the code host does). ` +
-          'Only the list is read. organization (and project for Azure DevOps) names where to look for a token that names none, checked as when a token is added; a token that names none and no organization is 400, and so is a revoked token. ' +
+          'Only the list is read. organization (and project for Azure DevOps) names where to look for a token that names none, checked as when a token is added; a token that names none and no organization is 400, so is an organization or project for a token that names its own (it lists only that one), and so is a revoked token. ' +
           '503 with the reason when the code host cannot be read (the token refused, the code host down): never an empty list on an error.',
         parameters: [
           pathId('id', 'Token id'),
-          {name: API_QUERY.organization, in: 'query', description: 'Only for a token that names no organisation: the GitHub organisation, or the Azure DevOps organization', schema: text},
+          {name: API_QUERY.organization, in: 'query', description: 'Only for a token that names no organisation (400 for one that does): the GitHub organisation, or the Azure DevOps organization', schema: text},
           {name: API_QUERY.project, in: 'query', description: 'Azure DevOps, with organization: the project', schema: text},
         ],
         responses: {

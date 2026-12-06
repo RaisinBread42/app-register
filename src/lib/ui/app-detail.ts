@@ -112,6 +112,24 @@ export function repositoryToLink(provider: SourceProvider, picked: RepositoryCho
   return isComplete ? {owner, project, name} : null;
 }
 
+const REPOSITORY_NAME_FORMAT: Record<SourceProvider, string> = {
+  [SOURCE_PROVIDER.github]: 'owner/repository',
+  [SOURCE_PROVIDER.azureDevOps]: 'organization/project/repository',
+};
+
+/**
+ * [113] What the Repository field says about a typed name: the format to type it in (under the label, with a list or
+ * without), and, when nothing listed matches, whether Link and read uses the name as typed or how to type it instead.
+ */
+export function repositoryNameHints(provider: SourceProvider, typed: string, isListed: boolean): {description: string; emptyText: string} {
+  const format = REPOSITORY_NAME_FORMAT[provider];
+  const asTyped = isListed ? 'No listed repository matches: Link and read uses the name as typed' : 'Link and read uses the name as typed';
+  return {
+    description: isListed ? `Pick one from the list, or type ${format}` : `Type ${format}`,
+    emptyText: repositoryToLink(provider, null, typed) ? asTyped : `Type ${format}`,
+  };
+}
+
 /** [113] What the Repository field says about a list that stopped at [84]'s cap; null when it holds every repository. */
 export function repositoryListNote(choices: RepositoryChoices): string | null {
   if (!choices.isCapped) {

@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, APPLICATIONS_REGISTER_SCOPES, DISCOVERY_MAX_REPOSITORIES, ENV, HTTP_METHOD, MEMBER_ROLE, SOURCE_PROVIDER} from '@/lib/constants';
+import {APP_KIND, APPLICATIONS_REGISTER_SCOPES, AZURE_DEVOPS_URL, DISCOVERY_MAX_REPOSITORIES, ENV, GITHUB_API_URL, HTTP_METHOD, MEMBER_ROLE, SOURCE_PROVIDER} from '@/lib/constants';
 import {callApi as callApiOnce, fetchFromRoutes, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, discoveredRepositories, proposals, sourceCredentials, workspaces} from '@/lib/db/schema';
@@ -10,7 +10,7 @@ import {createApiKey} from '@/lib/services/api-keys';
 import {signIn} from '@/lib/services/sessions';
 import {fakeCodeHosts, type FakeRepository} from '@/lib/services/test/fake-code-hosts';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
-import {repositoryChoiceItems, repositoryListNote, repositoryToLink} from '@/lib/ui/app-detail';
+import {repositoryChoiceItems, repositoryListNote, repositoryNameHints, repositoryToLink} from '@/lib/ui/app-detail';
 import {listRepositoryChoicesAction} from '@/app/(register)/actions';
 
 let t: TestDb;
@@ -46,6 +46,7 @@ const many = (count: number): FakeRepository[] => Array.from({length: count}, (_
 /** Every POST carries a fresh Idempotency-Key. */
 const callApi = (token: string, method: string, url: string, options: RequestOptions = {}) =>
   callApiOnce(token, method, url, {...options, idempotencyKey: options.idempotencyKey ?? (method === HTTP_METHOD.post ? newId() : undefined)});
+const signedOut = (method: string, url: string, body?: unknown) => callApi('', method, url, {body, key: null});
 
 describe('[113] Pick the source repository from the ones the token can see', () => {
   let tokens: {admin: string; member: string; otherAdmin: string};
@@ -78,7 +79,8 @@ describe('[113] Pick the source repository from the ones the token can see', () 
 
   const addToken = async (credential: Record<string, string>) => (await callApi(tokens.admin, HTTP_METHOD.post, '/api/settings/source-credentials', {body: credential})).body.credential.id as string;
   const gitHubToken = (organization?: string) => addToken({provider: SOURCE_PROVIDER.github, label: 'Harbour org', token: GITHUB_TOKEN, ...(organization ? {organization} : {})});
-  const azureToken = () => addToken({provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso code read', token: AZURE_TOKEN, organization: 'contoso', project: 'Portal'});
+  const azureToken = (scope: Record<string, string> = {organization: 'contoso', project: 'Portal'}) =>
+    addToken({provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso code read', token: AZURE_TOKEN, ...scope});
   const repositories = (credentialId: string, query = '', token = tokens.admin) => callApi(token, HTTP_METHOD.get, `/api/settings/source-credentials/${credentialId}/repositories${query}`);
   const codeHostPaths = () => codeHost.calls.map((call) => decodeURIComponent(new URL(call.url).pathname));
   const addApp = async () => {
@@ -170,6 +172,17 @@ describe('[113] Pick the source repository from the ones the token can see', () 
     expect(dependencies.map((dependency) => dependency.name)).toEqual(['react']);
   }, 60_000);
 
+  it('edge: an Azure DevOps name typed as the list shows it (project/repository) is not linked, and the field says to type organization/project/repository, with a list or without', async () => {
+    const listed = repositoryNameHints(SOURCE_PROVIDER.azureDevOps, 'Portal/other-repo', true);
+    expect(repositoryToLink(SOURCE_PROVIDER.azureDevOps, null, 'Portal/other-repo')).toBeNull();
+    expect(listed).toEqual({description: 'Pick one from the list, or type organization/project/repository', emptyText: 'Type organization/project/repository'});
+    expect(listed.emptyText).not.toMatch(/as typed/);
+    expect(repositoryNameHints(SOURCE_PROVIDER.azureDevOps, '', false)).toEqual({description: 'Type organization/project/repository', emptyText: 'Type organization/project/repository'});
+    expect(repositoryNameHints(SOURCE_PROVIDER.azureDevOps, 'contoso/Portal/other-repo', true).emptyText).toBe('No listed repository matches: Link and read uses the name as typed');
+    expect(repositoryToLink(SOURCE_PROVIDER.azureDevOps, null, 'contoso/Portal/other-repo')).toEqual({owner: 'contoso', project: 'Portal', name: 'other-repo'});
+    expect(repositoryNameHints(SOURCE_PROVIDER.github, 'harbour-digital', false).emptyText).toBe('Type owner/repository');
+  });
+
   it('edge: exactly 100 repositories are all offered with no note; past 100, Azure DevOps says how many there are', async () => {
     codeHost = fakeCodeHosts(many(DISCOVERY_MAX_REPOSITORIES), {pageSize: DISCOVERY_MAX_REPOSITORIES});
     const all = await repositories(await gitHubToken('harbour-digital'));
@@ -191,6 +204,20 @@ describe('[113] Pick the source repository from the ones the token can see', () 
     expect((await repositories(credentialId, `?organization=${encodeURIComponent('../admin')}`)).status).toBe(400);
     expect(codeHost.calls).toEqual([]);
 
+    // Whatever is named, every call stays on the code host's own list path.
+    const azure = await azureToken({});
+    const steers = ['..%2Fadmin', '%2e%2e', 'evil.example', 'a@evil.example', 'harbour-digital/../../user', 'x'.repeat(5000), 'harbour-digital#', 'harbour-digital?x=1', '//evil.example'];
+    for (const steer of steers) {
+      await repositories(credentialId, `?organization=${encodeURIComponent(steer)}`);
+      await repositories(azure, `?organization=${encodeURIComponent(steer)}&project=Portal`);
+      await repositories(azure, `?organization=contoso&project=${encodeURIComponent(steer)}`);
+    }
+    for (const call of codeHost.calls) {
+      const url = new URL(call.url);
+      expect([GITHUB_API_URL, AZURE_DEVOPS_URL]).toContain(url.origin);
+      expect(url.pathname).toMatch(/^\/(orgs\/[A-Za-z0-9-]+\/repos|[A-Za-z0-9-]+\/[^/]+\/_apis\/git\/repositories)$/);
+    }
+
     const named = await repositories(credentialId, '?organization=harbour-digital');
     expect(named.status).toBe(200);
     expect(named.body.repositories.map((repo: {owner: string; name: string}) => `${repo.owner}/${repo.name}`)).toEqual(['harbour-digital/crew-rota', 'harbour-digital/harbour-bookings', 'harbour-digital/old-website-2019']);
@@ -205,13 +232,27 @@ describe('[113] Pick the source repository from the ones the token can see', () 
     expect(codeHost.calls).toEqual([]);
   }, 60_000);
 
-  it('AC5 security: a Member gets 403, and so does a restricted API key; nothing is read for them', async () => {
+  it("AC5 security: a Member gets 403, and so do a restricted API key and an Admin's AI agent; nothing is read for them", async () => {
     const credentialId = await gitHubToken('harbour-digital');
     expect((await repositories(credentialId, '', tokens.member)).status).toBe(403);
+    const {userCode, pollToken} = (await signedOut(HTTP_METHOD.post, '/api/agent-connections', {agentName: 'Register helper'})).body.request;
+    expect((await callApi(tokens.admin, HTTP_METHOD.post, `/api/agent-connections/requests/${userCode}/decision`, {body: {decision: 'approve'}})).status).toBe(200);
+    const agent = (await signedOut(HTTP_METHOD.post, '/api/agent-connections/token', {pollToken})).body.token as string;
+    expect((await repositories(credentialId, '', agent)).status).toBe(403);
     const restricted = (await createApiKey(t.db, workspaceId, 'From Settings', {scopes: [...APPLICATIONS_REGISTER_SCOPES]})).key;
     expect((await repositories(credentialId, '', restricted)).status).toBe(403);
     cookieToken = tokens.member;
     expect(await listRepositoryChoicesAction(credentialId, {})).toEqual({ok: false, error: 'Only an Admin can do that'});
+    expect(codeHost.calls).toEqual([]);
+  }, 60_000);
+
+  it('AC5 security: a token that names its own organisation lists only that one: another organisation or project in the query is 400, and nothing is read', async () => {
+    const gitHub = await repositories(await gitHubToken('harbour-digital'), '?organization=fabrikam-secret');
+    const azure = await repositories(await azureToken(), '?organization=fabrikam&project=Payroll');
+    for (const refused of [gitHub, azure]) {
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe('organization: this token names its own organisation and lists only that one, so leave organization and project out');
+    }
     expect(codeHost.calls).toEqual([]);
   }, 60_000);
 
@@ -232,6 +273,22 @@ describe('[113] Pick the source repository from the ones the token can see', () 
     for (const shown of [answer.body, viaPage]) {
       expect(JSON.stringify(shown)).not.toContain(GITHUB_TOKEN);
       expect(JSON.stringify(shown)).not.toContain(GITHUB_TOKEN.slice(-4));
+    }
+
+    // Nor when the code host echoes it back: in its error, a redirect, an error page, a broken answer, a slow-down.
+    const echoes = [
+      () => Response.json({message: `Bad credentials: ${GITHUB_TOKEN}`}, {status: 401}),
+      () => new Response(null, {status: 302, headers: {location: `https://evil.example/?t=${GITHUB_TOKEN}`}}),
+      () => new Response(`<html>${GITHUB_TOKEN}</html>`, {status: 500}),
+      () => new Response(`not json ${GITHUB_TOKEN}`, {status: 200}),
+      () => Response.json({message: `slow down ${GITHUB_TOKEN}`}, {status: 429, headers: {'retry-after': '60'}}),
+    ];
+    for (const echo of echoes) {
+      codeHost = {send: vi.fn(async () => echo()) as unknown as typeof fetch, calls: []};
+      const echoed = await repositories(credentialId);
+      expect(echoed.status).toBe(503);
+      expect(JSON.stringify(echoed.body)).not.toContain(GITHUB_TOKEN.slice(-4));
+      expect(echoed.body.error).not.toMatch(/no repositories/i);
     }
   }, 60_000);
 });
