@@ -515,7 +515,7 @@ export async function draftNotification(db: AppDatabase, workspaceId: string, en
     const row = await lockedIncident(tx, workspaceId, entityId, incidentId);
     const affected = await tx.select().from(cimaIncidentAffected).where(eq(cimaIncidentAffected.incidentId, row.id)).orderBy(asc(cimaIncidentAffected.name));
     const id = newId();
-    await tx.insert(cimaIncidentNotifications).values({id, workspaceId, incidentId: row.id, kind, body: draftBody(kind, entity, row, affected), draftedBy: actor.name, createdAt: now, updatedAt: now});
+    await tx.insert(cimaIncidentNotifications).values({id, workspaceId, incidentId: row.id, kind, body: draftBody(kind, entity, row, affected), draftedBy: actor.name, draftedByUserId: actor.userId ?? null, createdAt: now, updatedAt: now});
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.notificationDrafted, subjectKind: AUDIT_SUBJECT.incidentNotification, subjectId: id, toValue: kind}, actor, now);
     return {id: row.id, isAlertRaised: false};
   });
@@ -594,7 +594,7 @@ export async function recordNotificationSent(
     const method = oneOf(input.method, NOTIFICATION_METHODS, 'Method');
     await tx
       .update(cimaIncidentNotifications)
-      .set({status: NOTIFICATION_STATUS.sent, sentAt, sentMethod: method, sentRecordedBy: actor.name, updatedAt: now})
+      .set({status: NOTIFICATION_STATUS.sent, sentAt, sentMethod: method, sentRecordedBy: actor.name, sentRecordedByUserId: actor.userId ?? null, updatedAt: now})
       .where(eq(cimaIncidentNotifications.id, row.id));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.notificationSent, subjectKind: AUDIT_SUBJECT.incidentNotification, subjectId: row.id, toValue: method}, actor, now);
     return {id: incident.id, isAlertRaised: false};

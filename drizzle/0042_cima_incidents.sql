@@ -45,12 +45,14 @@ CREATE TABLE "cima_incident_notifications" (
 	"body" text NOT NULL,
 	"status" text DEFAULT 'draft' NOT NULL,
 	"drafted_by" text NOT NULL,
+	"drafted_by_user_id" uuid,
 	"approved_by" text,
 	"approved_by_user_id" uuid,
 	"approved_at" timestamp with time zone,
 	"sent_at" timestamp with time zone,
 	"sent_method" text,
 	"sent_recorded_by" text,
+	"sent_recorded_by_user_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "cima_incident_notifications_kind_allowed" CHECK ("cima_incident_notifications"."kind" in ('initial', 'follow_up')),
@@ -104,7 +106,9 @@ ALTER TABLE "cima_incident_corrections" ADD CONSTRAINT "cima_incident_correction
 ALTER TABLE "cima_incident_corrections" ADD CONSTRAINT "cima_incident_corrections_recorded_by_user_id_users_id_fk" FOREIGN KEY ("recorded_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incident_corrections" ADD CONSTRAINT "cima_incident_corrections_incident_fk" FOREIGN KEY ("incident_id","workspace_id") REFERENCES "public"."cima_incidents"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incident_notifications" ADD CONSTRAINT "cima_incident_notifications_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_incident_notifications" ADD CONSTRAINT "cima_incident_notifications_drafted_by_user_id_users_id_fk" FOREIGN KEY ("drafted_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incident_notifications" ADD CONSTRAINT "cima_incident_notifications_approved_by_user_id_users_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_incident_notifications" ADD CONSTRAINT "cima_incident_notifications_sent_recorded_by_user_id_users_id_fk" FOREIGN KEY ("sent_recorded_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incident_notifications" ADD CONSTRAINT "cima_incident_notifications_incident_fk" FOREIGN KEY ("incident_id","workspace_id") REFERENCES "public"."cima_incidents"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incidents" ADD CONSTRAINT "cima_incidents_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_incidents" ADD CONSTRAINT "cima_incidents_owner_person_id_people_id_fk" FOREIGN KEY ("owner_person_id") REFERENCES "public"."people"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint

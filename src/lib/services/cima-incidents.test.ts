@@ -16,9 +16,10 @@ import {
   NOTIFICATION_KIND,
   NOTIFICATION_METHOD,
   NOTIFICATION_STATUS,
+  REMOVED_PERSON_NAME,
 } from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
-import {auditEvents, cimaIncidents} from '@/lib/db/schema';
+import {auditEvents, cimaIncidentChronology, cimaIncidentCorrections, cimaIncidentNotifications, cimaIncidents} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createSinkEmail} from '@/lib/email';
 import {CLOCK_TAG, OUTER_LIMIT_COPY, clockSentence} from '@/lib/ui/cima-incidents';
@@ -39,6 +40,7 @@ import {
 } from './cima-incidents';
 import {createLegalEntity, grantEntityRole, type EntityCaller} from './legal-entities';
 import {createPerson} from './people';
+import {removePersonalData} from './personal-data';
 import {addUser} from './users';
 
 /** [100] CIMA incidents and the regulator notification clock, in the service (spec F09, T09). Fictional names and example.test addresses only. */
@@ -277,5 +279,33 @@ describe('[100] CIMA incidents and regulator notification', () => {
     expect(logged).not.toContain('priya@example.test');
     const events = JSON.stringify(await t.db.select().from(auditEvents).where(eq(auditEvents.subjectId, id)));
     expect(events).not.toContain('Priya');
+  });
+
+  it('security: removing a person replaces the name copied next to their user id on every incident table, keeps the user ids, and leaves other people alone', async () => {
+    const olive = (await createPerson(t.db, t.workspaceId, {name: 'Olive Owner', email: 'olive@example.test'})).id;
+    const {id} = await record({materiality: CIMA_INCIDENT_MATERIALITY.material});
+    await addChronology(t.db, t.workspaceId, entityId, id, {occurredAt: '2026-12-01T10:30', description: 'Server isolated'}, owner.actor, owner.caller, at(2));
+    await correctDiscovery(t.db, t.workspaceId, entityId, id, {discoveredAt: '2026-12-01T09:00', reason: 'First alert at 09:00'}, owner.actor, owner.caller, at(3));
+    await draftNotification(t.db, t.workspaceId, entityId, id, {}, owner.actor, owner.caller, at(3));
+    const [draft] = (await view(id, at(3))).notifications;
+    await approveNotification(t.db, t.workspaceId, entityId, id, draft.id, owner.actor, owner.caller, at(4));
+    await recordNotificationSent(t.db, t.workspaceId, entityId, id, draft.id, {sentAt: '2026-12-01T14:00', method: NOTIFICATION_METHOD.email}, owner.actor, owner.caller, at(6));
+    // Someone else's chronology entry keeps their name.
+    await addChronology(t.db, t.workspaceId, entityId, id, {occurredAt: '2026-12-01T11:00', description: 'Backups checked'}, SYSTEM_ACTOR, {userId: null, isTenantAdmin: true}, at(7));
+
+    await removePersonalData(t.db, t.workspaceId, olive, SYSTEM_ACTOR);
+
+    const names = [
+      ...(await t.db.select().from(cimaIncidentChronology)).filter((row) => row.recordedByUserId).map((row) => [row.recordedBy, row.recordedByUserId]),
+      ...(await t.db.select().from(cimaIncidentCorrections)).map((row) => [row.recordedBy, row.recordedByUserId]),
+      ...(await t.db.select().from(cimaIncidentNotifications)).flatMap((row) => [
+        [row.draftedBy, row.draftedByUserId],
+        [row.approvedBy, row.approvedByUserId],
+        [row.sentRecordedBy, row.sentRecordedByUserId],
+      ]),
+    ];
+    const oliveUserId = owner.caller.userId;
+    expect(names).toEqual(Array(5).fill([REMOVED_PERSON_NAME, oliveUserId]));
+    expect((await t.db.select().from(cimaIncidentChronology)).filter((row) => !row.recordedByUserId).map((row) => row.recordedBy)).toEqual([SYSTEM_ACTOR.name]);
   });
 });
