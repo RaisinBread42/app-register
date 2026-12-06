@@ -253,6 +253,13 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.findingChanged]: "changed a finding",
   [AUDIT_ACTION.findingRetested]: "recorded a retest of a finding",
   [AUDIT_ACTION.findingClosed]: "closed a finding",
+  [AUDIT_ACTION.continuityPlanAdded]: "added a continuity plan",
+  [AUDIT_ACTION.continuityPlanChanged]: "changed a continuity plan",
+  [AUDIT_ACTION.continuityProviderChanged]: "changed what a continuity plan records about a provider",
+  [AUDIT_ACTION.exerciseScheduled]: "scheduled a recovery exercise",
+  [AUDIT_ACTION.exerciseRecorded]: "recorded the result of a recovery exercise",
+  [AUDIT_ACTION.exitTaskAdded]: "added an exit task",
+  [AUDIT_ACTION.exitTaskCompleted]: "completed an exit task",
 };
 
 /** [34] What was decided at a cancellation deadline. */

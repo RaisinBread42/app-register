@@ -131,6 +131,14 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/clauses/{clauseId}/approve': ENTITY_ACTION.approve,
   'PATCH /api/cima/entities/{id}/obligations/{obligationId}': ENTITY_ACTION.record,
   'PATCH /api/cima/entities/{id}/contract-reminders': ENTITY_ACTION.manage,
+  // [104] Continuity: a contributor records plans, exercises and their results, and exit tasks.
+  'POST /api/cima/entities/{id}/continuity-plans': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/continuity-plans/{planId}': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/continuity-plans/{planId}/providers/{providerId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/continuity-plans/{planId}/exercises': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/exercises/{exerciseId}/result': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exit-tasks': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/exit-tasks/{taskId}/complete': ENTITY_ACTION.record,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';

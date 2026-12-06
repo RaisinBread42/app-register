@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {expect, test, type Page} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
-/** [93] Governance › CIMA: the nav item, adding a legal entity, its eleven tabs with their empty states, axe and the keyboard. Fictional names only. */
+/** [93] Governance › CIMA: the nav item, adding a legal entity, its twelve tabs with their empty states, axe and the keyboard. Fictional names only. */
 
-const TABS = ['Overview', 'Controls', 'Assets', 'Providers', 'Contracts', 'Risks', 'Calendar', 'Incidents', 'Evidence & Findings', 'Reports', 'Settings'];
+const TABS = ['Overview', 'Controls', 'Assets', 'Providers', 'Contracts', 'Risks', 'Calendar', 'Incidents', 'Continuity', 'Evidence & Findings', 'Reports', 'Settings'];
 const EMPTY_TITLES: Record<string, string> = {
   // [94] The entity is a mutual fund, which the CIMA cybersecurity pack does not apply to (R1 3.1 footnote 1).
   Controls: 'CIMA cybersecurity: Rule and Statement of Guidance (April 2023)',
@@ -15,6 +15,7 @@ const EMPTY_TITLES: Record<string, string> = {
   Risks: 'No risks yet',
   Calendar: 'No dates yet',
   Incidents: 'No incidents yet',
+  Continuity: 'No continuity plans yet',
   'Evidence & Findings': 'No evidence yet',
   Reports: 'No reports yet',
 };
@@ -41,7 +42,7 @@ async function addEntity(page: Page): Promise<string> {
   return name;
 }
 
-test('Governance › CIMA opens from the nav; an Admin adds a legal entity, and each of its eleven tabs opens with what goes there', async ({page}) => {
+test('Governance › CIMA opens from the nav; an Admin adds a legal entity, and each of its twelve tabs opens with what goes there', async ({page}) => {
   await page.goto('/');
   // The Overview has finished streaming before the click, so it is the client-side navigation that is checked.
   await page.waitForLoadState('networkidle');

@@ -54,6 +54,7 @@ import {
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
+import {exitRecords, promptExitTasks, type ExitRecord} from './cima-continuity';
 import {addMonthsIso, reviewMonthsFor, riskPolicyOf} from './cima-risks';
 import {NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {assertMayRecord, entityToday, type EntityCaller, type NamedRef} from './legal-entities';
@@ -379,10 +380,19 @@ export function dueDiligenceGaps(arrangement: DueDiligenceFacts, recordedAreas: 
  * What an arrangement is missing (T03). Unknown materiality is a gap. An open material one needs a contract, due
  * diligence done and current (`recordedAreas` of the nine recorded), a criticality, its service countries and data
  * locations, an exit plan and an accountable owner (one whose personal data was removed counts as none). A terminated one
- * needs exit and data-return evidence. A gap is shown, never filled with a default.
+ * needs exit and data-return evidence: [104] its exit tasks decide each once it has tasks of that kind (`exit`), else the
+ * free text recorded here. A gap is shown, never filled with a default.
  */
-export function arrangementGaps(arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>, recordedAreas: number, isOwnerRemoved: boolean, today: string): ArrangementGap[] {
+export function arrangementGaps(
+  arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>,
+  recordedAreas: number,
+  isOwnerRemoved: boolean,
+  today: string,
+  exit?: ExitRecord,
+): ArrangementGap[] {
   const isTerminated = arrangement.status === ARRANGEMENT_STATUS.terminated;
+  const isExitEvidenced = exit?.hasExitSteps ? exit.isExitEvidenced : Boolean(arrangement.exitEvidence);
+  const isDataEvidenced = exit?.hasDataDisposal ? exit.isDataEvidenced : Boolean(arrangement.dataReturnEvidence);
   const isOpenMaterial = !isTerminated && arrangement.materiality === MATERIALITY.material;
   const dueDiligence = dueDiligenceGaps(arrangement, recordedAreas, today);
   const gaps: [boolean, ArrangementGap][] = [
@@ -396,8 +406,8 @@ export function arrangementGaps(arrangement: Omit<Arrangement, 'service' | 'isNo
     [isOpenMaterial && arrangement.dataLocations.length === 0, ARRANGEMENT_GAP.dataLocationsUnknown],
     [isOpenMaterial && !arrangement.exitPlan, ARRANGEMENT_GAP.exitPlanMissing],
     [isOpenMaterial && (arrangement.ownerId === null || isOwnerRemoved), ARRANGEMENT_GAP.ownerMissing],
-    [isTerminated && !arrangement.exitEvidence, ARRANGEMENT_GAP.exitEvidenceMissing],
-    [isTerminated && !arrangement.dataReturnEvidence, ARRANGEMENT_GAP.dataReturnEvidenceMissing],
+    [isTerminated && !isExitEvidenced, ARRANGEMENT_GAP.exitEvidenceMissing],
+    [isTerminated && !isDataEvidenced, ARRANGEMENT_GAP.dataReturnEvidenceMissing],
   ];
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }
@@ -574,13 +584,14 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
   const coveredGaps = exceptionIds.length ? await db.select().from(cimaExceptionGaps).where(inArray(cimaExceptionGaps.exceptionId, exceptionIds)) : [];
   const coveredBy = (exceptionId: string) => coveredGaps.filter((row) => row.exceptionId === exceptionId).map((row) => row.gap);
   const today = await entityToday(db, workspaceId, entityId, new Date());
+  const exits = await exitRecords(db, workspaceId, arrangementIds);
   const nameOf = new Map(providers.map((provider) => [provider.id, provider.legalName]));
   const views: ArrangementView[] = arrangements.map(({arrangement: row, ownerName, ownerEmail}) => {
     const serviceCountries = countriesOf(row.id, LOCATION_KIND.service);
     const dataLocations = countriesOf(row.id, LOCATION_KIND.data);
     const isOwnerRemoved = ownerEmail?.endsWith(`@${REMOVED_EMAIL_DOMAIN}`) ?? false;
     const arrangementChecks = checks.filter((check) => check.arrangementId === row.id);
-    const gaps = arrangementGaps({...row, serviceCountries, dataLocations}, arrangementChecks.length, isOwnerRemoved, today);
+    const gaps = arrangementGaps({...row, serviceCountries, dataLocations}, arrangementChecks.length, isOwnerRemoved, today, exits.get(row.id));
     const dueDiligenceExceptions = exceptions.filter((exception) => exception.arrangementId === row.id).map((exception) => exceptionView(exception, coveredBy(exception.id), today));
     // [99] An exception covers only the gaps it was approved for, and only while in force.
     const excepted = dueDiligenceExceptions.filter((exception) => exception.status === EXCEPTION_STATUS.inForce).flatMap((exception) => exception.coveredGaps);
@@ -931,7 +942,8 @@ export async function updateArrangement(db: AppDatabase, workspaceId: string, en
 /**
  * T03: terminating keeps the arrangement and its history; until exit and data-return evidence are recorded, each is a
  * gap. The date is today unless given, never in the future and never before the start. The history names the evidence
- * given. An arrangement already terminated is refused: its evidence is recorded by changing it.
+ * given. An arrangement already terminated is refused: its evidence is recorded by changing it. [104] T08: it also adds
+ * its exit tasks (data return or destruction, and the exit plan) when they are missing.
  */
 export async function terminateArrangement(
   db: AppDatabase,
@@ -969,6 +981,7 @@ export async function terminateArrangement(
       actor,
       now,
     );
+    await promptExitTasks(tx, workspaceId, entityId, {id: arrangementId, isNonIt: before.isNonIt, hasCyberExposure: before.hasCyberExposure}, actor, now);
   });
   return getArrangement(db, workspaceId, arrangementId, entityId);
 }

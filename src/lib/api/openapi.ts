@@ -253,6 +253,15 @@ import {
   OBLIGATION_STATUS,
   OBLIGATION_STATUSES,
   RENEWAL_TYPES,
+  CONTINUITY_GAPS,
+  CONTINUITY_LINKS_MAX,
+  CONTINUITY_TEXT_MAX_LENGTH,
+  CONTINUITY_TITLE_MAX_LENGTH,
+  DISPOSAL_METHODS,
+  EXERCISE_RESULTS,
+  EXIT_TASK_KINDS,
+  EXIT_TASK_STATUSES,
+  RECOVERY_MINUTES_MAX,
 } from '@/lib/constants';
 
 /**
@@ -487,6 +496,27 @@ const findingInput = {
   dueOn: nullable('string', {format: 'date'}),
   controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
 };
+
+/** [104] The fields of a continuity plan a caller sets on add or change. */
+const continuityPlanInput = {
+  title: {type: 'string', minLength: 1, maxLength: CONTINUITY_TITLE_MAX_LENGTH},
+  scope: {...nullable('string'), maxLength: CONTINUITY_TEXT_MAX_LENGTH},
+  ownerUserId: {...nullable('string'), format: 'uuid'},
+  planEvidenceId: {...nullable('string'), format: 'uuid', description: 'The plan document: evidence of this entity'},
+  backups: {...nullable('string'), maxLength: CONTINUITY_TEXT_MAX_LENGTH, description: 'How the apps are backed up: what, how often and where'},
+  backupEvidenceId: {...nullable('string'), format: 'uuid'},
+  assetIds: {type: 'array', items: id, maxItems: CONTINUITY_LINKS_MAX, description: 'Assets of this entity (critical apps); replaces the list'},
+  providerIds: {type: 'array', items: id, maxItems: CONTINUITY_LINKS_MAX, description: 'Providers of this entity; replaces the list'},
+};
+/**
+ * [104] A link to evidence of the entity, by its title; null when none: a gap. A recorded exercise or a done exit task
+ * keeps its link once the evidence is archived (`isArchived`); a plan's own fields are null once it is.
+ */
+const evidenceRef = {oneOf: [strict({id, title: text, isArchived: {type: 'boolean'}}), {type: 'null'}]};
+/** [104] What no plan covers: unknown criticality or materiality is listed too, marked so. */
+const uncoveredRef = strict({id, name: text, isUnknown: {type: 'boolean', description: 'Its criticality or materiality was never recorded: a gap, never a pass'}});
+const minutes = {...nullable('integer'), minimum: 0, maximum: RECOVERY_MINUTES_MAX};
+const exerciseResult = {type: ['string', 'null'], enum: [...EXERCISE_RESULTS, null]};
 
 const entityErrors = {
   ...errors,
@@ -1274,6 +1304,81 @@ const schemas = {
     gaps: {type: 'array', items: {type: 'string', enum: [...FINDING_GAPS]}},
     createdAt: timestamp,
     updatedAt: timestamp,
+  }),
+  ContinuityPlan: strict({
+    id,
+    entityId: id,
+    title: text,
+    scope: {...nullable('string'), description: 'Null is a gap'},
+    owner: {oneOf: [personRef, {type: 'null'}], description: 'Null when nobody is accountable: a gap'},
+    planEvidence: evidenceRef,
+    backups: nullable('string'),
+    backupEvidence: evidenceRef,
+    assets: {
+      type: 'array',
+      description: 'The critical apps it covers (archived apps left out), with their RTO and RPO from the asset and their latest recorded test',
+      items: strict({
+        assetId: id,
+        appId: id,
+        name: text,
+        criticality: {type: ['string', 'null'], enum: [...APP_CRITICALITIES, null]},
+        rtoHours: nullable('integer'),
+        rpoHours: nullable('integer'),
+        latestResult: {...exerciseResult, description: 'Null: never tested, a gap'},
+        latestPerformedOn: nullable('string', {format: 'date'}),
+      }),
+    },
+    providers: {
+      type: 'array',
+      items: strict({providerId: id, name: text, alternative: nullable('string'), recoveryEvidence: evidenceRef, exitPlanEvidence: evidenceRef}),
+    },
+    exercises: {type: 'array', items: ref('RecoveryExercise'), description: 'Newest scheduled first'},
+    gaps: {type: 'array', items: {type: 'string', enum: [...CONTINUITY_GAPS]}},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  RecoveryExercise: strict({
+    id,
+    planId: id,
+    asset: personRef,
+    title: text,
+    scheduledOn: day,
+    isOverdue: {type: 'boolean', description: 'Its day has passed without a result'},
+    isRecorded: {type: 'boolean', description: 'A recorded exercise is never changed'},
+    performedOn: nullable('string', {format: 'date'}),
+    isRecovered: nullable('boolean'),
+    recoveryMinutes: {...minutes, description: 'Null: not measured (unknown)'},
+    dataLossMinutes: {...minutes, description: 'Null: not measured (unknown, never a pass)'},
+    targetRtoHours: {...nullable('integer'), description: "The app's RTO it is judged against: as it was when the result was recorded, the asset's current one until then"},
+    targetRpoHours: nullable('integer'),
+    rtoOutcome: exerciseResult,
+    rpoOutcome: exerciseResult,
+    result: {...exerciseResult, description: 'Pass only when recovered within the RTO with data loss within the RPO; anything unmeasured is unknown'},
+    exceptions: nullable('string'),
+    followUp: nullable('string'),
+    evidence: evidenceRef,
+    recordedByName: nullable('string'),
+    recordedAt: nullable('string', {format: 'date-time'}),
+    createdAt: timestamp,
+  }),
+  ExitTask: strict({
+    id,
+    entityId: id,
+    arrangementId: id,
+    provider: personRef,
+    service: text,
+    arrangementStatus: {type: 'string', enum: [...ARRANGEMENT_STATUSES]},
+    kind: {type: 'string', enum: [...EXIT_TASK_KINDS]},
+    title: text,
+    dueOn: nullable('string', {format: 'date'}),
+    status: {type: 'string', enum: [...EXIT_TASK_STATUSES]},
+    isOverdue: {type: 'boolean'},
+    disposalMethod: {type: ['string', 'null'], enum: [...DISPOSAL_METHODS, null]},
+    evidence: evidenceRef,
+    doneOn: nullable('string', {format: 'date'}),
+    doneByName: nullable('string'),
+    gaps: {type: 'array', items: {type: 'string', enum: [...CONTINUITY_GAPS]}, description: 'Data returned or destroyed whose evidence was archived since'},
+    createdAt: timestamp,
   }),
   AssetOrphan: strict({
     app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
@@ -3779,6 +3884,126 @@ export const openApiSpec = {
         summary: '[95] Close a finding (compliance owner or independent reviewer, signed in) on its latest retest when it passed, or on its rationale; never on a retest the closer recorded or a rationale they wrote (403). With neither it is a 400; so is closing it again',
         parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
         responses: {200: json(strict({finding: ref('Finding')}), 'Closed'), ...entityErrors},
+      },
+    },
+    // [104] Continuity plans, recovery exercises and exit tasks (spec F08, T08).
+    '/api/cima/entities/{id}/continuity-plans': {
+      get: {
+        summary: "[104] The entity's continuity plans with their apps, providers, exercises and gaps, every exit task of its arrangements, and the critical apps and material providers no plan covers. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {
+          200: json(
+            strict({
+              plans: {type: 'array', items: ref('ContinuityPlan')},
+              exitTasks: {type: 'array', items: ref('ExitTask'), description: 'Open first, the earliest due first'},
+              uncoveredApps: {type: 'array', items: uncoveredRef, description: 'Critical apps of the entity, or apps of unknown criticality, in no plan: a gap'},
+              uncoveredProviders: {type: 'array', items: uncoveredRef, description: 'Providers of open material arrangements, or of unknown materiality, in no plan: a gap'},
+            }),
+            'Continuity',
+          ),
+          401: errors[401],
+          403: entityErrors[403],
+          404: entityErrors[404],
+          500: errors[500],
+        },
+      },
+      post: {
+        summary: '[104] Add a continuity plan (compliance owner or contributor): a title, and its scope, owner, plan document, backups, critical apps and providers when known. Evidence must be of this entity. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(continuityPlanInput, ['title'])}}},
+        responses: {201: json(strict({plan: ref('ContinuityPlan')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/continuity-plans/{planId}': {
+      get: {
+        summary: '[104] One continuity plan of the entity',
+        parameters: [pathId('id', 'Legal entity id'), pathId('planId', 'Continuity plan id')],
+        responses: {200: json(strict({plan: ref('ContinuityPlan')}), 'The plan'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: '[104] Change the fields sent of a plan (compliance owner or contributor). assetIds and providerIds replace the lists; a provider taken off loses what the plan recorded about it. An audit event per field changed, free text by name only',
+        parameters: [pathId('id', 'Legal entity id'), pathId('planId', 'Continuity plan id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(continuityPlanInput)}}},
+        responses: {200: json(strict({plan: ref('ContinuityPlan')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/continuity-plans/{planId}/providers/{providerId}': {
+      patch: {
+        summary: '[104] What the plan records about one of its providers: an alternative, evidence of its recovery commitments and its exit plan. Only the fields sent change; a provider not linked to the plan is a 404',
+        parameters: [pathId('id', 'Legal entity id'), pathId('planId', 'Continuity plan id'), pathId('providerId', 'Provider id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({
+                alternative: {...nullable('string'), maxLength: CONTINUITY_TEXT_MAX_LENGTH, description: 'Who could take over the service'},
+                recoveryEvidenceId: {...nullable('string'), format: 'uuid'},
+                exitPlanEvidenceId: {...nullable('string'), format: 'uuid'},
+              }),
+            },
+          },
+        },
+        responses: {200: json(strict({plan: ref('ContinuityPlan')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/continuity-plans/{planId}/exercises': {
+      post: {
+        summary: '[104] Schedule a recovery exercise (a restoration test, a failover) of one app the plan covers. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('planId', 'Continuity plan id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({title: {type: 'string', minLength: 1, maxLength: CONTINUITY_TITLE_MAX_LENGTH}, assetId: id, scheduledOn: day}, ['title', 'assetId', 'scheduledOn'])}},
+        },
+        responses: {201: json(strict({exercise: ref('RecoveryExercise')}), 'Scheduled'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/exercises/{exerciseId}/result': {
+      post: {
+        summary:
+          "[104] T08: record how an exercise went, signed in (an API key gets 403), once: the day it ran (not in the future), whether the app was recovered, recovery and data loss in minutes (null: unknown), exceptions, follow-up (required unless it passed) and evidence. Judged against the app's RTO and RPO; recording it again is a 400. An audit event",
+        parameters: [pathId('id', 'Legal entity id'), pathId('exerciseId', 'Exercise id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  performedOn: day,
+                  isRecovered: {type: 'boolean'},
+                  recoveryMinutes: minutes,
+                  dataLossMinutes: minutes,
+                  exceptions: {...nullable('string'), maxLength: CONTINUITY_TEXT_MAX_LENGTH},
+                  followUp: {...nullable('string'), maxLength: CONTINUITY_TEXT_MAX_LENGTH},
+                  evidenceId: {...nullable('string'), format: 'uuid'},
+                },
+                ['performedOn', 'isRecovered'],
+              ),
+            },
+          },
+        },
+        responses: {200: json(strict({exercise: ref('RecoveryExercise')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/exit-tasks': {
+      post: {
+        summary: "[104] Add an exit step to an outsourcing arrangement (or its one data return or destruction task), before or after it ends, with an optional due date not in the past. Terminating an arrangement adds both when missing. An audit event",
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({kind: {type: 'string', enum: [...EXIT_TASK_KINDS]}, title: {...nullable('string'), maxLength: CONTINUITY_TITLE_MAX_LENGTH}, dueOn: nullable('string', {format: 'date'})})}},
+        },
+        responses: {201: json(strict({exitTask: ref('ExitTask')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/exit-tasks/{taskId}/complete': {
+      post: {
+        summary: '[104] T08: record an exit task done, signed in (an API key gets 403), on a day not in the future. Data return or destruction needs its method and evidence of this entity. Completing it again is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('taskId', 'Exit task id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({doneOn: day, disposalMethod: {type: ['string', 'null'], enum: [...DISPOSAL_METHODS, null]}, evidenceId: {...nullable('string'), format: 'uuid'}}, ['doneOn'])}},
+        },
+        responses: {200: json(strict({exitTask: ref('ExitTask')}), 'Done'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/assets/import/dry-run': {

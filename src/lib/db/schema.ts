@@ -18,6 +18,19 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
+  DISPOSAL_METHODS,
+  EXERCISE_RESULTS,
+  EXIT_TASK_KIND,
+  EXIT_TASK_KINDS,
+  EXIT_TASK_STATUS,
+  EXIT_TASK_STATUSES,
+  RECOVERY_MINUTES_MAX,
+  type DisposalMethod,
+  type ExerciseResult,
+  type ExitTaskKind,
+  type ExitTaskStatus,
+} from '../constants';
+import {
   CIMA_INCIDENT_AFFECTED_KINDS,
   CIMA_INCIDENT_CHECK_STATUS,
   CIMA_INCIDENT_CHECK_STATUSES,
@@ -3130,5 +3143,180 @@ export const cimaExceptionGaps = pgTable(
     foreignKey({name: 'cima_exception_gaps_exception_fk', columns: [t.exceptionId, t.entityId, t.workspaceId], foreignColumns: [cimaDueDiligenceExceptions.id, cimaDueDiligenceExceptions.entityId, cimaDueDiligenceExceptions.workspaceId]}).onDelete('cascade'),
     unique('cima_exception_gaps_exception_gap_unique').on(t.exceptionId, t.gap),
     check('cima_exception_gaps_gap_allowed', oneOf(t.gap, EXCEPTION_COVERED_GAPS)),
+  ],
+);
+
+/**
+ * [104] A continuity plan of a legal entity (spec F08; R2 §7.2.5): what it covers, who is accountable, the plan document
+ * and how backups are taken, each kept as evidence in the vault ([95]). Its critical apps and providers are linked in
+ * their own tables, and its recovery exercises test those apps. A value nobody recorded is null and shows as a gap.
+ */
+export const continuityPlans = pgTable(
+  'continuity_plans',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    title: text('title').notNull(),
+    /** What the plan covers (sites, services, scenarios). Null is a gap. */
+    scope: text('scope'),
+    /** A member of the workspace accountable for it; null (or someone no longer a member) is a gap. */
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    /** The plan document, as evidence of this entity. Null is a gap. */
+    planEvidenceId: uuid('plan_evidence_id'),
+    /** How the plan's apps are backed up: what, how often and where. Null is a gap. */
+    backups: text('backups'),
+    /** Evidence that the backups run (a backup report, a job log). Null is a gap. */
+    backupEvidenceId: uuid('backup_evidence_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // Later features (reports, the calendar) pin to a plan of one entity.
+    unique('continuity_plans_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'continuity_plans_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'continuity_plans_plan_evidence_fk', columns: [t.planEvidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    foreignKey({name: 'continuity_plans_backup_evidence_fk', columns: [t.backupEvidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    check('continuity_plans_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    index('continuity_plans_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/** [104] AC1: a critical app (an asset of the same entity, [96]) a continuity plan covers. Its RTO and RPO stay on the asset. */
+export const continuityPlanAssets = pgTable(
+  'continuity_plan_assets',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    planId: uuid('plan_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'continuity_plan_assets_plan_fk', columns: [t.planId, t.entityId, t.workspaceId], foreignColumns: [continuityPlans.id, continuityPlans.entityId, continuityPlans.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'continuity_plan_assets_asset_fk', columns: [t.assetId, t.entityId, t.workspaceId], foreignColumns: [entityAssets.id, entityAssets.entityId, entityAssets.workspaceId]}).onDelete('cascade'),
+    unique('continuity_plan_assets_plan_asset_unique').on(t.planId, t.assetId),
+  ],
+);
+
+/**
+ * [104] AC1: a provider (of the same entity, [97]) a continuity plan relies on, with what the plan records about it: an
+ * alternative provider, evidence of its recovery commitments and its exit plan. Each null is a gap.
+ */
+export const continuityPlanProviders = pgTable(
+  'continuity_plan_providers',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    planId: uuid('plan_id').notNull(),
+    providerId: uuid('provider_id').notNull(),
+    /** Who could take over the service (another provider, or in house). */
+    alternative: text('alternative'),
+    recoveryEvidenceId: uuid('recovery_evidence_id'),
+    exitPlanEvidenceId: uuid('exit_plan_evidence_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'continuity_plan_providers_plan_fk', columns: [t.planId, t.entityId, t.workspaceId], foreignColumns: [continuityPlans.id, continuityPlans.entityId, continuityPlans.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'continuity_plan_providers_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'continuity_plan_providers_recovery_evidence_fk', columns: [t.recoveryEvidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    foreignKey({name: 'continuity_plan_providers_exit_plan_evidence_fk', columns: [t.exitPlanEvidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    unique('continuity_plan_providers_plan_provider_unique').on(t.planId, t.providerId),
+  ],
+);
+
+/**
+ * [104] A recovery exercise (a restoration test, a failover) of one app a continuity plan covers (spec F08, T08): scheduled
+ * for a day, then its result recorded once by a person: the day it ran, whether the app was recovered, how long recovery
+ * took and how much data was lost, against the app's RTO and RPO as they stood that day, with exceptions, follow-up and
+ * evidence. A recorded exercise is never changed.
+ */
+export const recoveryExercises = pgTable(
+  'recovery_exercises',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    planId: uuid('plan_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    title: text('title').notNull(),
+    scheduledOn: date('scheduled_on', {mode: 'string'}).notNull(),
+    performedOn: date('performed_on', {mode: 'string'}),
+    isRecovered: boolean('is_recovered'),
+    /** How long recovery took, and how much data was lost, in minutes. Null: not measured (unknown). */
+    recoveryMinutes: integer('recovery_minutes'),
+    dataLossMinutes: integer('data_loss_minutes'),
+    /** The app's RTO and RPO, in hours, when the result was recorded. Null: none recorded (unknown). */
+    targetRtoHours: integer('target_rto_hours'),
+    targetRpoHours: integer('target_rpo_hours'),
+    result: text('result').$type<ExerciseResult>(),
+    exceptions: text('exceptions'),
+    followUp: text('follow_up'),
+    evidenceId: uuid('evidence_id'),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    recordedByName: text('recorded_by_name'),
+    recordedAt: timestamp('recorded_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('recovery_exercises_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'recovery_exercises_plan_fk', columns: [t.planId, t.entityId, t.workspaceId], foreignColumns: [continuityPlans.id, continuityPlans.entityId, continuityPlans.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'recovery_exercises_asset_fk', columns: [t.assetId, t.entityId, t.workspaceId], foreignColumns: [entityAssets.id, entityAssets.entityId, entityAssets.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'recovery_exercises_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    check('recovery_exercises_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('recovery_exercises_result_allowed', oneOf(t.result, EXERCISE_RESULTS)),
+    check('recovery_exercises_recovery_range', sql`${t.recoveryMinutes} between 0 and ${sql.raw(String(RECOVERY_MINUTES_MAX))}`),
+    check('recovery_exercises_data_loss_range', sql`${t.dataLossMinutes} between 0 and ${sql.raw(String(RECOVERY_MINUTES_MAX))}`),
+    // A result is recorded whole: when, by whom, the day it ran, whether it recovered and how it went, or none of these.
+    check('recovery_exercises_recorded_whole', sql`num_nonnulls(${t.recordedAt}, ${t.recordedByName}, ${t.performedOn}, ${t.isRecovered}, ${t.result}) in (0, 5)`),
+    index('recovery_exercises_plan_idx').on(t.planId),
+  ],
+);
+
+/**
+ * [104] An exit task of an outsourcing arrangement ([97]): an exit step, or returning or destroying the entity's data
+ * (one per arrangement). Terminating an arrangement adds both when missing (T08). Open until a person records it done:
+ * data disposal is done only with its method and evidence from the vault. Done means done.
+ */
+export const exitTasks = pgTable(
+  'exit_tasks',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    arrangementId: uuid('arrangement_id').notNull(),
+    kind: text('kind').$type<ExitTaskKind>().notNull(),
+    title: text('title').notNull(),
+    dueOn: date('due_on', {mode: 'string'}),
+    status: text('status').$type<ExitTaskStatus>().notNull().default(EXIT_TASK_STATUS.open),
+    disposalMethod: text('disposal_method').$type<DisposalMethod>(),
+    evidenceId: uuid('evidence_id'),
+    doneOn: date('done_on', {mode: 'string'}),
+    doneByUserId: uuid('done_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    doneByName: text('done_by_name'),
+    doneAt: timestamp('done_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('exit_tasks_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'exit_tasks_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'exit_tasks_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}),
+    check('exit_tasks_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('exit_tasks_kind_allowed', oneOf(t.kind, EXIT_TASK_KINDS)),
+    check('exit_tasks_status_allowed', oneOf(t.status, EXIT_TASK_STATUSES)),
+    check('exit_tasks_disposal_method_allowed', oneOf(t.disposalMethod, DISPOSAL_METHODS)),
+    check('exit_tasks_done_whole', sql`(${t.status} = ${sql.raw(`'${EXIT_TASK_STATUS.done}'`)}) = (num_nonnulls(${t.doneOn}, ${t.doneByName}, ${t.doneAt}) = 3)`),
+    check('exit_tasks_disposal_only_for_data', sql`${t.disposalMethod} is null or ${t.kind} = ${sql.raw(`'${EXIT_TASK_KIND.dataDisposal}'`)}`),
+    check(
+      'exit_tasks_disposal_done_has_evidence',
+      sql`${t.status} <> ${sql.raw(`'${EXIT_TASK_STATUS.done}'`)} or ${t.kind} <> ${sql.raw(`'${EXIT_TASK_KIND.dataDisposal}'`)} or num_nonnulls(${t.disposalMethod}, ${t.evidenceId}) = 2`,
+    ),
+    uniqueIndex('exit_tasks_one_data_disposal').on(t.arrangementId).where(sql`${t.kind} = ${sql.raw(`'${EXIT_TASK_KIND.dataDisposal}'`)}`),
+    index('exit_tasks_entity_idx').on(t.workspaceId, t.entityId),
   ],
 );
