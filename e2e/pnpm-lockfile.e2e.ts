@@ -76,7 +76,7 @@ test('importing a pnpm-lock.yaml shows its packages and the file name', async ({
   await expect(packages).toContainText('next');
   await expect(packages).toContainText('15.5.9');
   await expect(packages).not.toContainText('express');
-  await expect(panel.getByText('Only the root project of this pnpm workspace was read')).toBeVisible();
+  await expect(panel.getByText('Only the root project of this workspace was read')).toBeVisible();
   await expect(panel.getByText('Not read: packages/api.', {exact: false})).toBeVisible();
   await expect(panel.getByText('2 indirect packages read from the lockfile · read', {exact: false})).toBeVisible();
   await expectNoHorizontalScroll(page);

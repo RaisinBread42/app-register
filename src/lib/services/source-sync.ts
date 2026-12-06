@@ -1,5 +1,5 @@
 import {and, asc, count, eq, isNull, sql} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, CHANGE_KIND, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {AUDIT_ACTION, BUN_BINARY_LOCKFILE, AUDIT_SUBJECT, CHANGE_KIND, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
@@ -362,7 +362,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
         // [131] Worked out under the app's lock first, so it is what the import applies, whatever else writes meanwhile.
         await lockActiveApp(tx, workspaceId, appId);
-        const packages = parsePackageFile(read.manifest.text, read.manifest.packageJson);
+        const packages = parsePackageFile(read.manifest.text, read.manifest.packageJson, read.manifest.file);
         const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
         // Only another version is a difference to show: a package the file lacks may be another deploy component's.
         applied = {
@@ -375,6 +375,8 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
           isNewPackagesOnly,
           otherLockfiles: read.manifest.otherLockfiles,
           packageJson: read.manifest.packageJson,
+          fileName: read.manifest.file,
+          binaryLockfiles: read.manifest.hasBinaryLockfile ? [BUN_BINARY_LOCKFILE] : [],
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });
       }

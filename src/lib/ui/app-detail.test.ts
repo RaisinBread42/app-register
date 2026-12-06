@@ -150,16 +150,16 @@ describe('[77] the Dependencies tab', () => {
 
   it('[132] AC3: the header names the package file last read, imported or from the repository, and when', () => {
     const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
-    const imported: PackageFile = {file: 'pnpm-lock.yaml', readAt: new Date(NOW.getTime() - 2 * 60_000).toISOString(), otherLockfiles: [], unreadImporters: []};
+    const imported: PackageFile = {file: 'pnpm-lock.yaml', readAt: new Date(NOW.getTime() - 2 * 60_000).toISOString(), otherLockfiles: [], unreadImporters: [], binaryLockfiles: []};
     expect(packagesLine([xlsx, next, react], repository, imported, NOW)).toBe('3 packages from pnpm-lock.yaml · read 2 min ago · checked 4 min ago');
     expect(packageFileWarnings(imported)).toEqual([]);
   });
 
   it('[132] AC2 and AC4: the tab warns that two lockfiles were found, naming the one read, and lists workspace projects not read', () => {
-    const read: PackageFile = {file: 'pnpm-lock.yaml', readAt: TWO_DAYS_AGO, otherLockfiles: ['package-lock.json'], unreadImporters: ['packages/api', 'packages/web']};
+    const read: PackageFile = {file: 'pnpm-lock.yaml', readAt: TWO_DAYS_AGO, otherLockfiles: ['package-lock.json'], unreadImporters: ['packages/api', 'packages/web'], binaryLockfiles: []};
     expect(packageFileWarnings(read).map((warning) => `${warning.title}: ${warning.description}`)).toEqual([
       'Two lockfiles found: read pnpm-lock.yaml: package-lock.json was not read. Without "packageManager" in package.json, the lockfile changed most recently is read (package-lock.json when the dates cannot be told). Set "packageManager" to choose.',
-      'Only the root project of this pnpm workspace was read: Not read: packages/api and packages/web. Link each project\'s repository folder to its own application to track it.',
+      'Only the root project of this workspace was read: Not read: packages/api and packages/web. Link each project\'s repository folder to its own application to track it.',
     ]);
   });
 

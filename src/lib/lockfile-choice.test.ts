@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {GITHUB_API_URL, MANIFEST_FILE} from '@/lib/constants';
+import {BUN_BINARY_LOCKFILE, GITHUB_API_URL, MANIFEST_FILE} from '@/lib/constants';
 import {readAzureRepository} from './azure-devops';
 import {readRepository} from './github';
 
@@ -55,9 +55,23 @@ describe('[132] choosing a lockfile when a repository has several', () => {
       text: yarn,
       otherLockfiles: [],
       packageJson,
+      hasBinaryLockfile: false,
     });
     const stale = {files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.yarnLockfile]: yarn}, changed: {[MANIFEST_FILE.npmLockfile]: '2026-11-30T09:00:00Z', [MANIFEST_FILE.yarnLockfile]: '2026-12-05T09:00:00Z'}};
     expect(await read(stale)).toMatchObject({file: MANIFEST_FILE.yarnLockfile, otherLockfiles: [MANIFEST_FILE.npmLockfile]});
+  });
+
+  it('[134] AC1 and AC3: npm-shrinkwrap.json wins over package-lock.json, as npm does; bun@… reads bun.lock; a bun.lockb is noticed, never read', async () => {
+    const shrinkwrap = NPM_LOCK.replace('15.5.7', '15.5.9');
+    expect(await read({files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.npmShrinkwrap]: shrinkwrap}})).toMatchObject({file: MANIFEST_FILE.npmShrinkwrap, text: shrinkwrap, otherLockfiles: []});
+    const npmProject = JSON.stringify({packageManager: 'npm@10.9.0'});
+    expect(await read({files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.npmShrinkwrap]: shrinkwrap, [MANIFEST_FILE.packageJson]: npmProject}})).toMatchObject({file: MANIFEST_FILE.npmShrinkwrap});
+    const bun = '{\n  "lockfileVersion": 1,\n  "workspaces": {"": {}},\n}';
+    const bunProject = JSON.stringify({packageManager: 'bun@1.2.20'});
+    expect(await read({files: {[MANIFEST_FILE.npmLockfile]: NPM_LOCK, [MANIFEST_FILE.bunLockfile]: bun, [MANIFEST_FILE.packageJson]: bunProject}})).toMatchObject({file: MANIFEST_FILE.bunLockfile, otherLockfiles: []});
+    const binaryOnly = await read({files: {[BUN_BINARY_LOCKFILE]: '#!/usr/bin/env bun', [MANIFEST_FILE.packageJson]: '{"dependencies":{}}'}});
+    expect(binaryOnly).toMatchObject({file: MANIFEST_FILE.packageJson, hasBinaryLockfile: true});
+    expect(binaryOnly?.text).not.toContain('#!/usr/bin/env bun');
   });
 
   it('edge: commit dates only are asked for when there are several lockfiles and no packageManager', async () => {

@@ -8,4 +8,8 @@ describe('[133] Import package file', () => {
     expect(pair).toEqual({lockfile: '# yarn lockfile v1', packageJson: '{"dependencies":{}}'});
     expect(() => importBody([{name: 'yarn.lock', text: ''}, {name: 'other.lock', text: ''}])).toThrow(/a lockfile with its package\.json/);
   });
+
+  it('[134] sends npm-shrinkwrap.json with its name, since it reads like package-lock.json', () => {
+    expect(JSON.parse(importBody([{name: 'npm-shrinkwrap.json', text: '{"lockfileVersion":3}'}]))).toEqual({lockfile: '{"lockfileVersion":3}', fileName: 'npm-shrinkwrap.json'});
+  });
 });

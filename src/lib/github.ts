@@ -9,6 +9,7 @@ import {parseJson, SourceReadError, timedGet, type RepositoryList, type Reposito
  * 2. GET /repos/{owner}/{repo}/contents/{file}?ref={default branch}: the raw text of the agreed manifest files at the
  *    repository root (MANIFEST_FILES, as `chooseManifest` asks for them), and nothing else. A file larger than the
  *    import limit is not read.
+ * [134] 2a. GET …/contents/bun.lockb?ref={default branch}: only whether it is there (its metadata, not its bytes).
  * [132] 2b. GET /repos/{owner}/{repo}/commits?path={lockfile}&sha={default branch}&per_page=1: only when a repository
  *    has several lockfiles and package.json does not say which, the date of the last commit that changed each.
  * [84] And, for a connected organisation, finding its applications:
@@ -93,7 +94,18 @@ export async function readRepository(owner: string, name: string, token: string,
     const date = response.ok ? (parseJson(await body()) as {commit?: {committer?: {date?: unknown}}}[] | null)?.[0]?.commit?.committer?.date : undefined;
     return typeof date === 'string' && !Number.isNaN(Date.parse(date)) ? Date.parse(date) : null;
   };
-  read.manifest = await chooseManifest(fetchFile, lastChanged);
+  // [134] Whether a file is there, by its metadata (a bun.lockb is binary and never read).
+  const hasFile = async (file: string) => {
+    const {response} = await call(`${base}/contents/${file}?ref=${branch}`, token, ACCEPT_JSON, send);
+    if (response.status === HTTP_STATUS.notFound) {
+      return false;
+    }
+    if (!response.ok) {
+      throw failure(response.status);
+    }
+    return true;
+  };
+  read.manifest = await chooseManifest(fetchFile, lastChanged, hasFile);
   return read;
 }
 

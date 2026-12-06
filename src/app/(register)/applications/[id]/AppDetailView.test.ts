@@ -312,7 +312,7 @@ describe('[130] the Indirect section of the Dependencies tab', () => {
 
   it('AC12: with no lockfile read (a package.json, or a v1 lockfile refused), the section shows the gap, never "none"', async () => {
     const text = textOf(await render({notices: []}));
-    expect(text).toContain('Indirect packages Indirect packages need a lockfile: package-lock.json (npm 7 or later), pnpm-lock.yaml or yarn.lock');
+    expect(text).toContain('Indirect packages Indirect packages need a lockfile: package-lock.json (npm 7 or later), npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock or bun.lock');
     expect(text).not.toContain('Show all 0');
   });
 });
