@@ -100,6 +100,8 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
   // [36] A licensing or pricing notice a person entered: no source checks it again.
   const isEntered = (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(notice.category);
   const isOpen = OPEN_MATCH_STATUSES.includes(match.status);
+  // #119: a code change fixes an advisory or an end of support, so an agent can start on it.
+  const canCopyFix = isOpen && isCodeFixable(notice);
   const pill = noticePill(row, today);
   const affects = affectsDetail(row);
   const alsoHere = alsoOnThisPackage(row, notices);
@@ -169,8 +171,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
         <VStack gap={1} hAlign="start">
           <Heading level={3}>What to do</Heading>
           <Text>{nextStep(notice, match, today)}</Text>
-          {/* #119: a code change fixes an advisory or an end of support, so an agent can start on it. */}
-          {isOpen && isCodeFixable(notice) && (
+          {canCopyFix && (
             <CopyFixButton
               label="Copy fix instructions"
               variant="ghost"
@@ -251,7 +252,8 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
               {match.status === MATCH_STATUS.new && <Button label="Mark handled" variant="secondary" onClick={() => setMode('handle')} />}
               {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
             </HStack>
-            {match.status === MATCH_STATUS.new && (
+            {/* [118] Only beside Copy fix instructions: there, "review" could be taken for "fix". */}
+            {match.status === MATCH_STATUS.new && canCopyFix && (
               <Text type="supporting" color="secondary">
                 Mark reviewing records your review; it does not apply a fix.
               </Text>

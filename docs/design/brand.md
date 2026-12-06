@@ -38,7 +38,7 @@ The urgency ramp, from loudest to quietest: **Critical** (solid red badge) → *
 ## Type
 
 - Inter throughout. Headings at weight 600: the page title once per screen (`Heading level={1}`, 25px), section headings (`level={2}`, 16px), and one large display number per screen for the count that answers its question.
-- Body text 13px; row titles at weight 600; meta text 11px in `color="secondary"`; controls, badges, tabs and column headers at weight 500; figures with tabular numerals.
+- Body text 13px; row titles at weight 600 (the Notices inbox rows at 500, as Figma 06 draws them); meta text 11px in `color="secondary"`; controls, badges, tabs, column headers and group headings inside a list at weight 500; figures with tabular numerals.
 - Sentence case everywhere: buttons, badges, headings. No uppercase labels, no paragraphs of micro-labels.
 
 ## Layout
@@ -46,7 +46,7 @@ The urgency ramp, from loudest to quietest: **Critical** (solid red badge) → *
 - The shell ([115], Figma 30:2598 light, 32:4382 dark) is the side nav and a top bar.
   - **Side nav** (220px, its own background, a hairline to the content): the brand tile with "App Register" and "by Obsidian Software"; a divider; the **Workspace** section with Overview, Applications, Notices and Governance (CIMA under it), each count as quiet text at the right (what needs you today in the error colour); a divider; Settings; and at the foot, after a divider, the workspace and the signed-in person with their role. The selected item sits on accent-muted in primary text. On phones it collapses.
   - **Top bar** (52px, on the page background, a hairline below): the workspace name with its menu, "/", the breadcrumb; at the right the "Demo" badge while the workspace holds demo data (not on phones, where the search needs the room), the search field, the "i" help button and the account menu. The Demo banner, above the top bar so the loading and error pages show it too, still explains demo data and holds "Remove demo data" (spec Journey E).
-- Each page opens, 28px from the side nav, with its title and one line saying how fresh the data is ("Checked 4 min ago"), then the **hero**: the panel that answers the page's question. Cards are flat: a border in light, none in dark; only the hero is raised.
+- Each page opens, 28px from the side nav, with its title and one line saying how fresh the data is ("Checked 4 min ago"); on Notices that line also counts what is open and what is high priority ("7 open · 3 high-priority notices · checked 4 min ago", Figma 06), the high-priority count in the error colour only when it is above 0. Then comes the **hero**: the panel that answers the page's question. Cards are flat: a border in light, none in dark; only the hero is raised.
 - Below the hero, sections in order of usefulness. Dense lists are table rows (`Table`, `List`), not stacks of cards. Rows are at least 48px tall.
 - Group headers inside a list sit on the list's own surface, labelled in their state's colour; never a band in the page's background colour or the column headers' muted fill.
 

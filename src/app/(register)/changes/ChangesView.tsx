@@ -59,6 +59,8 @@ export function ChangesView({changes, isAll, now, people, keys}: Props) {
               {plural(changes.factCount, 'fact was', 'facts were')} recorded automatically and {plural(changes.resolved.length, 'notice was', 'notices were')} resolved by a deploy.
             </Text>
           </VStack>
+          {/* [118] Figma: a hairline between the count and the proposals. */}
+          <Divider orientation="vertical" />
           <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
             {changes.proposals.length === 0 ? (
               <VStack gap={2} padding={6}>
