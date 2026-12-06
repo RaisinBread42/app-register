@@ -52,14 +52,14 @@ function instreamFile(data: Buffer): Buffer | null {
   return null;
 }
 
-type Fake = {verdict?: string; version?: string; reload?: string; isSilent?: boolean; answerAfterMs?: number};
+type Fake = {verdict?: string; version?: string; reload?: string; isSilent?: boolean; answerAfterMs?: number; scanAfterMs?: number};
 
 /**
- * A fake clamd: VERSION answers `version` (after `answerAfterMs`), INSTREAM answers `verdict`, RELOAD answers `reload`;
+ * A fake clamd: VERSION answers `version` (after `answerAfterMs`), INSTREAM answers `verdict` (after `scanAfterMs`), RELOAD answers `reload`;
  * with `isSilent` it takes the connection and never answers.
  */
 async function fakeClamd(
-  {verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', version = `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(new Date())}`, reload = 'RELOADING', isSilent = false, answerAfterMs = 0}: Fake,
+  {verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', version = `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(new Date())}`, reload = 'RELOADING', isSilent = false, answerAfterMs = 0, scanAfterMs = 0}: Fake,
   port = 0,
 ) {
   const commands: string[] = [];
@@ -85,7 +85,7 @@ async function fakeClamd(
       if (file) {
         commands.push(INSTREAM);
         scanned.push(file);
-        socket.end(`${verdict}\0`);
+        setTimeout(() => socket.end(`${verdict}\0`), scanAfterMs);
       }
     });
   });
@@ -115,6 +115,8 @@ describe('[139] the scanner check', () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    // [142] The reload limit and the last signature version are kept on globalThis for the whole server: each test starts afresh.
+    delete (globalThis as {scannerReload?: unknown}).scannerReload;
   });
 
   it('AC2: a scanner that detects EICAR passes, with the verdict and the signature version and date clamd reports; clamd was sent exactly the EICAR test file', async () => {
@@ -262,6 +264,17 @@ describe('[139] the scanner check', () => {
       await reloadOldSignatures(restarted.address, {isReloadAllowed: never}),
     ];
     expect(looks).toEqual([false, true, false]);
+  });
+
+  it('[142] review: a look that sees newer signatures while a check scans does not make the check\'s earlier reading seem a restart', async () => {
+    const never = () => false;
+    const scanning = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - 7 * MS_PER_DAY))}`, scanAfterMs: 300});
+    const reloaded = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION + 1}/${ctime(new Date())}`});
+    const checking = checkScanner(scanning.address, {isReloadAllowed: never});
+    await vi.waitFor(() => expect(scanning.commands).toContain(INSTREAM));
+    await reloadOldSignatures(reloaded.address, {isReloadAllowed: never});
+    expect((await checking).isReloadRequested).toBe(false);
+    expect(scanning.commands).toEqual([VERSION, INSTREAM]);
   });
 
   it('[142] a reload clamd refuses or answers oddly leaves the verdict as it was: the check passes and says no reload was requested', async () => {

@@ -38,9 +38,23 @@ const WHOLE_SERVER = 'scanner-check';
  */
 type ReloadState = {allowReload: RateLimiter; lastVersion: number};
 const shared = globalThis as typeof globalThis & {scannerReload?: ReloadState};
-shared.scannerReload ??= {allowReload: createRateLimiter(1, SCANNER_RELOAD_INTERVAL_MS), lastVersion: 0};
-const reloadState = shared.scannerReload;
-const isReloadAllowedForServer = () => reloadState.allowReload(WHOLE_SERVER).isAllowed;
+function reloadState(): ReloadState {
+  shared.scannerReload ??= {allowReload: createRateLimiter(1, SCANNER_RELOAD_INTERVAL_MS), lastVersion: 0};
+  return shared.scannerReload;
+}
+const isReloadAllowedForServer = () => reloadState().allowReload(WHOLE_SERVER).isAllowed;
+
+/**
+ * [142] Notes the signature version clamd just reported: true when it is lower than the one before, so its container
+ * restarted with the image's older database. Called as soon as VERSION is read, so a look that runs meanwhile cannot
+ * make an older reading seem a restart.
+ */
+function isRestartNoted(signatures: ScannerSignatures): boolean {
+  const state = reloadState();
+  const isRestarted = signatures.version < state.lastVersion;
+  state.lastVersion = signatures.version;
+  return isRestarted;
+}
 
 export type ScannerCheck = {
   status: ScannerCheckStatus;
@@ -158,12 +172,9 @@ export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number; i
 /**
  * [142] When clamd's signatures are more than SCANNER_SIGNATURES_RELOAD_DAYS old, asks it to load its database again, if
  * allowed: true once it answered RELOADING. A failure leaves the check's verdict as it is and is logged by code only.
- * A version lower than the one clamd last reported means its container restarted with the image's database (often after
- * being killed during a reload): it reloads then whatever the hourly limit says, as no reload is running, once.
+ * Right after a restart (`isRestarted`) it reloads whatever the hourly limit says, as no reload is running then.
  */
-async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures, timeoutMs: number, isReloadAllowed: () => boolean, now: Date): Promise<boolean> {
-  const isRestarted = signatures.version < reloadState.lastVersion;
-  reloadState.lastVersion = signatures.version;
+async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures, isRestarted: boolean, timeoutMs: number, isReloadAllowed: () => boolean, now: Date): Promise<boolean> {
   const isOld = now.getTime() - new Date(signatures.date).getTime() > SCANNER_SIGNATURES_RELOAD_DAYS * MS_PER_DAY;
   if (!isOld || !(isRestarted || isReloadAllowed())) {
     return false;
@@ -188,7 +199,7 @@ export async function reloadOldSignatures(
 ): Promise<boolean> {
   try {
     const signatures = readSignatures(await clamdVersion(address, timeoutMs), new Date());
-    return signatures ? await reloadIfOld(address, signatures, timeoutMs, isReloadAllowed, new Date()) : false;
+    return signatures ? await reloadIfOld(address, signatures, isRestartNoted(signatures), timeoutMs, isReloadAllowed, new Date()) : false;
   } catch {
     return false;
   }
@@ -226,11 +237,12 @@ export async function checkScanner(
     if (!signatures) {
       return answer(SCANNER_CHECK_STATUS.noSignatures, clock);
     }
+    const isRestarted = isRestartNoted(signatures);
     const verdict = await clamdScanner(address, timeoutMs)(eicarTestFile());
     const scanned = verdict.isClean
       ? answer(SCANNER_CHECK_STATUS.notDetected, clock, {signatures})
       : answer(SCANNER_CHECK_STATUS.detected, clock, {signatures, detectedAs: verdict.signature});
-    return {...scanned, isReloadRequested: await reloadIfOld(address, signatures, timeoutMs, isReloadAllowed, new Date())};
+    return {...scanned, isReloadRequested: await reloadIfOld(address, signatures, isRestarted, timeoutMs, isReloadAllowed, new Date())};
   } catch (error) {
     const status = error instanceof ClamdTimeoutError ? SCANNER_CHECK_STATUS.timeout : SCANNER_CHECK_STATUS.unreachable;
     console.error('Scanner check failed', {status, code: errorCode(error)});
