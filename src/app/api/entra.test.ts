@@ -40,7 +40,7 @@ describe('[87] Microsoft Entra ID API', () => {
     expect(JSON.stringify(connected.body)).not.toContain(CLIENT_SECRET);
 
     const daily = await api('POST', '/api/sources/sync');
-    expect(daily.body).toEqual({sync: {synced: 0, failed: 0}, azure: null, entra: {isOk: true, apps: 2, proposed: 2, facts: 0, isCounted: true, error: null}});
+    expect(daily.body).toEqual({sync: {synced: 0, failed: 0, notRead: 0}, azure: null, entra: {isOk: true, apps: 2, proposed: 2, facts: 0, isCounted: true, error: null}});
     const person = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery@example.test'})).body.person;
     const figma = (await api('GET', '/api/changes')).body.changes.proposals.find((proposal: {subjectName: string}) => proposal.subjectName === 'Figma');
     expect(figma).toMatchObject({app: null, subjectDetail: '14 people signed in in the last 30 days'});

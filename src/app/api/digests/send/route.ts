@@ -8,6 +8,7 @@ import {sendWeeklyDigests} from '@/lib/services/digest';
  * The daily job's sender: sends each recipient the digest of the last complete week (Monday to Sunday in the digest
  * time zone), once. Does nothing while the digest is off. Every digest is recorded per person and week and never sent
  * twice, so repeating it is safe (no Idempotency-Key needed).
+ * [110] The job's operator credential runs it for every workspace: `{ workspaces: [{ workspaceId, isOk, answer }] }`.
  */
 export function POST(request: Request): Promise<Response> {
   return handle(
@@ -21,6 +22,6 @@ export function POST(request: Request): Promise<Response> {
       });
       return ok({digest});
     },
-    {isSafeToRepeat: true, isAdminOnly: true},
+    {isSafeToRepeat: true, isAdminOnly: true, isDailyJob: true},
   );
 }
