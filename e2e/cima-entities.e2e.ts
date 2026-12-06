@@ -6,7 +6,8 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
 
 const TABS = ['Overview', 'Controls', 'Assets', 'Providers', 'Contracts', 'Risks', 'Calendar', 'Incidents', 'Evidence & Findings', 'Reports', 'Settings'];
 const EMPTY_TITLES: Record<string, string> = {
-  Controls: 'No controls yet',
+  // [94] The entity is a mutual fund, which the CIMA cybersecurity pack does not apply to (R1 3.1 footnote 1).
+  Controls: 'CIMA cybersecurity: Rule and Statement of Guidance (April 2023)',
   Assets: 'No assets yet',
   Providers: 'No providers yet',
   Contracts: 'No contracts yet',
@@ -82,7 +83,7 @@ test('the CIMA tabs work by keyboard, an unknown tab is the 404 page, and every 
   await expect(tabLink(page, 'Controls')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/controls$/);
-  await expect(emptyState(page, 'No controls yet')).toBeVisible();
+  await expect(emptyState(page, EMPTY_TITLES.Controls)).toBeVisible();
   await tabLink(page, 'Controls').focus();
   await page.keyboard.press('ArrowRight');
   await expect(tabLink(page, 'Assets')).toBeFocused();

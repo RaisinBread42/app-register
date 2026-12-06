@@ -11,8 +11,10 @@ import {
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
+  controlPacks,
   digestDeliveries,
   digestRecipients,
+  entityControls,
   people,
   users,
 } from '@/lib/db/schema';
@@ -30,9 +32,10 @@ import {getPerson, type PersonView} from './people';
  * trail itself is never changed; one more event says the data was removed, without naming anyone. Free text people
  * wrote (a note, a decision) is not searched.
  *
- * [100] CIMA incident chronology entries, corrections and notifications copy the signed-in person's name next to their
- * user id. When the removed person signs in with the same email, those copied names read "Removed person" too; the
- * user ids stay, so who did what still holds together.
+ * [94] CIMA control packs and control decisions copy the signed-in reviewer's, publisher's, decider's and approver's
+ * name next to their user id. When the removed person signs in with the same email, those copied names read
+ * "Removed person" too; the user ids stay, so who did what still holds together.
+ * [100] So do CIMA incident chronology entries, corrections and notifications (who drafted, approved and recorded the send).
  *
  * Retention: audit events and score history are kept for good; alert and digest deliveries older than
  * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
@@ -95,12 +98,17 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
   return getPerson(db, workspaceId, personId);
 }
 
-/** Replaces the name copied next to the removed person's user id, in this workspace only. */
 async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, email: string): Promise<void> {
   const [user] = await tx.select({id: users.id}).from(users).where(eq(users.email, email));
   if (!user) {
     return;
   }
+  const packs = eq(controlPacks.workspaceId, workspaceId);
+  const decisions = eq(entityControls.workspaceId, workspaceId);
+  await tx.update(controlPacks).set({reviewedByName: REMOVED_PERSON_NAME}).where(and(packs, eq(controlPacks.reviewedByUserId, user.id)));
+  await tx.update(controlPacks).set({publishedByName: REMOVED_PERSON_NAME}).where(and(packs, eq(controlPacks.publishedByUserId, user.id)));
+  await tx.update(entityControls).set({decidedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.decidedByUserId, user.id)));
+  await tx.update(entityControls).set({approvedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.approvedByUserId, user.id)));
   const chronology = eq(cimaIncidentChronology.workspaceId, workspaceId);
   const corrections = eq(cimaIncidentCorrections.workspaceId, workspaceId);
   const notifications = eq(cimaIncidentNotifications.workspaceId, workspaceId);

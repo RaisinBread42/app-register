@@ -126,9 +126,18 @@ describe('[41] export, personal data and retention', () => {
       });
     // ADV41 points its own run of this guard at a probe page outside docs/ (trust-claims-guard.adversarial.test.ts).
     const probe = process.env.TRUST_PROBE_DIR ? files(process.env.TRUST_PROBE_DIR) : [];
-    const offending = [...files('docs'), ...files('src'), 'README.md', ...probe]
-      .filter((path) => !allowed.some((part) => path.includes(part)))
-      .flatMap((path) => readFileSync(path, 'utf8').split('\n').filter((line) => CLAIM.test(line) && !DISCLAIMER.test(line)).map((line) => `${path}: ${line.trim()}`));
+    const claims = (path: string, isQuoted: (line: string) => boolean = () => false) =>
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => CLAIM.test(line) && !DISCLAIMER.test(line) && !isQuoted(line))
+        .map((line) => `${path}: ${line.trim()}`);
+    // [94] The CIMA pack's own mapping and its traceability matrix are product text too; the clause text quoted from CIMA is a source.
+    const QUOTED_CLAUSE = /^\s*"(clauseText|clauseHeading|docTitle)":/;
+    const offending = [
+      ...[...files('docs'), ...files('src'), 'README.md', ...probe].filter((path) => !allowed.some((part) => path.includes(part))).flatMap((path) => claims(path)),
+      ...claims('src/lib/cima/cima-cyber-2023.controls.json', (line) => QUOTED_CLAUSE.test(line)),
+      ...claims('docs/compliance/cima/traceability.csv'),
+    ];
     expect(offending).toEqual([]);
   });
 });

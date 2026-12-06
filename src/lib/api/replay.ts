@@ -18,6 +18,7 @@ import {addedWithoutRepository} from '@/lib/services/discovery';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
+import {getControlPackById, getEntityControlById} from '@/lib/services/control-packs';
 import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
 import {getShareLink} from '@/lib/services/share-links';
@@ -72,6 +73,10 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {entity: await getLegalEntity(db, workspaceId, resource.id, userId)};
     case RESOURCE_KIND.entityRole:
       return {role: await getEntityRole(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.controlPack:
+      return {pack: await getControlPackById(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.entityControl:
+      return {control: await getEntityControlById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.entityAsset:
       return {asset: await getEntityAsset(db, workspaceId, resource.id)};
     case RESOURCE_KIND.cimaIncident:

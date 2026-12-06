@@ -92,6 +92,15 @@ import {
   type StackCheckFinding,
   type EntityRiskProfile,
   type EntityRole,
+  type Applicability,
+  type ControlCadence,
+  type ControlCoverage,
+  type ControlStatus,
+  type ObligationType,
+  type PackChange,
+  type PackKey,
+  type PackStatus,
+  type SourceClassification,
   type LicenceType,
   type RegulatedStatus,
 } from '@/lib/constants';
@@ -766,6 +775,74 @@ export type LegalEntityInput = {
   reportingContactIds: string[];
   complianceOwnerUserId?: string | null;
 };
+/** [94] One version of a control pack loaded for a legal entity, as `ControlPack` in the OpenAPI spec. */
+export type ControlPack = {
+  id: string;
+  packKey: PackKey;
+  version: number;
+  title: string;
+  isPreview: boolean;
+  status: PackStatus;
+  controlCount: number;
+  reviewedByName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+  publishedByName: string | null;
+  publishedAt: string | null;
+  supersededAt: string | null;
+  changeSummary: string | null;
+  changes: {controlRef: string; change: PackChange}[];
+  createdAt: string;
+};
+
+/** [94] One control of an entity with its source clause, mapping, applicability and status, as `EntityControl` in the OpenAPI spec. */
+export type EntityControl = {
+  id: string;
+  packId: string;
+  packVersion: number;
+  isPreview: boolean;
+  controlRef: string;
+  sourceId: string;
+  docTitle: string;
+  docVersion: string;
+  sourceUrl: string;
+  retrievedOn: string | null;
+  effectiveDate: string | null;
+  clauseRef: string;
+  clauseHeading: string;
+  clauseText: string;
+  classification: SourceClassification;
+  obligationType: ObligationType;
+  featureId: string;
+  cadence: ControlCadence;
+  cadenceBasis: string;
+  requiredEvidence: string;
+  coverage: ControlCoverage;
+  applicability: Applicability;
+  rationale: string | null;
+  isRationaleApproved: boolean;
+  decidedByUserId: string | null;
+  decidedByName: string | null;
+  approvedByName: string | null;
+  owner: PersonRef | null;
+  evidence: string;
+  status: ControlStatus;
+};
+
+/** [94] The readiness of an entity's active, in-force controls: percent is null (N/A) with none applicable. */
+export type ControlReadiness = {applicable: number; verified: number; pendingApplicability: number; byStatus: Record<ControlStatus, number>; percent: number | null; isFullyReady: boolean};
+
+/** [94] Everything the Controls tab shows. */
+export type EntityControls = {
+  packs: ControlPack[];
+  controls: EntityControl[];
+  readiness: ControlReadiness;
+  available: {key: PackKey; title: string; version: number; isPreview: boolean; isExcluded: boolean; exclusionNote: string; loadedVersion: number | null}[];
+};
+
+/** [94] What a form sends about one control; a field left out keeps its value. */
+export type EntityControlInput = {applicability?: Applicability; rationale?: string; ownerUserId?: string | null};
+
 export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
 /** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
 export type AssetFactsInput = {
@@ -1190,6 +1267,25 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
       return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
+    /** [94] The entity's control packs, controls with their source and status, and readiness. */
+    async listEntityControls(id: string): Promise<EntityControls> {
+      return get<EntityControls>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.controls}`);
+    },
+    async loadControlPack(idempotencyKey: string, id: string, packKey: PackKey): Promise<ControlPack> {
+      return (await post<{pack: ControlPack}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.packs}`, idempotencyKey, {packKey})).pack;
+    },
+    async reviewControlPack(idempotencyKey: string, id: string, packId: string, note: string): Promise<ControlPack> {
+      return (await post<{pack: ControlPack}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.packs}/${segment(packId)}/${API_SUB_ROUTE.review}`, idempotencyKey, {note})).pack;
+    },
+    async publishControlPack(idempotencyKey: string, id: string, packId: string, markObligationsApplicable: boolean): Promise<ControlPack> {
+      return (await post<{pack: ControlPack}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.packs}/${segment(packId)}/${API_SUB_ROUTE.publish}`, idempotencyKey, {markObligationsApplicable})).pack;
+    },
+    async updateEntityControl(idempotencyKey: string, id: string, controlId: string, input: EntityControlInput): Promise<EntityControl> {
+      return (await patch<{control: EntityControl}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.controls}/${segment(controlId)}`, idempotencyKey, input)).control;
+    },
+    async approveEntityControl(idempotencyKey: string, id: string, controlId: string): Promise<EntityControl> {
+      return (await post<{control: EntityControl}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.controls}/${segment(controlId)}/${API_SUB_ROUTE.approve}`, idempotencyKey)).control;
     },
     /** [96] The entity's asset register and its orphans. */
     async listEntityAssets(id: string): Promise<EntityAssetRegister> {
