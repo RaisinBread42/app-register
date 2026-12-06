@@ -15,7 +15,7 @@ description: "Build a feature or change end to end: requirement, short plan the 
 6. **UI last.** Wire the UI to the tested services. Keep logic out of components.
 6b. **Magic strings.** `bash scripts/magic-strings.sh`. Replace each finding with a named constant, or list it in the PR with one line on why it's fine (e.g. a one-off log message).
 7. **Security.** If the change touches personal data, auth or permissions, run the `security-compliance-check` skill and fix what it finds.
-8. **Gate.** `bash scripts/gate.sh` until it passes. Fix causes, never weaken a check or a test.
+8. **Gate.** `bash scripts/gate.sh` until it passes, or, when several changes are in flight, green CI with the full gate on main after the batch (`CLAUDE.md`, Workflow 4). Fix causes, never weaken a check or a test.
 9. **PR.** Fill in `.github/pull_request_template.md`: requirement, plan, criterion → test table, risk tier, migrations, security result.
 
 ## Done means
