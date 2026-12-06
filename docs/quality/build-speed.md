@@ -11,9 +11,23 @@ was measured, what was changed, and what is still over budget.
 | CI on a PR, wall clock | 4 min | 3.2 min after [114] (4.6 min while another PR's CI held the runners; 4.1–4.7 min before) | Within, when runners are free |
 | Deploy to UAT after merge | (part of push to UAT) | 3.8 min, of which the image build 3.3 | |
 | Push to deployed on UAT | 7 min | about 8 min | Over |
+| An agent's code change, tests included (product owner, 6 Dec 2026) | 10 min | 15–25 min a round on [143] | Over |
+| An agent's review of a change, tests included (product owner, 6 Dec 2026) | 10 min | 10–20 min a round on [143] | Over |
 
 Over budget by 20% or more, or slower two PRs in a row: tell the product owner with the numbers, and fix it before
 the next feature.
+
+## Agent changes and reviews (6 Dec 2026)
+
+Each build or review session finishes within 10 minutes, tests included:
+
+- The builder runs only the test files its change touches, plus typecheck, lint and magic-strings. CI runs the
+  rest, e2e included. The full gate runs on main once per batch.
+- The reviewer reads the diff, not the whole codebase, and runs only the touched test files and its own proofs. It
+  runs a production build or e2e only when a finding cannot be proved without one, and says so.
+- Plans are checked against [review-lessons.md](review-lessons.md) first, so fewer review rounds are needed.
+- After two review rounds on the same area, that area moves to its own issue (review lessons, rule 8).
+- Fewer heavy jobs at once: tests share one lock (`heavy.lock`), so parallel agents queue behind each other.
 
 ## What was changed (30 Nov 2026, PRs #135, #139, #140)
 
