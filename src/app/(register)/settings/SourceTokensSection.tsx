@@ -24,13 +24,13 @@ import {useAction} from '../_components/use-action';
 const HOST_COPY: Record<SourceProvider, {title: string; read: string; token: string; placeholder: string}> = {
   [SOURCE_PROVIDER.github]: {
     title: 'GitHub',
-    read: `The repository's metadata (default branch, last push, whether it is archived), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, issues or other files are read or stored. With an organisation, also its list of repositories and each one's latest commit author, whose email is only matched to People and never stored.`,
+    read: `The repository's metadata (default branch, last push, whether it is archived), and ${MANIFEST_FILES.join(', ')} at its root on the default branch (with several lockfiles and no packageManager, the date of the last commit to each, to read the newest). No code, issues or other files are read or stored. With an organisation, also its list of repositories and each one's latest commit author, whose email is only matched to People and never stored.`,
     token: 'Use a fine-grained token with read-only access to Metadata and Contents, for only the repositories you link. A classic token with scopes is refused.',
     placeholder: 'Read-only, portal repositories',
   },
   [SOURCE_PROVIDER.azureDevOps]: {
     title: 'Azure DevOps',
-    read: `The repository's metadata (default branch, whether it is disabled), its last push (Azure DevOps names who pushed; only the date is kept), and the first of ${MANIFEST_FILES.join(' or ')} at its root on the default branch. No code, work items or other files are read or stored. With a project, also its list of repositories and who pushed last, whose email is only matched to People and never stored.`,
+    read: `The repository's metadata (default branch, whether it is disabled), its last push (Azure DevOps names who pushed; only the date is kept), and ${MANIFEST_FILES.join(', ')} at its root on the default branch (with several lockfiles and no packageManager, the date of the last commit to each, to read the newest). No code, work items or other files are read or stored. With a project, also its list of repositories and who pushed last, whose email is only matched to People and never stored.`,
     token: "Use a personal access token with the Code (Read) scope only, for the organization whose repositories you link. Azure DevOps does not tell App Register a token's scopes, so this cannot be checked: give it no other scope.",
     placeholder: 'Code read, Contoso organization',
   },

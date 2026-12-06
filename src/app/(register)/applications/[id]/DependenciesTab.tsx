@@ -17,7 +17,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
 import {codeLinkRepository} from '@/lib/code-link';
 import type {AppDetail, Dependency, DependencyCheck, DependencyImport, Repository} from '@/lib/ui/api-client';
-import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
+import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFileWarnings, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
 import {dependencyToForm, type DependencyFormValues} from '@/lib/ui/forms';
@@ -57,7 +57,7 @@ const ADVISORIES_SHOWN = 3;
 const PACKAGES_SHOWN = 5;
 
 const IMPORT_LABEL = 'Import package file';
-const PACKAGE_FILE_TYPES = '.json,application/json';
+const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,application/json,application/yaml';
 
 /**
  * [77] The Dependencies tab, as the mockup shows it: how many packages, from where and how fresh, then the packages with
@@ -76,6 +76,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
   const importFile = useAction();
   const refresh = useAction();
   const confirm = useImperativeAlertDialog();
+  const warnings = packageFileWarnings(app.packageFile);
   const set = (key: keyof DependencyFormValues) => (value: string) => setValues((current) => ({...current, [key]: value}));
   const packages = riskiestPackagesFirst(app.dependencies);
   const shownCount = Math.max(PACKAGES_SHOWN, packages.filter((dependency) => isPackageAtRisk(dependency, rows)).length);
@@ -135,7 +136,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
     <VStack gap={0}>
       <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
         <Text size="sm" color="secondary">
-          {app.dependencies.length ? packagesLine(app.dependencies, repository, now) : 'No packages recorded yet'}
+          {app.dependencies.length ? packagesLine(app.dependencies, repository, app.packageFile, now) : 'No packages recorded yet'}
         </Text>
         {!isReadOnly && (
           <HStack gap={2} wrap="wrap">
@@ -154,8 +155,11 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
           </HStack>
         )}
       </HStack>
-      {(imported || checked || remove.error || refresh.error) && (
+      {(imported || checked || remove.error || refresh.error || warnings.length > 0) && (
         <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
+          {warnings.map((warning) => (
+            <Banner key={warning.title} status="warning" title={warning.title} description={warning.description} collapsible={false} />
+          ))}
           {checked && <CheckResult check={checked} codeUrl={app.repositoryUrl} importLabel={IMPORT_LABEL} onImport={openImport} onDismiss={() => setChecked(null)} />}
           {imported && (
             <Banner
@@ -178,7 +182,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         emptyState={
           <EmptyState
             title="No dependencies recorded"
-            description="Import this application's package.json or package-lock.json, or add packages by hand."
+            description="Import this application's package-lock.json, pnpm-lock.yaml or package.json, or add packages by hand."
             isCompact
           />
         }
@@ -245,7 +249,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         saveLabel="Import">
         <FileInput
           label="Package file"
-          description="package-lock.json gives exact installed versions and the indirect packages; package.json works too, for direct dependencies only."
+          description="package-lock.json or pnpm-lock.yaml gives exact installed versions and the indirect packages; package.json works too, for direct dependencies only."
           accept={PACKAGE_FILE_TYPES}
           maxSize={DEPENDENCY_IMPORT_MAX_BYTES}
           value={file}

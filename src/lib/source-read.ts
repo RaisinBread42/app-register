@@ -1,4 +1,5 @@
-import {DEPENDENCY_IMPORT_MAX_BYTES, SOURCE_NOT_READ, SOURCE_TIMEOUT_MS, type ManifestFile} from '@/lib/constants';
+import {DEPENDENCY_IMPORT_MAX_BYTES, SOURCE_NOT_READ, SOURCE_TIMEOUT_MS} from '@/lib/constants';
+import type {ChosenManifest} from '@/lib/lockfile-choice';
 import {readTextUpTo} from '@/lib/capped-body';
 import type {Fetch} from '@/lib/services/package-sources';
 
@@ -8,8 +9,11 @@ import type {Fetch} from '@/lib/services/package-sources';
  * [110] And the daily job call's deadline, which no read starts after.
  */
 
-/** `pushedAt` undefined: the last push could not be read this time, so the one stored before is kept. */
-export type RepositoryRead = {defaultBranch: string; pushedAt: string | null | undefined; isArchived: boolean; manifest: {file: ManifestFile; text: string} | null};
+/**
+ * `pushedAt` undefined: the last push could not be read this time, so the one stored before is kept. [132] `manifest`
+ * is the package file `chooseManifest` picked, with the other lockfiles it found.
+ */
+export type RepositoryRead = {defaultBranch: string; pushedAt: string | null | undefined; isArchived: boolean; manifest: ChosenManifest | null};
 
 /** [84] One repository as a code host lists it: name and description unchecked (outside data), the flags as booleans. */
 export type ListedRepository = {name: unknown; description: unknown; isArchived: boolean; isFork: boolean};

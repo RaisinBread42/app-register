@@ -28,6 +28,9 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.appDependencies,
   schema.dependencyAdvisories,
   schema.dependencyAdvisoryAliases,
+  // [132] Which package file the dependencies were last read from, and what that read left aside.
+  schema.appPackageFiles,
+  schema.appPackageFileSkips,
   // [130] Indirect packages from the lockfile, with what brings each in and its advisories.
   schema.appIndirectReads,
   schema.appIndirectPackages,

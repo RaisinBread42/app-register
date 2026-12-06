@@ -1,9 +1,10 @@
 import {beforeEach, describe, expect, it} from 'vitest';
-import {DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE} from '@/lib/constants';
+import {DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, MANIFEST_FILE} from '@/lib/constants';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApp} from './apps';
 import {addDependency, listDependencies} from './dependencies';
 import {importDependencies, parsePackageFile} from './dependency-import';
+import {getPackageFile} from './package-files';
 import {createPerson} from './people';
 
 /** A fictional app's lockfile (npm 7+): two runtime and one dev dependency, plus a transitive package. */
@@ -84,7 +85,7 @@ describe('dependency import', () => {
     const tooLarge = JSON.stringify({name: 'x', description: 'y'.repeat(DEPENDENCY_IMPORT_MAX_BYTES)});
 
     for (const [file, message] of [
-      ['{"name": "harbor-portal", ', /must be JSON/],
+      ['{"name": "harbor-portal", ', /must be package\.json, package-lock\.json or pnpm-lock\.yaml/],
       ['{}', /not a package\.json/],
       ['["quill-forms"]', /not a package\.json/],
       ['{"compilerOptions": {"strict": true}}', /not a package\.json/],
@@ -101,6 +102,13 @@ describe('dependency import', () => {
   it('an old lockfile without a packages section (npm 6) is refused with advice instead of importing nothing', async () => {
     const npm6 = JSON.stringify({name: 'harbor-portal', lockfileVersion: 1, dependencies: {'quill-forms': {version: '2.8.5'}}});
     await expect(importDependencies(t.db, t.workspaceId, appId, npm6)).rejects.toThrow(/npm 7 or newer/);
+  });
+
+  it('[132] AC1: importing a pnpm-lock.yaml records its direct packages and which file it was, with the workspace projects it did not read', async () => {
+    const pnpm = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      '@harbor/ui-kit':\n        specifier: ^3.1.0\n        version: 3.4.2\n  packages/admin:\n    dependencies: {}\nsnapshots:\n  '@harbor/ui-kit@3.4.2': {}\n";
+    expect(await importDependencies(t.db, t.workspaceId, appId, pnpm)).toEqual({added: 1, updated: 0, unchanged: 0, removed: 0});
+    expect(await names()).toEqual(['@harbor/ui-kit@3.4.2']);
+    expect(await getPackageFile(t.db, t.workspaceId, appId)).toMatchObject({file: MANIFEST_FILE.pnpmLockfile, otherLockfiles: [], unreadImporters: ['packages/admin']});
   });
 
   it('a package.json with an empty dependency list is a valid import that removes what earlier imports added', async () => {

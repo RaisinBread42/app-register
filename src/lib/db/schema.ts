@@ -189,6 +189,8 @@ import {
   DELIVERY_STATUS,
   DELIVERY_STATUSES,
   DEPENDENCY_CHECK_ERRORS,
+  MANIFEST_FILES,
+  PACKAGE_FILE_SKIPS,
   DEPENDENCY_SOURCE,
   DEPENDENCY_SOURCES,
   DEPLOY_COMPONENT_DEFAULT,
@@ -906,6 +908,52 @@ export const appIndirectReads = pgTable(
       columns: [t.appId, t.workspaceId],
       foreignColumns: [apps.id, apps.workspaceId],
     }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * [132] The package file an app's dependencies were last read from, by an import or a repository read: which file and
+ * when, so the Dependencies tab can name it ("49 packages from pnpm-lock.yaml · read 2 min ago").
+ */
+export const appPackageFiles = pgTable(
+  'app_package_files',
+  {
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').primaryKey(),
+    fileName: text('file_name').notNull(),
+    readAt: timestamp('read_at', {withTimezone: true}).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'app_package_files_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    check('app_package_files_file_name_allowed', oneOf(t.fileName, MANIFEST_FILES)),
+  ],
+);
+
+/**
+ * [132] What the app's last package file read left aside, one row each, in order: another lockfile the repository has
+ * (the one read was changed more recently), or a project of a pnpm workspace other than the root one. Replaced by each read.
+ */
+export const appPackageFileSkips = pgTable(
+  'app_package_file_skips',
+  {
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [
+    primaryKey({name: 'app_package_file_skips_pk', columns: [t.appId, t.kind, t.position]}),
+    foreignKey({
+      name: 'app_package_file_skips_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    check('app_package_file_skips_kind_allowed', oneOf(t.kind, PACKAGE_FILE_SKIPS)),
   ],
 );
 

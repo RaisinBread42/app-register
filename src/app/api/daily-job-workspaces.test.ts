@@ -255,7 +255,7 @@ describe('[110] the nightly job reads every workspace', () => {
   it('[110] past the call\'s deadline no further workspace is started: each one left is NotReached (503), the call answers 500, and the retry starts with it', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     // The clock reaches the deadline as GitHub answers the default workspace's last read; the client's comes after it.
-    reachDeadlineAfter('/repos/octo-org/portal/contents/package.json?ref=main');
+    reachDeadlineAfter('/repos/octo-org/portal/contents/pnpm-lock.yaml?ref=main');
     const sync = await callApi(jobKey, 'POST', '/api/sources/sync');
     expect(sync.status).toBe(500);
     expect(byWorkspace(sync.body)).toEqual({
@@ -347,7 +347,7 @@ describe('[110] the nightly job reads every workspace', () => {
     const api = await createApp(t.db, home, {name: 'Northwind API', kind: APP_KIND.inHouse, ownerId: averyId});
     await linkRepository(t.db, home, api.id, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'portal-api', credentialId: homeCredentialId});
     github.asked.length = 0;
-    reachDeadlineAfter('/repos/octo-org/portal/contents/package.json?ref=main');
+    reachDeadlineAfter('/repos/octo-org/portal/contents/pnpm-lock.yaml?ref=main');
     // A workspace's own key: its single-workspace call has the same deadline.
     const sync = await callApi(homeKey, 'POST', '/api/sources/sync');
     expect(sync.status).toBe(200);

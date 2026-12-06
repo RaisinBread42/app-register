@@ -186,7 +186,7 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const github = fakeGitHub({'octo-org/portal': {files: {}, metadata: {default_branch: '../../../user/repos?x=1&ref=evil#frag'}}});
     await syncRepository(t.db, t.workspaceId, appId, github.send);
     expect(github.calls.slice(1)).toEqual(
-      ['package-lock.json', 'package.json'].map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
+      ['package.json', 'package-lock.json', 'pnpm-lock.yaml'].map((file) => `/repos/octo-org/portal/contents/${file}?ref=${encodeURIComponent('../../../user/repos?x=1&ref=evil#frag')}`),
     );
   }, 60_000);
 

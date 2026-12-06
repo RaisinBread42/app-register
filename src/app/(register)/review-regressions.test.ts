@@ -47,7 +47,7 @@ describe('adversarial: UI', () => {
   });
 
   it('a dependency that is not ok says why beside its status: not checked yet, check failed, not found, or a range', () => {
-    const note = (status: Dependency['status'], checkError: Dependency['checkError']) => statusNote({status, checkError} as Dependency);
+    const note = (status: Dependency['status'], checkError: Dependency['checkError']) => statusNote({status, checkError, currentVersion: '^18.0.0'} as Dependency);
     expect(note(HEALTH_STATUS.na, null)).toBe('Not checked yet');
     expect(note(HEALTH_STATUS.na, DEPENDENCY_CHECK_ERROR.unavailable)).toBe('Check failed; will retry');
     expect(note(HEALTH_STATUS.na, DEPENDENCY_CHECK_ERROR.notFound)).toBe('Not found in registry');

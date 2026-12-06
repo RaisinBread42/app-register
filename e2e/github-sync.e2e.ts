@@ -9,7 +9,7 @@ test('an Admin sees exactly what GitHub sync reads, adds a read-only token shown
   const suffix = randomUUID().slice(0, 4);
   await page.goto('/settings?section=sources');
   await expect(page.getByRole('heading', {name: 'GitHub', exact: true})).toBeVisible();
-  await expect(page.getByText(/first of package-lock\.json or package\.json at its root/).first()).toBeVisible();
+  await expect(page.getByText(/package-lock\.json, pnpm-lock\.yaml, package\.json at its root/).first()).toBeVisible();
   await expect(page.getByText(/No code, issues or other files are read or stored/)).toBeVisible();
 
   await page.getByRole('button', {name: 'Add token'}).first().click();

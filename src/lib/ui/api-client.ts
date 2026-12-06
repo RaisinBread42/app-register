@@ -429,10 +429,14 @@ export type IndirectPackage = {
  */
 export type IndirectSummary = {readAt: string | null; count: number; atRisk: number; notChecked: number; failed: number; withAdvisories: IndirectPackage[]};
 
+/** [132] The package file the dependencies were last read from, when, and what that read left aside. */
+export type PackageFile = {file: string; readAt: string; otherLockfiles: string[]; unreadImporters: string[]};
+
 export type AppDetail = App & {
   alerts: NoticeAlert[];
   dependencies: Dependency[];
   indirectPackages: IndirectSummary;
+  packageFile: PackageFile | null;
   hosting: Hosting[];
   contractHistory: ContractVersion[];
   contractDecisions: ContractDecisionView[];

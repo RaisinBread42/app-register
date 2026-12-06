@@ -1,4 +1,5 @@
-import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, DISCOVERY_MAX_REPOSITORIES, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {AZURE_DEVOPS_API_VERSION, AZURE_DEVOPS_URL, DISCOVERY_MAX_REPOSITORIES, HTTP_STATUS, type ManifestFile} from '@/lib/constants';
+import {chooseManifest, type LastChanged} from '@/lib/lockfile-choice';
 import {parseJson, SourceReadError, timedGet, type ListedRepository, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
 
 /**
@@ -6,8 +7,11 @@ import {parseJson, SourceReadError, timedGet, type ListedRepository, type Reposi
  * Code (Read) (D11):
  * 1. GET {org}/{project}/_apis/git/repositories/{repo}: the repository's metadata (default branch, whether it is disabled).
  * 2. GET …/repositories/{repo}/pushes?$top=1: when it was last pushed to (the answer names who pushed; only the date is kept).
- * 3. GET …/repositories/{repo}/items?path=/{file} on the default branch: the raw text of one agreed manifest file at the
- *    repository root (MANIFEST_FILES, in order), and nothing else. A file larger than the import limit is not read.
+ * 3. GET …/repositories/{repo}/items?path=/{file} on the default branch: the raw text of the agreed manifest files at the
+ *    repository root (MANIFEST_FILES, as `chooseManifest` asks for them), and nothing else. A file larger than the
+ *    import limit is not read.
+ * [132] 3b. GET …/repositories/{repo}/commits?searchCriteria.itemPath=/{lockfile}&$top=1 on the default branch: only when
+ *    a repository has several lockfiles and package.json does not say which, the date of the last commit that changed each.
  * [84] And, for a connected project, finding its applications:
  * 4. GET {org}/{project}/_apis/git/repositories: its repositories (name, disabled, fork).
  * 5. GET …/repositories/{repo}/pushes?$top=1: who pushed last (their sign-in name), only to match it to People.
@@ -81,11 +85,11 @@ export async function readAzureRepository(organization: string, project: string,
   // The answer names who pushed; only the date is kept.
   const pushedAt = (parseJson(await pushes.body()) as {value?: {date?: unknown}[]} | null)?.value?.[0]?.date;
   const read: RepositoryRead = {defaultBranch: branch, pushedAt: typeof pushedAt === 'string' ? pushedAt : null, isArchived: false, manifest: null};
-  for (const file of MANIFEST_FILES) {
+  const fetchFile = async (file: ManifestFile) => {
     const query = new URLSearchParams({path: `/${file}`, 'versionDescriptor.versionType': 'branch', 'versionDescriptor.version': branch, $format: 'octetStream', 'api-version': AZURE_DEVOPS_API_VERSION});
     const answer = await timedGet(`${repoUrl}/items?${query}`, headers, send, HOST_NAME);
     if (answer.response.status === HTTP_STATUS.notFound) {
-      continue;
+      return null;
     }
     if (answer.response.status !== HTTP_STATUS.ok) {
       throw failure(answer.response.status);
@@ -94,9 +98,15 @@ export async function readAzureRepository(organization: string, project: string,
     if (text === null) {
       throw new SourceReadError(`${file} is larger than the import limit`);
     }
-    read.manifest = {file, text};
-    break;
-  }
+    return text;
+  };
+  const lastChanged: LastChanged = async (file) => {
+    const query = new URLSearchParams({'searchCriteria.itemPath': `/${file}`, 'searchCriteria.itemVersion.version': branch, $top: '1', 'api-version': AZURE_DEVOPS_API_VERSION});
+    const {response, body} = await timedGet(`${repoUrl}/commits?${query}`, headers, send, HOST_NAME);
+    const date = response.status === HTTP_STATUS.ok ? (parseJson(await body()) as {value?: {committer?: {date?: unknown}}[]} | null)?.value?.[0]?.committer?.date : undefined;
+    return typeof date === 'string' && !Number.isNaN(Date.parse(date)) ? Date.parse(date) : null;
+  };
+  read.manifest = await chooseManifest(fetchFile, lastChanged);
   return read;
 }
 
