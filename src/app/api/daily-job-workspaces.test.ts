@@ -105,6 +105,13 @@ function fakeGitHub() {
   return {send, asked};
 }
 
+/**
+ * [111] Each workspace made here comes from its own fictional address (TEST-NET-1), as a sign-up from the web would:
+ * the per-address creation cap counts across the whole file, and these tests are not about that cap.
+ */
+let visitors = 0;
+const nextVisitor = () => `192.0.2.${++visitors}`;
+
 type WorkspaceRun = {workspaceId: string; isOk: boolean; answer?: Record<string, unknown>; status?: number; error?: string; message?: string};
 const byWorkspace = (body: {workspaces: WorkspaceRun[]}) => Object.fromEntries(body.workspaces.map(({workspaceId, ...run}) => [workspaceId, run]));
 
@@ -154,7 +161,7 @@ describe('[110] the nightly job reads every workspace', () => {
     await linkRepository(t.db, home, portalId, {provider: SOURCE_PROVIDER.github, owner: 'octo-org', name: 'portal', credentialId: homeCredentialId});
 
     // A client's workspace, made in the app (a free sign-up), with its own Admin and a repository its token cannot read.
-    client = (await createWorkspace(t.db, first.userId, 'Harbour Client')).id;
+    client = (await createWorkspace(t.db, first.userId, 'Harbour Client', null, new Date(), nextVisitor())).id;
     await addUser(t.db, client, {name: 'Blake Admin', email: 'blake@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
     blakeSession = (await signIn(t.db, {email: 'blake@example.test', password: PASSWORD})).token;
     rileyId = (await createPerson(t.db, client, {name: 'Riley Owner', email: 'riley@example.test'})).id;
@@ -381,7 +388,7 @@ describe('[110] the nightly job reads every workspace', () => {
   }, 60_000);
 
   it('[110] a workspace with nothing to read goes last in the sources sync, and one with nothing to check goes first in the health refresh', async () => {
-    const quiet = (await createWorkspace(t.db, morganId, 'Quiet Studio')).id;
+    const quiet = (await createWorkspace(t.db, morganId, 'Quiet Studio', null, new Date(), nextVisitor())).id;
     const order = (body: {workspaces: WorkspaceRun[]}) => body.workspaces.map((run) => run.workspaceId);
     // Only the client has something to check (a hosting row, checked as it is added). The others still have daily work
     // (notices, scores, snoozes) and make no outbound call, so they go first, oldest first.
@@ -474,7 +481,7 @@ describe('[110] the nightly job reads every workspace', () => {
 
   it('[110] a workspace with nothing to check is reached by the health refresh every night, even while another workspace is too big for one call', async () => {
     // The client's workspace has an app but no package or hosting row; a newer workspace is too big for one call.
-    const big = (await createWorkspace(t.db, morganId, 'Big Harbour')).id;
+    const big = (await createWorkspace(t.db, morganId, 'Big Harbour', null, new Date(), nextVisitor())).id;
     const nights = await threeNightsOfHealthChecks(big, {hasStuckPackage: false});
     expect(nights.map((night) => night.reached.includes(client))).toEqual([true, true, true]);
   }, 60_000);
