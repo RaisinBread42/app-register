@@ -69,6 +69,8 @@ test('an Admin adds a Member in Settings › Users; the Member signs in and sees
   await expect(member.getByRole('navigation').first().getByRole('link', {name: 'API keys', exact: true})).toHaveCount(0);
   await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Users', exact: true})).toHaveCount(0);
   await member.goto('/settings?section=api-keys');
+  // The server refused the Admin-only section: the page it rendered is the Member's first.
+  await expect(member.getByRole('heading', {level: 1, name: 'Sources and syncing'})).toBeVisible();
   await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Sources and syncing', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(member.getByText(`Riley Member ${tag} · Member`)).toBeVisible();
   await member.context().close();

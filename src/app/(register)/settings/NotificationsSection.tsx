@@ -90,9 +90,9 @@ export function NotificationsSection({
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const isSink = emailProvider === EMAIL_PROVIDER.sink;
   const isChanged = toOwner !== settings.toOwner || toBackup !== settings.toBackup || [...extra].sort().join() !== [...settings.extraRecipientIds].sort().join();
-  // The next step is the one primary: a dry run first, then turning sending on; nothing once it is on.
-  const isDryRunNext = !settings.isSendingEnabled && !settings.dryRunAt;
-  const isTurnOnNext = !settings.isSendingEnabled && !!settings.dryRunAt;
+  // The next step is the one primary: unsaved recipients first, then a dry run, then turning sending on; nothing once it is on.
+  const isDryRunNext = !isChanged && !settings.isSendingEnabled && !settings.dryRunAt;
+  const isTurnOnNext = !isChanged && !settings.isSendingEnabled && !!settings.dryRunAt;
 
   return (
     <VStack gap={4}>
@@ -114,7 +114,7 @@ export function NotificationsSection({
             <CheckboxInput label="Each application's backup owner" value={toBackup} onChange={setToBackup} />
             <MultiSelector label="Also send every reminder to" options={people.map(({id, name}) => ({value: id, label: name}))} value={extra} onChange={setExtra} triggerDisplay="labels" placeholder="Nobody else" />
             <HStack gap={2}>
-              <Button label="Save recipients" isDisabled={!isChanged} isLoading={save.isPending} onClick={() => save.run(() => updateNotificationsAction(keys.save, {toOwner, toBackup, extraRecipientIds: extra}), () => setPlan(null))} />
+              <Button label="Save recipients" variant={isChanged ? 'primary' : 'secondary'} isDisabled={!isChanged} isLoading={save.isPending} onClick={() => save.run(() => updateNotificationsAction(keys.save, {toOwner, toBackup, extraRecipientIds: extra}), () => setPlan(null))} />
             </HStack>
             <FootNote>Changing the recipients turns sending off until a new dry run has shown who would get what. Only active people are sent to.</FootNote>
             <Divider />

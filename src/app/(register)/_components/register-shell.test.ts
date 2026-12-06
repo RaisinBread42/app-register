@@ -147,6 +147,13 @@ describe('[121] the Settings navigation in the side nav', () => {
     expect(sectionLink(html, SETTINGS_SECTION.sources)).toContain('aria-current="page"');
   });
 
+  it('edge: a page under Settings that does not exist marks no section', () => {
+    location.pathname = `${ROUTES.settings}/no-such-page`;
+    const html = renderShell();
+    expect(html).toContain('>Sources and syncing<');
+    expect(html.slice(html.indexOf('>Settings<'))).not.toContain('aria-current="page"');
+  });
+
   it("edge: a person's own page keeps People marked", () => {
     location.pathname = `${ROUTES.settings}/${SETTINGS_SECTION.people}/person-1`;
     const html = renderShell();

@@ -6,12 +6,15 @@ import {ROUTES, SETTINGS_SECTION, settingsRoute, UI_QUERY, type MemberRole, type
 import {settingsSection} from '@/lib/ui/list-filters';
 import {openSettingsSection, SETTINGS_SECTION_GROUPS, SETTINGS_SECTION_LABEL, settingsSectionsFor} from '@/lib/ui/settings-sections';
 
-/** The Settings section open now; a person's own page sits under People. */
-function currentSection(pathname: string, asked: string | null, sections: readonly SettingsSection[]): SettingsSection {
+/**
+ * The Settings section open now: on Settings itself, the one the page shows; a person's own page sits under People.
+ * Any other page under Settings (a page that does not exist) marks none.
+ */
+function currentSection(pathname: string, asked: string | null, sections: readonly SettingsSection[]): SettingsSection | null {
   if (pathname.startsWith(`${ROUTES.settings}/${SETTINGS_SECTION.people}/`)) {
     return SETTINGS_SECTION.people;
   }
-  return openSettingsSection(settingsSection(asked ?? undefined), sections);
+  return pathname === ROUTES.settings ? openSettingsSection(settingsSection(asked ?? undefined), sections) : null;
 }
 
 /**
