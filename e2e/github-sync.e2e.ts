@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
+import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /** [42] Settings › Monitoring sources › GitHub: what is read, before anything is connected; a token added, rotated and revoked. No real token, no call to GitHub. */
@@ -37,6 +38,41 @@ test('an application with no linked repository offers the link form on its Depen
   await page.getByRole('link', {name: 'Northwind Portal'}).first().click();
   await page.getByRole('tab', {name: /Dependencies/}).click();
   await expect(page.getByRole('heading', {name: 'Source repository'})).toBeVisible();
+});
+
+/**
+ * [113] The outside network is blocked here, so GitHub cannot be reached (nor faked in the app server): the Repository
+ * field says it could not list the repositories, never "no repositories", and the name typed still links and reads.
+ */
+test('[113] when the repositories cannot be listed, the Repository field says so and still links the name typed', async ({browser}) => {
+  test.setTimeout(120_000);
+  const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
+  const post = async (path: string, data?: unknown) => {
+    const response = await page.request.post(path, {headers: {authorization: `Bearer ${token}`, 'idempotency-key': randomUUID()}, data});
+    expect(response.ok(), `${path} ${await response.text()}`).toBe(true);
+    return response.json();
+  };
+  const owner = await post('/api/people', {name: 'Robin Harbour', email: `robin.${randomUUID().slice(0, 8)}@example.test`});
+  const {app} = (await post('/api/apps', {name: 'Harbour Bookings', kind: 'in_house', ownerId: owner.person.id})) as {app: {id: string}};
+  const githubToken = 'github_pat_11FICTIONAL0000000000_e2epickerwxyz';
+  await post('/api/settings/source-credentials', {provider: 'github', label: 'Harbour org read-only', token: githubToken, organization: 'harbour-digital'});
+
+  await page.goto(`/applications/${app.id}?tab=dependencies`);
+  await expect(page.getByRole('heading', {name: 'Source repository'})).toBeVisible();
+  await page.getByRole('button', {name: 'List repositories'}).click();
+  const warning = page.getByRole('status').filter({hasText: 'Could not list the repositories: type the name instead'});
+  await expect(warning).toContainText('GitHub did not answer in time', {timeout: 30_000});
+  await expect(page.getByText(/no repositories/i)).toHaveCount(0);
+  expect(await page.content(), 'the token never reaches the page, its server payload included').not.toContain(githubToken);
+  await expectNoAxeViolations(page);
+  await captureAtAllWidths(page, 'app-detail-repository-not-listed');
+
+  await page.getByRole('combobox', {name: 'Repository'}).fill('harbour-digital/harbour-bookings');
+  await expect(page.getByRole('option', {name: 'Link and read uses the name as typed'})).toBeVisible();
+  await page.getByRole('button', {name: 'Link and read'}).click();
+  await expect(page.getByRole('heading', {name: 'GitHub repository: harbour-digital/harbour-bookings'})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('The last read did not bring dependencies')).toBeVisible();
+  await page.context().close();
 });
 
 test('[43] the Azure DevOps card says what is read and takes a Code (Read) token, shown only by its last four characters', async ({page}) => {

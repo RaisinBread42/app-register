@@ -67,6 +67,7 @@ import * as removePersonalDataRoute from '@/app/api/people/[id]/remove-personal-
 import * as sourceCredentialsRoute from '@/app/api/settings/source-credentials/route';
 import * as sourceCredentialRotateRoute from '@/app/api/settings/source-credentials/[id]/rotate/route';
 import * as sourceCredentialRevokeRoute from '@/app/api/settings/source-credentials/[id]/revoke/route';
+import * as sourceCredentialRepositoriesRoute from '@/app/api/settings/source-credentials/[id]/repositories/route';
 import * as appRepositoryRoute from '@/app/api/apps/[id]/repository/route';
 import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/route';
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
@@ -196,6 +197,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/settings/source-credentials': sourceCredentialsRoute,
   '/api/settings/source-credentials/{id}/rotate': sourceCredentialRotateRoute,
   '/api/settings/source-credentials/{id}/revoke': sourceCredentialRevokeRoute,
+  '/api/settings/source-credentials/{id}/repositories': sourceCredentialRepositoriesRoute,
   '/api/apps/{id}/repository': appRepositoryRoute,
   '/api/apps/{id}/repository/sync': appRepositorySyncRoute,
   '/api/sources/sync': sourcesSyncRoute,

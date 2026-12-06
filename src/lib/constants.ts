@@ -432,6 +432,8 @@ export const API_SUB_ROUTE = {
   requests: 'requests',
   /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
   repository: 'repository',
+  /** [113] `GET /api/settings/source-credentials/:id/repositories`: the repositories a token can see. */
+  repositories: 'repositories',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
   relationships: 'relationships',
   /** [85] `POST /api/apps/:id/deploy-reports`, and `POST /api/proposals/:id/decision`. */
@@ -1198,6 +1200,9 @@ export const API_QUERY = {
   /** [39] CSV import: what to do with duplicates, and the dry run's plan the commit must still match. */
   onDuplicate: 'onDuplicate',
   planHash: 'planHash',
+  /** [113] The organisation (and Azure DevOps project) whose repositories a token without one lists. */
+  organization: 'organization',
+  project: 'project',
 } as const;
 
 /** Postgres error codes the services translate into user errors. */

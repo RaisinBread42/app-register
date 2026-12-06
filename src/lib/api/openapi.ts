@@ -9,6 +9,7 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  DISCOVERY_MAX_REPOSITORIES,
   MCP_ACCEPT,
   MCP_PATH,
   MCP_REQUEST_MAX_BYTES,
@@ -1029,6 +1030,12 @@ const schemas = {
     verifiedBy: {...text, description: 'Who entered it, or the source it was imported from'},
     createdAt: timestamp,
   }),
+  RepositoryChoice: strict({
+    owner: {...text, description: 'GitHub: the organisation. Azure DevOps: the organization. What linking it sends as owner'},
+    project: {...nullable('string'), description: 'Azure DevOps: the project; null for GitHub'},
+    name: text,
+    isArchived: {type: 'boolean', description: 'Archived on GitHub (or disabled there), or disabled on Azure DevOps'},
+  }),
   RepositorySync: strict({appId: id, isOk: {type: 'boolean'}, manifestFile: nullable('string', {enum: [...MANIFEST_FILES, null]}), error: nullable('string')}),
   NotificationSettingsView: strict({
     settings: strict({
@@ -1982,6 +1989,36 @@ export const openApiSpec = {
           '[42][53] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. Needs an Idempotency-Key; a service-level repeat changes nothing',
         parameters: [pathId('id', 'Token id'), idempotencyKey],
         responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
+      },
+    },
+    '/api/settings/source-credentials/{id}/repositories': {
+      get: {
+        summary: '[113] The repositories this token can see, read from the code host now for the Repository field (Admin only). Nothing is stored and the token is never answered',
+        description:
+          `[84]'s list: a GitHub organisation's repositories, or an Azure DevOps project's, at most ${DISCOVERY_MAX_REPOSITORIES} (isCapped says more were left unread; total says how many in all when the code host does). ` +
+          'Only the list is read. organization (and project for Azure DevOps) names where to look for a token that names none, checked as when a token is added; a token that names none and no organization is 400, and so is a revoked token. ' +
+          '503 with the reason when the code host cannot be read (the token refused, the code host down): never an empty list on an error.',
+        parameters: [
+          pathId('id', 'Token id'),
+          {name: API_QUERY.organization, in: 'query', description: 'Only for a token that names no organisation: the GitHub organisation, or the Azure DevOps organization', schema: text},
+          {name: API_QUERY.project, in: 'query', description: 'Azure DevOps, with organization: the project', schema: text},
+        ],
+        responses: {
+          200: json(
+            strict({
+              repositories: {type: 'array', maxItems: DISCOVERY_MAX_REPOSITORIES, items: ref('RepositoryChoice'), description: 'By name'},
+              isCapped: {type: 'boolean', description: `The code host has more than ${DISCOVERY_MAX_REPOSITORIES}: only the first are listed`},
+              total: {...nullable('integer'), description: 'How many in all, when the code host says (Azure DevOps does; GitHub only says that more follow)'},
+            }),
+            'Repositories',
+          ),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+          503: json(ref('Error'), 'The code host could not be read: the token refused, or the code host down or too slow'),
+        },
       },
     },
     '/api/apps/{id}/repository': {

@@ -127,9 +127,10 @@ export async function listCredentials(db: AppDatabase, workspaceId: string): Pro
 
 /**
  * [84] Where a token finds applications: a GitHub organisation, or an Azure DevOps organization and project. Both left
- * out (or blank): the token only links repositories, as before.
+ * out (or blank): the token only links repositories, as before. [113] Also checks the organisation an Admin names to
+ * list the repositories of a token that names none.
  */
-function validScope(provider: SourceProvider, input: {organization?: unknown; project?: unknown}): {organization: string | null; project: string | null} {
+export function validScope(provider: SourceProvider, input: {organization?: unknown; project?: unknown}): {organization: string | null; project: string | null} {
   const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
   if (blank(input.organization) && blank(input.project)) {
     return {organization: null, project: null};
@@ -169,7 +170,8 @@ export async function addCredential(
   return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
 }
 
-async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
+/** The workspace's token with this id (revoked or not), or a 404: another workspace's id reads as unknown. */
+export async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
   const [row] = isUuid(id) ? await db.select().from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), eq(sourceCredentials.id, id))) : [];
   if (!row) {
     throw new NotFoundError('Token not found');

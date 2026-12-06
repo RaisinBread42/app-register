@@ -29,6 +29,7 @@ import {
   type NotificationSettings,
   type PlannedEmail,
   type DependencyImport,
+  type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
   type StatusChangeInput,
@@ -609,6 +610,17 @@ export async function linkRepositoryAction(appId: string, input: {provider: Sour
   const result = await runAction(() => apiClient().linkRepository(appId, input));
   refreshApps();
   return result;
+}
+
+export type RepositoryChoicesResult = ActionResult & {choices?: RepositoryChoices};
+
+/** [113] The repositories a token can see, for the Repository field: read when the Admin asks, never stored or cached. */
+export async function listRepositoryChoicesAction(credentialId: string, scope: {organization?: string; project?: string}): Promise<RepositoryChoicesResult> {
+  let choices: RepositoryChoices | undefined;
+  const result = await runAction(async () => {
+    choices = await apiClient().listRepositoryChoices(credentialId, scope);
+  });
+  return {...result, choices};
 }
 
 export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {
