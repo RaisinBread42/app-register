@@ -805,6 +805,7 @@ export type EntityControl = {
   applicability: Applicability;
   rationale: string | null;
   isRationaleApproved: boolean;
+  decidedByUserId: string | null;
   decidedByName: string | null;
   approvedByName: string | null;
   owner: PersonRef | null;

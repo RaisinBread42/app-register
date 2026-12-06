@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, inArray} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull} from 'drizzle-orm';
 import {
   APPLICABILITIES,
   APPLICABILITY,
@@ -87,6 +87,8 @@ export type ControlView = {
   applicability: Applicability;
   rationale: string | null;
   isRationaleApproved: boolean;
+  /** Who decided applicability, so the screen can keep the approve action from them. */
+  decidedByUserId: string | null;
   decidedByName: string | null;
   approvedByName: string | null;
   owner: {id: string; name: string} | null;
@@ -180,28 +182,37 @@ export function changeSummaryText(changes: {change: PackChange}[], controlCount:
 }
 
 /** A control's status from the entity's decision on it and the state of its pack version. */
-function statusOf(control: ControlRow, pack: PackRow, decision: DecisionRow | undefined): Pick<ControlView, 'applicability' | 'rationale' | 'isRationaleApproved' | 'decidedByName' | 'approvedByName' | 'status'> {
+function statusOf(control: ControlRow, pack: PackRow, decision: DecisionRow | undefined): Pick<ControlView, 'applicability' | 'rationale' | 'isRationaleApproved' | 'decidedByUserId' | 'decidedByName' | 'approvedByName' | 'status'> {
   const isPackReviewed = pack.status !== PACK_STATUS.unreviewed;
+  // A row that only names an owner holds no decision: applicability is still undecided.
+  const decided = decision?.decidedAt ? decision : undefined;
   // A clause that asks for nothing is not applicable once a person has reviewed the pack's mapping, unless the entity decided otherwise.
-  const isNoObligation = control.coverage === CONTROL_COVERAGE.notApplicable && !decision;
-  const applicability = isNoObligation ? APPLICABILITY.notApplicable : (decision?.applicability ?? APPLICABILITY.pending);
-  const isRationaleApproved = isNoObligation ? isPackReviewed : decision?.approvedAt != null;
+  const isNoObligation = control.coverage === CONTROL_COVERAGE.notApplicable && !decided;
+  const applicability = isNoObligation ? APPLICABILITY.notApplicable : (decided?.applicability ?? APPLICABILITY.pending);
+  const isRationaleApproved = isNoObligation ? isPackReviewed : decided?.approvedAt != null;
   return {
     applicability,
-    rationale: isNoObligation ? NO_OBLIGATION_RATIONALE : (decision?.rationale ?? null),
+    rationale: isNoObligation ? NO_OBLIGATION_RATIONALE : (decided?.rationale ?? null),
     isRationaleApproved: applicability === APPLICABILITY.notApplicable && isRationaleApproved,
-    decidedByName: isNoObligation ? null : (decision?.decidedByName ?? null),
-    approvedByName: isNoObligation ? (isPackReviewed ? pack.reviewedByName : null) : (decision?.approvedByName ?? null),
+    decidedByUserId: isNoObligation ? null : (decided?.decidedByUserId ?? null),
+    decidedByName: isNoObligation ? null : (decided?.decidedByName ?? null),
+    approvedByName: isNoObligation ? (isPackReviewed ? pack.reviewedByName : null) : (decided?.approvedByName ?? null),
     status: controlStatus({applicability, isRationaleApproved, isFailed: false, isOverdue: false, evidence: EVIDENCE_STATE.missing, isReviewed: false}),
   };
 }
 
-/** For each pack, the version the Controls tab shows: the active one, else the latest loaded. */
-function shownVersions(packs: PackRow[]): PackRow[] {
-  return PACK_KEYS.flatMap((key) => {
+/**
+ * For each pack the entity's licence takes, the versions the Controls tab shows: the in-force one (the active version,
+ * else the latest loaded) and the latest preview, listed apart. A pack the licence excludes is left out (T01), though
+ * its versions and decisions are kept.
+ */
+function shownVersions(packs: PackRow[], excludedKeys: string[]): PackRow[] {
+  return PACK_KEYS.filter((key) => !excludedKeys.includes(key)).flatMap((key) => {
     const versions = packs.filter((pack) => pack.packKey === key);
-    const shown = versions.find((pack) => pack.status === PACK_STATUS.active) ?? versions[0];
-    return shown ? [shown] : [];
+    const inForce = versions.filter((pack) => !pack.isPreview);
+    const shown = inForce.find((pack) => pack.status === PACK_STATUS.active) ?? inForce[0];
+    const preview = versions.find((pack) => pack.isPreview);
+    return [shown, preview].filter((pack) => pack !== undefined);
   });
 }
 
@@ -220,7 +231,10 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
     .from(controlPacks)
     .where(and(eq(controlPacks.workspaceId, workspaceId), eq(controlPacks.entityId, entityId)))
     .orderBy(asc(controlPacks.packKey), desc(controlPacks.version));
-  const shown = shownVersions(packs);
+  const excludedKeys = Object.values(definitions)
+    .filter((definition) => definition.excludedLicenceTypes.includes(entity.licenceType))
+    .map((definition) => definition.key);
+  const shown = shownVersions(packs, excludedKeys);
   const ids = packs.map((pack) => pack.id);
   const [controls, changes, decisions] = await Promise.all([
     ids.length ? db.select().from(packControls).where(and(eq(packControls.workspaceId, workspaceId), inArray(packControls.packId, ids))) : [],
@@ -279,7 +293,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
       isPreview: definition.isPreview,
       isExcluded: definition.excludedLicenceTypes.includes(entity.licenceType),
       exclusionNote: definition.exclusionNote,
-      loadedVersion: packs.find((pack) => pack.packKey === definition.key)?.version ?? null,
+      loadedVersion: packs.find((pack) => pack.packKey === definition.key && pack.isPreview === definition.isPreview)?.version ?? null,
     })),
   };
 }
@@ -325,13 +339,13 @@ export async function loadControlPack(
     if (definition.excludedLicenceTypes.includes(entity.licenceType)) {
       throw new ValidationError(`This pack does not apply to this entity's licence. ${definition.exclusionNote}`);
     }
-    const [latest] = await tx
-      .select({version: controlPacks.version})
+    // T13: a preview's version number never blocks loading an in-force version, nor the other way round.
+    const loaded = await tx
+      .select({version: controlPacks.version, isPreview: controlPacks.isPreview})
       .from(controlPacks)
-      .where(and(eq(controlPacks.entityId, entityId), eq(controlPacks.packKey, definition.key)))
-      .orderBy(desc(controlPacks.version))
-      .limit(1);
-    if (latest && latest.version >= definition.version) {
+      .where(and(eq(controlPacks.entityId, entityId), eq(controlPacks.packKey, definition.key)));
+    const isLoaded = loaded.some((pack) => pack.version === definition.version || (pack.isPreview === definition.isPreview && pack.version > definition.version));
+    if (isLoaded) {
       throw new ValidationError(`Version ${definition.version} of this pack is already loaded`);
     }
     await tx.insert(controlPacks).values({id, workspaceId, entityId, packKey: definition.key, version: definition.version, title: definition.title, isPreview: definition.isPreview, createdAt: now});
@@ -429,6 +443,14 @@ export async function publishControlPack(
       .update(controlPacks)
       .set({status: PACK_STATUS.active, publishedByUserId: publisher.userId, publishedByName: publisher.name, publishedAt: now, changeSummary: summary})
       .where(eq(controlPacks.id, packId));
+    // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale.
+    const changedRefs = changes.filter((change) => change.change === PACK_CHANGE.changed).map((change) => change.controlRef);
+    if (changedRefs.length > 0) {
+      await tx
+        .update(entityControls)
+        .set({approvedByUserId: null, approvedByName: null, approvedAt: null, updatedAt: now})
+        .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, changedRefs)));
+    }
     if (changes.length > 0) {
       await tx.insert(packChanges).values(changes.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
     }
@@ -440,10 +462,13 @@ export async function publishControlPack(
   return getControlPack(db, workspaceId, entityId, packId);
 }
 
-/** The controls that ask for something and that nobody has decided on yet become applicable, decided by the publisher. */
+/**
+ * The controls that ask for something and that nobody has decided on yet become applicable, decided by the publisher.
+ * A clause the pack leaves to a per-entity decision (coverage pending) is not marked.
+ */
 async function markApplicable(tx: AppDatabase, workspaceId: string, entityId: string, controls: ControlRow[], publisher: {userId: string; name: string}, now: Date): Promise<void> {
   const rows = controls
-    .filter((control) => control.coverage !== CONTROL_COVERAGE.notApplicable)
+    .filter((control) => control.coverage === CONTROL_COVERAGE.nativeWorkflow || control.coverage === CONTROL_COVERAGE.externalEvidence)
     .map((control) => ({
       id: newId(),
       workspaceId,
@@ -457,7 +482,14 @@ async function markApplicable(tx: AppDatabase, workspaceId: string, entityId: st
       updatedAt: now,
     }));
   if (rows.length > 0) {
-    await tx.insert(entityControls).values(rows).onConflictDoNothing({target: [entityControls.entityId, entityControls.controlRef]});
+    await tx
+      .insert(entityControls)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [entityControls.entityId, entityControls.controlRef],
+        set: {applicability: APPLICABILITY.applicable, decidedByUserId: publisher.userId, decidedByName: publisher.name, decidedAt: now, updatedAt: now},
+        setWhere: isNull(entityControls.decidedAt),
+      });
   }
 }
 
@@ -545,7 +577,12 @@ export async function updateEntityControl(
       throw new ValidationError('Rationale: say why this control does not apply to the entity');
     }
     const owner = input.ownerUserId === undefined ? (current?.ownerUserId ?? null) : await ownerId(tx, workspaceId, input.ownerUserId);
-    const isDecisionChanged = applicability !== current?.applicability || rationale !== (current?.rationale ?? null);
+    // Only applicability or a rationale sent makes a decision: an owner alone leaves applicability undecided.
+    const isDecisionSent = input.applicability !== undefined || (input.rationale !== undefined && current?.decidedAt != null);
+    const isDecisionChanged = isDecisionSent && (!current?.decidedAt || applicability !== current.applicability || rationale !== (current.rationale ?? null));
+    if (isDecisionChanged && applicability === APPLICABILITY.notApplicable && !actor.userId) {
+      throw new ForbiddenError('Only a person signed in to App Register can mark a control not applicable: a script or an API key cannot');
+    }
     const changed = [isDecisionChanged && 'applicability', owner !== (current?.ownerUserId ?? null) && 'owner'].filter(Boolean);
     if (changed.length === 0) {
       return;
@@ -556,12 +593,13 @@ export async function updateEntityControl(
     if (current) {
       await tx.update(entityControls).set({...decision, ownerUserId: owner, updatedAt: now}).where(eq(entityControls.id, current.id));
     } else {
-      await tx.insert(entityControls).values({id: newId(), workspaceId, entityId, controlRef: control.controlRef, applicability, ...decision, ownerUserId: owner, createdAt: now, updatedAt: now});
+      // An owner-only row keeps applicability pending with no decidedAt, which reads as undecided.
+      await tx.insert(entityControls).values({id: newId(), workspaceId, entityId, controlRef: control.controlRef, applicability: isDecisionChanged ? applicability : APPLICABILITY.pending, ...decision, ownerUserId: owner, createdAt: now, updatedAt: now});
     }
     await recordEvent(
       tx,
       workspaceId,
-      {action: AUDIT_ACTION.controlChanged, subjectKind: AUDIT_SUBJECT.entityControl, subjectId: controlId, fromValue: current?.applicability ?? null, toValue: applicability, note: changed.join(', ')},
+      {action: AUDIT_ACTION.controlChanged, subjectKind: AUDIT_SUBJECT.entityControl, subjectId: controlId, fromValue: current?.applicability ?? null, toValue: isDecisionChanged ? applicability : (current?.applicability ?? null), note: changed.join(', ')},
       actor,
       now,
     );
@@ -591,6 +629,9 @@ export async function approveEntityControl(db: AppDatabase, workspaceId: string,
     }
     if (current.decidedByUserId === approver.userId) {
       throw new ForbiddenError('You wrote this rationale: someone else must approve it');
+    }
+    if (!current.decidedByUserId) {
+      throw new ForbiddenError('Nobody signed in stands behind this rationale any more: mark the control not applicable again first');
     }
     await tx.update(entityControls).set({approvedByUserId: approver.userId, approvedByName: approver.name, approvedAt: now, updatedAt: now}).where(eq(entityControls.id, current.id));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.controlApproved, subjectKind: AUDIT_SUBJECT.entityControl, subjectId: controlId, toValue: APPLICABILITY.notApplicable}, actor, now);

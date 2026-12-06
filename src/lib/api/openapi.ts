@@ -759,6 +759,7 @@ const schemas = {
     applicability: {type: 'string', enum: [...APPLICABILITIES]},
     rationale: nullable('string'),
     isRationaleApproved: {type: 'boolean', description: 'Not applicable counts only once approved'},
+    decidedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Who decided applicability; they cannot approve their own rationale'},
     decidedByName: nullable('string'),
     approvedByName: nullable('string'),
     owner: {oneOf: [personRef, {type: 'null'}], description: 'Null until someone owns it: a gap'},

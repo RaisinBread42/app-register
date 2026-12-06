@@ -2,12 +2,12 @@ source_id,clause_ref,control_id,feature_id,test_ids,evidence_type,cadence,cadenc
 R1v2,1.1,CIMA-R1-1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,1.2,CIMA-R1-1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,2.1,CIMA-R1-2.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,2.2,CIMA-R1-2.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,2.2,CIMA-R1-2.2,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
 R1v2,3.1,CIMA-R1-3.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,3.2,CIMA-R1-3.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,3.3,CIMA-R1-3.3,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,3.4,CIMA-R1-3.4,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,3.5,CIMA-R1-3.5,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,3.2,CIMA-R1-3.2,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
+R1v2,3.3,CIMA-R1-3.3,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,3.4,CIMA-R1-3.4,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
+R1v2,3.5,CIMA-R1-3.5,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
 R1v2,4.1,CIMA-R1-4.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,4.1.1,CIMA-R1-4.1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,4.1.2,CIMA-R1-4.1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
@@ -24,7 +24,7 @@ R1v2,4.1.12,CIMA-R1-4.1.12,F01,T01,"None: the clause defines terms, sets scope o
 R1v2,4.1.13,CIMA-R1-4.1.13,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,4.1.14,CIMA-R1-4.1.14,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,4.1.15,CIMA-R1-4.1.15,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R1v2,4.1.16,CIMA-R1-4.1.16,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R1v2,4.1.16,CIMA-R1-4.1.16,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
 R1v2,4.1.17,CIMA-R1-4.1.17,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R1v2,5.1.1,CIMA-R1-5.1.1,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
 R1v2,5.1.2,CIMA-R1-5.1.2,F06,T06,Annual self-assessment with the governing body decision and supporting documents,annual,R2 5.3,native_workflow
@@ -48,9 +48,9 @@ R1v2,9.1,CIMA-R1-9.1,F01,T01,"None: the clause defines terms, sets scope or expl
 R2,1.1,CIMA-R2-1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R2,1.2,CIMA-R2-1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R2,2.1,CIMA-R2-2.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R2,2.2,CIMA-R2-2.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,2.2,CIMA-R2-2.2,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
 R2,3.1,CIMA-R2-3.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
-R2,3.2,CIMA-R2-3.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
+R2,3.2,CIMA-R2-3.2,F01,T01,"Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",none,policy,pending
 R2,4.1,CIMA-R2-4.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R2,4.1.1,CIMA-R2-4.1.1,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable
 R2,4.1.2,CIMA-R2-4.1.2,F01,T01,"None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",none,policy,not_applicable

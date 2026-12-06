@@ -26,6 +26,7 @@ export default async function CimaControlsPage({params}: {params: Promise<{entit
       mayApprove={isOpen && mayOnEntity(ENTITY_ACTION.approve, entity.myRole, isAdmin)}
       mayManage={mayManage}
       owners={members}
+      userId={user?.id ?? null}
       keys={{load: crypto.randomUUID(), review: crypto.randomUUID(), publish: crypto.randomUUID(), change: keysFor(view.controls), approve: keysFor(view.controls)}}
     />
   );

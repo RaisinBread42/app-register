@@ -66,11 +66,13 @@ test('an Admin loads the CIMA pack, reviews its source mapping and publishes it;
   await change.getByRole('button', {name: 'Save'}).click();
   await expect(change).toBeHidden();
   await expect(drawer.getByText('Not yet: someone else must approve it')).toBeVisible();
+  // The person who decided never sees the approve action on their own rationale.
+  await expect(drawer.getByRole('button', {name: 'Approve rationale'})).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   await page.goto(overview);
   await expect(page.getByRole('heading', {level: 3, name: '0%'})).toBeVisible();
-  await expect(page.getByText(/0 of \d+ applicable controls verified\. 1 still to decide whether they apply\./)).toBeVisible();
+  await expect(page.getByText(/0 of \d+ applicable controls verified\. \d+ still to decide whether they apply\./)).toBeVisible();
 
   for (const [path, shot] of [
     [`${overview}/controls`, 'cima-controls'],
@@ -82,4 +84,12 @@ test('an Admin loads the CIMA pack, reviews its source mapping and publishes it;
     await expectNoAxeViolations(page);
     await captureAtAllWidths(page, shot);
   }
+
+  // [115] The app follows the system's dark setting: both screens pass axe in dark too.
+  await page.emulateMedia({colorScheme: 'dark'});
+  for (const path of [`${overview}/controls`, overview]) {
+    await page.goto(path);
+    await expectNoAxeViolations(page);
+  }
+  await page.emulateMedia({colorScheme: 'light'});
 });

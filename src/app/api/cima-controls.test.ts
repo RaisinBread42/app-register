@@ -135,9 +135,12 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     const packId = await activate();
     const view = await controls();
     expect(view.packs[0]).toMatchObject({id: packId, status: PACK_STATUS.active, changeSummary: `First version: ${CIMA_CYBER_2023.controls.length} controls`});
-    const obligations = CIMA_CYBER_2023.controls.filter((row) => row.coverage !== CONTROL_COVERAGE.notApplicable).length;
-    // No evidence is recorded yet: every applicable control is a gap, so readiness is 0%, never a pass.
-    expect(view.readiness).toMatchObject({applicable: obligations, verified: 0, pendingApplicability: 0, percent: 0, isFullyReady: false});
+    const obligations = CIMA_CYBER_2023.controls.filter((row) => row.coverage === CONTROL_COVERAGE.nativeWorkflow || row.coverage === CONTROL_COVERAGE.externalEvidence).length;
+    const toDecide = CIMA_CYBER_2023.controls.filter((row) => row.coverage === CONTROL_COVERAGE.pending).length;
+    // No evidence is recorded yet: every applicable control is a gap, so readiness is 0%, never a pass. A clause the pack
+    // leaves to the entity (it says must or should but may not apply) waits for a decision.
+    expect(view.readiness).toMatchObject({applicable: obligations, verified: 0, pendingApplicability: toDecide, percent: 0, isFullyReady: false});
+    expect((await control('CIMA-R1-3.5')).status).toBe(CONTROL_STATUS.pendingApplicability);
     expect(view.readiness.byStatus[CONTROL_STATUS.missingEvidence]).toBe(obligations);
     expect((await control('CIMA-R1-4.1.1')).status).toBe(CONTROL_STATUS.notApplicable);
   });
@@ -201,11 +204,11 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     await activate();
     const target = await control('CIMA-R1-6.2.1');
     const url = `${base()}/controls/${target.id}`;
+    const pendingBefore = (await controls()).readiness.pendingApplicability;
     expect((await callApi(tokens.contributor, 'PATCH', url, {body: {applicability: APPLICABILITY.notApplicable}})).status).toBe(400);
     const marked = await callApi(tokens.contributor, 'PATCH', url, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}});
-    expect(marked.body.control).toMatchObject({status: CONTROL_STATUS.pendingApplicability, isRationaleApproved: false, decidedByName: 'Casey Contributor'});
-    const pending = (await controls()).readiness.pendingApplicability;
-    expect(pending).toBe(1);
+    expect(marked.body.control).toMatchObject({status: CONTROL_STATUS.pendingApplicability, isRationaleApproved: false, decidedByName: 'Casey Contributor', decidedByUserId: userIds.contributor});
+    expect((await controls()).readiness.pendingApplicability).toBe(pendingBefore + 1);
     // The owner marks another control not applicable and cannot approve their own rationale.
     const own = await control('CIMA-R1-6.3.1');
     await callApi(tokens.owner, 'PATCH', `${base()}/controls/${own.id}`, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}});
@@ -237,6 +240,71 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     expect(pack).toMatchObject({reviewedByUserId: userIds.owner, reviewedByName: REMOVED_PERSON_NAME, publishedByUserId: userIds.owner, publishedByName: REMOVED_PERSON_NAME});
     const [decision] = await t.db.select().from(entityControls).where(eq(entityControls.controlRef, target.controlRef));
     expect(decision).toMatchObject({decidedByUserId: userIds.contributor, decidedByName: REMOVED_PERSON_NAME, approvedByUserId: userIds.reviewer, approvedByName: REMOVED_PERSON_NAME});
+  });
+
+  it('AC3: setting only the owner of a control records no applicability decision: a no-obligation clause stays not applicable and publishing still marks an obligation applicable', async () => {
+    const packId = (await load()).body.pack.id;
+    const definition = await control('CIMA-R1-1.1');
+    const obligation = await control('CIMA-R1-6.5.1');
+    for (const target of [definition, obligation]) {
+      expect((await callApi(tokens.owner, 'PATCH', `${base()}/controls/${target.id}`, {body: {ownerUserId: userIds.contributor}})).status).toBe(200);
+    }
+    expect((await review(packId)).status).toBe(200);
+    expect((await publish(packId, tokens.owner, {markObligationsApplicable: true})).status).toBe(200);
+    expect(await control('CIMA-R1-1.1')).toMatchObject({applicability: APPLICABILITY.notApplicable, status: CONTROL_STATUS.notApplicable, owner: {id: userIds.contributor, name: 'Casey Contributor'}});
+    expect(await control('CIMA-R1-6.5.1')).toMatchObject({applicability: APPLICABILITY.applicable, status: CONTROL_STATUS.missingEvidence});
+    const before = (await controls()).readiness;
+    const owned = await callApi(tokens.owner, 'PATCH', `${base()}/controls/${definition.id}`, {body: {ownerUserId: userIds.reviewer}});
+    expect(owned.body.control).toMatchObject({applicability: APPLICABILITY.notApplicable, status: CONTROL_STATUS.notApplicable, decidedByName: null});
+    expect((await controls()).readiness).toEqual(before);
+  });
+
+  it('AC3: only a person signed in can mark a control not applicable; an API key is refused, though it may still set the owner or mark one applicable', async () => {
+    await activate();
+    const target = await control('CIMA-R1-6.2.1');
+    const url = `${base()}/controls/${target.id}`;
+    expect((await callApi(keyA, 'PATCH', url, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}})).status).toBe(403);
+    expect((await callApi(keyA, 'PATCH', url, {body: {ownerUserId: userIds.owner}})).status).toBe(200);
+    expect((await callApi(keyA, 'PATCH', url, {body: {applicability: APPLICABILITY.applicable}})).body.control.applicability).toBe(APPLICABILITY.applicable);
+    expect((await control('CIMA-R1-6.2.1')).status).toBe(CONTROL_STATUS.missingEvidence);
+  });
+
+  it('T01: an entity whose licence becomes a regulated mutual fund leaves the cybersecurity pack out of its readiness and Controls table, and keeps its history', async () => {
+    await activate();
+    await callApi(tokens.contributor, 'PATCH', `${base()}/controls/${(await control('CIMA-R1-6.2.1')).id}`, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}});
+    expect((await callApi(tokens.owner, 'PATCH', base(), {body: {licenceType: LICENCE_TYPE.mutualFund}})).status).toBe(200);
+    const view = await controls();
+    expect(view.available[0].isExcluded).toBe(true);
+    expect(view.controls).toEqual([]);
+    expect(view.readiness).toMatchObject({applicable: 0, pendingApplicability: 0, percent: null});
+    expect(view.packs.map((pack: {status: string}) => pack.status)).toEqual([PACK_STATUS.active]);
+    expect((await t.db.select().from(entityControls).where(eq(entityControls.controlRef, 'CIMA-R1-6.2.1')))[0]).toMatchObject({rationale: NA_RATIONALE});
+  });
+
+  it('T01: a clause whose text changed in the new version needs a fresh approval of its not-applicable rationale', async () => {
+    await activate();
+    const target = await control('CIMA-R1-6.2.1');
+    await callApi(tokens.contributor, 'PATCH', `${base()}/controls/${target.id}`, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}});
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/controls/${target.id}/approve`)).body.control.status).toBe(CONTROL_STATUS.notApplicable);
+    const v2: PackDefinition = {
+      ...CIMA_CYBER_2023,
+      version: 2,
+      controls: CIMA_CYBER_2023.controls.map((row) => (row.controlRef === 'CIMA-R1-6.2.1' ? {...row, clauseText: `${row.clauseText} This now also applies to every standalone entity.`} : row)),
+    };
+    const definitions = {[PACK_KEY.cimaCyber2023]: v2};
+    const owner = {userId: userIds.owner, isTenantAdmin: false};
+    const actor = userActor('Olive Owner', userIds.owner);
+    const loaded = await loadControlPack(t.db, workspaceA, harbour, {packKey: PACK_KEY.cimaCyber2023}, actor, owner, new Date(), definitions);
+    await reviewControlPack(t.db, workspaceA, harbour, loaded.id, {note: REVIEW_NOTE}, actor, owner);
+    const published = await publishControlPack(t.db, workspaceA, harbour, loaded.id, {}, actor, owner, new Date(), definitions);
+    expect(published.changes).toEqual([{controlRef: 'CIMA-R1-6.2.1', change: PACK_CHANGE.changed}]);
+    const view = await listEntityControls(t.db, workspaceA, harbour, definitions);
+    expect(view.controls.find((row) => row.controlRef === 'CIMA-R1-6.2.1')).toMatchObject({
+      applicability: APPLICABILITY.notApplicable,
+      rationale: NA_RATIONALE,
+      approvedByName: null,
+      status: CONTROL_STATUS.pendingApplicability,
+    });
   });
 
   it('AC5: only a compliance owner or an Admin reviews and publishes, signed in; the reviewer and date are kept, and no script result approves itself', async () => {
@@ -306,6 +374,20 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     expect((await callApi(tokens.owner, 'PATCH', `${base()}/controls/${target.id}`, {body: {ownerUserId: newId()}})).status).toBe(400);
     const owned = await callApi(tokens.owner, 'PATCH', `${base()}/controls/${target.id}`, {body: {ownerUserId: userIds.contributor}});
     expect(owned.body.control.owner).toEqual({id: userIds.contributor, name: 'Casey Contributor'});
+  });
+
+  it("T13: a preview's version number does not block loading the in-force version, and its controls are listed apart and never counted", async () => {
+    const preview: PackDefinition = {...CIMA_CYBER_2023, version: 2, isPreview: true, title: 'Proposed changes (October 2026 consultation)'};
+    const owner = {userId: userIds.owner, isTenantAdmin: false};
+    const actor = userActor('Olive Owner', userIds.owner);
+    await loadControlPack(t.db, workspaceA, harbour, {packKey: PACK_KEY.cimaCyber2023}, actor, owner, new Date(), {[PACK_KEY.cimaCyber2023]: preview});
+    const packId = await activate();
+    const view = await controls();
+    expect(view.packs.find((pack: {id: string}) => pack.id === packId)).toMatchObject({version: 1, status: PACK_STATUS.active});
+    const inForce = view.controls.filter((row: {isPreview: boolean}) => !row.isPreview);
+    expect(inForce).toHaveLength(CIMA_CYBER_2023.controls.length);
+    expect(view.controls.filter((row: {isPreview: boolean}) => row.isPreview)).toHaveLength(CIMA_CYBER_2023.controls.length);
+    expect(view.readiness.applicable + view.readiness.pendingApplicability + view.readiness.byStatus[CONTROL_STATUS.notApplicable]).toBe(CIMA_CYBER_2023.controls.length);
   });
 
   it('edge: the same version cannot be loaded twice, and an archived entity refuses every control change', async () => {

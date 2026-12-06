@@ -81,8 +81,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]
@@ -125,8 +125,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]
@@ -144,13 +144,13 @@
   "clauseText": "Regulated entities must ensure that services offered to clients are not carried out in such a way that compromises the confidentiality, integrity and availability of clients’ data or the regulated entities’ systems, where applicable. Regulated entities should apply this Rule and consider the corresponding Statement of Guidance (“SOG”) – Cybersecurity for Regulated Entities, where applicable, to ensure that there is a suitable and robust cybersecurity framework in place.",
   "classification": "rule",
   "obligationType": "scope",
-  "featureId": "F01",
-  "cadence": "none",
-  "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "featureId": "F06",
+  "cadence": "annual",
+  "cadenceBasis": "R2 5.3",
+  "requiredEvidence": "Annual self-assessment with the governing body decision and supporting documents",
+  "coverage": "native_workflow",
   "testIds": [
-   "T01"
+   "T06"
   ]
  },
  {
@@ -166,13 +166,13 @@
   "clauseText": "Regulated entities such as Class ‘B’, ‘C’ and ‘D’ insurers that are fully managed by a licensed insurance manager are only required to comply with Rule 6.3. Insurance Managers must ensure that the cybersecurity framework implemented in respect of insurers that they manage is commensurate with the size, complexity, structure, nature of business and risk profile of the operations of the said insurers and meets their specific needs and risk tolerance.",
   "classification": "rule",
   "obligationType": "scope",
-  "featureId": "F01",
-  "cadence": "none",
-  "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "featureId": "F06",
+  "cadence": "annual",
+  "cadenceBasis": "R2 5.3",
+  "requiredEvidence": "Annual self-assessment with the governing body decision and supporting documents",
+  "coverage": "native_workflow",
   "testIds": [
-   "T01"
+   "T06"
   ]
  },
  {
@@ -191,8 +191,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]
@@ -565,8 +565,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]
@@ -1093,8 +1093,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]
@@ -1137,8 +1137,8 @@
   "featureId": "F01",
   "cadence": "none",
   "cadenceBasis": "policy",
-  "requiredEvidence": "None: the clause defines terms, sets scope or explains the instrument, and asks for no evidence",
-  "coverage": "not_applicable",
+  "requiredEvidence": "Decide per entity: the clause uses obligation words, so it is never assumed to ask for nothing",
+  "coverage": "pending",
   "testIds": [
    "T01"
   ]

@@ -53,6 +53,8 @@ type Props = {
   mayManage: boolean;
   /** The people with a role on the entity, who can own a control. */
   owners: PersonRef[];
+  /** The signed-in person: they never see the approve action on a rationale they decided. */
+  userId: string | null;
   keys: {load: string; review: string; publish: string; change: Record<string, string>; approve: Record<string, string>};
 };
 
@@ -81,7 +83,7 @@ function matches(control: EntityControl, query: string): boolean {
  * every control with its source and status, filtered and searched, each opening its source clause and its evidence.
  * Colour means state; a preview pack carries a draft watermark and is never counted.
  */
-export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, owners, keys}: Props) {
+export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, owners, userId, keys}: Props) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>(ANY);
   const [source, setSource] = useState<string>(ANY);
@@ -92,43 +94,33 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
   );
   const open = view.controls.find((control) => control.id === openId) ?? null;
   const isFiltered = query !== '' || status !== ANY || source !== ANY;
+  const inForce = view.controls.filter((control) => !control.isPreview);
+  const preview = view.controls.filter((control) => control.isPreview);
+  const table = (label: string, all: EntityControl[]) => (
+    <ControlsTable label={label} controls={shown.filter((control) => all.includes(control))} isFiltered={isFiltered} onOpen={setOpenId} />
+  );
 
   return (
     <VStack gap={6}>
       <PackPanel entity={entity} view={view} mayManage={mayManage} keys={keys} />
       {view.controls.length > 0 && (
-        <PanelCard title="Controls" subtitle={`${shown.length} of ${view.controls.length} · readiness ${readinessFigure(view.readiness)}: ${readinessLine(view.readiness)}`} isFlush>
-          <HStack gap={3} wrap="wrap" paddingInline={5} paddingBlockEnd={3}>
-            <TextInput label="Search controls" isLabelHidden type="search" placeholder="Search by clause, heading or words" value={query} onChange={setQuery} />
-            <Selector label="Status" isLabelHidden options={STATUS_FILTERS} value={status} onChange={(value) => setStatus(value ?? ANY)} />
-            <Selector label="Source" isLabelHidden options={SOURCE_FILTERS} value={source} onChange={(value) => setSource(value ?? ANY)} />
-          </HStack>
-          <Table
-            aria-label="Controls"
-            data={shown}
-            idKey="id"
-            emptyState={<EmptyState title={isFiltered ? 'No control matches these filters' : 'No controls'} isCompact />}
-            columns={[
-              {
-                key: 'control',
-                header: 'Control',
-                width: proportional(3, {minWidth: 200}),
-                renderCell: (control: EntityControl) => (
-                  <VStack gap={0.5}>
-                    <Link href={`?control=${encodeURIComponent(control.id)}`} onClick={(event) => (event.preventDefault(), setOpenId(control.id))}>
-                      {`${clauseLabel(control)} · ${control.clauseHeading}`}
-                    </Link>
-                    <Text type="supporting" color="secondary">
-                      {control.controlRef}
-                    </Text>
-                  </VStack>
-                ),
-              },
-              {key: 'source', header: 'Source', renderCell: (control: EntityControl) => `${control.docTitle}, ${control.docVersion}`},
-              {key: 'owner', header: 'Owner', renderCell: (control: EntityControl) => control.owner?.name ?? NOT_SET},
-              {key: 'status', header: 'Status', renderCell: (control: EntityControl) => <StatusCell status={control.status} />},
-            ]}
-          />
+        <HStack gap={3} wrap="wrap">
+          <TextInput label="Search controls" isLabelHidden type="search" placeholder="Search by clause, heading or words" value={query} onChange={setQuery} />
+          <Selector label="Status" isLabelHidden options={STATUS_FILTERS} value={status} onChange={(value) => setStatus(value ?? ANY)} />
+          <Selector label="Source" isLabelHidden options={SOURCE_FILTERS} value={source} onChange={(value) => setSource(value ?? ANY)} />
+        </HStack>
+      )}
+      {inForce.length > 0 && (
+        <PanelCard title="Controls" subtitle={`${shown.filter((control) => !control.isPreview).length} of ${inForce.length} · readiness ${readinessFigure(view.readiness)}: ${readinessLine(view.readiness)}`} isFlush>
+          {table('Controls', inForce)}
+        </PanelCard>
+      )}
+      {preview.length > 0 && (
+        <PanelCard title={`Draft preview: version ${preview[0].packVersion}`} subtitle={`${preview.length} proposed controls, not in force`} isFlush>
+          <VStack gap={3}>
+            <Banner status="warning" title="Draft: proposed changes, not in force" description="These controls are shown for planning only. They are left out of readiness and set no deadlines." collapsible={false} />
+            {table('Draft preview controls', preview)}
+          </VStack>
         </PanelCard>
       )}
       {open && (
@@ -138,6 +130,7 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
           control={open}
           mayRecord={mayRecord}
           mayApprove={mayApprove}
+          userId={userId}
           owners={owners}
           changeKey={keys.change[open.id]}
           approveKey={keys.approve[open.id]}
@@ -145,6 +138,38 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
         />
       )}
     </VStack>
+  );
+}
+
+/** Controls in rows, each opening its drawer: the in-force version and a draft preview each get one. */
+function ControlsTable({label, controls, isFiltered, onOpen}: {label: string; controls: EntityControl[]; isFiltered: boolean; onOpen: (id: string) => void}) {
+  return (
+    <Table
+      aria-label={label}
+      data={controls}
+      idKey="id"
+      emptyState={<EmptyState title={isFiltered ? 'No control matches these filters' : 'No controls'} isCompact />}
+      columns={[
+        {
+          key: 'control',
+          header: 'Control',
+          width: proportional(3, {minWidth: 200}),
+          renderCell: (control: EntityControl) => (
+            <VStack gap={0.5}>
+              <Link href={`?control=${encodeURIComponent(control.id)}`} onClick={(event) => (event.preventDefault(), onOpen(control.id))}>
+                {`${clauseLabel(control)} · ${control.clauseHeading}`}
+              </Link>
+              <Text type="supporting" color="secondary">
+                {control.controlRef}
+              </Text>
+            </VStack>
+          ),
+        },
+        {key: 'source', header: 'Source', renderCell: (control: EntityControl) => `${control.docTitle}, ${control.docVersion}`},
+        {key: 'owner', header: 'Owner', renderCell: (control: EntityControl) => control.owner?.name ?? NOT_SET},
+        {key: 'status', header: 'Status', renderCell: (control: EntityControl) => <StatusCell status={control.status} />},
+      ]}
+    />
   );
 }
 
@@ -194,7 +219,7 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
   return (
     <PanelCard title={latest.title} subtitle={`Version ${latest.version} · ${PACK_STATUS_LABEL[latest.status]}`} action={action}>
       <VStack gap={3}>
-        {latest.isPreview && <Banner status="warning" title="Draft: proposed changes, not in force" description="These controls are shown for planning only. They are left out of readiness and set no deadlines." collapsible={false} />}
+        {latest.isPreview && <Banner status="warning" title="Draft: proposed changes, not in force" description="This version is a proposal: it can be reviewed but never published or counted." collapsible={false} />}
         {latest.status === PACK_STATUS.unreviewed && (
           <Banner status="warning" title="Not active until reviewed" description="The source mapping was drafted by the AI build. A compliance owner or an Admin checks each clause's mapping, then publishes the version." collapsible={false} />
         )}
@@ -204,7 +229,7 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
           {latest.reviewNote && <MetadataListItem label="Review note">{latest.reviewNote}</MetadataListItem>}
           <MetadataListItem label="Published">{latest.publishedByName ? `By ${latest.publishedByName} on ${day(latest.publishedAt)}` : 'Not published'}</MetadataListItem>
           {active?.changeSummary && <MetadataListItem label="Changes in this version">{active.changeSummary}</MetadataListItem>}
-          {active && active.id !== latest.id && <MetadataListItem label="Active version">{`Version ${active.version}, until version ${latest.version} is published`}</MetadataListItem>}
+          {active && active.id !== latest.id && !latest.isPreview && <MetadataListItem label="Active version">{`Version ${active.version}, until version ${latest.version} is published`}</MetadataListItem>}
         </MetadataList>
       </VStack>
       <EditDialog
@@ -250,6 +275,7 @@ type DrawerProps = {
   control: EntityControl;
   mayRecord: boolean;
   mayApprove: boolean;
+  userId: string | null;
   owners: PersonRef[];
   changeKey: string;
   approveKey: string;
@@ -257,7 +283,7 @@ type DrawerProps = {
 };
 
 /** One control: its status, the source clause as written, its mapping and evidence, then whether it applies and who owns it. */
-function ControlDrawer({entityId, control, mayRecord, mayApprove, owners, changeKey, approveKey, onClose}: DrawerProps) {
+function ControlDrawer({entityId, control, mayRecord, mayApprove, userId, owners, changeKey, approveKey, onClose}: DrawerProps) {
   const [isEditing, setEditing] = useState(false);
   const [applicability, setApplicability] = useState<Applicability>(control.applicability);
   const [rationale, setRationale] = useState(control.rationale ?? '');
@@ -265,7 +291,15 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, owners, change
   const save = useAction();
   const approve = useAction();
   const needsRationale = applicability === APPLICABILITY.notApplicable && rationale.trim() === '';
-  const mayApproveThis = mayApprove && control.applicability === APPLICABILITY.notApplicable && !control.isRationaleApproved && control.decidedByName !== null;
+  const mayApproveThis =
+    mayApprove && control.applicability === APPLICABILITY.notApplicable && !control.isRationaleApproved && control.decidedByUserId !== null && control.decidedByUserId !== userId;
+  // Only what changed is sent: setting an owner alone must not record an applicability decision.
+  const isDecisionChanged = applicability !== control.applicability || (applicability === APPLICABILITY.notApplicable && rationale.trim() !== (control.rationale ?? ''));
+  const isOwnerChanged = ownerId !== (control.owner?.id ?? null);
+  const changes = {
+    ...(isDecisionChanged ? {applicability, ...(applicability === APPLICABILITY.notApplicable ? {rationale: rationale.trim()} : {})} : {}),
+    ...(isOwnerChanged ? {ownerUserId: ownerId} : {}),
+  };
 
   return (
     <Drawer isOpen onOpenChange={(isOpen) => !isOpen && onClose()} label={`${clauseLabel(control)} ${control.clauseHeading}`} width={560} padding={5}>
@@ -326,14 +360,14 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, owners, change
         onClose={() => setEditing(false)}
         onSave={() =>
           save.run(
-            () => updateEntityControlAction(changeKey, entityId, control.id, {applicability, ownerUserId: ownerId, ...(applicability === APPLICABILITY.notApplicable ? {rationale: rationale.trim()} : {})}),
+            () => updateEntityControlAction(changeKey, entityId, control.id, changes),
             () => setEditing(false),
           )
         }
         isSaving={save.isPending}
         error={save.error}
         saveLabel="Save"
-        isSaveDisabled={needsRationale}>
+        isSaveDisabled={needsRationale || (!isDecisionChanged && !isOwnerChanged)}>
         <Selector label="Does this control apply?" options={APPLICABILITY_OPTIONS} value={applicability} onChange={(value) => setApplicability((value as Applicability | null) ?? APPLICABILITY.pending)} isRequired />
         {applicability === APPLICABILITY.notApplicable && (
           <TextArea label="Rationale" description="Why it does not apply. It counts only once someone else approves it." value={rationale} onChange={setRationale} isRequired />
