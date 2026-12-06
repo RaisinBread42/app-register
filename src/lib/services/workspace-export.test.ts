@@ -8,6 +8,7 @@ import {
   WORKSPACE_EXPORT_MAX_MS,
   WORKSPACE_EXPORT_STALL_MS,
   WORKSPACE_EXPORT_STOP,
+  WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES,
 } from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
 import type {AppDatabase} from '@/lib/db/client';
@@ -167,6 +168,22 @@ describe('[55] workspace export: audit first, deadlines, redacted errors (review
     const {error} = await readToEnd(reader);
     expect(error?.message).toBe(WORKSPACE_EXPORT_FAILED_MESSAGE);
     expect(errors).toHaveBeenCalledWith(WORKSPACE_EXPORT_FAILED_MESSAGE, {name: WORKSPACE_EXPORT_STOP.stalled, code: undefined});
+  }, 60_000);
+
+  it('a slow but steady download is never cut off: every read is at most the high-water mark, so only a reader that stops stalls', async () => {
+    await t.db.insert(schema.people).values(Array.from({length: 1200}, (_, i) => ({id: newId(), workspaceId: t.workspaceId, name: `Fictional Person ${i} ${'q'.repeat(60)}`, email: `p${i}@example.test`})));
+    const stallMs = 100;
+    // Sends a high-water mark's worth in half the stall deadline, but a whole 1000-row batch in more than the deadline.
+    const bytesPerMs = WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES / (stallMs / 2);
+    const reader = exportWorkspaceStream(t.db, t.workspaceId, ACTOR, new Date(), {stallMs, maxMs: WORKSPACE_EXPORT_MAX_MS}).getReader();
+    const parts: Buffer[] = [];
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      expect(read.value.byteLength).toBeLessThanOrEqual(WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES);
+      parts.push(Buffer.from(read.value));
+      await new Promise((resolve) => setTimeout(resolve, read.value.byteLength / bytesPerMs));
+    }
+    const people = readStoredZip(Buffer.concat(parts)).find((entry) => entry.name === 'people.csv');
+    expect(parseCsv(Buffer.from(people?.content ?? []).toString('utf8'))).toHaveLength(1201);
   }, 60_000);
 
   it('an export that runs past its total time cap stops with the generic error and never completes the ZIP', async () => {

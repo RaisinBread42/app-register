@@ -317,6 +317,17 @@ export function exportWorkspaceStream(db: AppDatabase, workspaceId: string, acto
   let cancelled = false;
   let wakeProducer = () => {};
 
+  /**
+   * A chunk cut into pieces no bigger than the stream's high-water mark. A 1000-row batch can be several MB; sent whole,
+   * a slow but steady download would take longer than `stallMs` to make room for the next one and be cut off. In
+   * pieces, every read makes room, so the stall deadline only stops a reader that stops.
+   */
+  function* piecesOf(chunk: Uint8Array): Generator<Uint8Array> {
+    for (let start = 0; start < chunk.byteLength; start += WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES) {
+      yield chunk.subarray(start, start + WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES);
+    }
+  }
+
   /** Resolves when the reader has room for more (or the download was cancelled); rejects after `stallMs` of no reading. */
   function readerReady(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
     if (cancelled || controller.desiredSize === null || controller.desiredSize > 0) {
@@ -346,14 +357,16 @@ export function exportWorkspaceStream(db: AppDatabase, workspaceId: string, acto
       await db.transaction(
         async (tx) => {
           for await (const chunk of zipStoredStream(exportEntries(tx, workspaceId, now))) {
-            if (Date.now() - startedAt > limits.maxMs) {
-              throw exportStopped(WORKSPACE_EXPORT_STOP.tooLong);
+            for (const piece of piecesOf(chunk)) {
+              if (Date.now() - startedAt > limits.maxMs) {
+                throw exportStopped(WORKSPACE_EXPORT_STOP.tooLong);
+              }
+              await readerReady(controller);
+              if (cancelled) {
+                throw exportStopped(WORKSPACE_EXPORT_STOP.cancelled);
+              }
+              controller.enqueue(piece);
             }
-            await readerReady(controller);
-            if (cancelled) {
-              throw exportStopped(WORKSPACE_EXPORT_STOP.cancelled);
-            }
-            controller.enqueue(chunk);
           }
         },
         {isolationLevel: 'repeatable read', accessMode: 'read only'},
