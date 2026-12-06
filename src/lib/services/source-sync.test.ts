@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {eq, sql} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CHECK_READ_STATUS, CODE_LINK_MAX_TOKENS, GITHUB_API_URL, MANIFEST_READ_ORDER, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
+import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CHECK_READ_STATUS, CODE_LINK_MAX_TOKENS, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, MANIFEST_READ_ORDER, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, auditEvents, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
@@ -135,9 +135,6 @@ function fakeCodeLinkHost(readers: Record<string, string[]>) {
   return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/'))};
 }
 
-/** [143] Calls a read of the fake host takes: the metadata, then each file of MANIFEST_READ_ORDER (review lesson 16). */
-const READ_CALLS = 1 + MANIFEST_READ_ORDER.length;
-
 /** [143] A follow-up with room for this many calls to the code host: the next one is past its deadline. */
 function callWithRoomFor(calls: number, send: typeof fetch): typeof fetch {
   let room = calls;
@@ -238,14 +235,14 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
 
     // An edit of its name only: the Code link is what it was.
-    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, HARBOUR_URL, host.send);
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, HARBOUR_URL, OPERATOR_ACTOR, host.send);
     expect(host.calls).toEqual([]);
 
-    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, 'https://github.com/octo-org/portal', host.send);
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, appId, 'https://github.com/octo-org/portal', OPERATOR_ACTOR, host.send);
     expect(host.calls).toEqual([{path: '/repos/harbour-digital/harbour-bookings', token: TOKEN}]);
 
     const wiki = 'https://github.com/harbour-digital/harbour-wiki';
-    await linkCodeLinkAfterSave(t.db, t.workspaceId, await newApp('Harbour Wiki', wiki), wiki, host.send);
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, await newApp('Harbour Wiki', wiki), wiki, OPERATOR_ACTOR, host.send);
     expect(host.calls.map((call) => call.path)).toEqual(['/repos/harbour-digital/harbour-bookings', '/repos/harbour-digital/harbour-wiki']);
   }, 60_000);
 
@@ -312,7 +309,7 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     // Check now's package check asks the registries, which answer nothing here.
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
     const wiki = await newApp('Harbour Wiki', 'https://github.com/harbour-digital/harbour-wiki');
-    expect((await checkNow(t.db, t.workspaceId, wiki, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'harbour-digital/harbour-wiki'});
+    expect((await checkNow(t.db, t.workspaceId, wiki, OPERATOR_ACTOR, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'harbour-digital/harbour-wiki'});
   }, 60_000);
 
   it('[143] review: a link is made only while the Code link still names the repository: one changed or removed while the code host was read links nothing', async () => {
@@ -328,7 +325,7 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     });
 
     // Each save's follow-up is still waiting on GitHub when the Code link is changed, or taken out.
-    const followUps = [linkCodeLinkAfterSave(t.db, t.workspaceId, changed, null, slow as unknown as typeof fetch), linkCodeLinkAfterSave(t.db, t.workspaceId, removed, null, slow as unknown as typeof fetch)];
+    const followUps = [linkCodeLinkAfterSave(t.db, t.workspaceId, changed, null, OPERATOR_ACTOR, slow as unknown as typeof fetch), linkCodeLinkAfterSave(t.db, t.workspaceId, removed, null, OPERATOR_ACTOR, slow as unknown as typeof fetch)];
     await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(2));
     await updateApp(t.db, t.workspaceId, changed, {repositoryUrl: 'https://github.com/harbour-digital/harbour-wiki'}, undefined, ACTOR);
     await updateApp(t.db, t.workspaceId, removed, {repositoryUrl: null}, undefined, ACTOR);
@@ -351,15 +348,55 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     });
 
     // The create's follow-up is still waiting on GitHub when Check now links the Code link and reads it.
-    const followUp = linkCodeLinkAfterSave(t.db, t.workspaceId, appId, null, slow as unknown as typeof fetch);
+    const followUp = linkCodeLinkAfterSave(t.db, t.workspaceId, appId, null, OPERATOR_ACTOR, slow as unknown as typeof fetch);
     await vi.waitFor(() => expect(slow).toHaveBeenCalled());
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
-    expect((await checkNow(t.db, t.workspaceId, appId, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read});
+    expect((await checkNow(t.db, t.workspaceId, appId, OPERATOR_ACTOR, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read});
     answer();
     await followUp;
 
     expect(await history()).toHaveLength(1);
     expect(await t.db.select({manifestFile: appRepositories.manifestFile, isRead: sql<boolean>`${appRepositories.syncedAt} is not null`}).from(appRepositories)).toEqual([{manifestFile: 'package-lock.json', isRead: true}]);
+  }, 60_000);
+
+  it('[143] review: a token is chosen by reading the repository itself, so one that can read it links it even when package-lock.json is over the import limit; Check now then says why the read failed, never that no source can read it', async () => {
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    const harbour = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]});
+    const tooBig = (async (input: string | URL, init?: RequestInit) =>
+      String(input).endsWith('/contents/package-lock.json?ref=main') ? new Response('x'.repeat(DEPENDENCY_IMPORT_MAX_BYTES + 1)) : host.send(input, init)) as typeof fetch;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+
+    const {read} = await checkNow(t.db, t.workspaceId, appId, OPERATOR_ACTOR, tooBig);
+
+    expect(await links()).toEqual([{appId, owner: 'harbour-digital', name: 'harbour-bookings', credentialId: harbour.id}]);
+    expect(read).toMatchObject({status: CHECK_READ_STATUS.failed, repository: 'harbour-digital/harbour-bookings', error: 'package-lock.json is larger than the import limit'});
+  }, 60_000);
+
+  it('[143] review: history names who made the link: the person who saved the application or asked for Check now; the System only when a token was connected', async () => {
+    await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const saved = await newApp('Harbour Bookings', HARBOUR_URL);
+    const checked = await newApp('Harbour Wiki', 'https://github.com/harbour-digital/harbour-wiki');
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN], 'harbour-digital/harbour-wiki': [HARBOUR_TOKEN]});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+
+    await linkCodeLinkAfterSave(t.db, t.workspaceId, saved, null, {name: 'Riley Member', keyId: null}, host.send);
+    await checkNow(t.db, t.workspaceId, checked, {name: 'Agent session', keyId: null}, host.send);
+
+    expect(Object.fromEntries((await history()).map((event) => [event.appId, event.actor]))).toEqual({[saved]: 'Riley Member', [checked]: 'Agent session'});
+  }, 60_000);
+
+  it("[143] review: an application with no Code link whose token was revoked is told to add the Code link in Edit details, as connecting a token links only a Code link's repository", async () => {
+    const appId = await newApp('Harbour Bookings', null);
+    const old = await token('Old', OTHER_TOKEN);
+    await linkRepository(t.db, t.workspaceId, appId, {owner: 'harbour-digital', name: 'harbour-bookings', credentialId: old.id});
+    await revokeCredential(t.db, t.workspaceId, old.id, ACTOR);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+
+    const {read} = await checkNow(t.db, t.workspaceId, appId, OPERATOR_ACTOR, fakeCodeLinkHost({}).send);
+
+    expect(read).toMatchObject({status: CHECK_READ_STATUS.failed, error: expect.stringContaining('as the Code link in Edit details')});
+    expect((read as {error: string}).error).not.toContain('connect a token');
   }, 60_000);
 
   it('[143] review: history says what a link from a Code link replaced: the same repository linked again with another token (its token revoked), or another repository', async () => {
@@ -385,14 +422,14 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     const azure = await newApp('Harbour Pipelines', 'https://dev.azure.com/harbour-digital/Harbour/_git/harbour-pipelines');
     const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [OTHER_TOKEN], 'harbour-digital/harbour-wiki': [OTHER_TOKEN]});
 
-    // Room for one read before the deadline: Harbour Bookings, added first, is linked; the deadline stops the rest.
-    await linkAfterConnect(callWithRoomFor(READ_CALLS, host.send));
+    // Room for one call before the deadline (a token is chosen by the repository's metadata alone): Harbour Bookings, added first, is linked; the deadline stops the rest.
+    await linkAfterConnect(callWithRoomFor(1, host.send));
     expect((await links()).map((link) => link.appId)).toEqual([bookings]);
     expect(host.calls.every((call) => call.path.startsWith('/repos/harbour-digital/harbour-bookings'))).toBe(true);
 
     // Check now on Harbour Wiki links it. Its package check asks the registries, which answer nothing here.
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
-    expect((await checkNow(t.db, t.workspaceId, wiki, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'harbour-digital/harbour-wiki'});
+    expect((await checkNow(t.db, t.workspaceId, wiki, OPERATOR_ACTOR, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'harbour-digital/harbour-wiki'});
     expect((await links()).map((link) => link.appId).sort()).toEqual([bookings, wiki].sort());
     expect((await links()).map((link) => link.appId)).not.toContain(azure);
   }, 60_000);

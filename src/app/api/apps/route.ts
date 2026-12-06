@@ -42,11 +42,11 @@ export function POST(request: Request): Promise<Response> {
       requiredScope: API_KEY_SCOPE.appsWrite,
       // [34] A contract deadline typed with the app may raise a deadline notice. [80] A website typed with it fetches its icon.
       // [143] A Code link a connected token can read is linked, without holding the answer (not awaited).
-      afterCommit: async ({db, workspaceId}, result) => {
+      afterCommit: async ({db, workspaceId, actor}, result) => {
         const appId = (result.body as {app: {id: string}}).app.id;
         await syncAppNoticesSafely(db, workspaceId, appId, SCORE_CAUSE.appEdit);
         await iconAfterSave(db, workspaceId, appId);
-        void linkCodeLinkAfterSave(db, workspaceId, appId, null);
+        void linkCodeLinkAfterSave(db, workspaceId, appId, null, actor);
       },
     },
   );

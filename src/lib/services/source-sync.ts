@@ -20,8 +20,8 @@ import {codeLinkRepository, isCodeLinkRepository, type CodeLinkRepository} from 
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
-import {isAzureProjectName, isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
-import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github';
+import {isAzureProjectName, isAzureRepositoryName, readAzureRepository, readAzureRepositoryMetadata} from '@/lib/azure-devops';
+import {isOrganizationName, isRepositoryName, readRepository, readRepositoryMetadata} from '@/lib/github';
 import {DeadlinePassedError, SourceReadError, sendBefore, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
@@ -91,6 +91,9 @@ const TOKEN_MIN_LENGTH = 20;
 const TOKEN_MAX_LENGTH = 400;
 const NO_MANIFEST = 'No package-lock.json or package.json at the repository root: no dependencies were read';
 const ARCHIVED_REPOSITORY = 'The repository is disabled: its files cannot be read, so the dependencies read before are kept';
+/** [143] A revoked token's link: connecting a token links the repository the Code link names, so with no such Code link, that is what to add. */
+const REVOKED_RELINK = "The token for this repository was revoked: connect a token that can read the Code link's repository, and it is linked to it";
+const REVOKED_ADD_CODE_LINK = "The token for this repository was revoked: add the repository's GitHub or Azure DevOps address as the Code link in Edit details, and it is linked once a connected token can read it";
 const LINK_CHANGED = 'The repository link changed while it was being read: nothing was written';
 
 /** [88] Whether a repository's stored `syncError` says its last read failed; no manifest or a disabled repository is a read that answered. */
@@ -321,6 +324,11 @@ function readLinked(repo: {provider: SourceProvider; owner: string; project: str
   return repo.provider === SOURCE_PROVIDER.azureDevOps ? readAzureRepository(repo.owner, repo.project ?? '', repo.name, token, send) : readRepository(repo.owner, repo.name, token, send);
 }
 
+/** [143] The repository's metadata only, from its code host: whether a token can read the repository at all. */
+function readLinkedMetadata(repo: CodeLinkRepository, token: string, send: typeof fetch): Promise<unknown> {
+  return repo.provider === SOURCE_PROVIDER.azureDevOps ? readAzureRepositoryMetadata(repo.owner, repo.project ?? '', repo.name, token, send) : readRepositoryMetadata(repo.owner, repo.name, token, send);
+}
+
 /** [143] Names the code host could have (also keeps them from steering its URL); anything else is never tried. */
 const isLinkableName = (code: CodeLinkRepository) =>
   code.provider === SOURCE_PROVIDER.azureDevOps ? isAzureRepositoryName(code.owner, code.project ?? '', code.name) : isRepositoryName(code.owner, code.name);
@@ -338,8 +346,10 @@ function openedSecret(token: CodeLinkToken): string | null {
 
 /**
  * [143] The first connected token that can read the repository: those of its code host whose organisation is its owner
- * first, then the others, at most CODE_LINK_MAX_TOKENS. A token that cannot read it (refused, not found, write scopes,
- * one that cannot be opened) is passed over. The deadline stops the search (DeadlinePassedError).
+ * first, then the others, at most CODE_LINK_MAX_TOKENS. Only the repository's metadata decides it: a token the code host
+ * refuses it to (refused, not found, write scopes) or that cannot be opened is passed over; one that reads it is chosen
+ * even when its package files cannot be read (too large, refused), and the read that follows the link says why (AC4).
+ * The deadline stops the search (DeadlinePassedError).
  */
 async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, send: typeof fetch): Promise<CodeLinkToken | null> {
   const isOwners = (token: CodeLinkToken) => token.organization?.toLowerCase() === code.owner.toLowerCase();
@@ -350,7 +360,7 @@ async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, 
       continue;
     }
     try {
-      await readLinked(code, secret, send);
+      await readLinkedMetadata(code, secret, send);
       return token;
     } catch (error: unknown) {
       if (!(error instanceof SourceReadError)) {
@@ -370,17 +380,18 @@ type CodeLinkScope = {appIds: string[]} | {provider: SourceProvider};
  * applications are saved and after a token is connected. The oldest application goes first. The Code link wins over an
  * older, different link once a token can read it; until then the old link stays. An application with no Code link keeps
  * any link it has. A link is made only while the Code link still names the repository and is not linked meanwhile. Each
- * link is in the application's history, by the System. It never fails what follows it (Check now's read): the deadline
+ * link is in the application's history, by `actor`: who saved the application or asked for Check now; the System when a
+ * token was connected. It never fails what follows it (Check now's read): the deadline
  * stops it, and any other error is logged by name and code only. The daily read does not link Code links ([146]).
  */
-export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, send: typeof fetch, scope: CodeLinkScope): Promise<void> {
+export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, send: typeof fetch, scope: CodeLinkScope, actor: Actor): Promise<void> {
   try {
     const toLink = await appsToLink(db, workspaceId, scope);
     const tokens = toLink.length > 0 ? await linkTokens(db, workspaceId) : [];
     for (const {appId, code} of toLink) {
       const token = await readableToken(tokens, code, send);
       if (token) {
-        await linkUnlessChanged(db, workspaceId, appId, code, token.id);
+        await linkUnlessChanged(db, workspaceId, appId, code, token.id, actor);
       }
     }
   } catch (error: unknown) {
@@ -432,13 +443,16 @@ function linkTokens(db: AppDatabase, workspaceId: string): Promise<CodeLinkToken
  * that link and what it read stay. Archived, or the token revoked, meanwhile: nothing is linked either, and Check now
  * tries again. History says what the link replaced: the same repository, whose token was revoked, or another one.
  */
-async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: string, code: CodeLinkRepository, credentialId: string): Promise<void> {
+async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: string, code: CodeLinkRepository, credentialId: string, actor: Actor): Promise<void> {
   const host = SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[code.provider]];
   try {
     await db.transaction(async (tx) => {
+      const ofApp = and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId));
       // In the order a read locks them (the link, then the application), so a read and a link never wait on each other.
-      const [current] = await tx.select().from(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId))).for('update');
+      await tx.select({id: appRepositories.id}).from(appRepositories).where(ofApp).for('update');
       await lockActiveApp(tx, workspaceId, appId);
+      // Read again under the application's lock: a link another linker (Check now, a save) made while this one waited is seen and kept.
+      const [current] = await tx.select().from(appRepositories).where(ofApp);
       const [app] = await tx.select({codeUrl: apps.repositoryUrl}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
       const named = codeLinkRepository(app?.codeUrl ?? null);
       if (!named || !isCodeLinkRepository(named, code)) {
@@ -453,7 +467,7 @@ async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: st
         note = `${host}, linked again with another token`;
       }
       await linkRepository(tx, workspaceId, appId, {provider: code.provider, owner: code.owner, project: code.project, name: code.name, credentialId});
-      await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: code.provider, note});
+      await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor, fromValue: null, toValue: code.provider, note});
     });
   } catch (error: unknown) {
     if (!(error instanceof NotFoundError || error instanceof ValidationError)) {
@@ -474,7 +488,7 @@ export async function codeLinkOf(db: AppDatabase, workspaceId: string, appId: st
  * was before the save; null for a new application), or no repository is linked yet. The routes start it without waiting,
  * so a save answers as fast as before; it never fails, and an error is logged by name only.
  */
-export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string, appId: string, codeLinkBefore: string | null, send: typeof fetch = fetch): Promise<void> {
+export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string, appId: string, codeLinkBefore: string | null, actor: Actor, send: typeof fetch = fetch): Promise<void> {
   try {
     const [app] = await db
       .select({codeUrl: apps.repositoryUrl, linkedAppId: appRepositories.appId})
@@ -484,7 +498,7 @@ export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string
     if (!app?.codeUrl || (app.linkedAppId !== null && app.codeUrl === codeLinkBefore)) {
       return;
     }
-    await linkSavedCodeLinks(db, workspaceId, [appId], send);
+    await linkSavedCodeLinks(db, workspaceId, [appId], actor, send);
   } catch (error: unknown) {
     console.error('Code link follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
@@ -495,8 +509,8 @@ export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string
  * read, all within one CODE_LINK_ON_SAVE_DEADLINE_MS. The routes start it without waiting; any it does not reach, Check
  * now links. It never fails.
  */
-export async function linkSavedCodeLinks(db: AppDatabase, workspaceId: string, appIds: string[], send: typeof fetch = fetch): Promise<void> {
-  await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), {appIds});
+export async function linkSavedCodeLinks(db: AppDatabase, workspaceId: string, appIds: string[], actor: Actor, send: typeof fetch = fetch): Promise<void> {
+  await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), {appIds}, actor);
 }
 
 /**
@@ -505,7 +519,7 @@ export async function linkSavedCodeLinks(db: AppDatabase, workspaceId: string, a
  * start it without waiting; any it does not reach, Check now links. It never fails.
  */
 export async function linkCodeLinksOnHost(db: AppDatabase, workspaceId: string, provider: SourceProvider, send: typeof fetch = fetch): Promise<void> {
-  await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_CONNECT_DEADLINE_MS), send), {provider});
+  await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_CONNECT_DEADLINE_MS), send), {provider}, SYSTEM_ACTOR);
 }
 
 /** Unlinks the repository; the dependencies it brought stay until the next import or edit. */
@@ -536,10 +550,11 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
     await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
     return {appId, isOk: false, manifestFile: null, error: message, repository: toView(row.repo), ...NOTHING_APPLIED};
   };
+  const [app] = await db.select({archivedAt: apps.archivedAt, codeUrl: apps.repositoryUrl}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
   if (row.credential.revokedAt) {
-    return fail("The token for this repository was revoked: connect a token that can read the Code link's repository, and it is linked to it");
+    // Connecting a token links only the repository a Code link names: with none, the Code link is what to add.
+    return fail(codeLinkRepository(app?.codeUrl ?? null) ? REVOKED_RELINK : REVOKED_ADD_CODE_LINK);
   }
-  const [app] = await db.select({archivedAt: apps.archivedAt}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
   if (!app || app.archivedAt) {
     // An archived application is not read from GitHub, even on demand (the daily job skips it too).
     return fail('The application is archived: unarchive it to read its repository again');

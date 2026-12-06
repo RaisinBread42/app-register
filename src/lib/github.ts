@@ -51,13 +51,14 @@ function failure(status: number): SourceReadError {
   return new SourceReadError(`GitHub answered ${status}`);
 }
 
-/** Reads the repository's metadata, then the first agreed manifest file it has. */
-export async function readRepository(owner: string, name: string, token: string, send: typeof fetch = fetch): Promise<RepositoryRead> {
+const repositoryPath = (owner: string, name: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+
+/** [143] The repository's metadata only (call 1): whether the token can read the repository at all, read-only. */
+export async function readRepositoryMetadata(owner: string, name: string, token: string, send: typeof fetch = fetch): Promise<RepositoryRead> {
   if (!isRepositoryName(owner, name)) {
     throw new SourceReadError('Not a GitHub owner and repository name');
   }
-  const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-  const {response, body} = await call(base, token, ACCEPT_JSON, send);
+  const {response, body} = await call(repositoryPath(owner, name), token, ACCEPT_JSON, send);
   if (!response.ok) {
     throw failure(response.status);
   }
@@ -67,12 +68,18 @@ export async function readRepository(owner: string, name: string, token: string,
   if (!repo || typeof repo.default_branch !== 'string' || repo.default_branch === '') {
     throw new SourceReadError('GitHub answered in an unexpected shape');
   }
-  const read: RepositoryRead = {
+  return {
     defaultBranch: repo.default_branch,
     pushedAt: typeof repo.pushed_at === 'string' ? repo.pushed_at : null,
     isArchived: repo.archived === true,
     manifest: null,
   };
+}
+
+/** Reads the repository's metadata, then the first agreed manifest file it has. */
+export async function readRepository(owner: string, name: string, token: string, send: typeof fetch = fetch): Promise<RepositoryRead> {
+  const read = await readRepositoryMetadata(owner, name, token, send);
+  const base = repositoryPath(owner, name);
   const branch = encodeURIComponent(read.defaultBranch);
   const fetchFile = async (file: ManifestFile) => {
     const answer = await call(`${base}/contents/${file}?ref=${branch}`, token, ACCEPT_RAW, send);

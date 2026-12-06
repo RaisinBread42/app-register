@@ -29,10 +29,10 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
     // [143] A Code link a connected token can read is linked, without holding the answer (not awaited).
     {
       requiredScope: API_KEY_SCOPE.appsWrite,
-      afterCommit: async ({db, workspaceId}) => {
+      afterCommit: async ({db, workspaceId, actor}) => {
         await syncAppNoticesSafely(db, workspaceId, id, SCORE_CAUSE.appEdit);
         await iconAfterSave(db, workspaceId, id);
-        void linkCodeLinkAfterSave(db, workspaceId, id, codeLinkBefore);
+        void linkCodeLinkAfterSave(db, workspaceId, id, codeLinkBefore, actor);
       },
     },
   );

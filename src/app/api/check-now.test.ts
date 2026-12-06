@@ -6,6 +6,7 @@ import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, apps, dependencyAdvisories, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {OPERATOR_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {checkNow as checkNowService} from '@/lib/services/check-now';
 import {checkDeployedVersions, receiveDeployReport} from '@/lib/services/deploy-reports';
@@ -290,7 +291,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+    const answer = await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send);
 
     expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.read, file: 'package-lock.json'});
     expect(answer.changes).toEqual([]);
@@ -327,7 +328,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+    const answer = await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send);
 
     expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.failed, provider: 'github', repository: 'octo-org/portal'});
     expect(answer.read.error).toMatch(/link changed during the check/);
@@ -345,7 +346,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send));
 
     expect(answer.changes).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
     expect(answer).toMatchObject({notChecked: 2, notices: CHECK_NOTICES.notChecked, refresh: {checked: 0}});
@@ -397,7 +398,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send));
 
     const rows = await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion, checkedAt: appDependencies.checkedAt}).from(appDependencies).where(eq(appDependencies.appId, appId));
     expect(rows.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
@@ -468,7 +469,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
       return outside.send(input, init);
     });
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, (input, init) => fetch(input, init)));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, (input, init) => fetch(input, init)));
 
     expect(answer).toMatchObject({notChecked: 0, indirectNotKnown: 1, stillOpen: []});
     expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
@@ -486,7 +487,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     await checkDeployedVersions(t.db, t.workspaceId, report.id);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, fakeOutside({}).send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, fakeOutside({}).send));
 
     expect(answer.indirectNotKnown).toBe(1);
     expect(checkResultView(answer).title).not.toMatch(/nothing to do/);
@@ -605,6 +606,20 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
     answer();
     await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] review: rotating a token links an existing application's Code link it can read, as connecting one does", async () => {
+    const appId = await newApp('Northwind Portal');
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+    // GitHub refuses the token as first connected, so nothing is linked until its secret is replaced.
+    const refused = repositoryNowHas({status: 401});
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    await vi.waitFor(() => expect(githubCalls(refused)).toEqual([REPO]), {timeout: 10_000});
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+
+    expect((await api('POST', `/api/settings/source-credentials/${credential.id}/rotate`, {token: TOKEN})).status).toBe(200);
+
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
   }, 60_000);
 
   it("[143] review: a CSV import links the imported applications' Code links after it answers, as a save does", async () => {

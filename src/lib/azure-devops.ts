@@ -58,14 +58,15 @@ function failure(status: number): SourceReadError {
   return new SourceReadError(`Azure DevOps answered ${status}`);
 }
 
-export async function readAzureRepository(organization: string, project: string, name: string, token: string, send: typeof fetch = fetch): Promise<RepositoryRead> {
+const repositoryUrl = (organization: string, project: string, name: string) => `${projectUrl(organization, project)}/${encodeURIComponent(name)}`;
+const version = `api-version=${AZURE_DEVOPS_API_VERSION}`;
+
+/** [143] The repository's metadata only (call 1): whether the token can read the repository at all; its default branch, and whether it is disabled. */
+export async function readAzureRepositoryMetadata(organization: string, project: string, name: string, token: string, send: typeof fetch = fetch): Promise<{branch: string; isDisabled: boolean}> {
   if (!isAzureRepositoryName(organization, project, name)) {
     throw new SourceReadError('Not an Azure DevOps organization, project and repository name');
   }
-  const headers = headersFor(token);
-  const repoUrl = `${projectUrl(organization, project)}/${encodeURIComponent(name)}`;
-  const version = `api-version=${AZURE_DEVOPS_API_VERSION}`;
-  const meta = await timedGet(`${repoUrl}?${version}`, headers, send, HOST_NAME);
+  const meta = await timedGet(`${repositoryUrl(organization, project, name)}?${version}`, headersFor(token), send, HOST_NAME);
   if (meta.response.status !== HTTP_STATUS.ok) {
     throw failure(meta.response.status);
   }
@@ -74,8 +75,15 @@ export async function readAzureRepository(organization: string, project: string,
   if (!repo || branch === '') {
     throw new SourceReadError('The repository has no default branch yet, or Azure DevOps answered in an unexpected shape');
   }
+  return {branch, isDisabled: repo.isDisabled === true};
+}
+
+export async function readAzureRepository(organization: string, project: string, name: string, token: string, send: typeof fetch = fetch): Promise<RepositoryRead> {
+  const {branch, isDisabled} = await readAzureRepositoryMetadata(organization, project, name, token, send);
+  const headers = headersFor(token);
+  const repoUrl = repositoryUrl(organization, project, name);
   // A disabled repository can no longer be read: say so (shown as archived) and keep what was read of it before.
-  if (repo.isDisabled === true) {
+  if (isDisabled) {
     return {defaultBranch: branch, pushedAt: undefined, isArchived: true, manifest: null};
   }
   const pushes = await timedGet(`${repoUrl}/pushes?$top=1&${version}`, headers, send, HOST_NAME);
