@@ -58,7 +58,7 @@ describe('[143] the Source repository status', () => {
     const html = panel({...APP, repositoryUrl: null}, null);
 
     expect(html).toContain('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.');
-    expect(linkTo(html, 'Edit details')).toBe(editAppRoute(APP.id));
+    expect(linkTo(html, 'Edit the Code link')).toBe(editAppRoute(APP.id));
   });
 
   it('AC2: while the Code link names another repository no source can read yet, the repository linked before is read and the page says why', () => {
@@ -74,7 +74,7 @@ describe('[143] the Source repository status', () => {
 
     const gitlab = panel({...APP, repositoryUrl: 'https://gitlab.com/harbour-digital/harbour-bookings'}, null);
     expect(gitlab).toContain('The Code link gitlab.com/harbour-digital/harbour-bookings is not on GitHub or Azure DevOps, so its packages cannot be read.');
-    expect(linkTo(gitlab, 'Edit details')).toBe(editAppRoute(APP.id));
+    expect(linkTo(gitlab, 'Edit the Code link')).toBe(editAppRoute(APP.id));
   });
 
   it('[143] review: an application linked before, with no Code link, that is not read (its token revoked, or its last read failed) says to add the Code link, with a way to edit it, never that it is still read', () => {
@@ -83,7 +83,7 @@ describe('[143] the Source repository status', () => {
 
     for (const html of [revoked, failed]) {
       expect(html).toContain('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.');
-      expect(linkTo(html, 'Edit details')).toBe(editAppRoute(APP.id));
+      expect(linkTo(html, 'Edit the Code link')).toBe(editAppRoute(APP.id));
       expect(html).not.toContain('still read');
     }
   });
@@ -108,7 +108,7 @@ describe('[143] the Source repository status', () => {
 
     expect(html).toContain('Linked before the Code link was read, with the GitHub token Harbour Digital; it is still read.');
     expect(html).toContain('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.');
-    expect(linkTo(html, 'Edit details')).toBe(editAppRoute(APP.id));
+    expect(linkTo(html, 'Edit the Code link')).toBe(editAppRoute(APP.id));
   });
 
   it('edge: an archived application is not read and offers no fix', () => {
