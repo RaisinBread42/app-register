@@ -8,7 +8,7 @@ import {timeAgo} from './register-view';
  */
 
 /** Shown instead of a count while no lockfile has given the indirect packages: a gap, never "none". */
-export const INDIRECT_GAP = 'Indirect packages need a package-lock.json (npm 7 or later)';
+export const INDIRECT_GAP = 'Indirect packages need a lockfile: package-lock.json (npm 7 or later) or pnpm-lock.yaml';
 
 /**
  * "312 indirect packages read from the lockfile · read 2 days ago · 2 at risk", then what OSV has not answered for

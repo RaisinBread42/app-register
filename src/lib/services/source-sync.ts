@@ -373,6 +373,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         };
         await importDependencies(tx, workspaceId, appId, read.manifest.text, {
           isNewPackagesOnly,
+          otherLockfiles: read.manifest.otherLockfiles,
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });
       }

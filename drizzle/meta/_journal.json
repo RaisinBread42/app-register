@@ -407,6 +407,13 @@
       "when": 1796569318677,
       "tag": "0057_indirect_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796575314103,
+      "tag": "0058_package_files",
+      "breakpoints": true
     }
   ]
 }

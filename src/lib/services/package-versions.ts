@@ -1,4 +1,4 @@
-import {VERSION_LAG, type VersionLag} from '@/lib/constants';
+import {LOCAL_VERSION_PREFIXES, VERSION_LAG, type VersionLag} from '@/lib/constants';
 
 /** Plain reading of npm version strings. No ranges are resolved: that is the lockfile's job. */
 
@@ -10,6 +10,11 @@ const MAJOR_MINOR = /^(\d+)(?:\.(\d+))?/;
 /** True for a full version such as `16.4.6` or `1.0.0-rc.1`: the only kind advisories can be matched to. */
 export function isExactVersion(version: string): boolean {
   return EXACT_VERSION.test(version);
+}
+
+/** [132] A dependency on a local folder or file (`link:../shared`, `file:../shared`): no registry knows it, so it is not checkable. */
+export function isLocalVersion(version: string): boolean {
+  return LOCAL_VERSION_PREFIXES.some((prefix) => version.startsWith(prefix));
 }
 
 /** `^16.4.6` → `16.4.6`, `>=1.2.0 <2` → `1.2.0`, `~4.1` → `4.1`. Tags and URLs (`latest`, `github:…`) come back unchanged. */

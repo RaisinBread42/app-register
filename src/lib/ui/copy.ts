@@ -397,6 +397,8 @@ export const CHECK_ERROR_LABEL: Record<DependencyCheckError, string> = {
   [DEPENDENCY_CHECK_ERROR.invalidVersion]:
     "Version is a range; import package-lock.json for exact versions",
 };
+/** [132] Beside a dependency on a local folder (`link:` or `file:`): no registry or advisory source knows it. */
+export const LOCAL_PACKAGE_NOTE = 'Local package (link: or file:): not checkable';
 /** Why a dependency has no status when no check has failed: none has finished yet. */
 /** Beside a looked-up end-of-support date whose version matched several releases. */
 export const VERSION_NOT_EXACT = 'Version is not exact; using the earliest matching release';

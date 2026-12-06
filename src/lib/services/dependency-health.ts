@@ -32,7 +32,7 @@ import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
 import {createPackageSources, isNpmPackageName, mapWithLimit, type PackageSources} from './package-sources';
-import {isExactVersion, versionLag} from './package-versions';
+import {isExactVersion, isLocalVersion, versionLag} from './package-versions';
 import {recordSourceOutcomes, type SourceOutcome} from './source-checks';
 
 /**
@@ -146,6 +146,10 @@ function deductionsFor(dependency: DependencyFacts): Deduction[] {
  * When a later check fails the last reading is kept (stale), range deduction included.
  */
 function isRange(dependency: DependencyFacts): boolean {
+  // [132] A local folder is not a range: it is not checkable, and costs nothing.
+  if (isLocalVersion(dependency.currentVersion)) {
+    return false;
+  }
   if (dependency.checkError === DEPENDENCY_CHECK_ERROR.invalidVersion) {
     return true;
   }
@@ -167,7 +171,8 @@ export function dependencyStatus(dependency: DependencyFacts): HealthStatus {
   if (deductionsFor(dependency).length > 0) {
     return HEALTH_STATUS.attention;
   }
-  if (!dependency.checkedAt) {
+  // [132] No source can answer for a local folder: unknown, never a pass.
+  if (!dependency.checkedAt || isLocalVersion(dependency.currentVersion)) {
     return HEALTH_STATUS.na;
   }
   // The sources did not answer this time: the last good answer is kept, labelled stale, never ok (spec §8 check 23).

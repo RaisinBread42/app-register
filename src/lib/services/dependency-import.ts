@@ -1,5 +1,5 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, SYNC_SOURCE, type ChangeKind} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, MANIFEST_FILE, SYNC_SOURCE, type ChangeKind, type Lockfile, type ManifestFile} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
@@ -13,10 +13,12 @@ import {stripRange} from './package-versions';
 import {isPlainObject} from './validation';
 import {applyIndirectPackages, recordIndirectChange} from './indirect-packages';
 import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from './lockfile-tree';
+import {recordPackageFile} from './package-files';
+import {isPnpmLockfile, readPnpmLockfile} from './pnpm-lockfile';
 import {recordDriftBeforeEdit} from './score-history';
 
 /**
- * Import of an npm `package.json` or `package-lock.json`: the request body is
+ * Import of an npm `package.json` or `package-lock.json`, or [132] pnpm's `pnpm-lock.yaml`: the request body is
  * the file itself. The direct dependencies are the app's dependencies. A lockfile (npm 7+) gives
  * the exact installed versions; a package.json gives its ranges with the
  * operators stripped (`^16.4.6` → `16.4.6`). [130] A lockfile also gives the indirect runtime
@@ -57,10 +59,17 @@ export function parsePackageFile(text: string): ImportedPackage[] {
 /**
  * [130] What a package file gives: its direct dependencies and, for a lockfile, its indirect runtime packages with the
  * direct ones that bring each in. `indirect` is null for a package.json, which cannot say what is installed.
+ * [132] And which file it was (told from its text: JSON is npm's, YAML starting with lockfileVersion is pnpm's), and
+ * the projects of a pnpm workspace that were not read.
  */
-export function readPackages(text: string): {packages: ImportedPackage[]; indirect: IndirectPackage[] | null} {
+export type PackageFileRead = {file: ManifestFile; packages: ImportedPackage[]; indirect: IndirectPackage[] | null; unreadImporters: string[]};
+
+export function readPackages(text: string): PackageFileRead {
   if (Buffer.byteLength(text) > DEPENDENCY_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
+  }
+  if (isPnpmLockfile(text)) {
+    return {file: MANIFEST_FILE.pnpmLockfile, ...readPnpmLockfile(text)};
   }
   const {root, installed, isLockfile} = readPackageFile(text);
 
@@ -81,7 +90,12 @@ export function readPackages(text: string): {packages: ImportedPackage[]; indire
   }
   // A name in several lists counts as the last list has it: a runtime dependency wins over a dev one.
   const runtime = direct.map((item) => ({...item, isDev: packages.get(item.name.toLowerCase())!.isDev}));
-  return {packages: [...packages.values()], indirect: isLockfile ? indirectRuntimePackages(installed, runtime) : null};
+  return {
+    file: isLockfile ? MANIFEST_FILE.npmLockfile : MANIFEST_FILE.packageJson,
+    packages: [...packages.values()],
+    indirect: isLockfile ? indirectRuntimePackages(installed, runtime) : null,
+    unreadImporters: [],
+  };
 }
 
 /** [85] One package that an import or a deploy report added, removed or moved to another version. */
@@ -103,6 +117,8 @@ export type ApplyOptions = {
   deployComponent?: string;
   /** [85] Who said so: the facts of what changed are recorded in the change log, with the build when a deploy did. */
   changeSource?: ChangeSource;
+  /** [132] A repository read: the other lockfiles it found besides the one it read, for the tab's warning. */
+  otherLockfiles?: readonly Lockfile[];
 };
 
 type DependencyRow = typeof appDependencies.$inferSelect;
@@ -171,11 +187,13 @@ export async function importDependencies(
   fileText: string,
   options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const {packages, indirect} = readPackages(fileText);
+  const {file, packages, indirect, unreadImporters} = readPackages(fileText);
   await recordDriftBeforeEdit(db, workspaceId, appId);
   return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
     const {summary} = await applyPackages(tx, workspaceId, appId, packages, options);
+    // [132] Which file it was, so the tab names it, and what it left aside.
+    await recordPackageFile(tx, workspaceId, appId, {file, otherLockfiles: options.otherLockfiles ?? [], unreadImporters}, options.changeSource?.occurredAt ?? new Date());
     // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are. Their one
     // summary line is a fact for every import: a file someone imported, with no other source, is a package file import.
     if (indirect !== null) {
@@ -249,7 +267,7 @@ function readPackageFile(text: string): {root: Record<string, unknown>; installe
   try {
     file = JSON.parse(text);
   } catch {
-    throw new ValidationError('The file must be JSON: send package.json or package-lock.json as the request body');
+    throw new ValidationError('The file must be package.json, package-lock.json or pnpm-lock.yaml, sent as the request body');
   }
   if (!isPlainObject(file)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);

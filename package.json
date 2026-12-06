@@ -31,6 +31,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@stylexjs/stylex": "0.19.2",
     "drizzle-orm": "0.45.4",
+    "js-yaml": "4.3.2",
     "next": "16.4.6",
     "pdfkit": "0.20.2",
     "postgres": "3.4.9",

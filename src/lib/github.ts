@@ -1,12 +1,16 @@
-import {DISCOVERY_MAX_REPOSITORIES, GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, MANIFEST_FILES} from '@/lib/constants';
+import {DISCOVERY_MAX_REPOSITORIES, GITHUB_API_URL, GITHUB_API_VERSION, HTTP_STATUS, type ManifestFile} from '@/lib/constants';
+import {chooseManifest, type LastChanged} from '@/lib/lockfile-choice';
 import type {Fetch} from '@/lib/services/package-sources';
 import {parseJson, SourceReadError, timedGet, type RepositoryList, type RepositoryRead} from '@/lib/source-read';
 
 /**
  * [42] The only calls App Register makes to GitHub, all read-only, with a fine-grained token (D11):
  * 1. GET /repos/{owner}/{repo}: the repository's metadata (default branch, last push, archived).
- * 2. GET /repos/{owner}/{repo}/contents/{file}?ref={default branch}: the raw text of one agreed manifest file at the
- *    repository root (MANIFEST_FILES, in order), and nothing else. A file larger than the import limit is not read.
+ * 2. GET /repos/{owner}/{repo}/contents/{file}?ref={default branch}: the raw text of the agreed manifest files at the
+ *    repository root (MANIFEST_FILES, as `chooseManifest` asks for them), and nothing else. A file larger than the
+ *    import limit is not read.
+ * [132] 2b. GET /repos/{owner}/{repo}/commits?path={lockfile}&sha={default branch}&per_page=1: only when a repository
+ *    has several lockfiles and package.json does not say which, the date of the last commit that changed each.
  * [84] And, for a connected organisation, finding its applications:
  * 3. GET /orgs/{org}/repos: its repositories (name, description, archived or disabled, fork), one page of DISCOVERY_MAX_REPOSITORIES.
  * 4. GET /repos/{owner}/{repo}/commits?per_page=1: the latest commit's author email, only to match it to People.
@@ -69,10 +73,11 @@ export async function readRepository(owner: string, name: string, token: string,
     isArchived: repo.archived === true,
     manifest: null,
   };
-  for (const file of MANIFEST_FILES) {
-    const answer = await call(`${base}/contents/${file}?ref=${encodeURIComponent(read.defaultBranch)}`, token, ACCEPT_RAW, send);
+  const branch = encodeURIComponent(read.defaultBranch);
+  const fetchFile = async (file: ManifestFile) => {
+    const answer = await call(`${base}/contents/${file}?ref=${branch}`, token, ACCEPT_RAW, send);
     if (answer.response.status === HTTP_STATUS.notFound) {
-      continue;
+      return null;
     }
     if (!answer.response.ok) {
       throw failure(answer.response.status);
@@ -81,9 +86,14 @@ export async function readRepository(owner: string, name: string, token: string,
     if (text === null) {
       throw new SourceReadError(`${file} is larger than the import limit`);
     }
-    read.manifest = {file, text};
-    break;
-  }
+    return text;
+  };
+  const lastChanged: LastChanged = async (file) => {
+    const {response, body} = await call(`${base}/commits?path=${file}&sha=${branch}&per_page=1`, token, ACCEPT_JSON, send);
+    const date = response.ok ? (parseJson(await body()) as {commit?: {committer?: {date?: unknown}}}[] | null)?.[0]?.commit?.committer?.date : undefined;
+    return typeof date === 'string' && !Number.isNaN(Date.parse(date)) ? Date.parse(date) : null;
+  };
+  read.manifest = await chooseManifest(fetchFile, lastChanged);
   return read;
 }
 
