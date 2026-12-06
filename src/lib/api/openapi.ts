@@ -831,15 +831,15 @@ const schemas = {
     ...providerSummaryProperties,
     history: {
       type: 'array',
-      description: 'Every change to the provider and its arrangements, newest first; notes name fields, never their values',
-      items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, arrangementId: nullable('string', {format: 'uuid'}), note: nullable('string')}),
+      description: 'Every change to the provider and its arrangements, newest first: one event per field with its earlier and new value; free-text notes are named, never quoted',
+      items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, arrangementId: nullable('string', {format: 'uuid'}), note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
     },
   }),
   CimaProviderRegister: strict({
     providers: {type: 'array', items: ref('CimaProviderSummary')},
     concentration: strict({
-      byProvider: {type: 'array', items: strict({provider: personRef, arrangements: {type: 'integer'}, material: {type: 'integer'}, unknownMateriality: {type: 'integer'}, apps: {type: 'integer'}})},
-      byJurisdiction: {type: 'array', items: strict({countryCode: text, providers: {type: 'array', items: personRef}, arrangements: {type: 'integer'}, material: {type: 'integer'}})},
+      byProvider: {type: 'array', items: strict({provider: personRef, arrangements: {type: 'integer'}, material: {type: 'integer'}, unknownMateriality: {type: 'integer'}, apps: {type: 'array', items: personRef, description: 'Active applications that share the provider'}})},
+      byJurisdiction: {type: 'array', items: strict({countryCode: nullable('string', {description: 'Null: open arrangements with no country recorded'}), providers: {type: 'array', items: personRef}, arrangements: {type: 'integer'}, material: {type: 'integer'}})},
     }),
     suggestions: {
       type: 'array',
@@ -1437,6 +1437,11 @@ const schemas = {
     backs: {type: 'array', items: strict({id, name: text}), description: 'Active applications they back up'},
     access: {type: 'array', items: ref('Access'), description: 'Their access not yet marked removed'},
     notices: {type: 'array', items: strict({matchId: id, noticeId: id, title: text, appId: id, appName: text}), description: 'Open notices on active applications assigned to them'},
+    arrangements: {
+      type: 'array',
+      items: strict({id, entityId: id, providerId: id, providerName: text, service: text}),
+      description: '[97] Open CIMA outsourcing arrangements they are the accountable owner of, on entities the caller may read',
+    },
     progress: strict({done: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
   }),
   Leaver: strict({
@@ -1447,6 +1452,7 @@ const schemas = {
     backs: {type: 'integer', minimum: 0},
     activeAccess: {type: 'integer', minimum: 0},
     openNotices: {type: 'integer', minimum: 0},
+    arrangements: {type: 'integer', minimum: 0, description: '[97] Open CIMA arrangements they own, on entities the caller may read'},
   }),
   AccessImportPlan: strict({
     rows: {

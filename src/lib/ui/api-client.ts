@@ -614,12 +614,14 @@ export type Footprint = {
   backs: AppRef[];
   access: Access[];
   notices: {matchId: string; noticeId: string; title: string; appId: string; appName: string}[];
+  /** [97] Open CIMA arrangements they own, on entities the caller may read. */
+  arrangements: {id: string; entityId: string; providerId: string; providerName: string; service: string}[];
   progress: {done: number; total: number};
 };
 /** [79] Hand over the items named, or everything when `items` is left out. */
 export type HandOverInput = {toPersonId: string; items?: {kind: HandOverItem; id: string}[]};
 /** [79] Someone who left with something still to hand over or remove (OpenAPI `Leaver`). */
-export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number};
+export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number};
 
 export type AuditEvent = {
   id: string;
@@ -879,14 +881,14 @@ export type Arrangement = Omit<ArrangementInput, 'ownerId' | 'status'> & {
 export type ProviderInput = {legalName: string; services: string | null; isAffiliate: boolean; appIds?: string[]};
 /** [97] A CIMA provider with its linked apps and arrangements (`CimaProviderSummary`), and with its history (`CimaProvider`). */
 export type CimaProvider = {id: string; legalName: string; services: string | null; isAffiliate: boolean; apps: AppRef[]; arrangements: Arrangement[]; createdAt: string; updatedAt: string};
-export type ProviderHistoryEvent = {id: string; occurredAt: string; actor: string; action: AuditAction; arrangementId: string | null; note: string | null};
+export type ProviderHistoryEvent = {id: string; occurredAt: string; actor: string; action: AuditAction; arrangementId: string | null; note: string | null; fromValue: string | null; toValue: string | null};
 export type CimaProviderDetail = CimaProvider & {history: ProviderHistoryEvent[]};
 export type ProviderSuggestion = {name: string; sources: ProviderSuggestionSource[]; providerId: string | null; apps: AppRef[]};
 export type ProviderRegister = {
   providers: CimaProvider[];
   concentration: {
-    byProvider: {provider: PersonRef; arrangements: number; material: number; unknownMateriality: number; apps: number}[];
-    byJurisdiction: {countryCode: string; providers: PersonRef[]; arrangements: number; material: number}[];
+    byProvider: {provider: PersonRef; arrangements: number; material: number; unknownMateriality: number; apps: PersonRef[]}[];
+    byJurisdiction: {countryCode: string | null; providers: PersonRef[]; arrangements: number; material: number}[];
   };
   suggestions: ProviderSuggestion[];
 };

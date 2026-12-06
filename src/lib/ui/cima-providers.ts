@@ -6,6 +6,7 @@ import {
   ARRANGEMENT_STATUS,
   DUE_DILIGENCE_STATUS,
   DUE_DILIGENCE_STATUSES,
+  ISO_COUNTRY_CODES,
   MATERIALITIES,
   MATERIALITY,
   PROVIDER_SUGGESTION_SOURCE,
@@ -16,7 +17,8 @@ import {
   type Materiality,
   type ProviderSuggestionSource,
 } from '@/lib/constants';
-import type {Arrangement, ArrangementInput} from './api-client';
+import type {Arrangement, ArrangementInput, CimaProvider, ProviderHistoryEvent, ProviderSuggestion} from './api-client';
+import {formatDate} from './register-view';
 
 /** [97] Words for the Providers tab. They describe the records kept; they never judge the entity or a provider. */
 
@@ -55,6 +57,10 @@ export const ARRANGEMENT_GAP_LABEL: Record<ArrangementGap, string> = {
   [ARRANGEMENT_GAP.exitEvidenceMissing]: 'No exit evidence',
   [ARRANGEMENT_GAP.dataReturnEvidenceMissing]: 'No data-return evidence',
   [ARRANGEMENT_GAP.ownerMissing]: 'No accountable owner',
+  [ARRANGEMENT_GAP.criticalityUnknown]: 'Criticality not decided',
+  [ARRANGEMENT_GAP.serviceCountriesUnknown]: 'Service countries unknown',
+  [ARRANGEMENT_GAP.dataLocationsUnknown]: 'Data locations unknown',
+  [ARRANGEMENT_GAP.exitPlanMissing]: 'No exit plan',
 };
 
 export const SUGGESTION_SOURCE_LABEL: Record<ProviderSuggestionSource, string> = {
@@ -76,19 +82,16 @@ export const CYBER_EXPOSURE_OPTIONS = [
 export const exposureChoice = (value: boolean | null) => (value === null ? null : value ? EXPOSURE_CHOICE.yes : EXPOSURE_CHOICE.no);
 export const exposureFromChoice = (choice: string | null) => (choice === null ? null : choice === EXPOSURE_CHOICE.yes);
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const REGION_NAMES = new Intl.DisplayNames(['en'], {type: 'region'});
+export const UNKNOWN_LOCATION = 'Unknown location';
 
-/** A country's English name from its ISO code, or the code itself when it has none. */
-export function countryName(code: string): string {
-  return REGION_NAMES.of(code) ?? code;
+/** A country's English name from its ISO code, or the code itself when it has none; no code is an unknown location. */
+export function countryName(code: string | null): string {
+  return code === null ? UNKNOWN_LOCATION : (REGION_NAMES.of(code) ?? code);
 }
 
-/** Every two-letter code with a country name, by name, for the country pickers. */
-export const COUNTRY_OPTIONS = [...ALPHABET]
-  .flatMap((first) => [...ALPHABET].map((second) => first + second))
-  .filter((code) => countryName(code) !== code)
-  .map((value) => ({value, label: `${countryName(value)} (${value})`}))
+/** The countries the server accepts (ISO 3166-1 alpha-2), by name, for the country pickers. */
+export const COUNTRY_OPTIONS = ISO_COUNTRY_CODES.map((value) => ({value, label: `${countryName(value)} (${value})`}))
   .sort((a, b) => a.label.localeCompare(b.label));
 
 /** "Ireland, United States", or the gap mark when none is recorded. */
@@ -151,4 +154,74 @@ export function arrangementForm(arrangement: Arrangement): ArrangementInput {
     dataReturnEvidence: fields.dataReturnEvidence,
     status: status === ARRANGEMENT_STATUS.terminated ? undefined : status,
   };
+}
+
+/** The field names a provider's history uses (the API's), in words. */
+const HISTORY_FIELD_LABEL: Record<string, string> = {
+  legalName: 'legal name',
+  services: 'services',
+  isAffiliate: 'affiliate',
+  service: 'service',
+  isNonIt: 'non-IT outsourcing',
+  hasCyberExposure: 'cyber exposure',
+  materiality: 'materiality',
+  materialityRationale: 'materiality rationale',
+  criticality: 'criticality',
+  ownerId: 'accountable owner',
+  serviceCountries: 'service countries',
+  dataLocations: 'data locations',
+  subcontractors: 'subcontractors',
+  startOn: 'start date',
+  endOn: 'end date',
+  status: 'status',
+  dueDiligenceStatus: 'due diligence',
+  dueDiligenceOn: 'due diligence date',
+  nextReviewOn: 'next review date',
+  exitPlan: 'exit plan',
+  recoveryCommitments: 'recovery commitments',
+  contractUrl: 'contract link',
+  exitEvidence: 'exit evidence',
+  dataReturnEvidence: 'data-return evidence',
+};
+const DATE_FIELDS = new Set(['startOn', 'endOn', 'dueDiligenceOn', 'nextReviewOn']);
+const COUNTRY_FIELDS = new Set(['serviceCountries', 'dataLocations']);
+const BOOLEAN_TRUE = String(true);
+const CHOICE_LABEL: Record<string, Record<string, string>> = {
+  materiality: MATERIALITY_LABEL,
+  criticality: ARRANGEMENT_CRITICALITY_LABEL,
+  status: ARRANGEMENT_STATUS_LABEL,
+  dueDiligenceStatus: DUE_DILIGENCE_LABEL,
+};
+
+/** A value as the history kept it, in words: a person by name (from `nameOf`), a country by name, a date, yes or no. */
+function historyValue(field: string, value: string | null, nameOf: Map<string, string>): string {
+  if (value === null) return UNKNOWN;
+  if (field === 'ownerId') return nameOf.get(value) ?? 'a person';
+  if (COUNTRY_FIELDS.has(field)) return countryList(value.split(' '), UNKNOWN);
+  if (DATE_FIELDS.has(field)) return formatDate(value);
+  if (field in CHOICE_LABEL) return CHOICE_LABEL[field][value] ?? value;
+  if (value === BOOLEAN_TRUE || value === String(false)) return value === BOOLEAN_TRUE ? 'Yes' : 'No';
+  return value;
+}
+
+/** What a history event changed: "materiality: Material → Not material", or the notes changed by name, or nothing to add. */
+export function historyChange(event: ProviderHistoryEvent, nameOf: Map<string, string>): string | null {
+  if (!event.note) return null;
+  const fields = event.note.split(', ');
+  const named = fields.map((field) => HISTORY_FIELD_LABEL[field] ?? field).join(', ');
+  if (fields.length > 1 || (event.fromValue === null && event.toValue === null)) return named;
+  return `${named}: ${historyValue(fields[0], event.fromValue, nameOf)} → ${historyValue(fields[0], event.toValue, nameOf)}`;
+}
+
+/** The "Link to" choice for a new provider rather than one already recorded. */
+export const NEW_PROVIDER = 'new';
+
+/** Where a suggestion can be linked: the provider its name matches first, then every other provider, then a new one. */
+export function linkTargetOptions(suggestion: ProviderSuggestion, providers: CimaProvider[]): {value: string; label: string}[] {
+  const matched = providers.filter((provider) => provider.id === suggestion.providerId);
+  const others = providers.filter((provider) => provider.id !== suggestion.providerId);
+  return [
+    ...[...matched, ...others].map((provider) => ({value: provider.id, label: provider.legalName})),
+    {value: NEW_PROVIDER, label: `A new provider named ${suggestion.name}`},
+  ];
 }

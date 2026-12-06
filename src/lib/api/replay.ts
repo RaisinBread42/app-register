@@ -57,7 +57,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
     case RESOURCE_KIND.access:
       return {access: await getAccess(db, workspaceId, resource.id)};
     case RESOURCE_KIND.handOver:
-      return {footprint: await personFootprint(db, workspaceId, resource.id)};
+      // The hand-over is for Admins only, who may read every entity's arrangements.
+      return {footprint: await personFootprint(db, workspaceId, resource.id, {userId, isTenantAdmin: true})};
     case RESOURCE_KIND.workspace:
       return {workspace: await getWorkspace(db, resource.id)};
     case RESOURCE_KIND.invitation:

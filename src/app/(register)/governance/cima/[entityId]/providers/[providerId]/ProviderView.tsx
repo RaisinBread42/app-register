@@ -43,6 +43,7 @@ import {
   exposureChoice,
   exposureFromChoice,
   gapCountText,
+  historyChange,
 } from '@/lib/ui/cima-providers';
 import {AUDIT_ACTION_LABEL, NOT_SET} from '@/lib/ui/copy';
 import {formatDate} from '@/lib/ui/register-view';
@@ -84,6 +85,8 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
   const saveArrangement = useAction();
   const terminate = useAction();
   const linked = new Set(provider.apps.map((app) => app.id));
+  // Owners in the history by name, where this page knows them: today's owners and the people who may be chosen.
+  const nameOf = new Map([...provider.arrangements.flatMap(({owner}) => (owner ? [[owner.id, owner.name] as const] : [])), ...people.map((person) => [person.id, person.name] as const)]);
 
   const saveEdit = () => {
     if (!editing) return;
@@ -196,7 +199,7 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
         )}
       </PanelCard>
 
-      <PanelCard title="History" subtitle="Every change to the provider and its arrangements, newest first. It names the fields changed, not their values." isFlush>
+      <PanelCard title="History" subtitle="Every change to the provider and its arrangements, newest first, from what to what. Notes are named, not quoted." isFlush>
         <Table
           aria-label="History"
           data={provider.history}
@@ -210,7 +213,8 @@ export function ProviderView({entity, provider, mayRecord, people, apps, keys}: 
               header: 'What',
               renderCell: (row: ProviderHistoryEvent) => {
                 const arrangement = provider.arrangements.find((item) => item.id === row.arrangementId);
-                return [AUDIT_ACTION_LABEL[row.action], arrangement ? `${provider.legalName} (${arrangement.service})` : provider.legalName, row.note && `: ${row.note}`].filter(Boolean).join(' ');
+                const change = historyChange(row, nameOf);
+                return [AUDIT_ACTION_LABEL[row.action], arrangement ? `${provider.legalName} (${arrangement.service})` : provider.legalName, change && `: ${change}`].filter(Boolean).join(' ');
               },
             },
           ]}

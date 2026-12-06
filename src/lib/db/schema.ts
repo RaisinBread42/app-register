@@ -2020,7 +2020,8 @@ export const cimaArrangements = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    unique('cima_arrangements_id_workspace_unique').on(t.id, t.workspaceId),
+    // [98] and [99] pin to an arrangement of one entity, as the locations do.
+    unique('cima_arrangements_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
     foreignKey({name: 'cima_arrangements_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
     // Removing a person (demo data) leaves the arrangement with no owner, shown as a gap. The migration's SQL nulls
     // owner_id only (ON DELETE SET NULL ("owner_id")), never workspace_id; Drizzle cannot express the column list.
@@ -2044,12 +2045,13 @@ export const cimaArrangementLocations = pgTable(
   {
     id: id(),
     workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
     arrangementId: uuid('arrangement_id').notNull(),
     kind: text('kind').$type<LocationKind>().notNull(),
     countryCode: text('country_code').notNull(),
   },
   (t) => [
-    foreignKey({name: 'cima_arrangement_locations_arrangement_fk', columns: [t.arrangementId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_arrangement_locations_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
     check('cima_arrangement_locations_kind_allowed', oneOf(t.kind, LOCATION_KINDS)),
     check('cima_arrangement_locations_country_code', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),
     unique('cima_arrangement_locations_unique').on(t.arrangementId, t.kind, t.countryCode),

@@ -38,6 +38,7 @@ import {useCurrentUser} from '../../../_components/current-user';
 import {isoDate} from '../../../_components/iso-date';
 import {useAction} from '../../../_components/use-action';
 import {handOverKey} from '@/lib/ui/hand-over-keys';
+import {cimaProviderRoute} from '@/lib/constants';
 
 export type PersonKeys = {
   markLeft: string;
@@ -75,7 +76,7 @@ const todayIso = () => {
  * they hold, and an Admin starts the checklist from here. Members view only.
  */
 export function PersonView({footprint, recipients, keys}: {footprint: Footprint; recipients: {id: string; name: string}[]; keys: PersonKeys}) {
-  const {person, owns, backs, access, notices, progress} = footprint;
+  const {person, owns, backs, access, notices, arrangements, progress} = footprint;
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
   const hasLeft = person.status === PERSON_STATUS.left;
   const canAct = isAdmin && hasLeft;
@@ -130,7 +131,7 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
       {hasLeft && (
         <ChecklistHero
           progress={progress}
-          open={{owns: owns.length, backs: backs.length, access: access.length, notices: notices.length}}
+          open={{owns: owns.length, backs: backs.length, access: access.length, notices: notices.length, arrangements: arrangements.length}}
           canAct={canAct && roles.length + notices.length > 0}
           onHandOverAll={() => openHandOver(null)}
         />
@@ -242,6 +243,20 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
         />
       </PanelCard>
 
+      {arrangements.length > 0 && (
+        <PanelCard title="Outsourcing arrangements" subtitle="CIMA arrangements they are the accountable owner of. Give each a new owner on its provider's page." isFlush>
+          <Table
+            aria-label="Outsourcing arrangements they own"
+            data={arrangements}
+            idKey="id"
+            columns={[
+              {key: 'provider', header: 'Provider', renderCell: (row: Footprint['arrangements'][number]) => <Link href={cimaProviderRoute(row.entityId, row.providerId)}>{row.providerName}</Link>},
+              {key: 'service', header: 'Service', renderCell: (row: Footprint['arrangements'][number]) => row.service},
+            ]}
+          />
+        </PanelCard>
+      )}
+
       <EditDialog
         title={handingOver?.item ? `Hand over ${handingOver.item.label}` : `Hand everything ${person.name} holds to one person`}
         isOpen={handingOver !== null}
@@ -293,17 +308,18 @@ export function PersonView({footprint, recipients, keys}: {footprint: Footprint;
   );
 }
 
-type OpenCounts = {owns: number; backs: number; access: number; notices: number};
+type OpenCounts = {owns: number; backs: number; access: number; notices: number; arrangements: number};
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** What is still theirs, in words ("2 applications owned · 1 backup role"), leaving out what is zero. */
-function openBreakdown({owns, backs, access, notices}: OpenCounts): string[] {
+function openBreakdown({owns, backs, access, notices, arrangements}: OpenCounts): string[] {
   return [
     owns > 0 && plural(owns, 'application owned', 'applications owned'),
     backs > 0 && plural(backs, 'backup role', 'backup roles'),
     access > 0 && `${access} access to remove`,
     notices > 0 && plural(notices, 'assigned notice', 'assigned notices'),
+    arrangements > 0 && plural(arrangements, 'outsourcing arrangement owned', 'outsourcing arrangements owned'),
   ].filter((part): part is string => Boolean(part));
 }
 
@@ -312,7 +328,7 @@ function openBreakdown({owns, backs, access, notices}: OpenCounts): string[] {
  * colour, the bar, then what they are and how much is done; when it is complete, says so.
  */
 function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footprint['progress']; open: OpenCounts; canAct: boolean; onHandOverAll: () => void}) {
-  const openCount = open.owns + open.backs + open.access + open.notices;
+  const openCount = open.owns + open.backs + open.access + open.notices + open.arrangements;
   if (openCount === 0) {
     return (
       <Banner
@@ -323,7 +339,7 @@ function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footp
       />
     );
   }
-  const hasHandOver = open.owns + open.backs + open.notices > 0;
+  const hasHandOver = open.owns + open.backs + open.notices + open.arrangements > 0;
   const verb = open.access === 0 ? 'to hand over' : hasHandOver ? 'to hand over or remove' : 'to remove';
   return (
     <Card padding={4}>

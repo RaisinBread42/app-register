@@ -51,7 +51,7 @@ test('an Admin records a provider and a material arrangement, sees what is missi
   // Back on the tab, what is missing comes first, with the register's export beside it.
   await page.getByRole('link', {name: 'All providers'}).click();
   await expect(page.getByRole('heading', {level: 2, name: '1 arrangement is missing something'})).toBeVisible();
-  await expect(page.getByRole('link', {name: 'Export register (CSV)'})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Export register (CSV)'})).toBeVisible();
   await page.setViewportSize({width: 360, height: 780});
   await page.reload();
   await expectNoHorizontalScroll(page);

@@ -7,11 +7,11 @@ import {
   ARRANGEMENT_STATUS,
   AUDIT_ACTION,
   AUDIT_SUBJECT,
-  COUNTRY_CODE_PATTERN,
   CSV_UNKNOWN,
   DUE_DILIGENCE_STATUS,
   DUE_DILIGENCE_STATUSES,
   ENTITY_ACTION,
+  ISO_COUNTRY_CODES,
   LOCATION_KIND,
   MATERIALITIES,
   MATERIALITY,
@@ -22,6 +22,7 @@ import {
   PROVIDER_SUGGESTION_SOURCE,
   PROVIDER_TEXT_MAX_LENGTH,
   PROVIDER_URL_MAX_LENGTH,
+  REMOVED_EMAIL_DOMAIN,
   type ArrangementCriticality,
   type ArrangementGap,
   type ArrangementStatus,
@@ -44,7 +45,8 @@ import {atMost, optionalDate, optionalLine, optionalText, optionalWebUrl} from '
  * [97] CIMA providers and outsourcing arrangements (spec F03; R1 §6.5). One provider record per outside party and legal
  * entity, with the register's apps a person linked to it and its arrangements. An arrangement's materiality is a
  * decision with a rationale, and unknown until someone records it: it is a gap, never "not material". Every change is
- * an audit event naming the fields, never their values, so the history holds no personal data. Terminating an
+ * an audit event: one per changed field with its earlier and new value (a person by id, never by name), and one naming
+ * the free-text notes that changed, without their text. Terminating an
  * arrangement keeps it and its history and asks for exit and data-return evidence. Every write checks the caller's
  * entity role again inside its own transaction (`assertEntityAccess`, `record`), and an archived entity is read-only.
  */
@@ -92,14 +94,25 @@ export type ProviderView = {
   updatedAt: Date;
 };
 
-/** One change in a provider's history: what was done and by whom; the note names fields, never their values. */
-export type ProviderHistoryEvent = {id: string; occurredAt: Date; actor: string; action: AuditAction; arrangementId: string | null; note: string | null};
+/** One change in a provider's history: what was done, by whom, and for a field that is not a free-text note, from what to what. */
+export type ProviderHistoryEvent = {
+  id: string;
+  occurredAt: Date;
+  actor: string;
+  action: AuditAction;
+  arrangementId: string | null;
+  /** The field changed, or the notes changed (names only). */
+  note: string | null;
+  fromValue: string | null;
+  toValue: string | null;
+};
 
 export type ProviderDetail = ProviderView & {history: ProviderHistoryEvent[]};
 
 export type ProviderConcentration = {
-  byProvider: {provider: NamedRef; arrangements: number; material: number; unknownMateriality: number; apps: number}[];
-  byJurisdiction: {countryCode: string; providers: NamedRef[]; arrangements: number; material: number}[];
+  byProvider: {provider: NamedRef; arrangements: number; material: number; unknownMateriality: number; apps: NamedRef[]}[];
+  /** `countryCode` null: open arrangements with no country recorded ("Unknown location"). */
+  byJurisdiction: {countryCode: string | null; providers: NamedRef[]; arrangements: number; material: number}[];
 };
 
 /** AC4: a supplier or hosting provider named in the register, with the apps that name it, for a person to confirm. */
@@ -138,6 +151,8 @@ const ARRANGEMENT_FIELDS = [
   'dataReturnEvidence',
 ] as const;
 type ArrangementField = (typeof ARRANGEMENT_FIELDS)[number];
+/** Free-text notes: a change names them, never their text. Every other field keeps its earlier and new value. */
+const ARRANGEMENT_NOTES: readonly ArrangementField[] = ['materialityRationale', 'subcontractors', 'exitPlan', 'recoveryCommitments', 'exitEvidence', 'dataReturnEvidence'];
 type Arrangement = {
   service: string;
   isNonIt: boolean;
@@ -164,6 +179,7 @@ type Arrangement = {
 type ArrangementInput = {[field in ArrangementField]?: unknown};
 
 const PROVIDER_FIELDS = ['legalName', 'services', 'isAffiliate'] as const;
+const PROVIDER_NOTES: readonly (typeof PROVIDER_FIELDS)[number][] = ['services'];
 type Provider = {legalName: string; services: string | null; isAffiliate: boolean};
 type ProviderInput = {legalName?: unknown; services?: unknown; isAffiliate?: unknown; appIds?: unknown};
 
@@ -216,12 +232,12 @@ function personId(value: unknown): string | null {
   return value.toLowerCase();
 }
 
-/** ISO 3166-1 alpha-2 codes, upper case, each named once. */
+/** ISO 3166-1 alpha-2 codes of real countries (the list the pickers offer), upper case, each named once. */
 function countryCodes(value: unknown, label: string): string[] {
   if (value === undefined || value === null) {
     return [];
   }
-  if (!Array.isArray(value) || value.some((code) => typeof code !== 'string' || !COUNTRY_CODE_PATTERN.test(code.trim().toUpperCase()))) {
+  if (!Array.isArray(value) || value.some((code) => typeof code !== 'string' || !ISO_COUNTRY_CODES.includes(code.trim().toUpperCase()))) {
     throw new ValidationError(`${label} must be a list of two-letter country codes, such as KY or US`);
   }
   const codes = [...new Set((value as string[]).map((code) => code.trim().toUpperCase()))].sort();
@@ -292,28 +308,62 @@ function arrangementColumns({serviceCountries, dataLocations, ...columns}: Arran
 }
 
 /**
- * What an arrangement is missing (T03). Unknown materiality is a gap; a material one needs a contract and complete due
- * diligence; a terminated one needs exit and data-return evidence. A gap is shown, never filled with a default.
+ * What an arrangement is missing (T03). Unknown materiality is a gap. An open material one needs a contract, complete due
+ * diligence, a criticality, its service countries and data locations, an exit plan and an accountable owner (one whose
+ * personal data was removed counts as none). A terminated one needs exit and data-return evidence. A gap is shown,
+ * never filled with a default.
  */
-export function arrangementGaps(arrangement: Pick<Arrangement, 'materiality' | 'materialityRationale' | 'contractUrl' | 'dueDiligenceStatus' | 'status' | 'exitEvidence' | 'dataReturnEvidence' | 'ownerId'>): ArrangementGap[] {
-  const isMaterial = arrangement.materiality === MATERIALITY.material;
+export function arrangementGaps(arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>, isOwnerRemoved = false): ArrangementGap[] {
   const isTerminated = arrangement.status === ARRANGEMENT_STATUS.terminated;
+  const isOpenMaterial = !isTerminated && arrangement.materiality === MATERIALITY.material;
   const gaps: [boolean, ArrangementGap][] = [
     [arrangement.materiality === null, ARRANGEMENT_GAP.materialityUnknown],
     [arrangement.materiality !== null && !arrangement.materialityRationale, ARRANGEMENT_GAP.rationaleMissing],
-    [!isTerminated && isMaterial && !arrangement.contractUrl, ARRANGEMENT_GAP.contractMissing],
-    [!isTerminated && isMaterial && arrangement.dueDiligenceStatus !== DUE_DILIGENCE_STATUS.complete, ARRANGEMENT_GAP.dueDiligenceMissing],
+    [isOpenMaterial && !arrangement.contractUrl, ARRANGEMENT_GAP.contractMissing],
+    [isOpenMaterial && arrangement.dueDiligenceStatus !== DUE_DILIGENCE_STATUS.complete, ARRANGEMENT_GAP.dueDiligenceMissing],
+    [isOpenMaterial && arrangement.criticality === null, ARRANGEMENT_GAP.criticalityUnknown],
+    [isOpenMaterial && arrangement.serviceCountries.length === 0, ARRANGEMENT_GAP.serviceCountriesUnknown],
+    [isOpenMaterial && arrangement.dataLocations.length === 0, ARRANGEMENT_GAP.dataLocationsUnknown],
+    [isOpenMaterial && !arrangement.exitPlan, ARRANGEMENT_GAP.exitPlanMissing],
+    [isOpenMaterial && (arrangement.ownerId === null || isOwnerRemoved), ARRANGEMENT_GAP.ownerMissing],
     [isTerminated && !arrangement.exitEvidence, ARRANGEMENT_GAP.exitEvidenceMissing],
     [isTerminated && !arrangement.dataReturnEvidence, ARRANGEMENT_GAP.dataReturnEvidenceMissing],
-    [arrangement.ownerId === null, ARRANGEMENT_GAP.ownerMissing],
   ];
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
+}
+
+/** A field's value as the history keeps it: text, a list of codes separated by spaces, or null for none. */
+function historyValue(value: unknown): string | null {
+  if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) {
+    return null;
+  }
+  return Array.isArray(value) ? value.join(' ') : String(value);
+}
+
+type SubjectKind = typeof AUDIT_SUBJECT.cimaProvider | typeof AUDIT_SUBJECT.cimaArrangement;
+
+/** AC1: one event per changed field with its earlier and new value, and one naming the changed notes, without their text. */
+async function recordChanges<F extends string>(
+  tx: AppDatabase,
+  workspaceId: string,
+  event: {action: AuditAction; subjectKind: SubjectKind; subjectId: string},
+  changes: {changed: readonly F[]; notes: readonly F[]; before: Record<F, unknown>; after: Record<F, unknown>},
+  actor: Actor,
+  now: Date,
+): Promise<void> {
+  for (const field of changes.changed.filter((name) => !changes.notes.includes(name))) {
+    await recordEvent(tx, workspaceId, {...event, note: field, fromValue: historyValue(changes.before[field]), toValue: historyValue(changes.after[field])}, actor, now);
+  }
+  const notes = changes.changed.filter((name) => changes.notes.includes(name));
+  if (notes.length > 0) {
+    await recordEvent(tx, workspaceId, {...event, note: notes.join(', ')}, actor, now);
+  }
 }
 
 async function recordEvent(
   tx: AppDatabase,
   workspaceId: string,
-  event: {action: AuditAction; subjectKind: typeof AUDIT_SUBJECT.cimaProvider | typeof AUDIT_SUBJECT.cimaArrangement; subjectId: string; toValue?: string | null; note?: string | null},
+  event: {action: AuditAction; subjectKind: SubjectKind; subjectId: string; fromValue?: string | null; toValue?: string | null; note?: string | null},
   actor: Actor,
   now: Date,
 ): Promise<void> {
@@ -325,6 +375,7 @@ async function recordEvent(
     action: event.action,
     subjectKind: event.subjectKind,
     subjectId: event.subjectId,
+    fromValue: event.fromValue ?? null,
     toValue: event.toValue ?? null,
     note: event.note ?? null,
   });
@@ -384,13 +435,13 @@ async function insertAppLinks(tx: AppDatabase, workspaceId: string, entityId: st
   }
 }
 
-async function insertLocations(tx: AppDatabase, workspaceId: string, arrangementId: string, arrangement: Arrangement): Promise<void> {
+async function insertLocations(tx: AppDatabase, workspaceId: string, entityId: string, arrangementId: string, arrangement: Arrangement): Promise<void> {
   const rows = [
     ...arrangement.serviceCountries.map((countryCode) => ({kind: LOCATION_KIND.service, countryCode})),
     ...arrangement.dataLocations.map((countryCode) => ({kind: LOCATION_KIND.data, countryCode})),
   ];
   if (rows.length > 0) {
-    await tx.insert(cimaArrangementLocations).values(rows.map((row) => ({id: newId(), workspaceId, arrangementId, ...row})));
+    await tx.insert(cimaArrangementLocations).values(rows.map((row) => ({id: newId(), workspaceId, entityId, arrangementId, ...row})));
   }
 }
 
@@ -413,10 +464,10 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
       .select({providerId: cimaProviderApps.providerId, id: apps.id, name: apps.name})
       .from(cimaProviderApps)
       .innerJoin(apps, eq(apps.id, cimaProviderApps.appId))
-      .where(and(eq(cimaProviderApps.workspaceId, workspaceId), inArray(cimaProviderApps.providerId, ids)))
+      .where(and(eq(cimaProviderApps.workspaceId, workspaceId), inArray(cimaProviderApps.providerId, ids), isNull(apps.archivedAt)))
       .orderBy(asc(apps.name), asc(apps.id)),
     db
-      .select({arrangement: cimaArrangements, ownerName: people.name})
+      .select({arrangement: cimaArrangements, ownerName: people.name, ownerEmail: people.email})
       .from(cimaArrangements)
       .leftJoin(people, eq(people.id, cimaArrangements.ownerId))
       .where(and(eq(cimaArrangements.workspaceId, workspaceId), inArray(cimaArrangements.providerId, ids)))
@@ -428,7 +479,11 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     : [];
   const countriesOf = (arrangementId: string, kind: string) => locations.filter((row) => row.arrangementId === arrangementId && row.kind === kind).map((row) => row.countryCode);
   const nameOf = new Map(providers.map((provider) => [provider.id, provider.legalName]));
-  const views: ArrangementView[] = arrangements.map(({arrangement: row, ownerName}) => ({
+  const views: ArrangementView[] = arrangements.map(({arrangement: row, ownerName, ownerEmail}) => {
+    const serviceCountries = countriesOf(row.id, LOCATION_KIND.service);
+    const dataLocations = countriesOf(row.id, LOCATION_KIND.data);
+    const isOwnerRemoved = ownerEmail?.endsWith(`@${REMOVED_EMAIL_DOMAIN}`) ?? false;
+    return {
     id: row.id,
     providerId: row.providerId,
     providerName: nameOf.get(row.providerId) ?? '',
@@ -439,8 +494,8 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     materialityRationale: row.materialityRationale,
     criticality: row.criticality,
     owner: row.ownerId && ownerName !== null ? {id: row.ownerId, name: ownerName} : null,
-    serviceCountries: countriesOf(row.id, LOCATION_KIND.service),
-    dataLocations: countriesOf(row.id, LOCATION_KIND.data),
+    serviceCountries,
+    dataLocations,
     subcontractors: row.subcontractors,
     startOn: row.startOn,
     endOn: row.endOn,
@@ -454,10 +509,11 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     terminatedOn: row.terminatedOn,
     exitEvidence: row.exitEvidence,
     dataReturnEvidence: row.dataReturnEvidence,
-    gaps: arrangementGaps(row),
+    gaps: arrangementGaps({...row, serviceCountries, dataLocations}, isOwnerRemoved),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-  }));
+    };
+  });
   return providers.map((provider) => ({
     id: provider.id,
     legalName: provider.legalName,
@@ -472,7 +528,11 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
 
 const isOpen = (arrangement: ArrangementView) => arrangement.status !== ARRANGEMENT_STATUS.terminated;
 
-/** AC3, T03: open arrangements grouped by provider and by jurisdiction (every country an arrangement runs from or keeps data in). */
+/**
+ * AC3, T03: every provider with its open (not terminated) arrangements and the active apps that share it (none yet still
+ * listed, last), and the open arrangements by jurisdiction: every country one runs from or keeps data in, and an
+ * "unknown location" row (`countryCode` null) for those with no country recorded. The export counts the same set.
+ */
 export function concentrationOf(providers: ProviderView[]): ProviderConcentration {
   const byProvider = providers
     .map((provider) => {
@@ -482,15 +542,15 @@ export function concentrationOf(providers: ProviderView[]): ProviderConcentratio
         arrangements: open.length,
         material: open.filter((arrangement) => arrangement.materiality === MATERIALITY.material).length,
         unknownMateriality: open.filter((arrangement) => arrangement.materiality === null).length,
-        apps: provider.apps.length,
+        apps: provider.apps,
       };
     })
-    .filter((row) => row.arrangements > 0 || row.apps > 0)
-    .sort((a, b) => b.arrangements - a.arrangements || b.apps - a.apps || a.provider.name.localeCompare(b.provider.name));
-  const countries = new Map<string, {providers: Map<string, NamedRef>; arrangements: number; material: number}>();
+    .sort((a, b) => b.arrangements - a.arrangements || b.apps.length - a.apps.length || a.provider.name.localeCompare(b.provider.name));
+  const countries = new Map<string | null, {providers: Map<string, NamedRef>; arrangements: number; material: number}>();
   for (const provider of providers) {
     for (const arrangement of provider.arrangements.filter(isOpen)) {
-      for (const countryCode of new Set([...arrangement.serviceCountries, ...arrangement.dataLocations])) {
+      const named = new Set([...arrangement.serviceCountries, ...arrangement.dataLocations]);
+      for (const countryCode of named.size > 0 ? named : [null]) {
         const row = countries.get(countryCode) ?? {providers: new Map(), arrangements: 0, material: 0};
         row.providers.set(provider.id, {id: provider.id, name: provider.legalName});
         row.arrangements += 1;
@@ -501,11 +561,12 @@ export function concentrationOf(providers: ProviderView[]): ProviderConcentratio
   }
   const byJurisdiction = [...countries.entries()]
     .map(([countryCode, row]) => ({countryCode, providers: [...row.providers.values()], arrangements: row.arrangements, material: row.material}))
-    .sort((a, b) => b.arrangements - a.arrangements || a.countryCode.localeCompare(b.countryCode));
+    .sort((a, b) => Number(a.countryCode === null) - Number(b.countryCode === null) || b.arrangements - a.arrangements || (a.countryCode ?? '').localeCompare(b.countryCode ?? ''));
   return {byProvider, byJurisdiction};
 }
 
-const nameKey = (name: string) => name.trim().toLowerCase();
+/** T03 one provider record: names match ignoring case, spaces and trailing punctuation ("Northwind Cloud Ltd."). */
+const nameKey = (name: string) => name.toLowerCase().replace(/[\s.,;:!?]+$/u, '').replace(/\s+/gu, '');
 
 /**
  * AC4: the suppliers (`apps.vendor`) and hosting providers (`app_hosting.provider`) the register names, each with its
@@ -569,7 +630,17 @@ export async function getProvider(db: AppDatabase, workspaceId: string, provider
   const [provider] = await providerViews(db, workspaceId, ownEntityId, providerId);
   const subjects = [provider.id, ...provider.arrangements.map((arrangement) => arrangement.id)];
   const events = await db
-    .select({id: auditEvents.id, occurredAt: auditEvents.occurredAt, actor: auditEvents.actor, action: auditEvents.action, subjectKind: auditEvents.subjectKind, subjectId: auditEvents.subjectId, note: auditEvents.note})
+    .select({
+      id: auditEvents.id,
+      occurredAt: auditEvents.occurredAt,
+      actor: auditEvents.actor,
+      action: auditEvents.action,
+      subjectKind: auditEvents.subjectKind,
+      subjectId: auditEvents.subjectId,
+      note: auditEvents.note,
+      fromValue: auditEvents.fromValue,
+      toValue: auditEvents.toValue,
+    })
     .from(auditEvents)
     .where(and(eq(auditEvents.workspaceId, workspaceId), inArray(auditEvents.subjectId, subjects), inArray(auditEvents.subjectKind, [AUDIT_SUBJECT.cimaProvider, AUDIT_SUBJECT.cimaArrangement])))
     .orderBy(desc(auditEvents.seq));
@@ -609,7 +680,7 @@ export async function createProvider(db: AppDatabase, workspaceId: string, entit
   return getProvider(db, workspaceId, id, entityId);
 }
 
-/** Only the fields sent change; the audit note names them. Sending what is already there records nothing. */
+/** Only the fields sent change, each kept in the history (AC1). Sending what is already there records nothing. */
 export async function updateProvider(db: AppDatabase, workspaceId: string, entityId: string, providerId: string, input: ProviderInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<ProviderDetail> {
   await providerEntity(db, workspaceId, providerId, entityId);
   await withNameTaken(() =>
@@ -622,7 +693,7 @@ export async function updateProvider(db: AppDatabase, workspaceId: string, entit
         return;
       }
       await tx.update(cimaProviders).set({...after, updatedAt: now}).where(eq(cimaProviders.id, providerId));
-      await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.providerChanged, subjectKind: AUDIT_SUBJECT.cimaProvider, subjectId: providerId, note: changed.join(', ')}, actor, now);
+      await recordChanges(tx, workspaceId, {action: AUDIT_ACTION.providerChanged, subjectKind: AUDIT_SUBJECT.cimaProvider, subjectId: providerId}, {changed, notes: PROVIDER_NOTES, before: row, after}, actor, now);
     }),
   );
   return getProvider(db, workspaceId, providerId, entityId);
@@ -652,7 +723,7 @@ export async function createArrangement(db: AppDatabase, workspaceId: string, en
     await assertMayRecord(tx, workspaceId, entityId, caller);
     await assertOwner(tx, workspaceId, arrangement.ownerId);
     await tx.insert(cimaArrangements).values({id, workspaceId, entityId, providerId, ...arrangementColumns(arrangement), createdAt: now, updatedAt: now});
-    await insertLocations(tx, workspaceId, id, arrangement);
+    await insertLocations(tx, workspaceId, entityId, id, arrangement);
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.arrangementAdded, subjectKind: AUDIT_SUBJECT.cimaArrangement, subjectId: id}, actor, now);
   });
   return getArrangement(db, workspaceId, id, entityId);
@@ -669,7 +740,7 @@ async function lockedArrangement(tx: AppDatabase, arrangementId: string): Promis
 }
 
 /**
- * AC1: only the fields sent change, and the audit note names them, never their values. A terminated arrangement stays
+ * AC1: only the fields sent change, each kept in the history (notes by name only). A terminated arrangement stays
  * terminated: its exit and data-return evidence can still be recorded. An owner who has since left is kept when sent back.
  */
 export async function updateArrangement(db: AppDatabase, workspaceId: string, entityId: string, arrangementId: string, input: ArrangementInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<ArrangementView> {
@@ -695,17 +766,18 @@ export async function updateArrangement(db: AppDatabase, workspaceId: string, en
     }
     if (changed.includes('serviceCountries') || changed.includes('dataLocations')) {
       await tx.delete(cimaArrangementLocations).where(eq(cimaArrangementLocations.arrangementId, arrangementId));
-      await insertLocations(tx, workspaceId, arrangementId, after);
+      await insertLocations(tx, workspaceId, entityId, arrangementId, after);
     }
     await tx.update(cimaArrangements).set({...arrangementColumns(after), updatedAt: now}).where(eq(cimaArrangements.id, arrangementId));
-    await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.arrangementChanged, subjectKind: AUDIT_SUBJECT.cimaArrangement, subjectId: arrangementId, note: changed.join(', ')}, actor, now);
+    await recordChanges(tx, workspaceId, {action: AUDIT_ACTION.arrangementChanged, subjectKind: AUDIT_SUBJECT.cimaArrangement, subjectId: arrangementId}, {changed, notes: ARRANGEMENT_NOTES, before, after}, actor, now);
   });
   return getArrangement(db, workspaceId, arrangementId, entityId);
 }
 
 /**
  * T03: terminating keeps the arrangement and its history; until exit and data-return evidence are recorded, each is a
- * gap. The date is today unless given. Terminating it again changes nothing.
+ * gap. The date is today unless given, never in the future and never before the start. The history names the evidence
+ * given. An arrangement already terminated is refused: its evidence is recorded by changing it.
  */
 export async function terminateArrangement(
   db: AppDatabase,
@@ -717,20 +789,32 @@ export async function terminateArrangement(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<ArrangementView> {
-  const terminatedOn = optionalDate(input.terminatedOn, 'termination date') ?? todayIso();
-  const exitEvidence = optionalNote(input.exitEvidence, 'exit evidence');
-  const dataReturnEvidence = optionalNote(input.dataReturnEvidence, 'data-return evidence');
+  const today = todayIso();
+  const terminatedOn = optionalDate(input.terminatedOn, 'termination date') ?? today;
+  if (terminatedOn > today) {
+    throw new ValidationError('The termination date cannot be in the future: terminate it on the day it ends');
+  }
+  const evidence = {exitEvidence: optionalNote(input.exitEvidence, 'exit evidence'), dataReturnEvidence: optionalNote(input.dataReturnEvidence, 'data-return evidence')};
+  const given = (Object.keys(evidence) as (keyof typeof evidence)[]).filter((field) => evidence[field] !== null);
   await getArrangement(db, workspaceId, arrangementId, entityId);
   await db.transaction(async (tx) => {
     await assertMayRecord(tx, workspaceId, entityId, caller);
-    const [terminated] = await tx
-      .update(cimaArrangements)
-      .set({status: ARRANGEMENT_STATUS.terminated, terminatedOn, ...(exitEvidence && {exitEvidence}), ...(dataReturnEvidence && {dataReturnEvidence}), updatedAt: now})
-      .where(and(eq(cimaArrangements.id, arrangementId), inArray(cimaArrangements.status, [...ARRANGEMENT_OPEN_STATUSES])))
-      .returning({id: cimaArrangements.id});
-    if (terminated) {
-      await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.arrangementTerminated, subjectKind: AUDIT_SUBJECT.cimaArrangement, subjectId: arrangementId, toValue: terminatedOn}, actor, now);
+    const before = await lockedArrangement(tx, arrangementId);
+    if (before.status === ARRANGEMENT_STATUS.terminated) {
+      throw new ValidationError('This arrangement is already terminated: record its evidence by changing it');
     }
+    if (before.startOn && terminatedOn < before.startOn) {
+      throw new ValidationError('The termination date cannot be before the start date');
+    }
+    const recorded = Object.fromEntries(given.map((field) => [field, evidence[field]]));
+    await tx.update(cimaArrangements).set({status: ARRANGEMENT_STATUS.terminated, terminatedOn, ...recorded, updatedAt: now}).where(eq(cimaArrangements.id, arrangementId));
+    await recordEvent(
+      tx,
+      workspaceId,
+      {action: AUDIT_ACTION.arrangementTerminated, subjectKind: AUDIT_SUBJECT.cimaArrangement, subjectId: arrangementId, fromValue: before.status, toValue: terminatedOn, note: given.join(', ') || null},
+      actor,
+      now,
+    );
   });
   return getArrangement(db, workspaceId, arrangementId, entityId);
 }
@@ -738,14 +822,14 @@ export async function terminateArrangement(
 const yesNo = (value: boolean | null) => (value === null ? CSV_UNKNOWN : value ? YES : NO);
 
 /**
- * T03: the register as CSV, on demand: every active arrangement of the entity, unknown materiality written as
- * "unknown", with its gaps. Owners by name only, never an email; cells safe from spreadsheet formulas (toCsv).
+ * T03: the register as CSV, on demand: every open (not terminated) arrangement of the entity, the set the concentration
+ * counts, with its status; unknown materiality written as "unknown", with its gaps. Owners by name only, never an email; cells safe from spreadsheet formulas (toCsv).
  */
 export async function exportProvidersCsv(db: AppDatabase, workspaceId: string, entityId: string): Promise<string> {
   const providers = await providerViews(db, workspaceId, entityId);
   const rows = providers.flatMap((provider) =>
     provider.arrangements
-      .filter((arrangement) => arrangement.status === ARRANGEMENT_STATUS.active)
+      .filter(isOpen)
       .map((arrangement) => [
         provider.legalName,
         yesNo(provider.isAffiliate),

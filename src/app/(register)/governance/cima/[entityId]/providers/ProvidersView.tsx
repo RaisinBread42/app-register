@@ -9,6 +9,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {MultiSelector} from '@astryxdesign/core/MultiSelector';
+import {Selector} from '@astryxdesign/core/Selector';
 import {Switch} from '@astryxdesign/core/Switch';
 import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
@@ -17,7 +18,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
 import {cimaProviderRoute, cimaProvidersExportRoute} from '@/lib/constants';
 import type {AppRef, Arrangement, LegalEntity, ProviderInput, ProviderRegister, ProviderSuggestion} from '@/lib/ui/api-client';
-import {ARRANGEMENT_GAP_LABEL, ARRANGEMENT_STATUS_LABEL, ARRANGEMENT_CRITICALITY_LABEL, SUGGESTION_SOURCE_LABEL, countryName, gapCountText} from '@/lib/ui/cima-providers';
+import {ARRANGEMENT_GAP_LABEL, ARRANGEMENT_STATUS_LABEL, ARRANGEMENT_CRITICALITY_LABEL, NEW_PROVIDER, SUGGESTION_SOURCE_LABEL, UNKNOWN_LOCATION, countryName, gapCountText, linkTargetOptions} from '@/lib/ui/cima-providers';
 import {NOT_SET} from '@/lib/ui/copy';
 import {createProviderAction, linkProviderAppsAction} from '../../../../actions';
 import {PanelCard} from '../../../../_components/Cards';
@@ -47,6 +48,7 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
   const [values, setValues] = useState(EMPTY_PROVIDER);
   const [linking, setLinking] = useState<ProviderSuggestion | null>(null);
   const [linkIds, setLinkIds] = useState<string[]>([]);
+  const [linkTo, setLinkTo] = useState<string>(NEW_PROVIDER);
   const add = useAction();
   const link = useAction();
   const arrangements = register.providers.flatMap((provider) => provider.arrangements);
@@ -59,6 +61,7 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
   const openLink = (suggestion: ProviderSuggestion) => {
     link.clearError();
     setLinkIds(suggestion.apps.map((app) => app.id));
+    setLinkTo(suggestion.providerId ?? NEW_PROVIDER);
     setLinking(suggestion);
   };
   const confirmLink = () => {
@@ -66,8 +69,8 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
     const done = () => setLinking(null);
     link.run(
       () =>
-        linking.providerId
-          ? linkProviderAppsAction(keys.suggestions[linking.name], entity.id, linking.providerId, linkIds)
+        linkTo !== NEW_PROVIDER
+          ? linkProviderAppsAction(keys.suggestions[linking.name], entity.id, linkTo, linkIds)
           : createProviderAction(keys.suggestions[linking.name], entity.id, {legalName: linking.name, services: null, isAffiliate: false, appIds: linkIds}),
       done,
     );
@@ -90,7 +93,12 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
             </Text>
           </VStack>
           <HStack gap={2} vAlign="center">
-            {arrangements.length > 0 && <Link href={cimaProvidersExportRoute(entity.id)}>Export register (CSV)</Link>}
+            {/* A plain page load, so the file downloads and nothing prefetches it. */}
+            {arrangements.length > 0 && (
+              <Link weight="semibold" onClick={() => window.location.assign(cimaProvidersExportRoute(entity.id))}>
+                Export register (CSV)
+              </Link>
+            )}
             {mayRecord && <Button label="Add provider" variant="primary" onClick={() => setAdding(true)} />}
           </HStack>
         </HStack>
@@ -127,7 +135,7 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
         />
       </PanelCard>
 
-      <PanelCard title="Concentration by provider" subtitle="Open arrangements (proposed or active) and linked applications per provider." isFlush>
+      <PanelCard title="Concentration by provider" subtitle="Every provider, with its open arrangements (proposed or active) and linked applications. Open one to record an arrangement." isFlush>
         <Table
           aria-label="Concentration by provider"
           data={register.concentration.byProvider.map((row) => ({...row, id: row.provider.id}))}
@@ -138,15 +146,15 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
             {key: 'arrangements', header: 'Arrangements', renderCell: (row) => row.arrangements},
             {key: 'material', header: 'Material', renderCell: (row) => row.material},
             {key: 'unknown', header: 'Materiality unknown', renderCell: (row) => row.unknownMateriality},
-            {key: 'apps', header: 'Applications', renderCell: (row) => row.apps},
+            {key: 'apps', header: 'Applications', renderCell: (row) => (row.apps.length ? row.apps.map((app) => app.name).join(', ') : NOT_SET)},
           ]}
         />
       </PanelCard>
 
-      <PanelCard title="Concentration by jurisdiction" subtitle="Each country an open arrangement is run from or keeps data in." isFlush>
+      <PanelCard title="Concentration by jurisdiction" subtitle="Each country an open arrangement is run from or keeps data in; those with no country recorded are an unknown location." isFlush>
         <Table
           aria-label="Concentration by jurisdiction"
-          data={register.concentration.byJurisdiction.map((row) => ({...row, id: row.countryCode}))}
+          data={register.concentration.byJurisdiction.map((row) => ({...row, id: row.countryCode ?? UNKNOWN_LOCATION}))}
           idKey="id"
           emptyState={<EmptyState title="No countries recorded yet" description="Record where each arrangement is run from and where its data is held." isCompact />}
           columns={[
@@ -215,9 +223,17 @@ export function ProvidersView({entity, register, mayRecord, apps, keys}: Props) 
         onSave={confirmLink}
         isSaving={link.isPending}
         error={null}
-        saveLabel={linking?.providerId ? 'Link applications' : 'Add provider'}
+        saveLabel={linkTo !== NEW_PROVIDER ? 'Link applications' : 'Add provider'}
         isSaveDisabled={linkIds.length === 0}>
         <FormError error={link.error} />
+        <Selector
+          label="Link to"
+          description="A provider already recorded, the closest name first, or a new provider with this name."
+          options={linking ? linkTargetOptions(linking, register.providers) : []}
+          value={linkTo}
+          onChange={(value) => setLinkTo(value ?? NEW_PROVIDER)}
+          isRequired
+        />
         <MultiSelector
           label="Applications that rely on it"
           description="Untick any that do not. The applications' supplier and hosting details stay as they are."
