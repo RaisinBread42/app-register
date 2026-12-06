@@ -2,9 +2,19 @@ import {spawnSync} from 'node:child_process';
 import {createServer, type AddressInfo, type Server, type Socket} from 'node:net';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {callApi} from '@/lib/api/test/client';
-import {API_HEADER, ENV, HTTP_STATUS, MS_PER_DAY, NO_STORE, SCANNER_CHECK_PATH, SCANNER_CHECK_RATE_WINDOW_MS, SCANNER_CHECK_STATUS} from '@/lib/constants';
+import {
+  API_HEADER,
+  ENV,
+  HTTP_STATUS,
+  MS_PER_DAY,
+  NO_STORE,
+  SCANNER_CHECK_PATH,
+  SCANNER_CHECK_RATE_WINDOW_MS,
+  SCANNER_CHECK_RUNNING_RETRY_SECONDS,
+  SCANNER_CHECK_STATUS,
+} from '@/lib/constants';
 import {sha256Hex} from '@/lib/hash';
-import {checkScanner, eicarTestFile, limitedScannerCheck, type ScannerCheck} from './scanner-check';
+import {checkScanner, eicarTestFile, limitedScannerCheck, SCANNER_CHECK_RUNNING, type ScannerCheck} from './scanner-check';
 
 /**
  * [139] The scanner check against a fake clamd on 127.0.0.1, which answers VERSION and INSTREAM as clamd does. The EICAR
@@ -40,10 +50,16 @@ function instreamFile(data: Buffer): Buffer | null {
   return null;
 }
 
-type Fake = {verdict?: string; version?: string; isSilent?: boolean};
+type Fake = {verdict?: string; version?: string; isSilent?: boolean; answerAfterMs?: number};
 
-/** A fake clamd: VERSION answers `version`, INSTREAM answers `verdict`; with `isSilent` it takes the connection and never answers. */
-async function fakeClamd({verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', version = `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(new Date())}`, isSilent = false}: Fake, port = 0) {
+/**
+ * A fake clamd: VERSION answers `version` (after `answerAfterMs`), INSTREAM answers `verdict`; with `isSilent` it takes
+ * the connection and never answers.
+ */
+async function fakeClamd(
+  {verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', version = `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(new Date())}`, isSilent = false, answerAfterMs = 0}: Fake,
+  port = 0,
+) {
   const commands: string[] = [];
   const scanned: Buffer[] = [];
   const sockets: Socket[] = [];
@@ -55,7 +71,7 @@ async function fakeClamd({verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', versio
       if (isSilent) return;
       if (data.toString('latin1') === VERSION) {
         commands.push(VERSION);
-        socket.end(`${version}\0`);
+        setTimeout(() => socket.end(`${version}\0`), answerAfterMs);
         return;
       }
       const file = data.toString('latin1').startsWith(INSTREAM) ? instreamFile(data) : null;
@@ -105,6 +121,9 @@ describe('[139] the scanner check', () => {
       message: 'ClamAV detected the EICAR test string: scanning works.',
       detectedAs: 'Win.Test.EICAR_HDB-1',
       signatures: {version: SIGNATURE_VERSION, date: '2026-12-05T09:24:02.000Z', isStale: false},
+      // The clock is stopped here, so no time passes; the edge case below measures them.
+      startupWaitMs: 0,
+      scanMs: 0,
       checkedAt: new Date(built.getTime() + MS_PER_DAY).toISOString(),
     });
     expect(clamd.commands).toEqual([VERSION, INSTREAM]);
@@ -158,26 +177,28 @@ describe('[139] the scanner check', () => {
     ]);
   });
 
-  it('edge: clamd still loading its signatures (refusing connections) is waited for, then scans', async () => {
+  it('edge (AC5): clamd still loading its signatures (refusing connections) is waited for, then scans; the wait and the scan are timed apart', async () => {
     const port = await freePort();
     const started = setTimeout(() => void fakeClamd({}, port), 1500);
     const check = await checkScanner({host: '127.0.0.1', port}, {startupWaitMs: 10_000});
     clearTimeout(started);
     expect(check.status).toBe(SCANNER_CHECK_STATUS.detected);
+    expect(check.startupWaitMs).toBeGreaterThanOrEqual(1500);
+    expect(check.scanMs).toBeLessThan(1000);
   });
 
-  it('AC2: the rate limit runs before any work: one real check a minute for the whole server; repeats, and calls while one runs, get the last result', async () => {
+  it('AC2: the rate limit runs before any work: one real check a minute for the whole server; only the call that starts it waits, others answer at once with the last finished result', async () => {
     let finish: (check: ScannerCheck) => void = () => {};
     const run = vi.fn(() => new Promise<ScannerCheck>((resolve) => (finish = resolve)));
     const check = limitedScannerCheck(run);
+    const atOnce = (call: Promise<ScannerCheck | null>) => Promise.race([call, new Promise((resolve) => setTimeout(() => resolve('waited'), 100))]);
     const first = check(0);
-    const repeat = check(SCANNER_CHECK_RATE_WINDOW_MS / 2);
-    // A minute on, the first check is still running (clamd still starting): the call shares it.
-    const whileRunning = check(SCANNER_CHECK_RATE_WINDOW_MS + 1);
-    expect(run).toHaveBeenCalledTimes(1);
-    finish({status: SCANNER_CHECK_STATUS.detected} as ScannerCheck);
-    expect([await repeat, await whileRunning]).toEqual([await first, await first]);
-    expect(await check(SCANNER_CHECK_RATE_WINDOW_MS + 2)).toBe(await first);
+    // While the first check runs, nothing has finished yet: a repeat, and a call a minute on, answer at once with null.
+    expect([await atOnce(check(SCANNER_CHECK_RATE_WINDOW_MS / 2)), await atOnce(check(SCANNER_CHECK_RATE_WINDOW_MS + 1))]).toEqual([null, null]);
+    const done = {status: SCANNER_CHECK_STATUS.detected} as ScannerCheck;
+    finish(done);
+    expect(await first).toBe(done);
+    expect(await atOnce(check(SCANNER_CHECK_RATE_WINDOW_MS + 2))).toBe(done);
     expect(run).toHaveBeenCalledTimes(1);
     // The window that started with the call made while the first check ran is over: the next call runs a real check.
     void check(2 * SCANNER_CHECK_RATE_WINDOW_MS + 1);
@@ -190,10 +211,17 @@ describe('[139] the scanner check', () => {
     expect({code: search.status, files: search.stdout}).toEqual({code: 1, files: ''});
   });
 
-  it('security (AC2): GET /api/health/scanner needs no token, reads nothing from the request, answers one real check a minute, and names no address, stack or setting', async () => {
-    const clamd = await fakeClamd({});
+  it('security (AC2): GET /api/health/scanner needs no token, reads nothing from the request, answers one real check a minute, and names no address, stack or setting; a call while it runs answers at once', async () => {
+    const clamd = await fakeClamd({answerAfterMs: 300});
     vi.stubEnv(ENV.clamavAddress, `${clamd.address.host}:${clamd.address.port}`);
-    const asked = await callApi('', 'GET', `${SCANNER_CHECK_PATH}?address=198.51.100.7:3310`, {key: null});
+    const starting = callApi('', 'GET', `${SCANNER_CHECK_PATH}?address=198.51.100.7:3310`, {key: null});
+    const whileRunning = await callApi('', 'GET', SCANNER_CHECK_PATH, {key: null});
+    expect({status: whileRunning.status, body: whileRunning.body, retryAfter: whileRunning.headers.get(API_HEADER.retryAfter)}).toEqual({
+      status: HTTP_STATUS.serviceUnavailable,
+      body: SCANNER_CHECK_RUNNING,
+      retryAfter: String(SCANNER_CHECK_RUNNING_RETRY_SECONDS),
+    });
+    const asked = await starting;
     const repeated = await callApi('', 'GET', SCANNER_CHECK_PATH, {key: null, headers: {[API_HEADER.forwardedFor]: '203.0.113.9'}});
     expect({status: asked.status, check: asked.body.status, cache: asked.headers.get(API_HEADER.cacheControl)}).toEqual({
       status: HTTP_STATUS.ok,

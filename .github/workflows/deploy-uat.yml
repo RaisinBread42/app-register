@@ -135,7 +135,8 @@ jobs:
 
       # [139] A real scan on every deploy: the app streams the EICAR test string to clamd and answers with the verdict and
       # the signature version and date. Fails naming the reason (unreachable, timeout, no signatures, not detected);
-      # signatures more than 3 days old are a warning. Reads no secret. See docs/environments.md.
+      # signatures more than 3 days old are a warning. Logs the wait for clamd to start and the scan apart. Reads no
+      # secret. See docs/environments.md.
       - name: Prove a real ClamAV scan
         env:
           url: ${{ steps.address.outputs.url }}

@@ -3124,9 +3124,11 @@ export const SCANNER_CHECK_STATUS = {
 } as const;
 export const SCANNER_CHECK_STATUSES = Object.values(SCANNER_CHECK_STATUS);
 export type ScannerCheckStatus = (typeof SCANNER_CHECK_STATUSES)[number];
-/** [139] At most this many real checks in each window, for the whole server; a call within it gets the last result. */
+/** [139] At most this many real checks in each window, for the whole server; any other call gets the last result at once. */
 export const SCANNER_CHECK_RATE_LIMIT = 1;
 export const SCANNER_CHECK_RATE_WINDOW_MS = 60_000;
+/** [139] A call made while the first check runs is told to ask again after this many seconds (Retry-After). */
+export const SCANNER_CHECK_RUNNING_RETRY_SECONDS = 5;
 /** [139] Each clamd command of the check (VERSION, then INSTREAM of 68 bytes) must answer within this. */
 export const SCANNER_CHECK_TIMEOUT_MS = 10_000;
 /**

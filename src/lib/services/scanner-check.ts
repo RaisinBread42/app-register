@@ -32,8 +32,15 @@ export type ScannerCheck = {
   detectedAs: string | null;
   /** clamd's signature database version and build date, when it reported them. */
   signatures: ScannerSignatures | null;
+  /** How long the check waited for clamd to open its port (it loads its signatures first), in milliseconds. */
+  startupWaitMs: number;
+  /** How long the scan itself took once clamd took the connection (VERSION, then INSTREAM), in milliseconds. */
+  scanMs: number;
   checkedAt: string;
 };
+
+/** [139] The answer to a call made while a check runs and none has finished yet: ask again in a few seconds. */
+export const SCANNER_CHECK_RUNNING = {error: 'A scanner check is running: ask again in a few seconds', isRunning: true} as const;
 
 const MESSAGES: Record<ScannerCheckStatus, string> = {
   [SCANNER_CHECK_STATUS.detected]: 'ClamAV detected the EICAR test string: scanning works.',
@@ -85,17 +92,20 @@ function readSignatures(reply: string, now: Date): ScannerSignatures | null {
   return {version: Number(match[1]), date: date.toISOString(), isStale};
 }
 
+/** When the check started, and when its latest attempt to reach clamd started: the wait for clamd is the time between. */
+type Clock = {startedAt: number; attemptAt: number};
+
 /**
  * clamd's VERSION answer. While clamd refuses the connection (it opens its port once its signatures are loaded), it is
  * asked again every SCANNER_CHECK_RETRY_MS until `startupWaitMs` has passed.
  */
-async function versionOnceListening(address: ClamdAddress, timeoutMs: number, startupWaitMs: number): Promise<string> {
-  const giveUpAt = Date.now() + startupWaitMs;
+async function versionOnceListening(address: ClamdAddress, timeoutMs: number, startupWaitMs: number, clock: Clock): Promise<string> {
   for (;;) {
+    clock.attemptAt = Date.now();
     try {
       return await clamdVersion(address, timeoutMs);
     } catch (error) {
-      if (errorCode(error) !== CONNECTION_REFUSED || Date.now() + SCANNER_CHECK_RETRY_MS > giveUpAt) {
+      if (errorCode(error) !== CONNECTION_REFUSED || clock.attemptAt + SCANNER_CHECK_RETRY_MS - clock.startedAt > startupWaitMs) {
         throw error;
       }
       await sleep(SCANNER_CHECK_RETRY_MS);
@@ -103,14 +113,17 @@ async function versionOnceListening(address: ClamdAddress, timeoutMs: number, st
   }
 }
 
-function answer(status: ScannerCheckStatus, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures'>> = {}): ScannerCheck {
+function answer(status: ScannerCheckStatus, clock: Clock, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures'>> = {}): ScannerCheck {
+  const now = Date.now();
   return {
     status,
     isPassed: status === SCANNER_CHECK_STATUS.detected,
     message: MESSAGES[status],
     detectedAs: found.detectedAs ?? null,
     signatures: found.signatures ?? null,
-    checkedAt: new Date().toISOString(),
+    startupWaitMs: clock.attemptAt - clock.startedAt,
+    scanMs: now - clock.attemptAt,
+    checkedAt: new Date(now).toISOString(),
   };
 }
 
@@ -124,22 +137,24 @@ export async function checkScanner(
   address: ClamdAddress | null,
   {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS}: ScannerCheckOptions = {},
 ): Promise<ScannerCheck> {
+  const startedAt = Date.now();
+  const clock: Clock = {startedAt, attemptAt: startedAt};
   if (!address) {
-    return answer(SCANNER_CHECK_STATUS.unreachable);
+    return answer(SCANNER_CHECK_STATUS.unreachable, clock);
   }
   try {
-    const signatures = readSignatures(await versionOnceListening(address, timeoutMs, startupWaitMs), new Date());
+    const signatures = readSignatures(await versionOnceListening(address, timeoutMs, startupWaitMs, clock), new Date());
     if (!signatures) {
-      return answer(SCANNER_CHECK_STATUS.noSignatures);
+      return answer(SCANNER_CHECK_STATUS.noSignatures, clock);
     }
     const verdict = await clamdScanner(address, timeoutMs)(eicarTestFile());
     return verdict.isClean
-      ? answer(SCANNER_CHECK_STATUS.notDetected, {signatures})
-      : answer(SCANNER_CHECK_STATUS.detected, {signatures, detectedAs: verdict.signature});
+      ? answer(SCANNER_CHECK_STATUS.notDetected, clock, {signatures})
+      : answer(SCANNER_CHECK_STATUS.detected, clock, {signatures, detectedAs: verdict.signature});
   } catch (error) {
     const status = error instanceof ClamdTimeoutError ? SCANNER_CHECK_STATUS.timeout : SCANNER_CHECK_STATUS.unreachable;
     console.error('Scanner check failed', {status, code: errorCode(error)});
-    return answer(status);
+    return answer(status, clock);
   }
 }
 
@@ -148,22 +163,25 @@ const WHOLE_SERVER = 'scanner-check';
 
 /**
  * [139] `run` at most SCANNER_CHECK_RATE_LIMIT times in each SCANNER_CHECK_RATE_WINDOW_MS, so the public route cannot be
- * used to load clamd. The limit is counted first, before any work. A call it refuses, or one made while a check is still
- * running, gets the last check's result.
+ * used to load clamd. The limit is counted first, before any work. Only the call that starts a check waits for it. A
+ * call the limit refuses, or one made while a check runs, answers at once with the last finished check, or null when
+ * none has finished yet.
  */
-export function limitedScannerCheck(run: () => Promise<ScannerCheck>): (now?: number) => Promise<ScannerCheck> {
+export function limitedScannerCheck(run: () => Promise<ScannerCheck>): (now?: number) => Promise<ScannerCheck | null> {
   const allow = createRateLimiter(SCANNER_CHECK_RATE_LIMIT, SCANNER_CHECK_RATE_WINDOW_MS);
-  let last: Promise<ScannerCheck> | null = null;
+  let last: ScannerCheck | null = null;
   let isRunning = false;
-  return (now = Date.now()) => {
+  return async (now = Date.now()) => {
     const {isAllowed} = allow(WHOLE_SERVER, now);
-    if (last && (!isAllowed || isRunning)) {
+    if (!isAllowed || isRunning) {
       return last;
     }
     isRunning = true;
-    last = run().finally(() => {
+    try {
+      last = await run();
+    } finally {
       isRunning = false;
-    });
+    }
     return last;
   };
 }

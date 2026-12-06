@@ -134,17 +134,17 @@ times again and commit `scripts/test-durations.json`:
 
 ## The real-scan check on deploy ([139], 6 Dec 2026)
 
-- **What it adds:** one step after the smoke test, "Prove a real ClamAV scan" (`scripts/uat-scanner-check.sh`): one
-  call to `GET /api/health/scanner`, which sends clamd two commands (VERSION, then INSTREAM of 68 bytes). Budget: under
-  15 s. The step logs how long it took and warns above 15 s.
-- **Measured before merge** (the step and the route against fakes on 127.0.0.1, since the runner cannot reach UAT's
-  clamd from here): the step's run with a fake app under 1 s; the check itself against a fake clamd a few
-  milliseconds. On UAT the call goes through the ingress and clamd scans 68 bytes, so about 1–2 s is expected when clamd
-  is up.
-- **When clamd is still starting:** clamd opens its port only after loading its signatures (about a minute after the
-  replica starts). If the app answers first, the check waits for clamd, trying every second for up to 90 s, so that
-  deploy takes as much longer as clamd needs to finish loading. The log's warning then says so.
-- **Measured on UAT:** to be recorded from the first deploy after the merge (the step's "The check took N s" line).
+- **What it adds:** one step after the smoke test, "Prove a real ClamAV scan" (`scripts/uat-scanner-check.sh`). It makes
+  one call to `GET /api/health/scanner`, which sends clamd two commands: VERSION, then INSTREAM of 68 bytes. The check
+  times two parts apart, and the step logs both: "Waited N s for the scanner to start; the scan took M s".
+- **The scan** (AC5's budget: under 15 s). The step warns above 15 s.
+  - Measured before merge, against fakes on 127.0.0.1 (this machine cannot reach UAT's clamd): a few milliseconds.
+  - On UAT: to be measured on the first UAT deploy.
+- **The wait for clamd to start** (no budget of its own).
+  - On a deploy the check runs on a new replica, and clamd opens its port only after loading its signatures. So the
+    check usually waits for clamd first, for up to 90 s.
+  - That wait is part of the deploy's time, not the scan's.
+  - On UAT: to be measured on the first UAT deploy.
 
 ## Still over budget: next fixes, by payoff
 
