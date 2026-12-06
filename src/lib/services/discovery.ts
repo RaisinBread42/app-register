@@ -36,7 +36,7 @@ import {nameKey, resourceBaseName, resourceNameKey} from '@/lib/azure';
 import {isAzureRepositoryName, latestPusherEmail, listAzureRepositories, readAzureRepository} from '@/lib/azure-devops';
 import {isRepositoryName, latestCommitEmail, listOrganizationRepositories, readRepository} from '@/lib/github';
 import {cleanText} from '@/lib/monitoring/feed-values';
-import {open} from '@/lib/secret-box';
+import {CredentialsKeyError, open} from '@/lib/secret-box';
 import {SourceReadError, type ListedRepository, type RepositoryList} from '@/lib/source-read';
 import type {Actor} from './actor';
 import {activeAppsIn} from './app-scope';
@@ -45,11 +45,11 @@ import {recordAzureLink, syncAzure} from './azure-sync';
 import {assertNotInRegister, candidateAppName, decideLocked, linkLocked, lockCandidates, propose, registerApps, type NamedCandidate, type RegisterApp} from './change-log';
 import {parsePackageFile, type ImportSummary} from './dependency-import';
 import {syncEntra} from './entra-sync';
-import {ConflictError, errorCode, NotFoundError, ValidationError} from './errors';
+import {ConflictError, errorCode, NotFoundError, SourceUnavailableError, ValidationError} from './errors';
 import {syncAppNoticesSafely} from './notices';
 import {mapWithLimit} from './package-sources';
 import {assertRoomForApps} from './plans';
-import {syncRepository} from './source-sync';
+import {findCredential, syncRepository, validScope} from './source-sync';
 
 /**
  * [84] "Where are your apps?": the workspace's connected sources find its applications, and a person adds the ones they
@@ -104,6 +104,12 @@ export type AddedWithoutRepository = {appId: string; app: string; repository: st
 export type DiscoveryView = {sources: DiscoverySourceView[]; candidates: CandidateView[]};
 
 export type AddInput = {items?: unknown};
+
+/** [113] One repository a token can see, as the Dependencies tab's Repository field offers it: what linking it takes. */
+export type RepositoryChoice = {owner: string; project: string | null; name: string; isArchived: boolean};
+
+/** [113] The repositories a token can see (at most DISCOVERY_MAX_REPOSITORIES), and whether more were left unread. */
+export type RepositoryChoices = {repositories: RepositoryChoice[]} & Pick<RepositoryList, 'isCapped' | 'total'>;
 
 type Discover = (db: AppDatabase, workspaceId: string, send: typeof fetch, now: Date) => Promise<DiscoveryOutcome[]>;
 type Connection = typeof sourceCredentials.$inferSelect;
@@ -412,6 +418,52 @@ async function listSources(db: AppDatabase, workspaceId: string): Promise<Discov
 /** The same code host, organisation, project and name as the found repository (a link of any app, or of `appId`'s). */
 function sameRepository(appId?: typeof discoveredRepositories.appId) {
   return sql`exists (select 1 from ${appRepositories} where ${appRepositories.workspaceId} = ${discoveredRepositories.workspaceId}${appId ? sql` and ${appRepositories.appId} = ${appId}` : sql``} and ${appRepositories.provider} = ${discoveredRepositories.provider} and lower(${appRepositories.owner}) = lower(${discoveredRepositories.owner}) and lower(coalesce(${appRepositories.project}, '')) = lower(coalesce(${discoveredRepositories.project}, '')) and lower(${appRepositories.name}) = lower(${discoveredRepositories.name}))`;
+}
+
+/**
+ * [113] The repositories a token can see, for the Repository field on an application's Dependencies tab: [84]'s list of
+ * the token's organisation (or Azure DevOps project), or of the one the Admin names for a token that names none, checked
+ * as [84] checks it. A token that names its own lists only that one: any organisation or project in the query is refused
+ * before any call. Only the list is read (nothing per repository), and nothing is stored. A list that cannot be read is
+ * a SourceUnavailableError with the code host's reason, never an empty list; past the cap, the first
+ * DISCOVERY_MAX_REPOSITORIES come with `isCapped`. Names the code host could not have are left out, the rest by name.
+ */
+export async function listRepositoryChoices(
+  db: AppDatabase,
+  workspaceId: string,
+  credentialId: string,
+  input: {organization?: unknown; project?: unknown},
+  send: typeof fetch = fetch,
+): Promise<RepositoryChoices> {
+  const credential = await findCredential(db, workspaceId, credentialId);
+  if (credential.revokedAt) {
+    throw new ValidationError('That token is revoked: choose another');
+  }
+  const named = validScope(credential.provider, input);
+  if (credential.organization && named.organization) {
+    throw new ValidationError('organization: this token names its own organisation and lists only that one, so leave organization and project out');
+  }
+  const connection = named.organization ? {...credential, ...named} : credential;
+  const {organization, project} = connection;
+  if (!organization) {
+    throw new ValidationError('organization: this token names no organisation, so name the one whose repositories to list (and its project, for Azure DevOps)');
+  }
+  try {
+    const token = open({ciphertext: connection.secretCiphertext, iv: connection.secretIv, tag: connection.secretTag});
+    const listed = await CODE_HOST[connection.provider].list(connection, token, send);
+    const repositories = checkedRepositories(connection, listed.repositories)
+      .map((repo) => ({owner: organization, project, name: repo.name, isArchived: repo.isArchived}))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return {repositories, isCapped: listed.isCapped, total: listed.total};
+  } catch (error: unknown) {
+    if (error instanceof SourceReadError) {
+      throw new SourceUnavailableError(error.message);
+    }
+    if (error instanceof CredentialsKeyError) {
+      throw new ValidationError(error.message);
+    }
+    throw error;
+  }
 }
 
 /** "Contoso Production / rg-fleet": where an Azure resource is. */

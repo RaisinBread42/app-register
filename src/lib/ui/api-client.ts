@@ -523,6 +523,9 @@ export type Candidate = {
 };
 export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
 export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
+/** [113] A repository a token can see, as `GET /api/settings/source-credentials/:id/repositories` answers it (never the token). */
+export type RepositoryChoice = {owner: string; project: string | null; name: string; isArchived: boolean};
+export type RepositoryChoices = {repositories: RepositoryChoice[]; isCapped: boolean; total: number | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -1111,6 +1114,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
+    },
+    /** [113] Read from the code host now, Admin only; `organization` (and `project`) only for a token that names none. */
+    async listRepositoryChoices(id: string, scope: {organization?: string; project?: string} = {}): Promise<RepositoryChoices> {
+      const search = new URLSearchParams(Object.entries({[API_QUERY.organization]: scope.organization, [API_QUERY.project]: scope.project}).filter((entry): entry is [string, string] => Boolean(entry[1])));
+      const suffix = search.size ? `?${search}` : '';
+      return get<RepositoryChoices>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.repositories}${suffix}`);
     },
     async getEntraConnection(): Promise<{connection: EntraConnection | null; isKeySet: boolean}> {
       return get(API_ROUTES.entraConnection);
