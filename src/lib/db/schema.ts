@@ -18,6 +18,28 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import {
+  CIMA_INCIDENT_AFFECTED_KINDS,
+  CIMA_INCIDENT_CHECK_STATUS,
+  CIMA_INCIDENT_CHECK_STATUSES,
+  CIMA_INCIDENT_CORRECTION_FIELDS,
+  CIMA_INCIDENT_MATERIALITIES,
+  CIMA_INCIDENT_MATERIALITY,
+  CIMA_INCIDENT_SEVERITIES,
+  CIMA_INCIDENT_SEVERITY,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_METHODS,
+  NOTIFICATION_STATUS,
+  NOTIFICATION_STATUSES,
+  type IncidentAffectedKind,
+  type IncidentCheckStatus,
+  type IncidentCorrectionField,
+  type IncidentMateriality,
+  type IncidentSeverity,
+  type NotificationKind,
+  type NotificationMethod,
+  type NotificationStatus,
+} from '../constants';
+import {
   ACCESS_SOURCES,
   ADVISORY_SEVERITIES,
   ADVISORY_SOURCES,
@@ -1901,6 +1923,147 @@ export const legalEntityRoles = pgTable(
     check('legal_entity_roles_role_allowed', oneOf(t.role, ENTITY_ROLES)),
     uniqueIndex('legal_entity_roles_one_active_per_user').on(t.entityId, t.userId).where(sql`${t.removedAt} is null`),
     index('legal_entity_roles_user_idx').on(t.workspaceId, t.userId),
+  ],
+);
+
+/**
+ * [100] A CIMA incident (spec F09). `discoveredAt` is the original discovery time and is never changed: a correction is
+ * appended (cima_incident_corrections), and the clock runs from the earlier of the two, so a correction never buys time.
+ * Classifying it later never resets the clock. Closing needs each recovery check done or not applicable with a note.
+ */
+export const cimaIncidents = pgTable(
+  'cima_incidents',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    title: text('title').notNull(),
+    discoveredAt: timestamp('discovered_at', {withTimezone: true}).notNull(),
+    correctedDiscoveredAt: timestamp('corrected_discovered_at', {withTimezone: true}),
+    severity: text('severity').$type<IncidentSeverity>().notNull().default(CIMA_INCIDENT_SEVERITY.unknown),
+    materiality: text('materiality').$type<IncidentMateriality>().notNull().default(CIMA_INCIDENT_MATERIALITY.unknown),
+    /** When the immediate alert fired: the first time it was classified material or potentially material. */
+    alertedAt: timestamp('alerted_at', {withTimezone: true}),
+    impact: text('impact'),
+    ownerPersonId: uuid('owner_person_id').references(() => people.id, {onDelete: 'set null'}),
+    response: text('response'),
+    recovery: text('recovery'),
+    findings: text('findings'),
+    systemsRecoveryCheck: text('systems_recovery_check').$type<IncidentCheckStatus>().notNull().default(CIMA_INCIDENT_CHECK_STATUS.unresolved),
+    systemsRecoveryNote: text('systems_recovery_note'),
+    integrityCheck: text('integrity_check').$type<IncidentCheckStatus>().notNull().default(CIMA_INCIDENT_CHECK_STATUS.unresolved),
+    integrityNote: text('integrity_note'),
+    dataRecoveryCheck: text('data_recovery_check').$type<IncidentCheckStatus>().notNull().default(CIMA_INCIDENT_CHECK_STATUS.unresolved),
+    dataRecoveryNote: text('data_recovery_note'),
+    closedAt: timestamp('closed_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_incidents_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({name: 'cima_incidents_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('cima_incidents_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('cima_incidents_severity_allowed', oneOf(t.severity, CIMA_INCIDENT_SEVERITIES)),
+    check('cima_incidents_materiality_allowed', oneOf(t.materiality, CIMA_INCIDENT_MATERIALITIES)),
+    check('cima_incidents_systems_recovery_check_allowed', oneOf(t.systemsRecoveryCheck, CIMA_INCIDENT_CHECK_STATUSES)),
+    check('cima_incidents_integrity_check_allowed', oneOf(t.integrityCheck, CIMA_INCIDENT_CHECK_STATUSES)),
+    check('cima_incidents_data_recovery_check_allowed', oneOf(t.dataRecoveryCheck, CIMA_INCIDENT_CHECK_STATUSES)),
+    index('cima_incidents_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/** [100] An asset or provider an incident affected: an application from the register, or named. The name is kept either way. */
+export const cimaIncidentAffected = pgTable(
+  'cima_incident_affected',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    incidentId: uuid('incident_id').notNull(),
+    kind: text('kind').$type<IncidentAffectedKind>().notNull(),
+    appId: uuid('app_id').references(() => apps.id, {onDelete: 'set null'}),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_incident_affected_incident_fk', columns: [t.incidentId, t.workspaceId], foreignColumns: [cimaIncidents.id, cimaIncidents.workspaceId]}).onDelete('cascade'),
+    check('cima_incident_affected_kind_allowed', oneOf(t.kind, CIMA_INCIDENT_AFFECTED_KINDS)),
+    check('cima_incident_affected_name_not_blank', sql`btrim(${t.name}) <> ''`),
+    index('cima_incident_affected_incident_idx').on(t.incidentId),
+  ],
+);
+
+/** [100] One line of an incident's chronology: what happened when, appended and never edited. */
+export const cimaIncidentChronology = pgTable(
+  'cima_incident_chronology',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    incidentId: uuid('incident_id').notNull(),
+    occurredAt: timestamp('occurred_at', {withTimezone: true}).notNull(),
+    description: text('description').notNull(),
+    recordedBy: text('recorded_by').notNull(),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_incident_chronology_incident_fk', columns: [t.incidentId, t.workspaceId], foreignColumns: [cimaIncidents.id, cimaIncidents.workspaceId]}).onDelete('cascade'),
+    check('cima_incident_chronology_description_not_blank', sql`btrim(${t.description}) <> ''`),
+    index('cima_incident_chronology_incident_idx').on(t.incidentId),
+  ],
+);
+
+/** [100] A correction to what was recorded: the value before and after, who made it and why. Appended, never edited. */
+export const cimaIncidentCorrections = pgTable(
+  'cima_incident_corrections',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    incidentId: uuid('incident_id').notNull(),
+    field: text('field').$type<IncidentCorrectionField>().notNull(),
+    fromValue: text('from_value').notNull(),
+    toValue: text('to_value').notNull(),
+    reason: text('reason').notNull(),
+    recordedBy: text('recorded_by').notNull(),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_incident_corrections_incident_fk', columns: [t.incidentId, t.workspaceId], foreignColumns: [cimaIncidents.id, cimaIncidents.workspaceId]}).onDelete('cascade'),
+    check('cima_incident_corrections_field_allowed', oneOf(t.field, CIMA_INCIDENT_CORRECTION_FIELDS)),
+    check('cima_incident_corrections_reason_not_blank', sql`btrim(${t.reason}) <> ''`),
+    index('cima_incident_corrections_incident_idx').on(t.incidentId),
+  ],
+);
+
+/**
+ * [100] A notification to CIMA about an incident, drafted from its record. App Register never sends it: a person approves
+ * it, sends it themselves and records when and how. Exporting it changes nothing.
+ */
+export const cimaIncidentNotifications = pgTable(
+  'cima_incident_notifications',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    incidentId: uuid('incident_id').notNull(),
+    kind: text('kind').$type<NotificationKind>().notNull(),
+    body: text('body').notNull(),
+    status: text('status').$type<NotificationStatus>().notNull().default(NOTIFICATION_STATUS.draft),
+    draftedBy: text('drafted_by').notNull(),
+    approvedBy: text('approved_by'),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    sentAt: timestamp('sent_at', {withTimezone: true}),
+    sentMethod: text('sent_method').$type<NotificationMethod>(),
+    sentRecordedBy: text('sent_recorded_by'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_incident_notifications_incident_fk', columns: [t.incidentId, t.workspaceId], foreignColumns: [cimaIncidents.id, cimaIncidents.workspaceId]}).onDelete('cascade'),
+    check('cima_incident_notifications_kind_allowed', oneOf(t.kind, NOTIFICATION_KINDS)),
+    check('cima_incident_notifications_status_allowed', oneOf(t.status, NOTIFICATION_STATUSES)),
+    check('cima_incident_notifications_sent_method_allowed', oneOf(t.sentMethod, NOTIFICATION_METHODS)),
+    index('cima_incident_notifications_incident_idx').on(t.incidentId),
   ],
 );
 

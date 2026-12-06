@@ -18,6 +18,7 @@ import {addedWithoutRepository} from '@/lib/services/discovery';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
+import {getIncident} from '@/lib/services/cima-incidents';
 import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
@@ -70,6 +71,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {entity: await getLegalEntity(db, workspaceId, resource.id, userId)};
     case RESOURCE_KIND.entityRole:
       return {role: await getEntityRole(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaIncident:
+      return {incident: await getIncident(db, workspaceId, resource.id)};
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:

@@ -833,6 +833,21 @@ export const AUDIT_ACTION = {
   /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
   entityRoleGranted: 'cima.role_granted',
   entityRoleRemoved: 'cima.role_removed',
+  /** [100] A CIMA incident was recorded, changed (the note names the fields, never their values), reclassified (from/to: materiality), or closed. */
+  incidentRecorded: 'cima.incident_recorded',
+  incidentChanged: 'cima.incident_changed',
+  incidentClassified: 'cima.incident_classified',
+  incidentClosed: 'cima.incident_closed',
+  /** [100] The immediate alert on a material or potentially material classification (to: the materiality). */
+  incidentAlerted: 'cima.incident_alerted',
+  /** [100] A correction was appended (the note names the field; the reason is stored with the correction), or a chronology entry. */
+  incidentCorrected: 'cima.incident_corrected',
+  incidentChronologyAdded: 'cima.incident_chronology_added',
+  /** [100] A regulator notification was drafted (to: its kind), exported, approved by a person, or recorded as sent (to: the method). */
+  notificationDrafted: 'cima.notification_drafted',
+  notificationExported: 'cima.notification_exported',
+  notificationApproved: 'cima.notification_approved',
+  notificationSent: 'cima.notification_sent',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -851,6 +866,9 @@ export const AUDIT_SUBJECT = {
   /** [93] A CIMA legal entity, and someone's role on one. */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [100] A CIMA incident, and a regulator notification drafted for one. */
+  cimaIncident: 'cima_incident',
+  incidentNotification: 'incident_notification',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1539,6 +1557,8 @@ export const RESOURCE_KIND = {
   /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
+  cimaIncident: 'cima_incident',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2162,7 +2182,7 @@ export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTen
  * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
  * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
  */
-export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole, AUDIT_SUBJECT.cimaIncident, AUDIT_SUBJECT.incidentNotification];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
 export const CIMA_TAB = {
@@ -2185,3 +2205,92 @@ export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): s
   const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
   return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
 }
+
+// [100] CIMA incidents and regulator notification (spec F09; R1v2 §8, R2 §7.2.4 and §16)
+/** How serious the incident is, by the entity's own incident management framework (R1v2 8.2). Unknown until someone classifies it. */
+export const CIMA_INCIDENT_SEVERITY = {low: 'low', medium: 'medium', high: 'high', critical: 'critical', unknown: 'unknown'} as const;
+export const CIMA_INCIDENT_SEVERITIES = Object.values(CIMA_INCIDENT_SEVERITY);
+export type IncidentSeverity = (typeof CIMA_INCIDENT_SEVERITIES)[number];
+/** Whether it is material (R1v2 8.1). Unknown is a gap: it asks for an urgent review and never counts as not material. */
+export const CIMA_INCIDENT_MATERIALITY = {material: 'material', potentiallyMaterial: 'potentially_material', notMaterial: 'not_material', unknown: 'unknown'} as const;
+export const CIMA_INCIDENT_MATERIALITIES = Object.values(CIMA_INCIDENT_MATERIALITY);
+export type IncidentMateriality = (typeof CIMA_INCIDENT_MATERIALITIES)[number];
+/** R1v2 8.1: these must be notified to CIMA immediately, in writing. */
+export const NOTIFIABLE_MATERIALITIES: readonly IncidentMateriality[] = [CIMA_INCIDENT_MATERIALITY.material, CIMA_INCIDENT_MATERIALITY.potentiallyMaterial];
+/** What an affected item is: one of the entity's assets (an application from the register, or named) or a provider. */
+export const CIMA_INCIDENT_AFFECTED_KIND = {asset: 'asset', provider: 'provider'} as const;
+export const CIMA_INCIDENT_AFFECTED_KINDS = Object.values(CIMA_INCIDENT_AFFECTED_KIND);
+export type IncidentAffectedKind = (typeof CIMA_INCIDENT_AFFECTED_KINDS)[number];
+/** The checks closing an incident needs (spec F09; R2 7.2.5 b): each done, or not applicable with a note. */
+export const CIMA_INCIDENT_CHECK = {systemsRecovery: 'systemsRecovery', integrity: 'integrity', dataRecovery: 'dataRecovery'} as const;
+export const CIMA_INCIDENT_CHECKS = Object.values(CIMA_INCIDENT_CHECK);
+export type IncidentCheck = (typeof CIMA_INCIDENT_CHECKS)[number];
+export const CIMA_INCIDENT_CHECK_STATUS = {unresolved: 'unresolved', done: 'done', notApplicable: 'not_applicable'} as const;
+export const CIMA_INCIDENT_CHECK_STATUSES = Object.values(CIMA_INCIDENT_CHECK_STATUS);
+export type IncidentCheckStatus = (typeof CIMA_INCIDENT_CHECK_STATUSES)[number];
+/** What can be corrected after it was recorded: the original stays, the correction is appended with who and why. */
+export const CIMA_INCIDENT_CORRECTION_FIELD = {discoveredAt: 'discovered_at'} as const;
+export const CIMA_INCIDENT_CORRECTION_FIELDS = Object.values(CIMA_INCIDENT_CORRECTION_FIELD);
+export type IncidentCorrectionField = (typeof CIMA_INCIDENT_CORRECTION_FIELDS)[number];
+/** A notification to CIMA: the first one (R1v2 8.1), or a follow-up update (R2 16.2, 16.3). */
+export const NOTIFICATION_KIND = {initial: 'initial', followUp: 'follow_up'} as const;
+export const NOTIFICATION_KINDS = Object.values(NOTIFICATION_KIND);
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+/** A draft until a person approves it; sent only when someone records that they sent it outside App Register. */
+export const NOTIFICATION_STATUS = {draft: 'draft', approved: 'approved', sent: 'sent'} as const;
+export const NOTIFICATION_STATUSES = Object.values(NOTIFICATION_STATUS);
+export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
+/** How a notification was sent, outside App Register. R1v2 8.1 asks for writing; no channel is named in the verified sources. */
+export const NOTIFICATION_METHOD = {email: 'email', portal: 'portal', letter: 'letter', other: 'other'} as const;
+export const NOTIFICATION_METHODS = Object.values(NOTIFICATION_METHOD);
+export type NotificationMethod = (typeof NOTIFICATION_METHODS)[number];
+/** Where an incident stands against the notification clock, most urgent first. */
+export const NOTIFICATION_CLOCK = {
+  overdue: 'overdue',
+  notifyNow: 'notify_now',
+  reviewUrgently: 'review_urgently',
+  sentLate: 'sent_late',
+  sent: 'sent',
+  notRequired: 'not_required',
+} as const;
+export const NOTIFICATION_CLOCKS = Object.values(NOTIFICATION_CLOCK);
+export type NotificationClock = (typeof NOTIFICATION_CLOCKS)[number];
+/**
+ * [100] The notification deadlines, each from a verified clause in docs/research/cima/ (catalog-r1.csv, catalog-r2.csv,
+ * retrieved 2026-12-05). `outerLimitHours` null means the verified sources set no deadline: it is shown as a gap, never
+ * guessed. A test reads the catalogs and fails if a clause or its 72 hours stop matching.
+ */
+export const CIMA_NOTIFICATION_SOURCE = {
+  initial: {sourceId: 'R1v2', clauseRef: '8.1', outerLimitHours: 72},
+  followUp: {sourceId: 'R2', clauseRef: '16.2', outerLimitHours: null},
+  affectedPersons: {sourceId: 'R1v2', clauseRef: '8.4', outerLimitHours: null},
+} as const;
+export type CimaNotificationSource = keyof typeof CIMA_NOTIFICATION_SOURCE;
+export const CIMA_INCIDENT_TITLE_MAX_LENGTH = 200;
+export const CIMA_INCIDENT_TEXT_MAX_LENGTH = 5000;
+export const CIMA_INCIDENT_REASON_MAX_LENGTH = 1000;
+/** Most affected assets and providers one incident names. */
+export const CIMA_INCIDENT_AFFECTED_MAX = 50;
+/** Path segments under `/api/cima/entities/:id/incidents/:incidentId`. */
+export const CIMA_INCIDENT_SUB_ROUTE = {
+  incidents: 'incidents',
+  chronology: 'chronology',
+  corrections: 'corrections',
+  close: 'close',
+  notifications: 'notifications',
+  approve: 'approve',
+  sent: 'sent',
+  export: 'export',
+} as const;
+/** `/governance/cima/:id/incidents/:incidentId`: one incident's page. */
+export function cimaIncidentRoute(entityId: string, incidentId: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.incidents)}/${encodeURIComponent(incidentId)}`;
+}
+/** The notification text as a download, through the signed-in UI. */
+export function cimaNotificationExportRoute(entityId: string, incidentId: string, notificationId: string): string {
+  return `${cimaIncidentRoute(entityId, incidentId)}/${CIMA_INCIDENT_SUB_ROUTE.notifications}/${encodeURIComponent(notificationId)}/${CIMA_INCIDENT_SUB_ROUTE.export}`;
+}
+export const TEXT_CONTENT_TYPE = 'text/plain; charset=utf-8';
+/** [100] The dialogs on one incident's page. */
+export const CIMA_INCIDENT_DIALOG = {details: 'details', checks: 'checks', chronology: 'chronology', correction: 'correction', close: 'close'} as const;
+export type CimaIncidentDialog = (typeof CIMA_INCIDENT_DIALOG)[keyof typeof CIMA_INCIDENT_DIALOG];

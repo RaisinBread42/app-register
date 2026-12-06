@@ -55,6 +55,7 @@ const NOT_FOUND_PAGE = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const PASSWORD = 'a long enough password';
 const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
+const INCIDENTS_PATH = '/incidents';
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
 
@@ -216,7 +217,8 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     const before = await snapshot();
     const answered: string[] = [];
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
-      for (const template of CIMA_TEMPLATES) {
+      // [100] Incident routes let contributors record and reviewers approve: their roles are checked in cima-incidents.test.ts.
+      for (const template of CIMA_TEMPLATES.filter((route) => !route.includes(INCIDENTS_PATH))) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
           if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);

@@ -119,6 +119,15 @@ import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
 import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
 import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
 import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
+import * as cimaIncidentsRoute from '@/app/api/cima/entities/[id]/incidents/route';
+import * as cimaIncidentRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/route';
+import * as cimaIncidentChronologyRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/chronology/route';
+import * as cimaIncidentCorrectionsRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/corrections/route';
+import * as cimaIncidentCloseRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/close/route';
+import * as cimaIncidentNotificationsRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/route';
+import * as cimaNotificationApproveRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/approve/route';
+import * as cimaNotificationSentRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/sent/route';
+import * as cimaNotificationExportRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/export/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -195,6 +204,15 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
   '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
   '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
+  '/api/cima/entities/{id}/incidents': cimaIncidentsRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}': cimaIncidentRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/chronology': cimaIncidentChronologyRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/corrections': cimaIncidentCorrectionsRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/close': cimaIncidentCloseRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/notifications': cimaIncidentNotificationsRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': cimaNotificationApproveRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': cimaNotificationSentRoute,
+  '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/export': cimaNotificationExportRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,

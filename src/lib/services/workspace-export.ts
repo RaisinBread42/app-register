@@ -69,6 +69,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.legalEntities,
   schema.legalEntityContacts,
   schema.legalEntityRoles,
+  // [100] CIMA incidents, what they affected, their chronology and corrections, and the notifications drafted for CIMA.
+  schema.cimaIncidents,
+  schema.cimaIncidentAffected,
+  schema.cimaIncidentChronology,
+  schema.cimaIncidentCorrections,
+  schema.cimaIncidentNotifications,
 ];
 
 /** Columns that are secrets: never exported. */

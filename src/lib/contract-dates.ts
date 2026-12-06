@@ -62,3 +62,38 @@ export function isTimeZone(name: string): boolean {
 export function timeZones(): string[] {
   return [DEFAULT_CONTRACT_TIME_ZONE, ...Intl.supportedValuesOf('timeZone').filter((zone) => zone !== DEFAULT_CONTRACT_TIME_ZONE)];
 }
+
+/** [100] Date and time parts of an instant in a zone, on a 24-hour clock. */
+const DATE_TIME_PARTS: Intl.DateTimeFormatOptions = {...DATE_PARTS, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'};
+
+/** [100] An instant as a wall-clock date and time in a time zone: `YYYY-MM-DDTHH:mm`. */
+export function localDateTimeIn(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {...DATE_TIME_PARTS, timeZone}).formatToParts(instant);
+  const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+}
+
+/** How far a zone's wall clock is ahead of UTC at an instant, in milliseconds. */
+function zoneOffsetMs(instant: Date, timeZone: string): number {
+  const wall = Date.parse(`${localDateTimeIn(instant, timeZone)}:00Z`);
+  return wall - Math.floor(instant.getTime() / 60_000) * 60_000;
+}
+
+const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+/**
+ * [100] The instant a wall-clock date and time (`YYYY-MM-DDTHH:mm`) names in a time zone: "1 Dec at 10:00 Cayman time"
+ * is 15:00 UTC. A time skipped by a clock change resolves to the hour after; null for anything that is not a real time.
+ */
+export function instantFromLocal(local: string, timeZone: string): Date | null {
+  const match = LOCAL_DATE_TIME.exec(local);
+  if (!match) {
+    return null;
+  }
+  const asUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]));
+  if (Number.isNaN(asUtc) || new Date(asUtc).toISOString().slice(0, 16) !== local) {
+    return null;
+  }
+  const first = asUtc - zoneOffsetMs(new Date(asUtc), timeZone);
+  return new Date(asUtc - zoneOffsetMs(new Date(first), timeZone));
+}
