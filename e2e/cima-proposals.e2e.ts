@@ -55,7 +55,7 @@ test('an Admin loads the October 2026 proposal and reviews it under a draft wate
   const drawer = page.getByRole('dialog', {name: /Change notification/});
   await expect(drawer.getByText(WATERMARK)).toBeVisible();
   await expect(drawer.getByText('No clause is mapped: the final text and its commencement are not verified.')).toBeVisible();
-  await expect(drawer.getByText('Not mapped until the final text and its commencement are verified')).toBeVisible();
+  await expect(drawer.getByText('Not mapped until the final text and its commencement are verified', {exact: true})).toBeVisible();
   await expectNoAxeViolations(page);
   await page.keyboard.press('Escape');
 

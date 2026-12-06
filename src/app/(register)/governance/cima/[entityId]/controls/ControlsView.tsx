@@ -193,7 +193,7 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
   const load = useAction();
   const publish = useAction();
   const available = view.available.find((pack) => !pack.isPreview);
-  const latest: ControlPack | undefined = view.packs.find((pack) => pack.packKey === available?.key);
+  const latest: ControlPack | undefined = view.packs.find((pack) => pack.packKey === available?.key && !pack.isPreview);
   const active = view.packs.find((pack) => pack.status === PACK_STATUS.active);
   const canLoad = mayManage && available && !available.isExcluded && (available.loadedVersion ?? 0) < available.version;
 
