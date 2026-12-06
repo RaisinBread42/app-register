@@ -2254,9 +2254,10 @@ export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
 export const LOCAL_VERSION_PREFIXES = ['link:', 'file:', 'portal:', 'patch:', 'workspace:'] as const;
 /**
  * [155] What a GitHub repository read found of its production deploys (GitHub deployments): the newest successful one was
- * read, its commit has no lockfile, there is none, or the token cannot read Deployments.
+ * read, its commit has no lockfile, there is none, the token cannot read Deployments, or GitHub's answer could not be
+ * used this time (an error, a file over the limit): the read goes on either way.
  */
-export const GITHUB_DEPLOY_READ = {read: 'read', noLockfile: 'no_lockfile', none: 'none', noAccess: 'no_access'} as const;
+export const GITHUB_DEPLOY_READ = {read: 'read', noLockfile: 'no_lockfile', none: 'none', noAccess: 'no_access', failed: 'failed'} as const;
 export const GITHUB_DEPLOY_READS = Object.values(GITHUB_DEPLOY_READ);
 export type GithubDeployRead = (typeof GITHUB_DEPLOY_READS)[number];
 /** [155] The build id of a deploy report recorded from a GitHub deployment: this prefix, then the deployment's id. */

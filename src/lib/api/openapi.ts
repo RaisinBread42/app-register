@@ -1987,7 +1987,7 @@ const schemas = {
     githubDeploy: {
       ...nullable('object'),
       description:
-        "[155] What a GitHub read found of the repository's production deploys (GitHub deployments): read (the newest successful one, recorded as a production deploy report unless recorded before), no_lockfile (its commit has no lockfile: nothing recorded), none, or no_access (the token can't read Deployments). Null on Azure DevOps, or with no read or a failed one",
+        "[155] What a GitHub read found of the repository's production deploys (GitHub deployments): read (the newest successful one, recorded as a production deploy report unless recorded before), no_lockfile (its commit has no lockfile: nothing recorded), none, no_access (the token can't read Deployments), or failed (GitHub's answer could not be used this time; the read goes on). Null on Azure DevOps, or with no read or a failed one",
       properties: {status: {type: 'string', enum: [...GITHUB_DEPLOY_READS]}, deployedAt: nullable('string', {format: 'date-time'}), commit: nullable('string')},
       required: ['status', 'deployedAt', 'commit'],
       additionalProperties: false,

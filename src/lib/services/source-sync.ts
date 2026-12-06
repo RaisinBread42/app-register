@@ -35,7 +35,7 @@ import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {lockActiveApp} from './app-scope';
 import {comparePackages, importDependencies, readPackages, type ImportedPackage, type PackageChange} from './dependency-import';
-import {hasProductionDeployReport, hasRecentProductionDeploy, receiveDeployReport} from './deploy-reports';
+import {hasProductionDeployReport, hasRecentProductionDeploy, receiveDeployReport, validDeployReport} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {recordAppEvent} from './notice-actions';
@@ -579,8 +579,8 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
   try {
     const token = open({ciphertext: row.credential.secretCiphertext, iv: row.credential.secretIv, tag: row.credential.secretTag});
     const read = await readLinked(row.repo, token, send);
-    // [155] Recorded before the read applies packages, so the read then only adds packages: the app shows what production runs.
-    const githubDeploy = row.repo.provider === SOURCE_PROVIDER.github ? await recordGithubDeploy(db, workspaceId, appId, row.repo, token, send, now) : null;
+    // [155] Read now, recorded below before the read applies packages, so the read then only adds packages: the app shows what production runs.
+    const githubDeploy = row.repo.provider === SOURCE_PROVIDER.github ? await readGithubDeploy(db, workspaceId, appId, row.repo, token, send) : null;
     const message = read.manifest ? null : read.isArchived ? ARCHIVED_REPOSITORY : NO_MANIFEST;
     // The link may have changed while the code host was being read: then this read belongs to nothing, and nothing is written.
     let applied: Pick<SyncReport, 'packages' | 'changes' | 'notApplied' | 'isDeploysTruth'> = NOTHING_APPLIED;
@@ -595,6 +595,9 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         current.credentialId === row.repo.credentialId;
       if (!isSame) {
         return false;
+      }
+      if (githubDeploy?.report) {
+        await receiveDeployReport(tx, workspaceId, appId, githubDeploy.report, {now});
       }
       if (read.manifest) {
         // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
@@ -638,7 +641,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
     if (!isStillLinked) {
       return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED, repository: toView(row.repo), ...NOTHING_APPLIED, isLinkChanged: true};
     }
-    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, repository: toView(row.repo), ...applied, branch: read.defaultBranch, isLinkChanged: false, githubDeploy};
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, repository: toView(row.repo), ...applied, branch: read.defaultBranch, isLinkChanged: false, githubDeploy: githubDeploy?.view ?? null};
   } catch (error: unknown) {
     // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
     if (error instanceof DeadlinePassedError) {
@@ -656,36 +659,46 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
 }
 
 /**
- * [155] Records the repository's newest successful production deployment on GitHub as a production deploy report, as
- * the CI step would: build `github-deployment-<id>`, component main, the deployment's commit and branch, and the direct
- * runtime packages and indirect runtime packages of the lockfile at that commit (chosen as the repository read chooses
- * it). A deployment recorded before is not read again. Nothing is recorded when the token cannot read Deployments, there
- * is no successful production deployment, or its commit has no lockfile. The deadline stops it (DeadlinePassedError)
- * before anything is recorded: every call comes first.
+ * [155] Reads the repository's newest successful production deployment on GitHub and, unless it was recorded before, the
+ * production deploy report to record from it, as the CI step would send it: build `github-deployment-<id>`, component
+ * main, the deployment's commit and branch, and the direct and indirect runtime packages of the lockfile at that commit
+ * (chosen as the repository read chooses it). No report when the token cannot read Deployments, there is no successful
+ * production deployment, its commit has no lockfile, or GitHub's answer cannot be used this time: the read goes on. Only
+ * calls: the caller records the report inside the read's transaction, once the link is known to be unchanged. The
+ * deadline stops it (DeadlinePassedError).
  */
-async function recordGithubDeploy(db: AppDatabase, workspaceId: string, appId: string, repo: {owner: string; name: string}, token: string, send: typeof fetch, now: Date): Promise<GithubDeployView> {
-  const {isReadable, deployment} = await readProductionDeployment(repo.owner, repo.name, token, send);
-  if (!deployment) {
-    return {status: isReadable ? GITHUB_DEPLOY_READ.none : GITHUB_DEPLOY_READ.noAccess, deployedAt: null, commit: null};
-  }
-  const found = {deployedAt: new Date(deployment.deployedAt), commit: deployment.commit};
-  const buildId = `${GITHUB_DEPLOYMENT_BUILD_PREFIX}${deployment.id}`;
-  if (await hasProductionDeployReport(db, workspaceId, appId, buildId)) {
-    return {status: GITHUB_DEPLOY_READ.read, ...found};
-  }
-  const manifest = await readManifestAt(repo.owner, repo.name, deployment.commit, token, send);
-  if (!manifest || manifest.file === MANIFEST_FILE.packageJson) {
-    return {status: GITHUB_DEPLOY_READ.noLockfile, ...found};
-  }
-  const file = readPackages(manifest.text, manifest.packageJson);
-  // What the CI step sends: the direct runtime packages a registry knows, and the indirect ones unless past the cap.
-  const packages = file.packages.filter((item) => !item.isDev && !isLocalVersion(item.currentVersion)).map(({name, currentVersion}) => ({ecosystem: PACKAGE_ECOSYSTEM.npm, name, version: currentVersion}));
-  const indirect = file.indirect !== null && file.indirect.length <= DEPLOY_REPORT_MAX_PACKAGES ? file.indirect.map((item) => ({ecosystem: PACKAGE_ECOSYSTEM.npm, ...item})) : undefined;
-  if (packages.length > 0) {
+async function readGithubDeploy(db: AppDatabase, workspaceId: string, appId: string, repo: {owner: string; name: string}, token: string, send: typeof fetch): Promise<{view: GithubDeployView; report: unknown}> {
+  try {
+    const {isReadable, deployment} = await readProductionDeployment(repo.owner, repo.name, token, send);
+    if (!deployment) {
+      return {view: {status: isReadable ? GITHUB_DEPLOY_READ.none : GITHUB_DEPLOY_READ.noAccess, deployedAt: null, commit: null}, report: null};
+    }
+    const found = {deployedAt: new Date(deployment.deployedAt), commit: deployment.commit};
+    const buildId = `${GITHUB_DEPLOYMENT_BUILD_PREFIX}${deployment.id}`;
+    if (await hasProductionDeployReport(db, workspaceId, appId, buildId)) {
+      return {view: {status: GITHUB_DEPLOY_READ.read, ...found}, report: null};
+    }
+    const manifest = await readManifestAt(repo.owner, repo.name, deployment.commit, token, send);
+    if (!manifest || manifest.file === MANIFEST_FILE.packageJson) {
+      return {view: {status: GITHUB_DEPLOY_READ.noLockfile, ...found}, report: null};
+    }
+    const file = readPackages(manifest.text, manifest.packageJson);
+    // What the CI step sends: the direct runtime packages a registry knows, and the indirect ones unless past the cap.
+    const packages = file.packages.filter((item) => !item.isDev && !isLocalVersion(item.currentVersion)).map(({name, currentVersion}) => ({ecosystem: PACKAGE_ECOSYSTEM.npm, name, version: currentVersion}));
+    if (packages.length === 0) {
+      return {view: {status: GITHUB_DEPLOY_READ.read, ...found}, report: null};
+    }
+    const indirect = file.indirect !== null && file.indirect.length <= DEPLOY_REPORT_MAX_PACKAGES ? file.indirect.map((item) => ({ecosystem: PACKAGE_ECOSYSTEM.npm, ...item})) : undefined;
     const report = {buildId, environment: DEPLOY_ENVIRONMENT_PRODUCTION, component: DEPLOY_COMPONENT_DEFAULT, commit: deployment.commit, branch: deployment.branch ?? undefined, packages, indirectPackages: indirect};
-    await receiveDeployReport(db, workspaceId, appId, report, {now});
+    // Checked now, so a report the API would refuse never fails the repository read.
+    validDeployReport(report);
+    return {view: {status: GITHUB_DEPLOY_READ.read, ...found}, report};
+  } catch (error: unknown) {
+    if (error instanceof SourceReadError || error instanceof ValidationError) {
+      return {view: {status: GITHUB_DEPLOY_READ.failed, deployedAt: null, commit: null}, report: null};
+    }
+    throw error;
   }
-  return {status: GITHUB_DEPLOY_READ.read, ...found};
 }
 
 /**
