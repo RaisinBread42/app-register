@@ -74,6 +74,11 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaProviderApps,
   schema.cimaArrangements,
   schema.cimaArrangementLocations,
+  // [94] Their control pack versions, controls, change reports and each entity's decisions on a control.
+  schema.controlPacks,
+  schema.packControls,
+  schema.packChanges,
+  schema.entityControls,
   // [96] The applications linked to each entity as its assets, with their CIMA facts and evidence links.
   schema.entityAssets,
   schema.entityAssetEvidence,

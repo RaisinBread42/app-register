@@ -1,21 +1,32 @@
 import {
+  APPLICABILITY,
+  CIMA_SOURCE,
   CIMA_TAB,
   CIMA_TABS,
+  CONTROL_CADENCE,
+  CONTROL_COVERAGE,
+  CONTROL_STATUS,
   ENTITY_RISK_PROFILE,
   ENTITY_RISK_PROFILES,
   ENTITY_ROLE,
   ENTITY_ROLES,
   LICENCE_TYPE,
   LICENCE_TYPES,
+  PACK_STATUS,
   REGULATED_STATUS,
   REGULATED_STATUSES,
+  type Applicability,
   type CimaTab,
+  type ControlCadence,
+  type ControlCoverage,
+  type ControlStatus,
   type EntityRiskProfile,
   type EntityRole,
   type LicenceType,
+  type PackStatus,
   type RegulatedStatus,
 } from '@/lib/constants';
-import type {LegalEntity} from './api-client';
+import type {ControlReadiness, EntityControl, LegalEntity} from './api-client';
 
 /** [93] Words for Governance › CIMA. They describe the records kept; they never judge an entity. */
 
@@ -152,3 +163,90 @@ export function myStandingLabel(entity: LegalEntity, isAdmin: boolean): string {
   if (entity.myRole) return ENTITY_ROLE_LABEL[entity.myRole];
   return isAdmin ? TENANT_ADMIN_LABEL : '';
 }
+
+/** [94] A control's status, in words. */
+export const CONTROL_STATUS_LABEL: Record<ControlStatus, string> = {
+  [CONTROL_STATUS.notApplicable]: 'Not applicable',
+  [CONTROL_STATUS.pendingApplicability]: 'Applicability pending',
+  [CONTROL_STATUS.failed]: 'Failed',
+  [CONTROL_STATUS.overdue]: 'Overdue',
+  [CONTROL_STATUS.missingEvidence]: 'Missing evidence',
+  [CONTROL_STATUS.staleEvidence]: 'Stale evidence',
+  [CONTROL_STATUS.pendingReview]: 'Pending review',
+  [CONTROL_STATUS.verified]: 'Verified',
+};
+
+/** [94] Colour means state: red for failed or overdue, amber for a gap or an open decision, green only for verified. */
+export const CONTROL_STATUS_TONE: Record<ControlStatus, 'success' | 'warning' | 'error' | 'accent' | 'neutral'> = {
+  [CONTROL_STATUS.notApplicable]: 'neutral',
+  [CONTROL_STATUS.pendingApplicability]: 'warning',
+  [CONTROL_STATUS.failed]: 'error',
+  [CONTROL_STATUS.overdue]: 'error',
+  [CONTROL_STATUS.missingEvidence]: 'warning',
+  [CONTROL_STATUS.staleEvidence]: 'warning',
+  [CONTROL_STATUS.pendingReview]: 'accent',
+  [CONTROL_STATUS.verified]: 'success',
+};
+
+export const APPLICABILITY_LABEL: Record<Applicability, string> = {
+  [APPLICABILITY.applicable]: 'Applies',
+  [APPLICABILITY.notApplicable]: 'Does not apply',
+  [APPLICABILITY.pending]: 'Not decided',
+};
+export const APPLICABILITY_OPTIONS = [APPLICABILITY.applicable, APPLICABILITY.notApplicable, APPLICABILITY.pending].map((value) => ({value, label: APPLICABILITY_LABEL[value]}));
+
+export const COVERAGE_LABEL: Record<ControlCoverage, string> = {
+  [CONTROL_COVERAGE.nativeWorkflow]: 'Recorded in App Register',
+  [CONTROL_COVERAGE.externalEvidence]: 'Evidence from outside App Register',
+  [CONTROL_COVERAGE.notApplicable]: 'Asks for nothing',
+  [CONTROL_COVERAGE.pending]: 'Not mapped yet',
+};
+
+export const CADENCE_LABEL: Record<ControlCadence, string> = {
+  [CONTROL_CADENCE.annual]: 'Every year',
+  [CONTROL_CADENCE.perEvent]: 'Each time it happens',
+  [CONTROL_CADENCE.none]: 'None',
+};
+
+export const PACK_STATUS_LABEL: Record<PackStatus, string> = {
+  [PACK_STATUS.unreviewed]: 'Source mapping not reviewed',
+  [PACK_STATUS.reviewed]: 'Reviewed, not published',
+  [PACK_STATUS.active]: 'Active',
+  [PACK_STATUS.superseded]: 'Superseded',
+};
+
+export const CIMA_SOURCE_LABEL: Record<(typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE], string> = {[CIMA_SOURCE.rule]: 'Rule', [CIMA_SOURCE.guidance]: 'Guidance'};
+
+/** "Rule 6.5.1": the instrument and clause a control comes from. */
+export function clauseLabel(control: Pick<EntityControl, 'sourceId' | 'clauseRef'>): string {
+  return `${control.sourceId.startsWith(CIMA_SOURCE.rule) ? CIMA_SOURCE_LABEL[CIMA_SOURCE.rule] : CIMA_SOURCE_LABEL[CIMA_SOURCE.guidance]} ${control.clauseRef}`;
+}
+
+/** The readiness figure: a percentage, or N/A with no applicable control. It describes records kept, never the entity. */
+export function readinessFigure(readiness: ControlReadiness): string {
+  return readiness.percent === null ? 'N/A' : `${readiness.percent}%`;
+}
+
+/** "19 of 25 applicable controls verified", and what still holds a "fully ready" label back. */
+export function readinessLine(readiness: ControlReadiness): string {
+  if (readiness.percent === null) {
+    return 'No applicable control yet: publish a reviewed pack and decide which controls apply.';
+  }
+  const verified = `${readiness.verified} of ${readiness.applicable} applicable controls verified`;
+  if (readiness.pendingApplicability > 0) {
+    return `${verified}. ${readiness.pendingApplicability} still to decide whether they apply.`;
+  }
+  return readiness.isFullyReady ? `${verified}: every applicable control has reviewed, current evidence.` : `${verified}.`;
+}
+
+/** The statuses the Overview breaks the gaps into, worst first, as the readiness concept lists them. */
+export const READINESS_BREAKDOWN: ControlStatus[] = [
+  CONTROL_STATUS.failed,
+  CONTROL_STATUS.overdue,
+  CONTROL_STATUS.missingEvidence,
+  CONTROL_STATUS.staleEvidence,
+  CONTROL_STATUS.pendingReview,
+  CONTROL_STATUS.verified,
+  CONTROL_STATUS.pendingApplicability,
+  CONTROL_STATUS.notApplicable,
+];
