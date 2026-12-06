@@ -10,5 +10,5 @@ type Context = {params: Promise<{id: string}>};
  */
 export async function POST(request: Request, {params}: Context): Promise<Response> {
   const {id} = await params;
-  return handle(request, async ({db, workspaceId}) => ok(await checkNow(db, workspaceId, id)), {isSafeToRepeat: true});
+  return handle(request, async ({db, workspaceId, actor}) => ok(await checkNow(db, workspaceId, id, actor)), {isSafeToRepeat: true});
 }

@@ -12,10 +12,10 @@ import {checkResultView} from '@/lib/ui/dependency-check';
 /**
  * [131] What Check now came to, kept on the tab until the next check or dismissed: what was read, what changed, what it
  * resolved and what is still open, or that there is nothing to do. With no repository linked, it offers the two ways
- * to bring current versions.
+ * to bring current versions: [143] the Source repository status, which says how to get the Code link read, and an import.
  */
-export function CheckResult({check, importLabel, onImport, onDismiss}: {check: DependencyCheck; importLabel: string; onImport: () => void; onDismiss: () => void}) {
-  const view = checkResultView(check);
+export function CheckResult({check, codeUrl, importLabel, onImport, onDismiss}: {check: DependencyCheck; codeUrl: string | null; importLabel: string; onImport: () => void; onDismiss: () => void}) {
+  const view = checkResultView(check, codeUrl);
   return (
     <VStack role="status" aria-label="Check result">
       <Banner status={view.status} title={view.title} collapsible={false} isDismissable onDismiss={onDismiss}>
@@ -35,7 +35,7 @@ export function CheckResult({check, importLabel, onImport, onDismiss}: {check: D
           {view.isOfferingSources && (
             <HStack gap={4} wrap="wrap">
               <Link href={`#${REPOSITORY_PANEL_ANCHOR}`} size="sm" weight="semibold">
-                Link a repository
+                See Source repository
               </Link>
               <Link size="sm" weight="semibold" onClick={onImport}>
                 {importLabel}

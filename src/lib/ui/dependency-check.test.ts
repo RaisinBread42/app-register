@@ -92,7 +92,7 @@ describe('[131] the Check now result', () => {
 
     expect(view).toMatchObject({status: 'warning', title: 'Checked the versions stored: nothing to do', isOfferingSources: true});
     expect(lines(view, 'What was read')).toEqual([
-      'No repository is linked: checked the versions stored, which may be out of date.',
+      'No Code link: checked the versions stored, which may be out of date. Add the Code link in Edit details.',
       '12 packages from production deploy reports (latest 2 Dec 2026)',
       '1 package entered by hand or imported from a file: the register does not record which, or when',
     ]);
@@ -136,5 +136,19 @@ describe('[131] the Check now result', () => {
       'The versions checked that this read did not give:',
       '2 packages from production deploy reports (latest 4 Dec 2026)',
     ]);
+  });
+});
+
+describe('[143] the Check now result says why no repository was read, by the Code link', () => {
+  const whyNotRead = (codeUrl: string | null) => lines(checkResultView(check({read: NOT_LINKED}), codeUrl), 'What was read')?.[0];
+
+  it('AC3: when no connected source can read the Code link it names the Code link and points to Sources and syncing; with none, or another host, to the Code link in Edit details', () => {
+    expect(whyNotRead('https://github.com/harbour-digital/harbour-bookings')).toBe(
+      'No connected source can read the Code link github.com/harbour-digital/harbour-bookings: checked the versions stored, which may be out of date. Connect it in Settings › Sources and syncing.',
+    );
+    expect(whyNotRead(null)).toBe('No Code link: checked the versions stored, which may be out of date. Add the Code link in Edit details.');
+    expect(whyNotRead('https://gitlab.com/harbour-digital/harbour-bookings')).toBe(
+      'The Code link gitlab.com/harbour-digital/harbour-bookings is not on GitHub or Azure DevOps: checked the versions stored, which may be out of date. Add its GitHub or Azure DevOps address as the Code link in Edit details.',
+    );
   });
 });

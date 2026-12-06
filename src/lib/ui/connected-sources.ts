@@ -1,5 +1,5 @@
 import {CONNECTED_SOURCE_KIND, MCP_PATH, SOURCE_SYNC_STATUS, SOURCE_SYNC_STATUSES, type ConnectedSourceKind, type SourceSyncStatus} from '@/lib/constants';
-import type {ConnectedSource} from './api-client';
+import type {AppsNamed, ConnectedSource} from './api-client';
 import {formatDateTime, timeAgo} from './register-view';
 
 /**
@@ -11,8 +11,9 @@ import {formatDateTime, timeAgo} from './register-view';
 type BadgeVariant = 'green' | 'warning' | 'error' | 'neutral';
 
 export const SOURCE_COPY: Record<ConnectedSourceKind, {name: string; reads: string}> = {
-  [CONNECTED_SOURCE_KIND.github]: {name: 'GitHub', reads: 'Repositories and their package files'},
-  [CONNECTED_SOURCE_KIND.azureDevOps]: {name: 'Azure DevOps', reads: 'Repositories and their package files'},
+  // [143] Each application's Code link says which repository: no application is linked one by one.
+  [CONNECTED_SOURCE_KIND.github]: {name: 'GitHub', reads: "The repository in each application's Code link, and its package file. Each application needs its Code link."},
+  [CONNECTED_SOURCE_KIND.azureDevOps]: {name: 'Azure DevOps', reads: "The repository in each application's Code link, and its package file. Each application needs its Code link."},
   [CONNECTED_SOURCE_KIND.azure]: {name: 'Azure subscriptions', reads: 'App Services, Function Apps, Container Apps, databases and their runtimes'},
   [CONNECTED_SOURCE_KIND.entra]: {name: 'Microsoft Entra ID', reads: 'SaaS apps staff sign in to, and how many people use each'},
   [CONNECTED_SOURCE_KIND.deployReports]: {name: 'Deploy reports', reads: 'What each deploy shipped: packages, version and commit'},
@@ -127,6 +128,26 @@ export function feedsLine(source: Pick<ConnectedSource, 'appsFed'>): string {
   return source.appsFed === 0 ? 'No application yet' : plural(source.appsFed, 'application');
 }
 
+/** "Harbour Bookings, Crew Rota and 3 more": the names shown, and how many more there are. */
+function namesLine({total, names}: AppsNamed): string {
+  return total > names.length ? `${names.join(', ')} and ${total - names.length} more` : names.join(', ');
+}
+
+/**
+ * [143] Under a code host's Feeds: the active applications it cannot read, by name, and that Check now on the
+ * application tries again. Their Code link names a repository no connected token can read, or they have code and no Code link at all.
+ * Empty for every other source, and when there are none.
+ */
+export function codeLinkLines(source: Pick<ConnectedSource, 'codeLinksNotRead' | 'codeLinksMissing'>): string[] {
+  const {codeLinksNotRead: notRead, codeLinksMissing: missing} = source;
+  return [
+    ...(notRead && notRead.total > 0
+      ? [`${plural(notRead.total, 'Code link')} no connected token can read: ${namesLine(notRead)}`, 'Check now on the application tries again']
+      : []),
+    ...(missing && missing.total > 0 ? [`${plural(missing.total, 'application')} with no Code link: ${namesLine(missing)}`] : []),
+  ];
+}
+
 /** "6 sources · 4 up to date · 1 failing · 1 not read yet": the statuses there are, in a fixed order. */
 export function sourcesSummary(sources: Pick<ConnectedSource, 'status'>[]): string {
   const counts = SOURCE_SYNC_STATUSES.map((status) => ({status, count: sources.filter((source) => source.status === status).length}))
@@ -151,7 +172,7 @@ export function failingDescription(source: ConnectedSource): string {
   return `${source.error ?? 'The last read failed'}. ${notUpdated}${kept}`;
 }
 
-/** A failing source with a fix on this page (a new token or secret). A revoked token has none: each application is linked to another token on its own Dependencies tab. */
+/** A failing source with a fix on this page (a new token or secret). A revoked token has none: [143] a token that can read each Code link is added, which links it. */
 export const isFixable = (source: Pick<ConnectedSource, 'status' | 'isRevoked'>) => source.status === SOURCE_SYNC_STATUS.failing && !source.isRevoked;
 
 /** The fix, the page's one primary action: a new token for a code host, a new secret for Azure or Entra ID. */

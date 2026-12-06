@@ -1,11 +1,12 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, MANIFEST_READ_ORDER, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, CSV_CONTENT_TYPE, GITHUB_API_URL, MANIFEST_READ_ORDER, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
+import {appDependencies, appRepositories, apps, dependencyAdvisories, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {OPERATOR_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {checkNow as checkNowService} from '@/lib/services/check-now';
 import {checkDeployedVersions, receiveDeployReport} from '@/lib/services/deploy-reports';
@@ -290,7 +291,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+    const answer = await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send);
 
     expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.read, file: 'package-lock.json'});
     expect(answer.changes).toEqual([]);
@@ -327,7 +328,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+    const answer = await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send);
 
     expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.failed, provider: 'github', repository: 'octo-org/portal'});
     expect(answer.read.error).toMatch(/link changed during the check/);
@@ -345,7 +346,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send));
 
     expect(answer.changes).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
     expect(answer).toMatchObject({notChecked: 2, notices: CHECK_NOTICES.notChecked, refresh: {checked: 0}});
@@ -397,7 +398,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     vi.stubGlobal('fetch', outside.send);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, outside.send));
 
     const rows = await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion, checkedAt: appDependencies.checkedAt}).from(appDependencies).where(eq(appDependencies.appId, appId));
     expect(rows.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
@@ -468,7 +469,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
       return outside.send(input, init);
     });
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, (input, init) => fetch(input, init)));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, (input, init) => fetch(input, init)));
 
     expect(answer).toMatchObject({notChecked: 0, indirectNotKnown: 1, stillOpen: []});
     expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
@@ -486,7 +487,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     });
     await checkDeployedVersions(t.db, t.workspaceId, report.id);
 
-    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, fakeOutside({}).send));
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, OPERATOR_ACTOR, fakeOutside({}).send));
 
     expect(answer.indirectNotKnown).toBe(1);
     expect(checkResultView(answer).title).not.toMatch(/nothing to do/);
@@ -528,5 +529,108 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect(outside.urls).toEqual([]);
     const versions = await t.db.select({version: appDependencies.currentVersion}).from(appDependencies).where(eq(appDependencies.appId, appId));
     expect(versions.map((row) => row.version).sort()).toEqual(['1.1.0', '3.9.0']);
+  }, 60_000);
+
+  it('[143] AC1: saving a Code link a connected token can read links it, and Check now links one and reads it straight away', async () => {
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    const owner = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery-143@example.test'})).body.person;
+    const codeLink = 'https://github.com/octo-org/portal';
+    const linkedRepository = async (appId: string) => (await api('GET', `/api/apps/${appId}/repository`)).body.repository;
+    const saved = await newApp('Northwind Portal');
+    expect((await api('PATCH', `/api/apps/${saved}`, {repositoryUrl: codeLink})).status).toBe(200);
+    // The link is made after the save has answered (the next test), so it is waited for.
+    await vi.waitFor(async () => expect(await linkedRepository(saved)).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
+
+    // GitHub refuses the token when the app is created, so nothing is linked until Check now.
+    const refused = repositoryNowHas({status: 401});
+    const created = (await api('POST', '/api/apps', {name: 'Harbour Portal', kind: APP_KIND.inHouse, ownerId: owner.id, repositoryUrl: codeLink})).body.app.id as string;
+    await vi.waitFor(() => expect(githubCalls(refused)).toEqual([REPO]), {timeout: 10_000});
+    expect(await linkedRepository(created)).toBeNull();
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+
+    const {body} = await checkNow(created);
+
+    expect(body.read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'octo-org/portal', file: 'package-lock.json'});
+    expect(body.changes).toEqual([{kind: CHANGE_KIND.packageAdded, name: 'left-pad', from: null, to: '1.3.0'}]);
+  }, 60_000);
+
+  it('[143] saving an application answers without waiting on the code host: its Code link is linked after the answer, once GitHub answers', async () => {
+    await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN});
+    const appId = await newApp('Northwind Portal');
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0'})});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    // GitHub does not answer until the test says so; a save that waited on it would never answer.
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(GITHUB_API_URL)) await githubAnswers;
+      return outside.send(input, init);
+    });
+    vi.stubGlobal('fetch', send);
+
+    const saved = await api('PATCH', `/api/apps/${appId}`, {repositoryUrl: 'https://github.com/octo-org/portal'});
+
+    expect(saved.status).toBe(200);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(REPO, expect.anything()), {timeout: 10_000});
+    expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
+    answer();
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] AC1: connecting a token links an existing application's Code link it can read, with no save and no Check now", async () => {
+    const appId = await newApp('Northwind Portal');
+    // Its Code link was there before any token: written straight to the table, so no save's follow-up runs.
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
+  }, 60_000);
+
+  it('[143] connecting a token answers without waiting on the code host: the Code links are linked after the answer, once GitHub answers', async () => {
+    const appId = await newApp('Northwind Portal');
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0'})});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    // GitHub does not answer until the test says so; a save that waited on it would never answer.
+    const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(GITHUB_API_URL)) await githubAnswers;
+      return outside.send(input, init);
+    });
+    vi.stubGlobal('fetch', send);
+
+    const saved = await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN});
+
+    expect(saved.status).toBe(201);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(REPO, expect.anything()), {timeout: 10_000});
+    expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
+    answer();
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] review: rotating a token links an existing application's Code link it can read, as connecting one does", async () => {
+    const appId = await newApp('Northwind Portal');
+    await t.db.update(apps).set({repositoryUrl: 'https://github.com/octo-org/portal'}).where(eq(apps.id, appId));
+    // GitHub refuses the token as first connected, so nothing is linked until its secret is replaced.
+    const refused = repositoryNowHas({status: 401});
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    await vi.waitFor(() => expect(githubCalls(refused)).toEqual([REPO]), {timeout: 10_000});
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+
+    expect((await api('POST', `/api/settings/source-credentials/${credential.id}/rotate`, {token: TOKEN})).status).toBe(200);
+
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] review: a CSV import links the imported applications' Code links after it answers, as a save does", async () => {
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    const file = ['name,kind,owner_name,owner_email,repository_url', 'Northwind Portal,in_house,Avery Owner,avery-143@example.test,https://github.com/octo-org/portal', 'Ledgerline,in_house,Avery Owner,avery-143@example.test,'].join('\n');
+    const csv = (url: string) => callApi(key, 'POST', url, {body: file, headers: {'content-type': CSV_CONTENT_TYPE}});
+    const dryRun = await csv('/api/apps/import/dry-run');
+
+    expect((await csv(`/api/apps/import?planHash=${dryRun.body.plan.planHash}`)).status).toBe(200);
+    const imported = (await api('GET', '/api/apps')).body.apps as {id: string; name: string}[];
+    const portal = imported.find((app) => app.name === 'Northwind Portal')!.id;
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${portal}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
   }, 60_000);
 });

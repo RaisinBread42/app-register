@@ -1,13 +1,31 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, MANIFEST_READ_ORDER} from '@/lib/constants';
+import {APP_KIND, AUDIT_ACTION, DEPENDENCY_IMPORT_MAX_BYTES, GITHUB_API_URL, MANIFEST_READ_ORDER, SOURCE_PROVIDER} from '@/lib/constants';
+import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, appRepositories, sourceCredentials, workspaces} from '@/lib/db/schema';
+import {appDependencies, appRepositories, auditEvents, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {SYSTEM_ACTOR} from './actor';
 import {archiveApp, createApp} from './apps';
+import {recordAppEvent} from './notice-actions';
 import {createPerson} from './people';
-import {addCredential, linkRepository, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
+import {addCredential, linkCodeLinksOnHost, linkRepository, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
+
+/** [143] Runs `meanwhile` (once) just before a linker takes the application's lock: what another linker commits while it waits. */
+const appLock = vi.hoisted(() => ({meanwhile: null as null | ((tx: AppDatabase) => Promise<void>)}));
+vi.mock('./app-scope', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./app-scope')>();
+  return {
+    ...real,
+    lockActiveApp: async (tx: AppDatabase, workspaceId: string, appId: string) => {
+      const meanwhile = appLock.meanwhile;
+      appLock.meanwhile = null;
+      await meanwhile?.(tx);
+      return real.lockActiveApp(tx, workspaceId, appId);
+    },
+  };
+});
 
 /**
  * ADV42 (adversarial): read-only GitHub sync against a fake GitHub API. GitHub is never called; every token is
@@ -223,5 +241,33 @@ describe('ADV42 GitHub sync (adversarial)', () => {
     const said = JSON.stringify([outcome, logs.flatMap((spy) => spy.mock.calls)]);
     expect(said).not.toContain(TOKEN.slice(0, 20));
     expect(said).not.toContain(newKey);
+  }, 60_000);
+});
+
+describe('[143] linking a Code link (adversarial)', () => {
+  let t: TestDb;
+  beforeEach(async () => {
+    vi.stubEnv('CREDENTIALS_KEY', randomBytes(32).toString('base64'));
+    t = await createTestDb();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    appLock.meanwhile = null;
+  });
+
+  it('a link another linker commits while this one waits on the application lock (none before) is kept: no second link, no second history event, its token stays', async () => {
+    const ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'})).id;
+    const appId = (await createApp(t.db, t.workspaceId, {name: 'Portal', kind: APP_KIND.inHouse, ownerId, repositoryUrl: 'https://github.com/octo-org/portal'})).id;
+    const first = await addCredential(t.db, t.workspaceId, {label: 'First', token: TOKEN}, ACTOR);
+    await addCredential(t.db, t.workspaceId, {label: 'Octo', token: 'github_pat_11FICTIONAL2222222222_octoreadonlytoken', organization: 'octo-org'}, ACTOR);
+    appLock.meanwhile = async (tx) => {
+      await linkRepository(tx, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId: first.id});
+      await recordAppEvent(tx, t.workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: SOURCE_PROVIDER.github, note: 'GitHub'});
+    };
+
+    await linkCodeLinksOnHost(t.db, t.workspaceId, SOURCE_PROVIDER.github, fakeGitHub({'octo-org/portal': {files: {'package-lock.json': LOCK}}}).send);
+
+    expect(await t.db.select({id: auditEvents.id}).from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.repositoryLinked))).toHaveLength(1);
+    expect(await t.db.select({credentialId: appRepositories.credentialId}).from(appRepositories)).toEqual([{credentialId: first.id}]);
   }, 60_000);
 });
