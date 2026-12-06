@@ -110,7 +110,7 @@ describe('notice inbox', () => {
     expect(hasNarrowingFilters({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.handled})).toBe(false);
   });
 
-  it('[70] AC1: by default the inbox is grouped Act now (critical and high), Due soon (deadlines), To look at (the rest), most severe first inside each; the header counts the ones to act on now', () => {
+  it('[70] AC1: by default the inbox is grouped High priority (critical and high), Due soon (deadlines), To look at (the rest), most severe first inside each; the header counts the ones to act on now', () => {
     const deadline = (title: string, severity: NoticeSeverity, app: string) => ({...notice(title, severity, [match(app)]), category: NOTICE_CATEGORY.deadline});
     const notices = [
       notice('Medium advisory', NOTICE_SEVERITY.medium, [match('Gamma')]),
@@ -122,7 +122,7 @@ describe('notice inbox', () => {
     expect(DEFAULT_INBOX_VIEW.group).toBe(INBOX_GROUP.urgency);
     const groups = inboxGroups(inboxRows(notices, DEFAULT_INBOX_VIEW), DEFAULT_INBOX_VIEW.group);
     expect(groups.map((group) => [group.label, group.rows.map((row) => row.notice.title)])).toEqual([
-      ['Act now', ['Critical advisory', 'Deadline passed']],
+      ['High priority', ['Critical advisory', 'Deadline passed']],
       ['Due soon', ['Renewal decision']],
       ['To look at', ['Medium advisory', 'Low advisory']],
     ]);

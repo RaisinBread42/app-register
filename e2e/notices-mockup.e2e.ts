@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {expect, test, type Browser, type Page} from '@playwright/test';
+import {expect, test, type Browser, type Locator, type Page} from '@playwright/test';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 import {THEME} from './theme-colours';
@@ -17,6 +17,8 @@ const TEXT_ERROR = THEME.textError;
 
 const rows = (page: Page) => page.locator('a[data-inbox-row]');
 const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
+/** [118] The footnote beside Copy fix instructions, so "review" is not taken for "fix". */
+const FOOTNOTE = 'Mark reviewing records your review; it does not apply a fix.';
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const settled = (page: Page) =>
   page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
@@ -45,11 +47,11 @@ async function workspace(browser: Browser) {
   return {page, harbour, payroll};
 }
 
-test('AC header: "N open · M to act on now · checked …" with the count to act on in the error colour, the shortcuts as key caps, and Add a notice quiet; ? lists the shortcuts', async ({page}) => {
+test('AC header: "N open · M high-priority notices · checked …" with the high-priority count in the error colour, the shortcuts as key caps, and Add a notice quiet; ? lists the shortcuts', async ({page}) => {
   await page.goto('/notices');
   await expect(page.getByRole('heading', {level: 1, name: 'Notices'})).toBeVisible();
-  await expect(page.getByText(/^\d+ open · [1-9]\d* to act on now · (checked .+|not checked yet)$/)).toBeVisible();
-  expect(await page.getByText(/^[1-9]\d* to act on now$/).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_ERROR);
+  await expect(page.getByText(/^\d+ open · [1-9]\d* high-priority notices? · (checked .+|not checked yet)$/)).toBeVisible();
+  expect(await page.getByText(/^[1-9]\d* high-priority notices?$/).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_ERROR);
   // Astryx key caps show a letter as on the keyboard (capital) and name it for screen readers.
   await expect(page.locator('kbd:visible')).toHaveText(['J', 'K', 'R', '?']);
   await expect(page.getByText('Keys:', {exact: true})).toBeVisible();
@@ -108,7 +110,7 @@ test('AC wide: the grouped list with the first notice beside it, without changin
   const item = page.getByRole('listitem').filter({has: page.getByRole('link', {name: title, exact: true})});
   await expect(item).toHaveAttribute('aria-current', 'true');
   await expect(item).toContainText(/ · (just now|\d+ min ago|\d+ h ago|yesterday|\d+ days ago)$/);
-  await expect(page.getByRole('heading', {level: 2, name: /^Act now · \d+$/})).toBeVisible();
+  await expect(page.getByRole('heading', {level: 2, name: /^High priority · \d+$/})).toBeVisible();
   expect(await primariesIn(page, page.getByRole('main')), 'one primary on the page').toHaveLength(1);
   await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
@@ -130,8 +132,9 @@ test('AC panel: pill, kind, status and owner, the title and what it affects; Wha
   await expect(side.getByRole('link', {name: 'Harbour Bookings'})).toHaveAttribute('href', `/applications/${harbour.id}`);
 
   const buttons = await side.getByRole('button').allTextContents();
-  expect(buttons.map((text) => text.trim()).filter(Boolean), 'the actions, in the mockup order').toEqual(['Mark reviewing', 'Copy fix instructions', 'Mark handled', 'Snooze', 'Assign owner']);
+  expect(buttons.map((text) => text.trim()).filter(Boolean), 'the actions, in the Figma order: Copy fix with the next step, then the primary and the rest').toEqual(['Copy fix instructions', 'Mark reviewing', 'Assign owner', 'Snooze', 'Mark handled']);
   expect(await primariesIn(page, side)).toEqual(['Mark reviewing']);
+  await expect(side.getByText(FOOTNOTE, {exact: true}), '[118] the footnote shows beside Copy fix instructions').toBeVisible();
   const top = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!.y;
   expect(await top(side.getByRole('heading', {name: 'What to do'}))).toBeLessThan(await top(side.getByRole('button', {name: 'Mark reviewing'})));
   expect(await top(side.getByRole('button', {name: 'Assign owner'}))).toBeLessThan(await top(side.getByText('What happened', {exact: true})));
@@ -184,6 +187,7 @@ test('AC deadline: a deadline row says when it is due instead of its severity, a
   const side = panel(page);
   await expect(side.getByText(/^Due in \d+ days$/)).toBeVisible();
   await expect(side.getByRole('button', {name: 'Copy fix instructions'})).toHaveCount(0);
+  await expect(side.getByText(FOOTNOTE, {exact: true}), '[118] no fix to apply on a deadline, so no footnote about one').toHaveCount(0);
   const record = side.getByRole('link', {name: 'Record decision'});
   await expect(record).toHaveAttribute('href', `/applications/${payroll.id}?tab=licence`);
   expect(await primariesIn(page, side)).toEqual(['Mark reviewing']);
@@ -237,4 +241,27 @@ test('AC states: no sideways scroll and axe clean at 360, 768 and 1280 px; scree
     await expectNoAxeViolations(page);
   }
   await captureAtAllWidths(page, 'notices-mockup');
+});
+
+/** [118] Visible primary buttons (Astryx marks the variant on the button), by their text: no colour is hard-coded. */
+const primariesByVariant = (root: Locator) =>
+  root.evaluate((element) =>
+    [...element.querySelectorAll('button[data-variant="primary"], a[data-variant="primary"]')]
+      .filter((button) => (button as HTMLElement).checkVisibility())
+      .map((button) => button.textContent?.trim() ?? ''),
+  );
+
+test('[118] ADV118-E4 the open notice has exactly one primary (by variant, not by a hard-coded colour), with no form and with each form open', async ({page}) => {
+  await page.goto('/notices');
+  await rows(page).filter({hasText: 'prototype pollution'}).first().click();
+  const side = panel(page);
+  await expect(side.getByRole('button', {name: 'Copy fix instructions'})).toBeVisible();
+  const seen: Record<string, string[]> = {none: await primariesByVariant(side)};
+  for (const opener of ['Mark handled', 'Snooze', 'Assign owner']) {
+    await side.getByRole('button', {name: opener, exact: true}).click();
+    await expect(side.getByRole('button', {name: 'Cancel'})).toBeVisible();
+    seen[opener] = await primariesByVariant(side);
+    await side.getByRole('button', {name: 'Cancel'}).click();
+  }
+  expect(Object.fromEntries(Object.entries(seen).map(([key, list]) => [key, list.length])), JSON.stringify(seen)).toEqual({none: 1, 'Mark handled': 1, Snooze: 1, 'Assign owner': 1});
 });
