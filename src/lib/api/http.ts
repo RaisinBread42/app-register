@@ -367,7 +367,10 @@ function errorResponse(error: unknown): Response {
     );
   }
   if (error instanceof SignInRefusedError) {
-    return Response.json({error: error.message, code: error.code, ...(error.email ? {email: error.email} : {})}, {status: HTTP_STATUS.forbidden});
+    return Response.json(
+      {error: error.message, code: error.code, ...(error.email ? {email: error.email, invitations: error.invitations, reference: error.reference} : {})},
+      {status: HTTP_STATUS.forbidden},
+    );
   }
   if (error instanceof PlanLimitError) {
     return Response.json({error: error.message, code: error.code}, {status: HTTP_STATUS.forbidden});
