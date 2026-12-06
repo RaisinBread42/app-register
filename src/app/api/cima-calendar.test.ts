@@ -26,6 +26,7 @@ import {
   LICENCE_TYPE,
   MEMBER_ROLE,
   PACK_KEY,
+  SCHEDULE_BOARD_PACK_FIELD,
   cimaEntityRoute,
   type CadenceClause,
   type EntityRole,
@@ -54,8 +55,9 @@ import {
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createSinkEmail, type EmailPort, type EmailSink} from '@/lib/email';
 import {addDaysIso} from '@/lib/notice-alerts';
-import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
+import {setAssessmentSchedule} from '@/lib/services/cima-assessments';
 import {sendDueCalendarReminders} from '@/lib/services/cima-calendar';
 import {applyRetention} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
@@ -437,6 +439,28 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     await t.db.insert(cimaBoardDecisions).values({id: newId(), workspaceId: workspaceA, entityId: harbour, decidedOn: monthEnd, title: 'Approve the board pack', recordedByName: 'Olive Owner'});
     await run(addDaysIso(monthEnd, 2));
     expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(addDaysIso(monthEnd, 1))});
+  });
+
+  it('T11: months while the board pack was switched off are not owed', async () => {
+    // The owner approved the schedule, pack on, four months ago and switched the pack off two months ago (the service
+    // takes the clock: the schedule's history cannot be changed afterwards); no board decision was recorded since.
+    const owner = {actor: userActor('Olive Owner', userIds.owner), caller: {userId: userIds.owner, isTenantAdmin: false}};
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+    await setAssessmentSchedule(t.db, workspaceA, harbour, {firstDueOn: addDaysIso(today, 200)}, owner.actor, owner.caller, daysAgo(120));
+    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(todayIn(TIME_ZONE, daysAgo(120))), state: CALENDAR_STATE.overdue});
+    await setAssessmentSchedule(t.db, workspaceA, harbour, {hasMonthlyBoardPack: false}, owner.actor, owner.caller, daysAgo(60));
+    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toBeUndefined();
+
+    // Switched on again today: only the months since are owed, read from the schedule's history of the switch.
+    expect((await setSchedule({hasMonthlyBoardPack: true})).status).toBe(200);
+    const switches = await t.db.select({toValue: auditEvents.toValue}).from(auditEvents).where(and(eq(auditEvents.subjectId, harbour), eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD))).orderBy(auditEvents.seq);
+    expect(switches.map((event) => event.toValue)).toEqual([true, false, true].map(String));
+    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(today)});
+    await run(today);
+    const packs = await t.db.select({dueOn: cimaCalendarTasks.dueOn}).from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.entityId, harbour), eq(cimaCalendarTasks.sourceKind, CALENDAR_SOURCE.boardPack)));
+    expect(packs.map((task) => task.dueOn)).toEqual([monthEndOf(today)]);
+    // At most this month's reminder goes out; nothing is overdue.
+    expect(emails.messages.filter((message) => message.subject === 'CIMA calendar: a task is overdue')).toHaveLength(0);
   });
 
   it('T11: a task escalates once: an admin added after it escalated is not sent a second escalation', async () => {

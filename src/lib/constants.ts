@@ -3347,7 +3347,8 @@ export const CALENDAR_SOURCE = {
   assessmentSchedule: 'assessment_schedule',
   /**
    * [101] The monthly board pack (its id is the entity's): each month's pack is due on the month's last day, counted from
-   * the month the schedule was first approved, and owed until a board decision is recorded in that month.
+   * the month it was last switched on (the schedule's first approval when its history records no switch), and owed until
+   * a board decision is recorded in that month. Months while it was switched off are not owed.
    */
   boardPack: 'board_pack',
   /** [97] An outsourcing arrangement's next review date. */
@@ -3407,6 +3408,11 @@ export const CALENDAR_DELIVERY_LIST_LIMIT = 50;
  * overdue on the calendar and is not emailed.
  */
 export const CALENDAR_ESCALATION_WINDOW_DAYS = 7;
+/**
+ * [101] The assessment schedule's history notes each changed field by its name, with its earlier and new value: this is
+ * the board pack's switch. The calendar owes the monthly pack only from the latest time it was switched on.
+ */
+export const SCHEDULE_BOARD_PACK_FIELD = 'hasMonthlyBoardPack';
 /**
  * Who a calendar delivery went to, as the calendar may show it: by name only while they are a member of the workspace
  * with a role on the entity; otherwise a workspace admin (no role on the entity), someone still in the workspace who no
