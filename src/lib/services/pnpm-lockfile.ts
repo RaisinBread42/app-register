@@ -47,7 +47,7 @@ const FILE = MANIFEST_FILE.pnpmLockfile;
 type Graph = Record<string, unknown>;
 /** One dependency as the lockfile names it: its real name, its version without the peer suffix, and its graph key (null for a local folder). */
 type Resolved = {name: string; version: string; key: string | null};
-type Direct = Resolved & {listedAs: string; isDev: boolean};
+type Direct = Resolved & {listedAs: string; section: string; isDev: boolean};
 
 /** Whether a package file's text is a pnpm lockfile rather than JSON: its first setting is the lockfile format. */
 export function isPnpmLockfile(text: string): boolean {
@@ -122,7 +122,7 @@ function directDependencies(root: Record<string, unknown>, lockfile: Lockfile): 
       if (resolved.key !== null && !Object.hasOwn(lockfile.graph, resolved.key)) {
         throw lockfile.fail(`lists ${resolved.name}@${resolved.version} but does not describe it`);
       }
-      return {...resolved, listedAs, isDev};
+      return {...resolved, listedAs, section: key, isDev};
     });
   });
 }
@@ -133,7 +133,7 @@ function packagesOf(direct: Direct[]): ImportedPackage[] {
   const seen = new Set<string>();
   for (const item of direct) {
     const name = dependencyName(item.name);
-    const listKey = `${item.isDev}:${name.toLowerCase()}`;
+    const listKey = `${item.section}:${name.toLowerCase()}`;
     if (seen.has(listKey)) {
       throw new ValidationError(`"${name}" is listed more than once in ${FILE}`);
     }
@@ -154,9 +154,10 @@ function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
   }
   const full = isV6 && written.startsWith(V6_KEY_PREFIX) ? written.slice(V6_KEY_PREFIX.length) : written;
   const base = full.split(PEERS_START)[0];
-  // A scoped name starts with "@", so only a later "@" separates name and version.
-  const at = base.lastIndexOf('@');
-  const isNamed = at > 0;
+  // `name@version` names the package (an alias); a scoped name starts with "@", so the next "@" ends it. A URL holding
+  // an "@" (a scoped tarball path, git@host) names none: what comes before its "@" is no package name.
+  const at = base.indexOf('@', base.startsWith('@') ? 1 : 0);
+  const isNamed = at > 0 && isNpmPackageName(base.slice(0, at));
   const name = isNamed ? base.slice(0, at) : listedAs;
   const version = isNamed ? base.slice(at + 1) : base;
   const isRegistry = /^\d/.test(version);
@@ -173,7 +174,9 @@ function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
  */
 function indirectPackages(direct: Direct[], lockfile: Lockfile): IndirectPackage[] {
   const runtime = direct.filter((item) => !item.isDev && item.key !== null);
-  const directKeys = new Set(direct.map((item) => packageKey(item.name, item.version)));
+  // Only a direct runtime dependency is counted as direct: one listed only in devDependencies that a runtime package
+  // needs runs in production, so it is an indirect package, as [130] reads npm's lockfile.
+  const directKeys = new Set(runtime.map((item) => packageKey(item.name, item.version)));
   const stops = new Set(runtime.map((item) => item.key!));
 
   // First what runs at all, in one walk from every direct runtime dependency; then, within the limit, what brings each in.

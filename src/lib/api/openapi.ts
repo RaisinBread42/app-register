@@ -3529,7 +3529,7 @@ export const openApiSpec = {
         responses: {200: json(strict({repository: {oneOf: [ref('Repository'), {type: 'null'}]}}), 'Repository'), 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
       post: {
-        summary: `[42][43] Link a GitHub or Azure DevOps repository (replacing any earlier link) with a token of the same code host, and read it at once (Admin only). Only its metadata and the first of ${MANIFEST_FILES.join(', ')} at its root are read`,
+        summary: `[42][43] Link a GitHub or Azure DevOps repository (replacing any earlier link) with a token of the same code host, and read it at once (Admin only). Only its metadata and ${MANIFEST_FILES.join(', ')} at its root are read ([132] the lockfile is chosen by packageManager, else the only one, else the one changed most recently)`,
         parameters: [pathId('id', 'App id')],
         requestBody: {
           required: true,

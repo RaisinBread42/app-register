@@ -266,7 +266,7 @@ describe('[132] reading pnpm-lock.yaml', () => {
     expect(chooseLockfile(repo({...both, 'package.json': '{"packageManager":"pnpm@9.15.0"}'}))).toBe('pnpm-lock.yaml');
     expect(chooseLockfile(repo({'pnpm-lock.yaml': '', 'package.json': '{}'}))).toBe('pnpm-lock.yaml');
     expect(chooseLockfile(repo(both, {'package-lock.json': 1_741_000_000, 'pnpm-lock.yaml': 1_764_000_000}))).toBe('pnpm-lock.yaml');
-    expect(() => chooseLockfile(repo(both))).toThrow(/set "packageManager" in package\.json, or the action's lockfile input/);
+    expect(() => chooseLockfile(repo(both))).toThrow(/set "packageManager" in package\.json, the action's lockfile input, or fetch-depth: 0/);
   });
 });
 

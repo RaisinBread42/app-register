@@ -107,7 +107,7 @@ export function readPnpmLockfile(text) {
   const graph = (isV6 ? file.packages : file.snapshots) ?? {};
   const lockfile = {isV6, graph, fail};
   const direct = PNPM_SECTIONS.flatMap(({key, isDev}) =>
-    Object.entries(isPlain(root[key]) ? root[key] : {}).map(([listedAs, entry]) => {
+    pnpmSection(root[key], key, fail).map(([listedAs, entry]) => {
       if (typeof entry?.version !== 'string' || entry.version === '') {
         throw fail(`gives no version for "${listedAs}" in "${key}"`);
       }
@@ -115,10 +115,18 @@ export function readPnpmLockfile(text) {
       if (resolved.key !== null && !Object.hasOwn(graph, resolved.key)) {
         throw fail(`lists ${resolved.name}@${resolved.version} but does not describe it`);
       }
-      return {...resolved, isDev};
+      return {...resolved, section: key, isDev};
     }),
   );
-  // A name in several lists counts as the last list has it: a runtime dependency wins over a dev one.
+  // The same package twice in one list is refused, as App Register refuses it; in several lists the last one counts.
+  const listed = new Set();
+  for (const item of direct) {
+    const listKey = `${item.section}:${item.name.toLowerCase()}`;
+    if (listed.has(listKey)) {
+      throw new Error(`"${item.name}" is listed more than once in ${PNPM_LOCKFILE}`);
+    }
+    listed.add(listKey);
+  }
   const byName = new Map(direct.map((item) => [item.name.toLowerCase(), item]));
   const runtime = [...byName.values()].filter((item) => !item.isDev && item.key !== null);
   const packages = runtime.map(({name, version}) => ({ecosystem: NPM, name, version}));
@@ -132,6 +140,17 @@ const PNPM_SECTIONS = [
   {key: 'dependencies', isDev: false},
 ];
 
+/** A root list as [name, entry] pairs: none when absent; refused whole when it is not a list, or names a package twice. */
+function pnpmSection(section, key, fail) {
+  if (section === undefined) {
+    return [];
+  }
+  if (!isPlain(section)) {
+    throw fail(`lists "${key}" in a shape it cannot read`);
+  }
+  return Object.entries(section);
+}
+
 function isPlain(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -143,8 +162,8 @@ function resolvePnpm(listedAs, written, isV6) {
   }
   const full = isV6 && written.startsWith('/') ? written.slice(1) : written;
   const base = full.split('(')[0];
-  const at = base.lastIndexOf('@');
-  const isNamed = at > 0;
+  const at = base.indexOf('@', base.startsWith('@') ? 1 : 0);
+  const isNamed = at > 0 && isPackageName(base.slice(0, at));
   const name = isNamed ? base.slice(0, at) : listedAs;
   const version = isNamed ? base.slice(at + 1) : base;
   const isRegistry = /^\d/.test(version);
@@ -154,7 +173,7 @@ function resolvePnpm(listedAs, written, isV6) {
 
 /** Every package the direct runtime dependencies need, in turn, with the direct ones that bring it in (none past WALK_MAX_STEPS). */
 function pnpmIndirect(direct, runtime, lockfile) {
-  const directKeys = new Set(direct.map((item) => `${item.name.toLowerCase()}@${item.version}`));
+  const directKeys = new Set(runtime.map((item) => `${item.name.toLowerCase()}@${item.version}`));
   const stops = new Set(runtime.map((item) => item.key));
   const found = new Map();
   let reachSteps = 0;
@@ -242,7 +261,9 @@ export function chooseLockfile({explicit = '', exists = existsSync, readText = (
   }
   const [npmTime, pnpmTime] = present.map((file) => lastChanged(file));
   if (npmTime === null || pnpmTime === null || npmTime === pnpmTime) {
-    throw new Error(`Both ${NPM_LOCKFILE} and ${PNPM_LOCKFILE} are here and git cannot tell which changed last: set "packageManager" in ${PACKAGE_JSON}, or the action's lockfile input`);
+    // A shallow checkout (actions/checkout's default) has one commit, so both seem changed by it: sending the wrong
+    // lockfile's packages from production would rewrite the register, so the action stops and says what to set.
+    throw new Error(`Both ${NPM_LOCKFILE} and ${PNPM_LOCKFILE} are here and git cannot tell which changed last (a shallow checkout has one commit): set "packageManager" in ${PACKAGE_JSON}, the action's lockfile input, or fetch-depth: 0`);
   }
   return pnpmTime > npmTime ? PNPM_LOCKFILE : NPM_LOCKFILE;
 }

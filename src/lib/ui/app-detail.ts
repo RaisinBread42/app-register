@@ -246,7 +246,7 @@ export function packageFileWarnings(packageFile: PackageFile | null): PackageFil
   if (others.length > 0) {
     warnings.push({
       title: `${others.length === 1 ? 'Two' : others.length + 1} lockfiles found: read ${packageFile.file}`,
-      description: `${packageFile.file} was changed most recently, so it was read; ${listed(others)} ${others.length === 1 ? 'was' : 'were'} not. Set "packageManager" in package.json to choose.`,
+      description: `${listed(others)} ${others.length === 1 ? 'was' : 'were'} not read. Without "packageManager" in package.json, the lockfile changed most recently is read (package-lock.json when the dates cannot be told). Set "packageManager" to choose.`,
     });
   }
   const importers = packageFile.unreadImporters;
