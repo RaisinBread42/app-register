@@ -468,6 +468,20 @@ function gapsOf(item: ItemRow, owner: EvidenceView['owner'], current: EvidenceVe
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }
 
+/** S07: rows by their evidence record's id, each group in query order (a plain loop: Map.groupBy needs Node 21). */
+function byEvidenceId<T extends {evidenceId: string}>(rows: T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = grouped.get(row.evidenceId);
+    if (group) {
+      group.push(row);
+    } else {
+      grouped.set(row.evidenceId, [row]);
+    }
+  }
+  return grouped;
+}
+
 /** The entity's evidence records as their views, newest first; `ids` narrows them. Callers check read access first. */
 async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: string, now: Date, ids?: string[]): Promise<EvidenceVault> {
   const [entity] = isUuid(entityId) ? await db.select().from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId))) : [];
@@ -500,11 +514,16 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
     itemIds.length ? db.select({evidenceId: evidenceMeasures.evidenceId, measure: evidenceMeasures.measure}).from(evidenceMeasures).where(and(eq(evidenceMeasures.workspaceId, workspaceId), inArray(evidenceMeasures.evidenceId, itemIds))) : [],
   ]);
   const monthsOf = new Map(retention.map((row) => [row.measure, row.retentionMonths]));
+  // S07: each record's rows are looked up by its id, grouped once (in query order), not scanned for per record.
+  const versionsBy = byEvidenceId(versions);
+  const controlsBy = byEvidenceId(controls);
+  const assetsBy = byEvidenceId(assets);
+  const measuresBy = byEvidenceId(measureRows);
   const evidence = items.map(({item, ownerName, ownerIsMember}) => {
-    const own = versions.filter((row) => row.evidenceId === item.id).map((row) => versionView(row, today));
+    const own = (versionsBy.get(item.id) ?? []).map((row) => versionView(row, today));
     const [current] = own;
-    const controlRefs = controls.filter((row) => row.evidenceId === item.id).map((row) => row.controlRef).sort();
-    const measures = measureRows.filter((row) => row.evidenceId === item.id).map((row) => row.measure).sort();
+    const controlRefs = (controlsBy.get(item.id) ?? []).map((row) => row.controlRef).sort();
+    const measures = (measuresBy.get(item.id) ?? []).map((row) => row.measure).sort();
     const unset = measures.filter((measure) => monthsOf.get(measure) == null);
     const longest = Math.max(0, ...measures.map((measure) => monthsOf.get(measure) ?? 0));
     const lastExpiry = own.map((version) => version.expiresOn).sort().at(-1)!;
@@ -525,7 +544,7 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
       current,
       versions: own,
       controlRefs,
-      assets: assets.filter((row) => row.evidenceId === item.id).map(({id, name}) => ({id, name})),
+      assets: (assetsBy.get(item.id) ?? []).map(({id, name}) => ({id, name})),
       retention: {measures, unset, keptUntil: measures.length > 0 && unset.length === 0 ? addMonthsIso(lastExpiry, longest) : null},
       gaps: gapsOf(item, owner, current),
       createdAt: item.createdAt,

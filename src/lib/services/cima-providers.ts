@@ -43,6 +43,7 @@ import {
   appHosting,
   apps,
   auditEvents,
+  cimaAgreementArrangements,
   cimaArrangementLocations,
   cimaArrangements,
   cimaDueDiligenceChecks,
@@ -377,14 +378,15 @@ export function dueDiligenceGaps(arrangement: DueDiligenceFacts, recordedAreas: 
 }
 
 /**
- * What an arrangement is missing (T03). Unknown materiality is a gap. An open material one needs a contract, due
- * diligence done and current (`recordedAreas` of the nine recorded), a criticality, its service countries and data
- * locations, an exit plan and an accountable owner (one whose personal data was removed counts as none). A terminated one
+ * What an arrangement is missing (T03). Unknown materiality is a gap. An open material one needs a contract (its own
+ * contract link, or [98] an agreement on Contracts that covers it: `hasAgreement`), due diligence done and current
+ * (`recordedAreas` of the nine recorded), a criticality, its service countries and data locations, an exit plan and an
+ * accountable owner (one whose personal data was removed counts as none). A terminated one
  * needs exit and data-return evidence: [104] its exit tasks decide each once it has tasks of that kind (`exit`), else the
  * free text recorded here. A gap is shown, never filled with a default.
  */
 export function arrangementGaps(
-  arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'>,
+  arrangement: Omit<Arrangement, 'service' | 'isNonIt' | 'hasCyberExposure'> & {hasAgreement: boolean},
   recordedAreas: number,
   isOwnerRemoved: boolean,
   today: string,
@@ -398,7 +400,7 @@ export function arrangementGaps(
   const gaps: [boolean, ArrangementGap][] = [
     [arrangement.materiality === null, ARRANGEMENT_GAP.materialityUnknown],
     [arrangement.materiality !== null && !arrangement.materialityRationale, ARRANGEMENT_GAP.rationaleMissing],
-    [isOpenMaterial && !arrangement.contractUrl, ARRANGEMENT_GAP.contractMissing],
+    [isOpenMaterial && !arrangement.contractUrl && !arrangement.hasAgreement, ARRANGEMENT_GAP.contractMissing],
     [dueDiligence.includes(ARRANGEMENT_GAP.dueDiligenceMissing), ARRANGEMENT_GAP.dueDiligenceMissing],
     [dueDiligence.includes(ARRANGEMENT_GAP.dueDiligenceOverdue), ARRANGEMENT_GAP.dueDiligenceOverdue],
     [isOpenMaterial && arrangement.criticality === null, ARRANGEMENT_GAP.criticalityUnknown],
@@ -574,12 +576,15 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     ? await db.select().from(cimaArrangementLocations).where(inArray(cimaArrangementLocations.arrangementId, arrangementIds)).orderBy(asc(cimaArrangementLocations.countryCode))
     : [];
   const countriesOf = (arrangementId: string, kind: string) => locations.filter((row) => row.arrangementId === arrangementId && row.kind === kind).map((row) => row.countryCode);
-  const [checks, exceptions] = arrangementIds.length
+  const [checks, exceptions, agreementLinks] = arrangementIds.length
     ? await Promise.all([
         db.select().from(cimaDueDiligenceChecks).where(inArray(cimaDueDiligenceChecks.arrangementId, arrangementIds)),
         db.select().from(cimaDueDiligenceExceptions).where(inArray(cimaDueDiligenceExceptions.arrangementId, arrangementIds)).orderBy(desc(cimaDueDiligenceExceptions.requestedAt), desc(cimaDueDiligenceExceptions.id)),
+        db.select({arrangementId: cimaAgreementArrangements.arrangementId}).from(cimaAgreementArrangements).where(inArray(cimaAgreementArrangements.arrangementId, arrangementIds)),
       ])
-    : [[], []];
+    : [[], [], []];
+  // [98] An agreement recorded on Contracts that covers the arrangement is its contract.
+  const underAgreement = new Set(agreementLinks.map((link) => link.arrangementId));
   const exceptionIds = exceptions.map((exception) => exception.id);
   const coveredGaps = exceptionIds.length ? await db.select().from(cimaExceptionGaps).where(inArray(cimaExceptionGaps.exceptionId, exceptionIds)) : [];
   const coveredBy = (exceptionId: string) => coveredGaps.filter((row) => row.exceptionId === exceptionId).map((row) => row.gap);
@@ -591,7 +596,7 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
     const dataLocations = countriesOf(row.id, LOCATION_KIND.data);
     const isOwnerRemoved = ownerEmail?.endsWith(`@${REMOVED_EMAIL_DOMAIN}`) ?? false;
     const arrangementChecks = checks.filter((check) => check.arrangementId === row.id);
-    const gaps = arrangementGaps({...row, serviceCountries, dataLocations}, arrangementChecks.length, isOwnerRemoved, today, exits.get(row.id));
+    const gaps = arrangementGaps({...row, serviceCountries, dataLocations, hasAgreement: underAgreement.has(row.id)}, arrangementChecks.length, isOwnerRemoved, today, exits.get(row.id));
     const dueDiligenceExceptions = exceptions.filter((exception) => exception.arrangementId === row.id).map((exception) => exceptionView(exception, coveredBy(exception.id), today));
     // [99] An exception covers only the gaps it was approved for, and only while in force.
     const excepted = dueDiligenceExceptions.filter((exception) => exception.status === EXCEPTION_STATUS.inForce).flatMap((exception) => exception.coveredGaps);

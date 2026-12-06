@@ -21,9 +21,11 @@ import {
 import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
 import {parseCsv} from '@/lib/csv';
 import {newId} from '@/lib/db/ids';
-import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, people, workspaces} from '@/lib/db/schema';
+import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, legalEntities, people, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createArrangement, createProvider, providerRegister} from '@/lib/services/cima-providers';
+import {createLegalEntity} from '@/lib/services/legal-entities';
 import {loadDemoData, removeDemoData} from '@/lib/services/onboarding';
 import {listLeavers, personFootprint} from '@/lib/services/leavers';
 import {createPerson, updatePerson} from '@/lib/services/people';
@@ -229,6 +231,23 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(notMaterial.gaps).toEqual([ARRANGEMENT_GAP.rationaleMissing]);
   });
 
+  it('T03, [98]: an agreement recorded on Contracts that covers a material arrangement is its contract, so "No contract" clears; one it does not cover keeps the gap, and taking it off the agreement brings the gap back', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const hosting = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', contractUrl: null});
+    const backups = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Backups', contractUrl: null});
+    const gapsOf = async (arrangementId: string) => (await register()).providers[0].arrangements.find((row: {id: string}) => row.id === arrangementId).gaps;
+    const noContract = [ARRANGEMENT_GAP.contractMissing, ARRANGEMENT_GAP.dueDiligenceMissing];
+    expect(await gapsOf(hosting.id)).toEqual(noContract);
+
+    const added = await as('contributor', 'POST', `${base()}/agreements`, {providerId: provider.id, title: 'Northwind master services agreement', arrangementIds: [hosting.id]});
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect(await gapsOf(hosting.id)).toEqual([ARRANGEMENT_GAP.dueDiligenceMissing]);
+    expect(await gapsOf(backups.id)).toEqual(noContract);
+
+    expect((await as('contributor', 'PATCH', `${base()}/agreements/${added.body.agreement.id}`, {arrangementIds: []})).status).toBe(200);
+    expect(await gapsOf(hosting.id)).toEqual(noContract);
+  });
+
   it('T03: termination keeps the arrangement and its history and asks for exit and data-return evidence', async () => {
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
     const arrangement = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', startOn: '2026-01-01'});
@@ -419,20 +438,47 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
   });
 
   it('removing demo data succeeds when a demo person owns a real arrangement: the arrangement stays, with no owner, and shows that as a gap', async () => {
-    // Demo data goes into an empty register, so clear the fixtures' apps and people first.
+    // Demo data goes into an empty register, so clear the fixtures' apps, people and [107] legal entity first.
+    await t.db.delete(legalEntities).where(eq(legalEntities.workspaceId, workspaceA));
     await t.db.delete(apps).where(eq(apps.workspaceId, workspaceA));
     await t.db.delete(people).where(eq(people.workspaceId, workspaceA));
     await loadDemoData(t.db, workspaceA, '2026-11-29');
     const [demoPerson] = await t.db.select({id: people.id}).from(people).where(eq(people.workspaceId, workspaceA)).limit(1);
-    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
-    const arrangement = await completeDueDiligence((await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id})).id);
-    expect(arrangement.gaps).toEqual([]);
+    // Before [107] a real entity could be added beside demo data, so UAT can hold one: add it as then, with the demo flag
+    // cleared for that one step ([107] refuses it now).
+    const [{demoLoadedAt}] = await t.db.select({demoLoadedAt: workspaces.demoLoadedAt}).from(workspaces).where(eq(workspaces.id, workspaceA));
+    await t.db.update(workspaces).set({demoLoadedAt: null}).where(eq(workspaces.id, workspaceA));
+    const real = await createLegalEntity(t.db, workspaceA, {legalName: 'Harbour Trust Ltd', licenceType: LICENCE_TYPE.corporateServices}, SYSTEM_ACTOR, null);
+    await t.db.update(workspaces).set({demoLoadedAt}).where(eq(workspaces.id, workspaceA));
+    const tenantAdmin = {userId: null, isTenantAdmin: true};
+    const provider = await createProvider(t.db, workspaceA, real.id, {legalName: 'Northwind Cloud Ltd'}, SYSTEM_ACTOR, tenantAdmin);
+    const arrangement = await createArrangement(t.db, workspaceA, real.id, provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id}, SYSTEM_ACTOR, tenantAdmin);
+    expect(arrangement.gaps).not.toContain(ARRANGEMENT_GAP.ownerMissing);
 
     const {removed} = await removeDemoData(t.db, workspaceA);
     expect(removed.people).toBeGreaterThan(0);
-    const [kept] = (await register()).providers[0].arrangements;
-    expect(kept).toMatchObject({id: arrangement.id, service: 'Hosting', owner: null, gaps: [ARRANGEMENT_GAP.ownerMissing]});
+    const [kept] = (await providerRegister(t.db, workspaceA, real.id)).providers[0].arrangements;
+    expect(kept).toMatchObject({id: arrangement.id, service: 'Hosting', owner: null});
+    expect(kept.gaps).toContain(ARRANGEMENT_GAP.ownerMissing);
     expect(await t.db.select({ownerId: cimaArrangements.ownerId, workspaceId: cimaArrangements.workspaceId}).from(cimaArrangements)).toEqual([{ownerId: null, workspaceId: workspaceA}]);
+  });
+
+  it('removing demo data succeeds when a demo person owns an arrangement: [107] demo data loads only into a workspace with no legal entity, so the arrangement is on a demo entity and goes with it', async () => {
+    // Demo data goes into an empty register, so clear the fixtures' apps, people and [107] legal entity first.
+    await t.db.delete(legalEntities).where(eq(legalEntities.workspaceId, workspaceA));
+    await t.db.delete(apps).where(eq(apps.workspaceId, workspaceA));
+    await t.db.delete(people).where(eq(people.workspaceId, workspaceA));
+    await loadDemoData(t.db, workspaceA, '2026-11-29');
+    const [demoPerson] = await t.db.select({id: people.id}).from(people).where(eq(people.workspaceId, workspaceA)).limit(1);
+    const [demoEntity] = await t.db.select({id: legalEntities.id}).from(legalEntities).where(eq(legalEntities.workspaceId, workspaceA)).limit(1);
+    const tenantAdmin = {userId: null, isTenantAdmin: true};
+    const provider = await createProvider(t.db, workspaceA, demoEntity.id, {legalName: 'Northwind Cloud Ltd'}, SYSTEM_ACTOR, tenantAdmin);
+    const arrangement = await createArrangement(t.db, workspaceA, demoEntity.id, provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id}, SYSTEM_ACTOR, tenantAdmin);
+
+    const {removed} = await removeDemoData(t.db, workspaceA);
+    expect(removed.people).toBeGreaterThan(0);
+    expect(removed.legalEntities).toBeGreaterThan(0);
+    expect(await t.db.select({id: cimaArrangements.id}).from(cimaArrangements).where(eq(cimaArrangements.id, arrangement.id))).toEqual([]);
   });
 
   it("a leaver's open arrangements show in their footprint for hand-over, only to someone who may read the entity", async () => {

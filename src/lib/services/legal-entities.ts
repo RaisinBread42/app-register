@@ -28,6 +28,7 @@ import {auditEvents, legalEntities, legalEntityContacts, legalEntityRoles, membe
 import {actorColumns, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError, isUniqueViolation} from './errors';
 import {optionalLine} from './validation';
+import {assertNoDemoData} from './workspaces';
 
 /**
  * [93] CIMA legal entities and the roles people hold on them (spec F01, §5; C1, C2, C9). A workspace Admin is the tenant
@@ -350,9 +351,13 @@ export async function listLegalEntities(db: AppDatabase, workspaceId: string, ca
   return entityViews(db, workspaceId, rows, caller.userId);
 }
 
+/** [107] Why no legal entity can be added while the workspace holds demo data. */
+export const DEMO_DATA_NO_ENTITY = 'This workspace holds demo data: remove it first (on the Overview), so your own legal entities never mix with it.';
+
 /**
  * A tenant admin adds an entity (AC1). Its time zone is America/Cayman unless given (C9); `complianceOwnerUserId`, a
- * member of the workspace, gets the compliance owner role. Nothing else is applied to it (AC6).
+ * member of the workspace, gets the compliance owner role. Nothing else is applied to it (AC6). [107] Refused while the
+ * workspace holds demo data, as a new application or person is ([38] D14), with its own reason.
  */
 export async function createLegalEntity(
   db: AppDatabase,
@@ -365,6 +370,7 @@ export async function createLegalEntity(
   const profile = newProfile(input);
   const id = newId();
   await db.transaction(async (tx) => {
+    await assertNoDemoData(tx, workspaceId, DEMO_DATA_NO_ENTITY);
     await assertContacts(tx, workspaceId, profile.reportingContactIds);
     const ownerId = input.complianceOwnerUserId === undefined || input.complianceOwnerUserId === null ? null : await assertMember(tx, workspaceId, input.complianceOwnerUserId);
     await tx.insert(legalEntities).values({id, workspaceId, ...entityColumns(profile), createdAt: now, updatedAt: now});

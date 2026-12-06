@@ -1146,6 +1146,8 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 export const ACTOR_SYSTEM_NAME = 'System';
 /** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
 export const ACTOR_OPERATOR_NAME = 'Operator';
+/** [107] Who recorded the fictional demo data's CIMA records: the seed, not a member. */
+export const ACTOR_DEMO_NAME = 'Demo data';
 /** [83] The longest `--by` label set-plan records with the operator (who asked, or the ticket). */
 export const OPERATOR_LABEL_MAX_LENGTH = 100;
 /** [83] set-plan's required argument naming who switched the plan. */
@@ -1399,6 +1401,9 @@ export type IconFailure = (typeof ICON_FAILURES)[number];
 /** The one workspace every request uses until sign-in exists. */
 export const DEFAULT_WORKSPACE_SLUG = 'default';
 export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
+/** [107] The second tenant the local and e2e seed (scripts/db-seed.ts) adds beside the default workspace, for tenant isolation checks. */
+export const DEMO_SECOND_TENANT_SLUG = 'lagoon-demo-tenant';
+export const DEMO_SECOND_TENANT_NAME = 'Lagoon Demo Tenant';
 /** [81] The longest workspace name. */
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
@@ -2891,6 +2896,9 @@ export type PackChange = (typeof PACK_CHANGES)[number];
 /** The handoff's features (F01–F13) and acceptance tests (T01–T13, S01–S07), as the traceability matrix cites them. */
 export const SPEC_FEATURE_IDS = Array.from({length: 13}, (_, index) => `F${String(index + 1).padStart(2, '0')}`);
 export const SPEC_TEST_IDS = [...Array.from({length: 13}, (_, index) => `T${String(index + 1).padStart(2, '0')}`), ...Array.from({length: 7}, (_, index) => `S0${index + 1}`)];
+/** [107] Whether a spec test is covered by tests that run (or a measurement run on demand), or is a known gap with its reason (docs/compliance/cima/spec-tests.csv). */
+export const SPEC_TEST_STATUS = {covered: 'covered', knownGap: 'known_gap'} as const;
+export const SPEC_TEST_STATUSES = Object.values(SPEC_TEST_STATUS);
 export const CONTROL_RATIONALE_MAX_LENGTH = 1000;
 export const PACK_REVIEW_NOTE_MAX_LENGTH = 1000;
 // [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts
@@ -3540,3 +3548,26 @@ export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records
 export const REPORT_FILE_PART = {bundle: 'inspection-bundle', current: 'current', redacted: 'redacted'} as const;
 /** [106] The advisory lock that orders generating a snapshot and removing a person's data in one workspace. */
 export const REPORT_SNAPSHOT_LOCK = 'cima_report_snapshots';
+/**
+ * [107] S07: how many cited evidence versions one insert of a snapshot writes. Each row takes 7 parameters, and one
+ * Postgres statement takes at most 65,534, so a snapshot citing more is written in several inserts in its transaction.
+ */
+export const REPORT_CITATION_BATCH = 1_000;
+/**
+ * [107] S05: what a restore check finds wrong with a restored copy. A stored file whose bytes no longer hash to the
+ * SHA-256 recorded with it (an evidence version, or a report snapshot's frozen CSV or PDF), an evidence file the copy lost
+ * (no bytes, never deleted past retention), or a snapshot that cites an evidence version the copy no longer holds.
+ */
+export const RESTORE_PROBLEM = {
+  evidenceChecksum: 'evidence_checksum',
+  reportCsvChecksum: 'report_csv_checksum',
+  reportPdfChecksum: 'report_pdf_checksum',
+  missingCitedVersion: 'missing_cited_version',
+  /** An evidence version whose bytes are gone though they were never deleted past retention (no files_deleted_at). */
+  evidenceFileMissing: 'evidence_file_missing',
+} as const;
+export type RestoreProblem = (typeof RESTORE_PROBLEM)[keyof typeof RESTORE_PROBLEM];
+/** [107] How many stored files a restore check reads at a time, so a large copy never sits in memory at once. */
+export const RESTORE_CHECK_BATCH = 50;
+/** [107] The hosts of a database on this machine: the only ones db:seed and the S07 run (scripts) write fictional data to. */
+export const LOCAL_DATABASE_HOSTS = ['localhost', '127.0.0.1', '::1'];

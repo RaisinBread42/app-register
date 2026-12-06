@@ -1,9 +1,21 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {CADENCE_POLICY, CONTROL_CADENCES, CONTROL_COVERAGE, CONTROL_COVERAGES, SPEC_FEATURE_IDS} from '@/lib/constants';
+import {
+  CADENCE_POLICY,
+  CONTROL_CADENCES,
+  CONTROL_COVERAGE,
+  CONTROL_COVERAGES,
+  PROPOSAL_CONTROL_REF_PREFIX,
+  PROPOSAL_TITLE_PREFIX,
+  SPEC_FEATURE_IDS,
+  SPEC_TEST_IDS,
+  SPEC_TEST_STATUS,
+  SPEC_TEST_STATUSES,
+} from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
 import {CIMA_CYBER_2023} from './packs';
+import {PROPOSAL_2026_CONTROLS, VASP_PROPOSAL_2026_CONTROLS} from './proposals-2026';
 import {hasSourceMetadata, hasTests} from './readiness';
 
 /** [94] AC1, AC7: the CIMA pack is the catalog, one control per clause, and the traceability matrix covers every clause. */
@@ -112,5 +124,105 @@ describe('[94] CIMA pack and traceability matrix', () => {
     expect(hasTests([])).toBe(false);
     expect(hasTests(['T99'])).toBe(false);
     expect(hasTests(['T01', 'S02'])).toBe(true);
+  });
+});
+
+/**
+ * [107] AC4: every clause of every catalog in docs/research/cima is mapped to the feature and the tests that cover it, or
+ * to the current clause that replaced it; every spec test names the test files that run it, or is a known gap with why.
+ */
+
+const CATALOG_FOLDER = 'docs/research/cima';
+const CATALOG_FILE = /^catalog-.+\.csv$/;
+const allCatalogs = readdirSync(path.join(process.cwd(), CATALOG_FOLDER))
+  .filter((file) => CATALOG_FILE.test(file))
+  .flatMap((file) => read(`${CATALOG_FOLDER}/${file}`).map((row): Record<string, string> => ({...row, file})));
+const supersession = read('docs/compliance/cima/r1-supersession.csv');
+const specTests = read('docs/compliance/cima/spec-tests.csv');
+/** [105] The preview packs' controls: drafts, so they have their own matrix and never sit beside a clause in force. */
+const proposalMatrix = read('docs/compliance/cima/traceability-proposals.csv');
+const paths = (cell: string) => cell.split(' ').filter((file) => file !== '');
+const namesWord = (text: string, word: string) => new RegExp(`(\\b${word}\\b|\\[${word}\\])`).test(text);
+const sourceOf = (file: string) => readFileSync(path.join(process.cwd(), file), 'utf8');
+const mentions = (file: string, words: string[]) => words.some((word) => namesWord(sourceOf(file), word));
+/** The title of each it( or test( call in a test file's source. */
+const TEST_TITLE = /\b(?:it|test)(?:\.\w+)*\(\s*(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+/** Whether a test's own title names the spec test: a mention in a comment or elsewhere does not count. */
+const namesInTitle = (source: string, testId: string) => [...source.matchAll(TEST_TITLE)].some(([, , title]) => namesWord(title, testId));
+
+/** The catalog clauses that neither the matrix maps nor a mapped clause replaced. */
+function unmappedClauses(clauses: Record<string, string>[], matrixKeys: Set<string>, replacedBy: Record<string, string>[]): string[] {
+  const current = new Map(replacedBy.map((row) => [key(row), `${row.current_source_id} ${row.current_clause_ref}`]));
+  return clauses.map(key).filter((clause) => !matrixKeys.has(clause) && !matrixKeys.has(current.get(clause) ?? ''));
+}
+
+describe('[107] CIMA traceability: every catalog clause and spec test', () => {
+  it('AC4: every clause of every catalog in docs/research/cima is mapped to its feature and tests, directly or through the current clause that replaced it', () => {
+    expect(new Set(allCatalogs.map((row) => row.file)).size).toBeGreaterThanOrEqual(3);
+    expect(unmappedClauses(allCatalogs, new Set(matrix.map(key)), supersession)).toEqual([]);
+    // The superseded upload's clauses each point at one current clause, once.
+    expect(supersession.map(key).sort()).toEqual(allCatalogs.filter((row) => row.source_id === 'R1').map(key).sort());
+  });
+
+  it('AC4: every spec test the matrix cites names test files that exist and name it (a unit test in its own title), or is a known gap with its reason', () => {
+    expect(specTests.map((row) => row.test_id)).toEqual(SPEC_TEST_IDS);
+    expect(new Set(matrix.flatMap((row) => row.test_ids.split(' '))).size).toBeGreaterThan(0);
+    for (const row of specTests) {
+      const issues = paths(row.mvp_issues);
+      expect(SPEC_TEST_STATUSES, row.test_id).toContain(row.status);
+      expect(row.feature_id === '' || SPEC_FEATURE_IDS.includes(row.feature_id), row.test_id).toBe(true);
+      for (const file of [...paths(row.unit_tests), ...paths(row.e2e_tests), ...paths(row.on_demand)]) {
+        expect(existsSync(path.join(process.cwd(), file)), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of paths(row.unit_tests)) {
+        expect(namesInTitle(sourceOf(file), row.test_id), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of paths(row.on_demand)) {
+        expect(mentions(file, [row.test_id]), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of paths(row.e2e_tests)) {
+        expect(mentions(file, [row.test_id, ...issues]), `${row.test_id} ${file}`).toBe(true);
+      }
+      if (row.status === SPEC_TEST_STATUS.covered) {
+        expect(paths(row.unit_tests).length + paths(row.on_demand).length, row.test_id).toBeGreaterThan(0);
+      } else {
+        expect(row.note.trim(), row.test_id).not.toBe('');
+      }
+    }
+  });
+
+  it('AC4, T13: every [105] preview control is in the proposals matrix, marked "proposal, not in force", and none is in the matrix of clauses in force', () => {
+    const previews = [...PROPOSAL_2026_CONTROLS, ...VASP_PROPOSAL_2026_CONTROLS];
+    expect(proposalMatrix.map((row) => row.control_id)).toEqual(previews.map((control) => control.controlRef));
+    previews.forEach((control, index) => {
+      expect(control.controlRef.startsWith(PROPOSAL_CONTROL_REF_PREFIX), control.controlRef).toBe(true);
+      expect(proposalMatrix[index]).toEqual({
+        source_id: control.sourceId,
+        clause_ref: control.clauseRef,
+        control_id: control.controlRef,
+        clause_heading: control.clauseHeading,
+        feature_id: control.featureId,
+        test_ids: control.testIds.join(' '),
+        evidence_type: control.requiredEvidence,
+        coverage: control.coverage,
+        status: PROPOSAL_TITLE_PREFIX,
+      });
+    });
+    expect(matrix.filter((row) => row.control_id.startsWith(PROPOSAL_CONTROL_REF_PREFIX))).toEqual([]);
+  });
+
+  it('edge: the check catches a new clause nobody mapped, and a superseded clause whose replacement is not mapped', () => {
+    const matrixKeys = new Set(matrix.map(key));
+    const draft = {source_id: 'R4', clause_ref: '18.1'};
+    expect(unmappedClauses([...allCatalogs, draft], matrixKeys, supersession)).toEqual(['R4 18.1']);
+    const lost = [...supersession.filter((row) => row.clause_ref !== '6'), {source_id: 'R1', clause_ref: '6', current_source_id: 'R1v2', current_clause_ref: '99.9'}];
+    expect(unmappedClauses(allCatalogs, matrixKeys, lost)).toEqual(['R1 6']);
+  });
+
+  it('edge: a unit test file names its spec test only in an it( or test( title, never by a mention in a comment or another string', () => {
+    expect(namesInTitle(`// T06: covered here\nit('a schedule recurs', () => {});`, 'T06')).toBe(false);
+    expect(namesInTitle(`const note = 'T06';\nit('a schedule recurs', () => {});`, 'T06')).toBe(false);
+    expect(namesInTitle(`it('T06, T11: a schedule recurs', () => {});`, 'T06')).toBe(true);
+    expect(namesInTitle(`test.skip("edge, [T06]: the leap day", () => {});`, 'T06')).toBe(true);
   });
 });

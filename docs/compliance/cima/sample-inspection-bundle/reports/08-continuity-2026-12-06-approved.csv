@@ -1,0 +1,4 @@
+﻿Record id,Kind,Title,Covers,Owner,Date,Status,Gaps,Evidence,Evidence detail
+0146b30a-c7cb-4d78-b01d-a3a1c306df87,Plan,Client portal recovery plan,Northwind Portal,No accountable owner,,,No accountable owner; No plan document; No backup evidence; No recovery evidence from a provider; No alternative to a provider; No exit plan for a provider; A latest test failed,,
+ae994838-5b4d-476f-ba48-3d22ddef5d02,Recovery test,Restore the client portal database,Northwind Portal,,2026-11-22,Failed,Failed,,
+1874172f-baf7-4729-9b94-4c3beadc7326,Application without a plan,Client Records Vault,,,,Not recorded,No continuity plan covers it,,

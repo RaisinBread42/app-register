@@ -5003,13 +5003,13 @@ export const openApiSpec = {
     },
     '/api/demo-data': {
       post: {
-        summary: '[38] Loads the fictional demo data (Admin only). Only into a workspace with no applications and no people (400 otherwise); a repeat changes nothing',
+        summary: '[38] Loads the fictional demo data (Admin only), [107] with its CIMA legal entities. Only into a workspace with no applications, no people and no legal entities (400 otherwise); a repeat changes nothing',
         responses: {200: json(strict({onboarding: ref('Onboarding')}), 'Loaded'), 400: errors[400], 401: errors[401], 403: errors[403], 500: errors[500]},
       },
       delete: {
-        summary: '[38] Removes the demo data in one transaction: every application, person and notice, with what was added to them since (Admin only). Removes nothing when the workspace holds no demo data',
+        summary: '[38] Removes the demo data in one transaction: every application, person, notice and [107] legal entity, with what was added to them since (Admin only). Removes nothing when the workspace holds no demo data',
         responses: {
-          200: json(strict({onboarding: ref('Onboarding'), removed: strict({apps: {type: 'integer'}, people: {type: 'integer'}, notices: {type: 'integer'}})}), 'Removed'),
+          200: json(strict({onboarding: ref('Onboarding'), removed: strict({apps: {type: 'integer'}, people: {type: 'integer'}, notices: {type: 'integer'}, legalEntities: {type: 'integer'}})}), 'Removed'),
           401: errors[401],
           403: errors[403],
           500: errors[500],

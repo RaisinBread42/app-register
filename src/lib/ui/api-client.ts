@@ -2422,7 +2422,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async loadDemoData(): Promise<Onboarding> {
       return (await request<{onboarding: Onboarding}>(HTTP_METHOD.post, API_ROUTES.demoData)).onboarding;
     },
-    async removeDemoData(): Promise<{onboarding: Onboarding; removed: {apps: number; people: number; notices: number}}> {
+    async removeDemoData(): Promise<{onboarding: Onboarding; removed: {apps: number; people: number; notices: number; legalEntities: number}}> {
       return request(HTTP_METHOD.delete, API_ROUTES.demoData);
     },
     async governanceHistory(query: HistoryApiQuery): Promise<HistoryPage> {

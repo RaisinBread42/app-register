@@ -39,7 +39,7 @@ describe('demo seed', () => {
   it('running it twice adds nothing the second time', async () => {
     await seedDemoData(t.db, t.workspaceId, TODAY);
     const again = await seedDemoData(t.db, t.workspaceId, TODAY);
-    expect(again).toEqual({peopleCreated: 0, appsCreated: 0, appsSkipped: DEMO_APPS.length});
+    expect(again).toEqual({peopleCreated: 0, appsCreated: 0, appsSkipped: DEMO_APPS.length, entitiesCreated: 0});
   });
 
   it('refuses a workspace that already holds real (non-demo) apps', async () => {

@@ -14,6 +14,7 @@ import {LICENCE_TYPE_LABEL, REGULATED_STATUS_LABEL, myStandingLabel, profileGaps
 import {NOT_SET} from '@/lib/ui/copy';
 import {createLegalEntityAction} from '../../actions';
 import {PanelCard} from '../../_components/Cards';
+import {useHasDemoData} from '../../_components/DemoBanner';
 import {EditDialog} from '../../_components/EditDialog';
 import {PageHeader} from '../../_components/PageHeader';
 import {useAction} from '../../_components/use-action';
@@ -21,9 +22,13 @@ import {EMPTY_PROFILE, EntityProfileFields, profileToInput} from './EntityProfil
 
 type Props = {entities: LegalEntity[]; isAdmin: boolean; people: PersonRef[]; members: PersonRef[]; addKey: string};
 
+/** [107] Why "Add legal entity" is disabled while the workspace holds demo data. */
+const DEMO_NO_ENTITY = 'Remove the demo data first (on the Overview): your own legal entities never mix with it.';
+
 /**
  * Governance › CIMA ([93]): which legal entities we keep CIMA records for, and what is still missing from each one's
- * profile. An Admin adds them (the one primary action); everyone else sees the entities they hold a role on.
+ * profile. An Admin adds them (the one primary action); everyone else sees the entities they hold a role on. [107] Not
+ * while the workspace holds demo data: the button is disabled and says why.
  */
 export function CimaEntitiesView({entities, isAdmin, people, members, addKey}: Props) {
   const [isAdding, setAdding] = useState(false);
@@ -36,13 +41,14 @@ export function CimaEntitiesView({entities, isAdmin, people, members, addKey}: P
     add.clearError();
   };
   const active = entities.filter((entity) => !entity.archivedAt).length;
+  const hasDemoData = useHasDemoData() === true;
 
   return (
     <>
       <PageHeader
         title="CIMA"
         description="The legal entities you keep CIMA records for, and who holds which role on each."
-        actions={isAdmin && <Button label="Add legal entity" variant="primary" onClick={() => setAdding(true)} />}
+        actions={isAdmin && <Button label="Add legal entity" variant="primary" isDisabled={hasDemoData} tooltip={hasDemoData ? DEMO_NO_ENTITY : undefined} onClick={() => setAdding(true)} />}
       />
       <PanelCard title="Legal entities" subtitle={`${active} active${entities.length > active ? `, ${entities.length - active} archived` : ''}`} isFlush>
         <Table

@@ -23,6 +23,7 @@ import {
   PACK_KEY,
   REDACTED,
   REPORT_BUNDLE_FILE,
+  REPORT_CITATION_BATCH,
   REPORT_COLUMN,
   REPORT_EXPORT_RATE_LIMIT,
   REPORT_FORMAT,
@@ -60,6 +61,8 @@ vi.mock('@/lib/db/client', async (importOriginal) => ({
 }));
 vi.mock('next/cache', () => ({revalidatePath: vi.fn()}));
 vi.mock('next/headers', () => ({cookies: async () => ({get: () => undefined, set: vi.fn(), delete: vi.fn()})}));
+// S07: a snapshot's citations are written REPORT_CITATION_BATCH at a time; 2 here, so a few cited versions take several inserts.
+vi.mock('@/lib/constants', async (importOriginal) => ({...(await importOriginal<typeof import('@/lib/constants')>()), REPORT_CITATION_BATCH: 2}));
 
 /** [106] CIMA reports, snapshots and the inspection bundle through the routes (PGlite), checked against the OpenAPI spec. Fictional names and example.test addresses only. */
 
@@ -449,6 +452,51 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     // Removing: the lock is the first statement, before the person's row is locked and the drafts are deleted.
     expect(doing('delete from "cima_report_snapshots"')[0]).toEqual(lock);
     expect(await rowsIn('cima_report_snapshots', 'id', snapshot.id)).toHaveLength(0);
+  });
+
+  it('S07: a snapshot citing more evidence versions than one insert may hold is written in batches in one transaction: every citation is kept, or none and no snapshot', async () => {
+    for (const title of ['Backup job log', 'Access review', 'Patch report', 'Restore drill notes']) {
+      const added = await as('contributor', 'POST', `${base()}/evidence`, {title, collectedOn: today, expiresOn: addDaysIso(today, 365), assetIds: [crmAsset], url: 'https://docs.example.test/evidence'});
+      expect(added.status, JSON.stringify(added.body)).toBe(201);
+    }
+    // Postgres's parameter limit, made small: an insert of more citations than one batch is refused.
+    await t.client.exec(`
+      create function one_batch_per_insert() returns trigger language plpgsql as $$
+      begin
+        if (select count(*) from inserted) > ${REPORT_CITATION_BATCH} then raise exception 'more citations than one batch in one insert'; end if;
+        return null;
+      end $$;
+      create trigger one_batch_per_insert after insert on cima_report_snapshot_evidence referencing new table as inserted for each statement execute function one_batch_per_insert();`);
+    const snapshot = await generate();
+    expect((await rowsIn('cima_report_snapshot_evidence', 'snapshot_id', snapshot.id)).length).toBe(5);
+
+    // A later batch refused: the transaction leaves no snapshot, file, owner or citation behind.
+    await t.client.exec(`
+      create function refuse_second_batch() returns trigger language plpgsql as $$
+      begin
+        if (select count(*) from cima_report_snapshot_evidence where snapshot_id = new.snapshot_id) >= ${REPORT_CITATION_BATCH} then raise exception 'second batch refused'; end if;
+        return new;
+      end $$;
+      create trigger refuse_second_batch before insert on cima_report_snapshot_evidence for each row execute function refuse_second_batch();`);
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await as('contributor', 'POST', `${base()}/report-snapshots`)).status).toBe(500);
+    quiet.mockRestore();
+    const countOf = async (query: string) => (await t.client.query<{n: number}>(query)).rows[0].n;
+    expect(await countOf('select count(*)::int as n from cima_report_snapshots')).toBe(1);
+    for (const table of ['cima_report_snapshot_files', 'cima_report_snapshot_owners', 'cima_report_snapshot_evidence']) {
+      expect(await countOf(`select count(distinct snapshot_id)::int as n from ${table}`), table).toBe(1);
+    }
+  });
+
+  it('S07: the Reports tab counts each report without the evidence vault, and its counts are the report’s own: the records and the records with gaps in its CSV', async () => {
+    const summaries = (await as('auditor', 'GET', `${base()}/reports`)).body.reports;
+    for (const kind of CIMA_REPORT_KINDS) {
+      const [header, ...records] = await csvOf(kind);
+      const gapsAt = header.indexOf(REPORT_COLUMN.gaps);
+      const summary = summaries.find((row: {kind: string}) => row.kind === kind);
+      expect({rowCount: summary.rowCount, gapCount: summary.gapCount}, kind).toEqual({rowCount: records.length, gapCount: records.filter((record) => record[gapsAt] !== '').length});
+    }
+    expect(summaries.some((row: {gapCount: number}) => row.gapCount > 0)).toBe(true);
   });
 
   it('T12: a draft’s owners and cited evidence never change either; only its files take their PDF', async () => {
