@@ -170,7 +170,7 @@ export function EntityAssetsView({entityId, register, mayRecord, linkable, keys}
 
       <PanelCard title={register.orphans.length === 0 ? 'Orphans' : `${plural(register.orphans.length, 'orphan', 'orphans')}`} subtitle="Items without an owner, linked to no legal entity, or related to an archived item." isFlush>
         {register.orphans.length === 0 ? (
-          <EmptyState title="No orphans" description="Every application of the register has an owner and a legal entity, and none relates to an archived item." />
+          <EmptyState title="No orphans found" description="Checked: no asset of this entity has an owner who has left or a relationship with an archived application, and every active application is linked to a legal entity." />
         ) : (
           <Table
             aria-label="Orphans"

@@ -1,6 +1,7 @@
 import {and, asc, eq, inArray, isNotNull, isNull, or, sql} from 'drizzle-orm';
 import {
   APP_CRITICALITY,
+  APP_CSV_COLUMN,
   AUDIT_ACTION,
   AUDIT_SUBJECT,
   ASSET_CSV_COLUMN,
@@ -15,6 +16,7 @@ import {
   EVIDENCE_LABEL_MAX_LENGTH,
   IMPORT_ROW_ACTION,
   INVENTORY_TEXT_MAX_LENGTH,
+  ON_DUPLICATE,
   ORPHAN_REASON,
   PERSON_STATUS,
   RECOVERY_HOURS_MAX,
@@ -82,6 +84,7 @@ export type EntityAssetRegister = {assets: EntityAssetView[]; orphans: OrphanVie
 type FactsInput = Partial<Record<keyof AssetFacts, unknown>>;
 
 const ASSET_NOT_FOUND = 'Asset not found';
+const CHANGED_SINCE_DRY_RUN = 'The file or the register changed since the dry run: run the dry run again';
 const APP_NOT_FOUND = 'Application not found';
 const IN_WRITE = {isLocked: true};
 const FACT_KEYS = ['businessFunction', 'lifecycle', 'dataClassification', 'rtoHours', 'rpoHours', 'lastReviewedOn', 'inventorySystem', 'inventoryRef', 'inventoryUrl'] as const satisfies readonly (keyof AssetFacts)[];
@@ -144,12 +147,28 @@ export function checkFacts(input: FactsInput): Partial<AssetFacts> {
   return facts;
 }
 
-/** The gaps of one asset: unknown criticality, an owner who has left, and a critical asset without both recovery objectives. */
-export function assetGaps(asset: {criticality: AppCriticality | null; isOwnerActive: boolean; rtoHours: number | null; rpoHours: number | null}): AssetGap[] {
+/**
+ * The gaps of one asset: a fact nobody recorded (criticality, lifecycle, data classification, business function, last
+ * review), an owner who has left, and a critical asset without both recovery objectives. Unknown is a gap, never a pass.
+ */
+export function assetGaps(asset: {
+  criticality: AppCriticality | null;
+  isOwnerActive: boolean;
+  rtoHours: number | null;
+  rpoHours: number | null;
+  lifecycle: string | null;
+  dataClassification: string | null;
+  businessFunction: string | null;
+  lastReviewedOn: string | null;
+}): AssetGap[] {
   const gaps: [boolean, AssetGap][] = [
     [asset.criticality === null, ASSET_GAP.criticality],
     [!asset.isOwnerActive, ASSET_GAP.owner],
     [asset.criticality === APP_CRITICALITY.critical && (asset.rtoHours === null || asset.rpoHours === null), ASSET_GAP.recoveryObjective],
+    [asset.lifecycle === null, ASSET_GAP.lifecycle],
+    [asset.dataClassification === null, ASSET_GAP.dataClassification],
+    [asset.businessFunction === null, ASSET_GAP.businessFunction],
+    [asset.lastReviewedOn === null, ASSET_GAP.lastReview],
   ];
   return gaps.filter(([isGap]) => isGap).map(([, gap]) => gap);
 }
@@ -179,7 +198,7 @@ async function assetViews(db: AppDatabase, rows: AssetRow[]): Promise<EntityAsse
       ...Object.fromEntries(FACT_KEYS.map((key) => [key, asset[key]])) as AssetFacts,
       app: {id: app.id, name: app.name, kind: app.kind as AppKind, criticality, ownerName: owner.name, isOwnerActive, archivedAt: app.archivedAt},
       evidence: evidence.filter((link) => link.assetId === asset.id).map(({id, url, label, createdAt}) => ({id, url, label, createdAt})),
-      gaps: assetGaps({criticality, isOwnerActive, rtoHours: asset.rtoHours, rpoHours: asset.rpoHours}),
+      gaps: assetGaps({criticality, isOwnerActive, ...asset}),
       createdAt: asset.createdAt,
       updatedAt: asset.updatedAt,
       removedAt: asset.removedAt,
@@ -398,41 +417,96 @@ export async function addAssetEvidence(db: AppDatabase, workspaceId: string, ent
 
 // The asset CSV import (AC2, AC3): the applications import's plan with the CIMA columns, and a commit of the accepted rows only.
 
-type AssetRowPlan = PlannedRow & {facts: Partial<AssetFacts> | null};
+type AssetRowPlan = PlannedRow & {facts: Partial<AssetFacts> | null; factChanges: string[]};
 
-/** The facts a row's CIMA columns give; a column the file leaves out is left out. */
-function factsOf(values: FileValues): Partial<AssetFacts> {
+/** The CSV columns that name a person, and the column that names someone new. */
+const PERSON_COLUMNS = [
+  {email: APP_CSV_COLUMN.ownerEmail, name: APP_CSV_COLUMN.ownerName, label: 'owner'},
+  {email: APP_CSV_COLUMN.backupOwnerEmail, name: APP_CSV_COLUMN.backupOwnerName, label: 'backup owner'},
+] as const;
+/** Emails match as the applications import matches them. */
+const emailKey = (value: string | undefined) => (value ?? '').trim().toLowerCase();
+
+/**
+ * The facts a row's CIMA columns give; a column the file leaves out is left out. With `isBlankKept` false (skip mode), a
+ * blank cell is left out too, so it never clears a fact someone recorded.
+ */
+function factsOf(values: FileValues, isBlankKept: boolean): Partial<AssetFacts> {
   const input: FactsInput = {};
   for (const key of FACT_KEYS) {
     const value = values[FACT_COLUMN[key]];
-    if (value !== undefined) {
+    if (value !== undefined && (isBlankKept || value.trim() !== '')) {
       input[key] = value;
     }
   }
   return checkFacts(input);
 }
 
+/** The facts each application already linked to the entity has, by application. */
+async function linkedFacts(db: AppDatabase, entityId: string): Promise<Map<string, AssetFacts>> {
+  const rows = await db.select().from(entityAssets).where(and(eq(entityAssets.entityId, entityId), isNull(entityAssets.removedAt)));
+  return new Map(rows.map((row) => [row.appId, Object.fromEntries(FACT_KEYS.map((key) => [key, row[key]])) as AssetFacts]));
+}
+
+/** A row that names someone new without their name on that row: it would rely on another row, which may not be accepted (AC2). */
+function unnamedNewPeople(values: FileValues, placeholders: Map<string, string>): string[] {
+  return PERSON_COLUMNS.filter(({email, name}) => placeholders.has(emailKey(values[email])) && (values[name] ?? '').trim() === '').map(
+    ({email, label}) => `${email} names someone not in People: name the new ${label} on this row`,
+  );
+}
+
 async function assetPlan(db: AppDatabase, workspaceId: string, entityId: string, text: string, onDuplicate: string | null | undefined) {
-  const current = await plan(db, workspaceId, text, onDuplicateOf(onDuplicate), ASSET_CSV_COLUMNS);
+  const mode = onDuplicateOf(onDuplicate);
+  const current = await plan(db, workspaceId, text, mode, ASSET_CSV_COLUMNS);
+  const recorded = await linkedFacts(db, entityId);
   const rows = current.rows.map((row): AssetRowPlan => {
+    const errors = [...row.errors, ...(row.action === IMPORT_ROW_ACTION.error ? [] : unnamedNewPeople(row.values, current.placeholders))];
+    let facts: Partial<AssetFacts> | null = null;
     try {
-      return {...row, facts: factsOf(row.values)};
+      facts = factsOf(row.values, mode !== ON_DUPLICATE.skip);
     } catch (error) {
       if (!(error instanceof ValidationError)) {
         throw error;
       }
-      return {...row, action: IMPORT_ROW_ACTION.error, errors: [...row.errors, error.message], input: null, facts: null};
+      errors.push(error.message);
     }
+    if (errors.length > 0 || facts === null) {
+      return {...row, action: IMPORT_ROW_ACTION.error, errors, input: null, facts: null, factChanges: []};
+    }
+    // A registered application already linked: the facts the file would change. In skip mode, those make the row an update.
+    const before = row.appId ? recorded.get(row.appId) : undefined;
+    const factChanges = before ? FACT_KEYS.filter((key) => facts[key] !== undefined && facts[key] !== before[key]).map((key) => FACT_COLUMN[key]) : [];
+    const action = row.action === IMPORT_ROW_ACTION.skip && factChanges.length > 0 ? IMPORT_ROW_ACTION.update : row.action;
+    return {...row, action, facts, factChanges};
   });
-  // The plan the commit must still be applying: the applications' plan, the entity and each row's facts.
-  const planHash = sha256Hex(JSON.stringify({entityId, apps: current.planHash, facts: rows.map((row) => [row.line, row.action, row.facts])}));
+  // The plan the commit must still be applying: the applications' plan, the entity, each row's facts and the facts
+  // recorded now for the applications the rows match, so an edit made since the dry run is never overwritten.
+  const planHash = sha256Hex(
+    JSON.stringify({entityId, apps: current.planHash, facts: rows.map((row) => [row.line, row.action, row.facts, row.appId ? (recorded.get(row.appId) ?? null) : null])}),
+  );
   return {current: {...current, rows, planHash}, rows};
+}
+
+/** The new people the chosen rows add, each by the name on the first chosen row that names them (never a row left out). */
+function newPeopleOf(rows: AssetRowPlan[], placeholders: Map<string, string>): Map<string, string> {
+  const named = new Map<string, string>();
+  for (const row of rows) {
+    for (const {email, name} of PERSON_COLUMNS) {
+      const key = emailKey(row.values[email]);
+      const personName = (row.values[name] ?? '').trim();
+      if (placeholders.has(key) && personName !== '' && !named.has(key)) {
+        named.set(key, personName);
+      }
+    }
+  }
+  return named;
 }
 
 /** The dry run (AC3): what each row would do, with its errors, writing nothing. */
 export async function planAssetImport(db: AppDatabase, workspaceId: string, entityId: string, text: string, onDuplicate: string | null | undefined): Promise<ImportPlan> {
   const {current} = await assetPlan(db, workspaceId, entityId, text, onDuplicate);
-  return summary(current.rows, current.newPeople, current.planHash, appsRoom(await getPlanUsage(db, workspaceId)));
+  const answer = summary(current.rows, current.newPeople, current.planHash, appsRoom(await getPlanUsage(db, workspaceId)));
+  return {...answer, rows: answer.rows.map((row, index) => ({...row, factChanges: current.rows[index].factChanges}))};
 }
 
 /** `2,5,9` as the lines it names; a 400 for anything else. */
@@ -465,22 +539,31 @@ export async function commitAssetImport(
   await assertWritable(tx, workspaceId, entityId, caller);
   const {current, rows} = await assetPlan(tx, workspaceId, entityId, text, options.onDuplicate);
   if (!options.planHash || options.planHash !== current.planHash) {
-    throw new ValidationError('The file or the register changed since the dry run: run the dry run again');
+    throw new ValidationError(CHANGED_SINCE_DRY_RUN);
   }
   const chosen = rows.filter((row) => accepted.has(row.line) && row.action !== IMPORT_ROW_ACTION.error);
   if (chosen.length === 0) {
     throw new ValidationError('None of the accepted rows can be imported: accept at least one row without an error');
   }
-  const written = await writePlannedRows(tx, workspaceId, current, chosen, actor, todayIso());
+  // AC2: a new person comes only from the accepted rows that name them.
+  const written = await writePlannedRows(tx, workspaceId, {...current, newPeople: newPeopleOf(chosen, current.placeholders)}, chosen, actor, todayIso());
   let linked = 0;
   let changed = 0;
-  for (const row of chosen) {
-    const appId = written.get(row.line) ?? row.appId;
-    if (appId) {
-      const link = await upsertLink(tx, workspaceId, entityId, appId, row.facts ?? {}, now);
-      linked += link.isNew ? 1 : 0;
-      changed += link.changed.length > 0 ? 1 : 0;
+  try {
+    for (const row of chosen) {
+      const appId = written.get(row.line) ?? row.appId;
+      if (appId) {
+        const link = await upsertLink(tx, workspaceId, entityId, appId, row.facts ?? {}, now);
+        linked += link.isNew ? 1 : 0;
+        changed += link.changed.length > 0 ? 1 : 0;
+      }
     }
+  } catch (error) {
+    // Someone linked one of these applications by hand meanwhile.
+    if (isUniqueViolation(error)) {
+      throw new ValidationError(CHANGED_SINCE_DRY_RUN);
+    }
+    throw error;
   }
   const added = chosen.filter((row) => row.action === IMPORT_ROW_ACTION.create).length;
   const updated = chosen.filter((row) => row.action === IMPORT_ROW_ACTION.update).length;

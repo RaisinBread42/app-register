@@ -17,6 +17,15 @@ import {useAction} from '../../../../_components/use-action';
 
 type Row = ImportPlan['rows'][number];
 
+/** What the row will do, with its problems or the recorded facts it changes. */
+function willText(row: Row): string {
+  if (row.errors.length > 0) {
+    return `${ACTION_LABEL[row.action]}: ${row.errors.join(' ')}`;
+  }
+  const changes = row.factChanges ?? [];
+  return changes.length > 0 ? `${ACTION_LABEL[row.action]} (changes ${changes.join(', ')})` : ACTION_LABEL[row.action];
+}
+
 const ACTION_LABEL: Record<ImportRowAction, string> = {
   [IMPORT_ROW_ACTION.create]: 'Add to the register and link',
   [IMPORT_ROW_ACTION.update]: 'Update and link',
@@ -163,7 +172,7 @@ export function AssetImportDialog({entityId, isOpen, onClose, idempotencyKey}: {
               },
               {key: 'line', header: 'Line', width: proportional(0.4, {minWidth: 48}), renderCell: (row: Row) => String(row.line)},
               {key: 'name', header: 'Asset', width: proportional(1.2, {minWidth: 120}), renderCell: (row: Row) => row.name || '(no name)'},
-              {key: 'action', header: 'Will', width: proportional(1.8, {minWidth: 160}), renderCell: (row: Row) => (row.errors.length > 0 ? `${ACTION_LABEL[row.action]}: ${row.errors.join(' ')}` : ACTION_LABEL[row.action])},
+              {key: 'action', header: 'Will', width: proportional(1.8, {minWidth: 160}), renderCell: (row: Row) => willText(row)},
             ]}
           />
         </VStack>

@@ -629,6 +629,8 @@ export const APP_KIND = {
 export const APP_KINDS = Object.values(APP_KIND);
 /** Kinds bought from a supplier (a contract and dates to track); the others are built (code to check). */
 export const BOUGHT_APP_KINDS: readonly string[] = [APP_KIND.saas, APP_KIND.vendorService];
+/** The register's software kinds (the MVP four); [96] added the CIMA asset kinds after them. The demo covers these. */
+export const SOFTWARE_APP_KINDS: readonly string[] = [APP_KIND.saas, APP_KIND.inHouse, APP_KIND.citizenBuilt, APP_KIND.vendorService];
 /** [96] Kinds that are not software of their own: no code to check on their setup checklist. */
 export const NO_CODE_APP_KINDS: readonly string[] = [APP_KIND.infrastructure, APP_KIND.physical];
 
@@ -2240,6 +2242,14 @@ export const ASSET_GAP = {
   owner: 'owner',
   /** A critical asset without both an RTO and an RPO. */
   recoveryObjective: 'recovery_objective',
+  /** Its lifecycle stage is not recorded. */
+  lifecycle: 'lifecycle',
+  /** Its data classification is not recorded. */
+  dataClassification: 'data_classification',
+  /** The business function it serves is not recorded. */
+  businessFunction: 'business_function',
+  /** No date of its last review is recorded. */
+  lastReview: 'last_review',
 } as const;
 export const ASSET_GAPS = Object.values(ASSET_GAP);
 export type AssetGap = (typeof ASSET_GAPS)[number];

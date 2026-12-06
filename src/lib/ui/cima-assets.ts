@@ -33,6 +33,10 @@ export const ASSET_GAP_LABEL: Record<AssetGap, string> = {
   [ASSET_GAP.criticality]: 'Criticality not recorded',
   [ASSET_GAP.owner]: 'Owner has left',
   [ASSET_GAP.recoveryObjective]: 'Critical, without RTO and RPO',
+  [ASSET_GAP.lifecycle]: 'Lifecycle not recorded',
+  [ASSET_GAP.dataClassification]: 'Data classification not recorded',
+  [ASSET_GAP.businessFunction]: 'Business function not recorded',
+  [ASSET_GAP.lastReview]: 'Never reviewed',
 };
 
 export const ORPHAN_REASON_LABEL: Record<OrphanReason, string> = {

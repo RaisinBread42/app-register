@@ -21,7 +21,7 @@ import {
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {apps, auditEvents, entityAssets, workspaces} from '@/lib/db/schema';
+import {apps, auditEvents, entityAssets, people, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -88,6 +88,9 @@ describe('[96] CIMA asset register and CSV import API', () => {
     const asset = assets.find((item: {app: {id: string}}) => item.app.id === badgeReaders);
     expect(asset).toMatchObject({...facts, app: {name: 'Lagoon Badge Readers', kind: APP_KIND.physical, criticality: APP_CRITICALITY.medium, ownerName: 'Marina Shore', isOwnerActive: true}, gaps: []});
     expect(asset.evidence).toEqual([expect.objectContaining({label: 'Recovery test, November 2026'})]);
+    // A fact nobody recorded is a gap, never a pass.
+    const bare = assets.find((item: {app: {id: string}}) => item.app.id === interfaceId);
+    expect(bare.gaps).toEqual([ASSET_GAP.criticality, ASSET_GAP.lifecycle, ASSET_GAP.dataClassification, ASSET_GAP.businessFunction, ASSET_GAP.lastReview]);
     // Changing a fact keeps the others.
     const changed = await api('PATCH', `${assetsPath()}/${asset.id}`, {body: {rtoHours: 24}});
     expect(changed.body.asset).toMatchObject({rtoHours: 24, rpoHours: 24, businessFunction: 'Office access'});
@@ -125,7 +128,7 @@ describe('[96] CIMA asset register and CSV import API', () => {
     expect(await countRows()).toEqual(before);
   });
 
-  it('T02 (AC2): a critical application whose owner has left, or without both recovery objectives, shows as a gap; unknown criticality is a gap too', async () => {
+  it('T02 (AC2): a critical application whose owner has left, or without both recovery objectives, shows as a gap; an unknown criticality, lifecycle, classification, business function or review is a gap too', async () => {
     const leaverId = (await api('POST', '/api/people', {body: {name: 'Kai Tern', email: 'kai@example.test'}})).body.person.id;
     const critical = await addApp('Reef Core Banking', {criticality: APP_CRITICALITY.critical, ownerId: leaverId});
     const unknown = await addApp('Mangrove Wiki');
@@ -134,8 +137,9 @@ describe('[96] CIMA asset register and CSV import API', () => {
     await api('PATCH', `/api/people/${leaverId}`, {body: {status: PERSON_STATUS.left, leftOn: '2026-11-20'}});
     const {assets} = await register();
     const gapsOf = (id: string) => assets.find((asset: {app: {id: string}}) => asset.app.id === id).gaps;
-    expect(gapsOf(critical)).toEqual([ASSET_GAP.owner, ASSET_GAP.recoveryObjective]);
-    expect(gapsOf(unknown)).toEqual([ASSET_GAP.criticality]);
+    const unrecorded = [ASSET_GAP.lifecycle, ASSET_GAP.dataClassification, ASSET_GAP.businessFunction, ASSET_GAP.lastReview];
+    expect(gapsOf(critical)).toEqual([ASSET_GAP.owner, ASSET_GAP.recoveryObjective, ...unrecorded]);
+    expect(gapsOf(unknown)).toEqual([ASSET_GAP.criticality, ...unrecorded]);
   });
 
   it('T02 (AC2): archiving an application keeps its asset, by the same id, for the reports that named it', async () => {
@@ -249,6 +253,56 @@ describe('[96] CIMA asset register and CSV import API', () => {
     await addApp('Tidewater Ledger', {vendor: 'Tidewater'});
     expect((await commit(FILE, plan.planHash, '2')).status).toBe(400);
     expect(await t.db.select().from(entityAssets)).toEqual([]);
+  });
+
+  it('T02 (AC2): a commit is refused when a matched asset\'s facts changed since the dry run, and the newer facts stay', async () => {
+    const appId = await addApp('Tern Portal');
+    const assetId = (await api('POST', assetsPath(), {body: {appId, businessFunction: 'Client onboarding', rtoHours: 4}})).body.asset.id;
+    const file = ['name,kind,owner_name,owner_email,business_function,rto_hours', 'Tern Portal,in_house,Marina Shore,marina@example.test,Client onboarding,8'].join('\n');
+    const plan = (await dryRun(file)).body.plan;
+    expect((await api('PATCH', `${assetsPath()}/${assetId}`, {body: {rtoHours: 2}})).status).toBe(200);
+    const refused = await commit(file, plan.planHash, '2');
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('changed since the dry run');
+    expect((await api('GET', `${assetsPath()}/${assetId}`)).body.asset.rtoHours).toBe(2);
+  });
+
+  it('T02 (AC2): in skip mode a blank cell never clears a recorded fact; a row whose filled facts differ is an update of just those facts', async () => {
+    const appId = await addApp('Tern Portal');
+    const recorded = {businessFunction: 'Client onboarding', rtoHours: 4, rpoHours: 1, dataClassification: 'confidential'};
+    const assetId = (await api('POST', assetsPath(), {body: {appId, ...recorded}})).body.asset.id;
+    const header = 'name,kind,owner_name,owner_email,business_function,data_classification,rto_hours,rpo_hours';
+    const blank = [header, 'Tern Portal,in_house,Marina Shore,marina@example.test,,,,'].join('\n');
+    const skipPlan = (await dryRun(blank)).body.plan;
+    expect(skipPlan.rows.map((row: {action: string; factChanges: string[]}) => [row.action, row.factChanges])).toEqual([[IMPORT_ROW_ACTION.skip, []]]);
+    expect((await commit(blank, skipPlan.planHash, '2')).status).toBe(200);
+    expect((await api('GET', `${assetsPath()}/${assetId}`)).body.asset).toMatchObject(recorded);
+
+    const changed = [header, 'Tern Portal,in_house,Marina Shore,marina@example.test,,,8,'].join('\n');
+    const updatePlan = (await dryRun(changed)).body.plan;
+    expect(updatePlan.rows.map((row: {action: string; factChanges: string[]}) => [row.action, row.factChanges])).toEqual([[IMPORT_ROW_ACTION.update, ['rto_hours']]]);
+    expect((await commit(changed, updatePlan.planHash, '2')).body.import).toMatchObject({added: 0, updated: 1});
+    expect((await api('GET', `${assetsPath()}/${assetId}`)).body.asset).toMatchObject({...recorded, rtoHours: 8});
+  });
+
+  it('T02 (AC2): a new person comes only from the accepted row that names them; a row that relies on another row for the name is a row error', async () => {
+    const file = [
+      'name,kind,owner_name,owner_email,rto_hours',
+      'Coral Payroll,saas,Nia Reef,nia@example.test,soon',
+      'Reef Mail,saas,,nia@example.test,4',
+      'Reef Drive,saas,Nia Reef,nia@example.test,4',
+    ].join('\n');
+    const plan = (await dryRun(file)).body.plan;
+    expect(plan.rows.map((row: {line: number; action: string}) => [row.line, row.action])).toEqual([
+      [2, IMPORT_ROW_ACTION.error],
+      [3, IMPORT_ROW_ACTION.error],
+      [4, IMPORT_ROW_ACTION.create],
+    ]);
+    expect(plan.rows[1].errors.join(' ')).toContain('name the new owner on this row');
+    expect((await commit(file, plan.planHash, '3')).status).toBe(400);
+    expect((await commit(file, plan.planHash, '4')).status).toBe(200);
+    const names = (await t.db.select({name: people.name}).from(people).where(eq(people.workspaceId, t.workspaceId))).map((row) => row.name);
+    expect(names.filter((name) => name === 'Nia Reef')).toHaveLength(1);
   });
 
   it('S02: a read-only auditor sees the assets but cannot link, change or import; a contributor can', async () => {

@@ -628,7 +628,8 @@ export type AuditEvent = {
 
 /** [39] What a CSV import would do (OpenAPI `ImportPlan`). */
 export type ImportPlan = {
-  rows: {line: number; name: string; action: ImportRowAction; appId: string | null; errors: string[]}[];
+  /** factChanges: [96] asset import only, the CIMA columns whose recorded fact the row changes. */
+  rows: {line: number; name: string; action: ImportRowAction; appId: string | null; errors: string[]; factChanges?: string[]}[];
   counts: Record<ImportRowAction, number>;
   newPeople: string[];
   planHash: string;
