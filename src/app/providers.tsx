@@ -7,9 +7,8 @@ import {themes, defaultThemeSlug} from '@/astryx-themes';
 
 export function Providers({children}: {children: React.ReactNode}) {
   return (
-    // Light only for now: the dark palette has not been designed yet, so the reader's
-    // system dark mode must not switch the app.
-    <Theme theme={themes[defaultThemeSlug]} mode="light">
+    // [115] No mode: the theme follows the reader's system light or dark setting (prefers-color-scheme); no toggle.
+    <Theme theme={themes[defaultThemeSlug]}>
       <LinkProvider component={Link}>{children}</LinkProvider>
     </Theme>
   );

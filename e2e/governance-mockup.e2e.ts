@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import {VIEWPORTS} from './e2e-config';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [78] Governance, redesigned to its question "Are we on top of ownership and reviews?" (docs/design/screens.md): the
@@ -14,15 +15,15 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
  * Fictional data only.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_ERROR = THEME.textError;
 
 const colour = (locator: Locator) => locator.evaluate((element) => getComputedStyle(element).color);
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [69] AC2 method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [69] AC2 method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;
