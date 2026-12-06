@@ -105,13 +105,16 @@ export function cycleLine(register: AssessmentRegister): string {
   return `The next annual assessment is due on ${formatDate(dueOn)}${state === ASSESSMENT_CYCLE_STATE.dueSoon ? `, in ${plural(daysBetween(register.today, dueOn), 'day', 'days')}` : ''}.`;
 }
 
-/** The monthly board pack on the schedule: off, overdue (its month end passed with no board decision in that month) or next due. */
+/** The monthly board pack on the schedule: off, overdue (a month end passed with no board decision in that month: how many, from the earliest) or next due. */
 export function boardPackLine(register: AssessmentRegister): {label: string; isOverdue: boolean} {
-  const dueOn = register.monthlyBoardPackDueOn;
+  const {monthlyBoardPackDueOn: dueOn, monthlyBoardPacksOverdue: overdue} = register;
   if (dueOn === null) {
     return {label: 'Off', isOverdue: false};
   }
-  return dueOn < register.today
+  if (overdue > 1) {
+    return {label: `Overdue: ${overdue} monthly packs have no board decision recorded in their month, the earliest due ${formatDate(dueOn)}`, isOverdue: true};
+  }
+  return overdue === 1
     ? {label: `Overdue: the pack due ${formatDate(dueOn)} has no board decision recorded in its month`, isOverdue: true}
     : {label: `On (a product default, not a CIMA filing): next due ${formatDate(dueOn)}`, isOverdue: false};
 }

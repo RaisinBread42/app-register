@@ -70,7 +70,7 @@ import {
 import type {EmailPort} from '@/lib/email';
 import {timeLeft} from '@/lib/source-read';
 import {actorColumns, type Actor} from './actor';
-import {assessmentCycle, boardPackDueOn} from './cima-assessment-cycle';
+import {assessmentCycle, boardPacksDue} from './cima-assessment-cycle';
 import {contractReminders, noticeDeadlineOf} from './cima-contracts';
 import {taskViews} from './cima-security';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -177,6 +177,7 @@ const SKIPPED = {
   closed: 'Not sent: the task was done, moved or switched off',
   archived: 'Not sent: the legal entity was archived',
   passed: 'Not sent: the due day passed before it could be sent',
+  tooLate: `Not sent: more than ${CALENDAR_ESCALATION_WINDOW_DAYS} days overdue before it could be sent`,
   notRecipient: 'Not sent: no longer a recipient',
 } as const;
 const INTERRUPTED = 'Interrupted while sending: it may or may not have gone out';
@@ -204,7 +205,11 @@ const item = (kind: CalendarKind, source: CalendarSource, sourceId: string, dueO
   ...fields,
 });
 
-/** [101] The annual self-assessment's cycle in hand (a gap without a schedule), and the monthly board pack while the schedule has it on. */
+/**
+ * [101] The annual self-assessment's cycle in hand (a gap without a schedule), and while the schedule has the monthly
+ * board pack on, one item per pack due (`boardPacksDue`): each owed month, then the next. Each month's pack is its own
+ * task (the task is keyed on its month end), so each turns overdue and escalates on its own.
+ */
 async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, today: string): Promise<Dated[]> {
   const cycle = await assessmentCycle(db, workspaceId, entityId, today);
   const assessment = item(CALENDAR_KIND.assessment, CALENDAR_SOURCE.assessmentSchedule, cycle.schedule?.id ?? entityId, cycle.dueOn, {recurrence: CALENDAR_RECURRENCE.annual});
@@ -212,8 +217,8 @@ async function assessmentItems(db: AppDatabase, workspaceId: string, entityId: s
   if (!cycle.schedule?.hasMonthlyBoardPack) {
     return [assessment];
   }
-  const dueOn = await boardPackDueOn(db, workspaceId, entityId, cycle.schedule, timeZone, today);
-  return [assessment, item(CALENDAR_KIND.boardReporting, CALENDAR_SOURCE.boardPack, entityId, dueOn, {recurrence: CALENDAR_RECURRENCE.monthly})];
+  const packs = await boardPacksDue(db, workspaceId, entityId, cycle.schedule, timeZone, today);
+  return [assessment, ...packs.map((dueOn) => item(CALENDAR_KIND.boardReporting, CALENDAR_SOURCE.boardPack, entityId, dueOn, {recurrence: CALENDAR_RECURRENCE.monthly}))];
 }
 
 /** [97] Each arrangement still in force with a next review date. */
@@ -493,11 +498,19 @@ async function syncTasks(db: AppDatabase, workspaceId: string, entity: EntityRow
       .set({closedAt: null, updatedAt: now})
       .where(and(inArray(cimaCalendarTasks.id, reopen), sql`${cimaCalendarTasks.closedAt} is not null`))
       .returning({id: cimaCalendarTasks.id});
-    // A date moved and put back is owed again: what its closing skipped goes back in the queue (each still checked before it goes).
+    // A date moved and put back is owed again: the reminders its closing skipped go back in the queue (each still checked
+    // before it goes). Its escalation does not: a task escalates once, and only just after its due day.
     await db
       .update(cimaCalendarReminders)
       .set({status: DELIVERY_STATUS.pending, attempts: 0, lastError: null, nextAttemptAt: null, claimedAt: null, updatedAt: now})
-      .where(and(inArray(cimaCalendarReminders.taskId, reopened.map((task) => task.id)), eq(cimaCalendarReminders.status, DELIVERY_STATUS.skipped), eq(cimaCalendarReminders.lastError, SKIPPED.closed)));
+      .where(
+        and(
+          inArray(cimaCalendarReminders.taskId, reopened.map((task) => task.id)),
+          eq(cimaCalendarReminders.kind, CALENDAR_REMINDER_KIND.reminder),
+          eq(cimaCalendarReminders.status, DELIVERY_STATUS.skipped),
+          eq(cimaCalendarReminders.lastError, SKIPPED.closed),
+        ),
+      );
   }
   const gone = existing.filter((task) => task.closedAt === null && !wantedKeys.has(keyOf(task))).map((task) => task.id);
   const closed = gone.length ? await db.update(cimaCalendarTasks).set({closedAt: now, updatedAt: now}).where(and(inArray(cimaCalendarTasks.id, gone), isNull(cimaCalendarTasks.closedAt))).returning({id: cimaCalendarTasks.id}) : [];
@@ -592,6 +605,10 @@ async function reasonNotToSend(db: AppDatabase, workspaceId: string, claimed: Cl
   }
   if (task.closedAt) {
     return SKIPPED.closed;
+  }
+  // An escalation is about a date that has just passed: one that could not go out in time is not sent weeks late.
+  if (claimed.kind === CALENDAR_REMINDER_KIND.escalation && daysBetween(task.dueOn, todayIn(task.timeZone, now)) > CALENDAR_ESCALATION_WINDOW_DAYS) {
+    return SKIPPED.tooLate;
   }
   if (claimed.kind === CALENDAR_REMINDER_KIND.reminder) {
     if (todayIn(task.timeZone, now) > task.dueOn) {

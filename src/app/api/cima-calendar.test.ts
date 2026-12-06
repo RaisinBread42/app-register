@@ -19,6 +19,7 @@ import {
   CALENDAR_STATE,
   CIMA_SOURCE,
   CIMA_TAB,
+  DAILY_JOB_PART_FAILED,
   DELIVERY_STATUS,
   ENTITY_ROLE,
   ENV,
@@ -58,7 +59,7 @@ import {addDaysIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {setAssessmentSchedule} from '@/lib/services/cima-assessments';
-import {sendDueCalendarReminders} from '@/lib/services/cima-calendar';
+import {getCalendar, sendDueCalendarReminders} from '@/lib/services/cima-calendar';
 import {applyRetention} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
@@ -81,6 +82,7 @@ const APP_URL = 'https://register.example.test';
 const LEGAL_NAME = 'Harbour Trust Ltd';
 /** Noon in Cayman on `day`: the frozen clock of a daily run. */
 const noonOn = (day: string) => new Date(`${day}T12:00:00-05:00`);
+const OVERDUE = 'CIMA calendar: a task is overdue';
 
 type Holder = 'owner' | 'contributor' | 'auditor';
 const HOLDERS: [Holder, EntityRole, string, string][] = [
@@ -122,6 +124,20 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
   const deliveries = async (): Promise<Delivery[]> => (await calendar()).deliveries;
   /** The calendar follows the workspace's sending switch (Settings › Notifications), which a dry run lets be turned on. */
   const setSending = (workspaceId: string, isOn: boolean) => t.db.update(workspaces).set({alertsSendingEnabled: isOn, alertsDryRunAt: new Date()}).where(eq(workspaces.id, workspaceId));
+  /** The owner, signed in, as the [101] schedule service takes them: with a clock, so a schedule's history can start in the past. */
+  const asOwner = () => ({actor: userActor('Olive Owner', userIds.owner), caller: {userId: userIds.owner, isTenantAdmin: false}});
+  const scheduleAt = (input: object, at: Date) => setAssessmentSchedule(t.db, workspaceA, harbour, input, asOwner().actor, asOwner().caller, at);
+  /** The board pack items on `day`'s calendar, soonest first. */
+  const boardPacksOn = async (day: string) => (await getCalendar(t.db, workspaceA, harbour, {}, noonOn(day))).items.filter((entry) => entry.source === CALENDAR_SOURCE.boardPack);
+  /** The due days of the board pack tasks that escalated. */
+  const escalatedPackDays = async () => {
+    const rows = await t.db
+      .selectDistinct({dueOn: cimaCalendarTasks.dueOn})
+      .from(cimaCalendarReminders)
+      .innerJoin(cimaCalendarTasks, eq(cimaCalendarTasks.id, cimaCalendarReminders.taskId))
+      .where(and(eq(cimaCalendarTasks.entityId, harbour), eq(cimaCalendarTasks.sourceKind, CALENDAR_SOURCE.boardPack), eq(cimaCalendarReminders.kind, CALENDAR_REMINDER_KIND.escalation)));
+    return rows.map((row) => row.dueOn).sort();
+  };
   /** An open finding of the entity with a remediation date (stored directly: findings have their own tests). */
   const finding = async (dueOn: string, title = 'Stale accounts in the client portal', entityId = harbour, workspaceId = workspaceA) => {
     const id = newId();
@@ -232,7 +248,7 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     await run(today);
     await run(addDaysIso(today, 1));
     expect(emails.messages.map((message) => message.to[0]).sort()).toEqual(['morgan@example.test', 'olive@example.test']);
-    expect(emails.messages.every((message) => message.subject === 'CIMA calendar: a task is overdue')).toBe(true);
+    expect(emails.messages.every((message) => message.subject === OVERDUE)).toBe(true);
     const item = await itemOf(CALENDAR_SOURCE.finding);
     expect(item).toMatchObject({state: CALENDAR_STATE.overdue, escalatedAt: expect.any(String)});
     expect((await deliveries()).map((delivery) => [delivery.kind, delivery.offsetDays, delivery.status])).toEqual([
@@ -442,40 +458,70 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
   });
 
   it('T11: months while the board pack was switched off are not owed', async () => {
-    // The owner approved the schedule, pack on, four months ago and switched the pack off two months ago (the service
-    // takes the clock: the schedule's history cannot be changed afterwards); no board decision was recorded since.
-    const owner = {actor: userActor('Olive Owner', userIds.owner), caller: {userId: userIds.owner, isTenantAdmin: false}};
-    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
-    await setAssessmentSchedule(t.db, workspaceA, harbour, {firstDueOn: addDaysIso(today, 200)}, owner.actor, owner.caller, daysAgo(120));
-    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(todayIn(TIME_ZONE, daysAgo(120))), state: CALENDAR_STATE.overdue});
-    await setAssessmentSchedule(t.db, workspaceA, harbour, {hasMonthlyBoardPack: false}, owner.actor, owner.caller, daysAgo(60));
-    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toBeUndefined();
-
-    // Switched on again today: only the months since are owed, read from the schedule's history of the switch.
-    expect((await setSchedule({hasMonthlyBoardPack: true})).status).toBe(200);
+    // On from 5 January, off from 10 February, on again from 15 April; the board records nothing. March was wholly off.
+    await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
+    await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-02-10'));
+    expect(await boardPacksOn('2027-03-10')).toEqual([]);
+    await scheduleAt({hasMonthlyBoardPack: true}, noonOn('2027-04-15'));
+    // The schedule's history records each switch with its new value and when: the calendar reads it from there.
     const switches = await t.db.select({toValue: auditEvents.toValue}).from(auditEvents).where(and(eq(auditEvents.subjectId, harbour), eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD))).orderBy(auditEvents.seq);
     expect(switches.map((event) => event.toValue)).toEqual([true, false, true].map(String));
-    expect(await itemOf(CALENDAR_SOURCE.boardPack)).toMatchObject({dueOn: monthEndOf(today)});
-    await run(today);
-    const packs = await t.db.select({dueOn: cimaCalendarTasks.dueOn}).from(cimaCalendarTasks).where(and(eq(cimaCalendarTasks.entityId, harbour), eq(cimaCalendarTasks.sourceKind, CALENDAR_SOURCE.boardPack)));
-    expect(packs.map((task) => task.dueOn)).toEqual([monthEndOf(today)]);
-    // At most this month's reminder goes out; nothing is overdue.
-    expect(emails.messages.filter((message) => message.subject === 'CIMA calendar: a task is overdue')).toHaveLength(0);
+    // January and February (on for part of it) are still owed; March is not; April is owed and May is next.
+    expect((await boardPacksOn('2027-05-10')).map((entry) => [entry.dueOn, entry.state])).toEqual([
+      ['2027-01-31', CALENDAR_STATE.overdue],
+      ['2027-02-28', CALENDAR_STATE.overdue],
+      ['2027-04-30', CALENDAR_STATE.overdue],
+      ['2027-05-31', CALENDAR_STATE.dueSoon],
+    ]);
   });
 
+  it('T11: switching the board pack off and on again never clears a month it was on in', async () => {
+    await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
+    await run('2027-02-01');
+    expect((await boardPacksOn('2027-03-10'))[0]).toMatchObject({dueOn: '2027-01-31', state: CALENDAR_STATE.overdue});
+    // No board decision covers January. The owner switches the pack off and straight back on.
+    await scheduleAt({hasMonthlyBoardPack: false}, noonOn('2027-03-10'));
+    await scheduleAt({hasMonthlyBoardPack: true}, new Date(noonOn('2027-03-10').getTime() + 60_000));
+    expect((await boardPacksOn('2027-03-10'))[0]).toMatchObject({dueOn: '2027-01-31', state: CALENDAR_STATE.overdue});
+  });
+
+  it('T11: each missed month\'s board pack is its own task: a second missed month is overdue and escalates too', async () => {
+    // Pack on from 5 January; the board records nothing in January or February; the job runs every day.
+    await scheduleAt({firstDueOn: '2027-12-15'}, noonOn('2027-01-05'));
+    for (let day = '2027-01-05'; day <= '2027-03-10'; day = addDaysIso(day, 1)) {
+      await run(day);
+    }
+    // January is then covered late (a decision dated in January, recorded on 10 March); February is still unreported.
+    await t.db.insert(cimaBoardDecisions).values({id: newId(), workspaceId: workspaceA, entityId: harbour, decidedOn: '2027-01-20', title: 'Approve the January pack', recordedByName: 'Olive Owner'});
+    for (let day = '2027-03-10'; day <= '2027-03-20'; day = addDaysIso(day, 1)) {
+      await run(day);
+    }
+    expect((await boardPacksOn('2027-03-20'))[0]).toMatchObject({dueOn: '2027-02-28', state: CALENDAR_STATE.overdue});
+    // Each missed month escalated once, the day after its month end.
+    expect(await escalatedPackDays()).toEqual(['2027-01-31', '2027-02-28']);
+  }, 60_000);
+
   it('the Assessment tab and the calendar show the same board pack due date', async () => {
-    const owner = {actor: userActor('Olive Owner', userIds.owner), caller: {userId: userIds.owner, isTenantAdmin: false}};
     const approvedAt = new Date(Date.now() - 120 * 86_400_000);
-    await setAssessmentSchedule(t.db, workspaceA, harbour, {firstDueOn: addDaysIso(today, 200)}, owner.actor, owner.caller, approvedAt);
-    const both = async () => ({assessmentTab: (await callApi(tokens.auditor, 'GET', `${base()}/assessments`)).body.register.monthlyBoardPackDueOn, calendar: (await itemOf(CALENDAR_SOURCE.boardPack))?.dueOn});
+    await scheduleAt({firstDueOn: addDaysIso(today, 200)}, approvedAt);
+    const both = async () => {
+      const register = (await callApi(tokens.auditor, 'GET', `${base()}/assessments`)).body.register;
+      const packs = ((await calendar()).items as Item[]).filter((entry) => entry.source === CALENDAR_SOURCE.boardPack);
+      return {
+        assessmentTab: [register.monthlyBoardPackDueOn, register.monthlyBoardPacksOverdue],
+        calendar: [packs[0]?.dueOn, packs.filter((entry) => entry.state === CALENDAR_STATE.overdue).length],
+      };
+    };
     // The month the schedule was approved has no board decision: both show its pack, overdue.
     const missed = monthEndOf(todayIn(TIME_ZONE, approvedAt));
     expect(missed < today).toBe(true);
-    expect(await both()).toEqual({assessmentTab: missed, calendar: missed});
+    const overdue = ((await calendar()).items as Item[]).filter((entry) => entry.source === CALENDAR_SOURCE.boardPack && entry.state === CALENDAR_STATE.overdue).length;
+    expect(overdue).toBeGreaterThan(1);
+    expect(await both()).toEqual({assessmentTab: [missed, overdue], calendar: [missed, overdue]});
     // A board decision recorded in that month covers it: both move on to the next month.
     await t.db.insert(cimaBoardDecisions).values({id: newId(), workspaceId: workspaceA, entityId: harbour, decidedOn: missed, title: 'Approve the board pack', recordedByName: 'Olive Owner'});
     const next = monthEndOf(addDaysIso(missed, 1));
-    expect(await both()).toEqual({assessmentTab: next, calendar: next});
+    expect(await both()).toEqual({assessmentTab: [next, overdue - 1], calendar: [next, overdue - 1]});
   });
 
   it('T11: a task escalates once: an admin added after it escalated is not sent a second escalation', async () => {
@@ -620,5 +666,65 @@ describe('[102] CIMA calendar, scheduling and notifications', () => {
     const sentBefore = emails.messages.length;
     await run(addDaysIso(today, 1));
     expect(emails.messages).toHaveLength(sentBefore);
+  });
+
+  it(`T11: an escalation not sent within ${CALENDAR_ESCALATION_WINDOW_DAYS} days of the due day is never sent: not once sending is back on after being off`, async () => {
+    await finding('2027-01-10');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await run('2027-01-11', {send: async () => Promise.reject(new Error('provider down'))});
+    await setSending(workspaceA, false);
+    await run('2027-01-20');
+    await setSending(workspaceA, true);
+    await run('2027-03-01');
+    expect(emails.messages.filter((message) => message.subject === OVERDUE)).toHaveLength(0);
+    expect((await deliveries()).map((delivery) => [delivery.status, delivery.lastError])).toEqual([
+      [DELIVERY_STATUS.skipped, `Not sent: more than ${CALENDAR_ESCALATION_WINDOW_DAYS} days overdue before it could be sent`],
+      [DELIVERY_STATUS.skipped, `Not sent: more than ${CALENDAR_ESCALATION_WINDOW_DAYS} days overdue before it could be sent`],
+    ]);
+  });
+
+  it(`T11: an escalation not sent within ${CALENDAR_ESCALATION_WINDOW_DAYS} days of the due day is never sent: not once the job comes back weeks later`, async () => {
+    await finding('2027-01-10');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await run('2027-01-11', {send: async () => Promise.reject(new Error('provider down'))});
+    await run('2027-03-01');
+    expect(emails.messages.filter((message) => message.subject === OVERDUE)).toHaveLength(0);
+  });
+
+  it('T11: a date moved after its escalation failed and put back later does not send that escalation: reopening puts back reminders only', async () => {
+    const id = await finding('2027-01-10');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await run('2027-01-11', {send: async () => Promise.reject(new Error('provider down'))});
+    // The remediation date is moved out the same day: the next run closes the task and skips its failed escalation.
+    await t.db.update(findings).set({dueOn: '2027-06-30'}).where(eq(findings.id, id));
+    await run('2027-01-12');
+    // The move is undone 40 days later: the task reopens; its escalation stays skipped.
+    await t.db.update(findings).set({dueOn: '2027-01-10'}).where(eq(findings.id, id));
+    await run('2027-02-19');
+    expect(emails.messages.filter((message) => message.subject === OVERDUE)).toHaveLength(0);
+  });
+
+  it('a workspace whose calendar fails for an entity reads as failed in the daily job, while the others still run and send', async () => {
+    const jobKey = (await createApiKey(t.db, workspaceA, 'Jobs')).key;
+    vi.stubEnv(ENV.apiKey, jobKey);
+    vi.stubEnv(ENV.emailFrom, FROM);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = (await createWorkspace(t.db, adminId, 'Cedar Client', null)).id;
+    const coraId = await addUser(t.db, client, {name: 'Cora Owner', email: 'cora@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    const cora = (await signIn(t.db, {email: 'cora@example.test', password: PASSWORD})).token;
+    const cedar = (await callApi(cora, 'POST', '/api/cima/entities', {body: {legalName: 'Cedar Trust Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: coraId}})).body.entity.id;
+    await setSending(client, true);
+    await finding(addDaysIso(today, -2), 'Cedar stale accounts', cedar, client);
+    // A time zone no clock knows makes Harbour's run throw, every day.
+    await t.db.update(legalEntities).set({timeZone: 'Mars/Olympus_Mons'}).where(eq(legalEntities.id, harbour));
+
+    const job = await callApi(jobKey, 'POST', '/api/notice-alerts/send');
+    expect(job.status).toBe(500);
+    const byId = Object.fromEntries((job.body.workspaces as {workspaceId: string; isOk: boolean}[]).map((entry) => [entry.workspaceId, entry]));
+    expect(byId[workspaceA]).toMatchObject({isOk: false, status: 500, error: DAILY_JOB_PART_FAILED, answer: {calendar: {errors: 1}}});
+    expect(byId[client]).toMatchObject({isOk: true});
+    const sentIn = (await t.db.select().from(cimaCalendarReminders).where(and(eq(cimaCalendarReminders.workspaceId, client), eq(cimaCalendarReminders.status, DELIVERY_STATUS.sent)))).length;
+    expect(sentIn).toBeGreaterThan(0);
+    expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Olive|Morgan|Cora|@example\.test/);
   });
 });

@@ -1425,6 +1425,7 @@ export type AssessmentRegister = {
   schedule: {firstDueOn: string; requiresIndependence: boolean; hasMonthlyBoardPack: boolean; approvedByName: string; approvedAt: string} | null;
   cycle: {state: AssessmentCycleState; dueOn: string | null};
   monthlyBoardPackDueOn: string | null;
+  monthlyBoardPacksOverdue: number;
   assessments: Assessment[];
   latestApproved: {id: string; dueOn: string; approvedAt: string; approvedByName: string} | null;
   decisions: BoardDecision[];

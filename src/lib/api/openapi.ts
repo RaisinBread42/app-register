@@ -163,6 +163,7 @@ import {
   SYNC_SOURCES,
   BYTES_PER_KB,
   DAILY_JOB_NOT_REACHED,
+  DAILY_JOB_PART_FAILED,
   DAILY_JOB_SCOPE,
   SOURCE_NOT_READ,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
@@ -381,6 +382,14 @@ function dailyJob(answer: Schema, description: string) {
               description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline came before this workspace's turn or stopped part of its work`,
             },
             message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one), or what the deadline stopped'},
+          }),
+          strict({
+            workspaceId: id,
+            isOk: {const: false},
+            status: {type: 'integer', description: '500: part of the work failed while the rest ran'},
+            error: {const: DAILY_JOB_PART_FAILED},
+            message: {...text, description: 'Which counts of failed parts are above 0, by path (e.g. calendar.errors)'},
+            answer,
           }),
         ],
       },
@@ -1431,8 +1440,9 @@ const schemas = {
     monthlyBoardPackDueOn: {
       ...nullable('string', {format: 'date'}),
       description:
-        "A product default, not a CIMA filing; null when switched off. The month end of the oldest month since the pack was last switched on that no board decision covers, as the calendar shows it ([102]): before today means overdue",
+        "A product default, not a CIMA filing; null when switched off. The month end of the oldest month the pack was on in that no board decision covers, else the next, as the calendar shows it ([102]): before today means overdue",
     },
+    monthlyBoardPacksOverdue: {...count, description: '[102] Months whose pack is overdue: the pack was on in them, no board decision is recorded in them and their month end has passed'},
     assessments: {
       type: 'array',
       description: 'Newest first',
@@ -2945,7 +2955,7 @@ export const openApiSpec = {
           '[100] It also emails each CIMA incident alert still due to the entity\'s compliance owners; an alert is marked sent only once its email has gone. ' +
           '[102] And it runs every open legal entity\'s CIMA calendar: tasks follow the registers\' dates, reminders whose day has come go to the compliance owners and an overdue task escalates once (to them and the workspace\'s admins), each once per task, recipient and offset. ' +
           `An overdue task escalates only within ${CALENDAR_ESCALATION_WINDOW_DAYS} days of its due day. The calendar follows the same sending switch: off, it does nothing (isSendingEnabled false); a dry run records without sending. ` +
-          'The three parts run independently: one that fails does not stop the others, and the call then answers with its error. An entity whose run fails is counted in calendar.errors and the others still run; entities left when the deadline passes are counted in calendar.notRead.',
+          `The three parts run independently: one that fails does not stop the others, and the call then answers with its error. An entity whose run fails is counted in calendar.errors and the others still run; for the operator's job credential that workspace then reads as failed (${DAILY_JOB_PART_FAILED}). Entities left when the deadline passes are counted in calendar.notRead.`,
         responses: {
           ...dailyJob(
             strict({

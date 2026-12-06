@@ -1613,6 +1613,13 @@ export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
 /** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
 export const DAILY_JOB_NOT_REACHED = 'NotReached';
 /**
+ * [102] An answer's count of the parts of a workspace's work that failed (a CIMA entity whose calendar run threw) while
+ * the rest ran: above 0, the daily job reads that workspace as failed, with this error name, so a part failing every
+ * day never looks green.
+ */
+export const DAILY_JOB_PART_ERRORS = 'errors';
+export const DAILY_JOB_PART_FAILED = 'PartFailed';
+/**
  * [110] A source the daily job call's deadline stopped before its read could start or go on: it keeps what it had.
  * Also the name of an answer's count of such sources or rows.
  */
@@ -3346,9 +3353,10 @@ export const CALENDAR_SOURCE = {
   /** [101] The annual self-assessment's schedule: the cycle in hand. */
   assessmentSchedule: 'assessment_schedule',
   /**
-   * [101] The monthly board pack (its id is the entity's): each month's pack is due on the month's last day, counted from
-   * the month it was last switched on (the schedule's first approval when its history records no switch), and owed until
-   * a board decision is recorded in that month. Months while it was switched off are not owed.
+   * [101] The monthly board pack (its id is the entity's): each month's pack is due on the month's last day and is its own
+   * item and task (keyed on that day). A month is owed when the pack was on at any time during it, from the schedule's
+   * history of the switch, and no board decision is recorded in it; a month it was switched off for the whole of is not,
+   * and switching it off and on again never clears an owed month.
    */
   boardPack: 'board_pack',
   /** [97] An outsourcing arrangement's next review date. */
@@ -3405,12 +3413,13 @@ export const CALENDAR_DELIVERY_LIST_LIMIT = 50;
 /**
  * An overdue task escalates only while it is at most this many days past its due day: the escalation is about a date
  * that has just passed. One that passed longer ago (on the first run after deploy, or after sending was off) shows as
- * overdue on the calendar and is not emailed.
+ * overdue on the calendar and is not emailed; an escalation queued but not sent by then (it failed, sending was off,
+ * the job was down) is skipped, never sent late.
  */
 export const CALENDAR_ESCALATION_WINDOW_DAYS = 7;
 /**
  * [101] The assessment schedule's history notes each changed field by its name, with its earlier and new value: this is
- * the board pack's switch. The calendar owes the monthly pack only from the latest time it was switched on.
+ * the board pack's switch. Every time it was switched on and off, read from there, says which months the pack is owed for.
  */
 export const SCHEDULE_BOARD_PACK_FIELD = 'hasMonthlyBoardPack';
 /**

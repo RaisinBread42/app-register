@@ -1,4 +1,4 @@
-import {and, desc, eq, gte, ne} from 'drizzle-orm';
+import {and, asc, desc, eq, gte, ne} from 'drizzle-orm';
 import {ASSESSMENT_STATUS, AUDIT_ACTION, AUDIT_SUBJECT, SCHEDULE_BOARD_PACK_FIELD, type AssessmentCycleState} from '@/lib/constants';
 import {cycleState, monthEndOf, nextDueOn} from '@/lib/cima/assessment-cycle';
 import {todayIn} from '@/lib/contract-dates';
@@ -41,14 +41,18 @@ export async function assessmentCycle(db: AppDatabase, workspaceId: string, enti
 
 /** "2027-03" of "2027-03-31": the month a date falls in. */
 const monthOf = (isoDate: string) => isoDate.slice(0, 7);
+/** The last day of the month after the one `monthEnd` ends. */
+const nextMonthEnd = (monthEnd: string) => monthEndOf(addDaysIso(monthEnd, 1));
+
+type BoardPackSwitch = {at: Date; isOn: boolean};
 
 /**
- * When the monthly board pack was last switched on: the latest change of it to on in the schedule's history (which also
- * records the schedule's first approval), else when the schedule was first approved. Months before it are not owed.
+ * Each time the monthly board pack was switched on or off, oldest first, from the schedule's history (which records the
+ * schedule's first approval too); without any, it has stood as the schedule has it since the schedule was approved.
  */
-async function boardPackOnSince(db: AppDatabase, workspaceId: string, entityId: string, approvedAt: Date): Promise<Date> {
-  const [switchedOn] = await db
-    .select({occurredAt: auditEvents.occurredAt})
+async function boardPackSwitches(db: AppDatabase, workspaceId: string, entityId: string, schedule: ScheduleRow): Promise<BoardPackSwitch[]> {
+  const rows = await db
+    .select({at: auditEvents.occurredAt, toValue: auditEvents.toValue})
     .from(auditEvents)
     .where(
       and(
@@ -57,33 +61,51 @@ async function boardPackOnSince(db: AppDatabase, workspaceId: string, entityId: 
         eq(auditEvents.subjectKind, AUDIT_SUBJECT.legalEntity),
         eq(auditEvents.action, AUDIT_ACTION.assessmentScheduleSet),
         eq(auditEvents.note, SCHEDULE_BOARD_PACK_FIELD),
-        eq(auditEvents.toValue, String(true)),
       ),
     )
-    .orderBy(desc(auditEvents.seq))
-    .limit(1);
-  return switchedOn?.occurredAt ?? approvedAt;
+    .orderBy(asc(auditEvents.seq));
+  return rows.length > 0 ? rows.map((row) => ({at: row.at, isOn: row.toValue === String(true)})) : [{at: schedule.createdAt, isOn: schedule.hasMonthlyBoardPack}];
+}
+
+/** The months, up to `today`'s, the pack was on at any time during (in the entity's time zone), oldest first. */
+function monthsOn(switches: BoardPackSwitch[], timeZone: string, today: string): string[] {
+  const months = new Set<string>();
+  switches.forEach((change, index) => {
+    const next = switches[index + 1];
+    if (!change.isOn) {
+      return;
+    }
+    // Its last moment on is just before the next change, so a switch-off at midnight leaves the new month off.
+    const lastDay = next ? todayIn(timeZone, new Date(next.at.getTime() - 1)) : today;
+    for (let monthEnd = monthEndOf(todayIn(timeZone, change.at)); monthOf(monthEnd) <= monthOf(lastDay < today ? lastDay : today); monthEnd = nextMonthEnd(monthEnd)) {
+      months.add(monthOf(monthEnd));
+    }
+  });
+  return [...months].sort();
 }
 
 /**
- * [101] AC4, [102] T11: the monthly board pack's due date on `today`, one rule for the Assessment tab and the calendar so
- * they never disagree. It is the month end of the oldest month no board decision covers, counted from the month the pack
- * was last switched on (with no schedule yet, this month): an unreported month stays owed, so a date before `today` is
- * overdue, and months while the pack was switched off are not owed. Null while the schedule has the pack off.
+ * [101] AC4, [102] T11: the monthly board packs due on `today`, as their month ends, oldest first: one rule for the
+ * Assessment tab and the calendar, so they never disagree. A month is owed when the pack was on at any time during it and
+ * no board decision is recorded in it: an unreported month stays owed (overdue once its month end has passed), a month
+ * the pack was switched off for the whole of is not, and switching it off and on again never clears an owed month. After
+ * the owed months comes the next pack not yet due (this month's, or next month's once this month is reported). Empty
+ * while the schedule has the pack off; with no schedule yet the product default is on from this month.
  */
-export async function boardPackDueOn(db: AppDatabase, workspaceId: string, entityId: string, schedule: ScheduleRow | null, timeZone: string, today: string): Promise<string | null> {
+export async function boardPacksDue(db: AppDatabase, workspaceId: string, entityId: string, schedule: ScheduleRow | null, timeZone: string, today: string): Promise<string[]> {
   if (schedule && !schedule.hasMonthlyBoardPack) {
-    return null;
+    return [];
   }
-  const since = schedule ? todayIn(timeZone, await boardPackOnSince(db, workspaceId, entityId, schedule.createdAt)) : today;
+  const months = schedule ? monthsOn(await boardPackSwitches(db, workspaceId, entityId, schedule), timeZone, today) : [monthOf(today)];
   const rows = await db
     .select({decidedOn: cimaBoardDecisions.decidedOn})
     .from(cimaBoardDecisions)
-    .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${monthOf(since)}-01`)));
+    .where(and(eq(cimaBoardDecisions.workspaceId, workspaceId), eq(cimaBoardDecisions.entityId, entityId), gte(cimaBoardDecisions.decidedOn, `${months[0] ?? monthOf(today)}-01`)));
   const reported = new Set(rows.map((row) => monthOf(row.decidedOn)));
-  let monthEnd = monthEndOf(since);
-  while (reported.has(monthOf(monthEnd))) {
-    monthEnd = monthEndOf(addDaysIso(monthEnd, 1));
+  const owed = months.filter((month) => month < monthOf(today) && !reported.has(month)).map((month) => monthEndOf(`${month}-01`));
+  let upcoming = monthEndOf(today);
+  while (reported.has(monthOf(upcoming))) {
+    upcoming = nextMonthEnd(upcoming);
   }
-  return monthEnd;
+  return [...owed, upcoming];
 }
