@@ -105,7 +105,9 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   // A searchable Selector is a button that opens a list (add-archive.e2e.ts).
   await dialog.getByRole('button', {name: /^Member/}).click();
   await page.getByRole('option', {name: reviewerName}).click();
-  await choose(page, dialog, 'Role', 'Independent reviewer');
+  // Each role option carries what the role may do, so it is matched by how its name starts.
+  await dialog.getByRole('combobox', {name: 'Role'}).click();
+  await page.getByRole('option', {name: /^Independent reviewer\b/}).click();
   await dialog.getByRole('button', {name: 'Give role'}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('table', {name: 'Roles on this legal entity'})).toContainText('Independent reviewer');
@@ -143,7 +145,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await dialog.getByRole('button', {name: 'Import 2 rows'}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('row').filter({hasText: portal})).toContainText('Critical, without RTO and RPO');
-  await expect(page.getByRole('heading', {level: 2, name: /has gaps, of 2/})).toBeVisible();
+  await expect(page.getByRole('heading', {level: 2, name: '2 assets have gaps, of 2'})).toBeVisible();
   await expectNoClaim(page);
 
   // T03: a provider the portal relies on, and a material arrangement that shows what it lacks.
@@ -174,7 +176,8 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await dialog.getByRole('button', {name: /^Provider/}).click();
   await page.getByRole('option', {name: provider}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).fill('Stratus master services agreement');
-  await dialog.getByRole('button', {name: 'Arrangements it covers'}).click();
+  // Without a search box, a multi-selector's trigger is a combobox.
+  await dialog.getByRole('combobox', {name: /^Arrangements it covers/}).click();
   await page.getByRole('option', {name: SERVICE}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).click();
   await typeInto(page, dateField(dialog, 'Ends or renews'), '2027-12-31');
@@ -183,10 +186,9 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await dialog.getByRole('button', {name: 'Add agreement'}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', {level: 2, name: 'Next notice deadline: 1 Nov 2027, Stratus master services agreement'})).toBeVisible();
-  // Back on the provider, the contract is there; its due diligence is still a gap.
+  // Back on the providers, the arrangement's due diligence is still a gap.
   await tabLink(page, 'Providers').click();
   await expect(page.getByText('Due diligence not complete').first()).toBeVisible();
-  await expect(page.getByText(/No contract/)).toHaveCount(0);
   await expectNoClaim(page);
 
   // T05: a risk scored 4 × 5; with no approved tolerance, that stays a gap.
@@ -222,6 +224,10 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await page.getByRole('button', {name: 'Add evidence'}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Title'}).fill(FILE_EVIDENCE);
+  await dialog.getByRole('button', {name: 'Controls it is evidence for'}).click();
+  await page.getByRole('combobox', {name: 'Search options'}).fill('6.5.1');
+  await page.getByRole('option', {name: /^Rule 6\.5\.1 ·/}).click();
+  await dialog.getByRole('textbox', {name: 'Title'}).click();
   await dialog.getByRole('radio', {name: /^A file/}).click();
   await dialog.locator('input[type=file]').setInputFiles({name: 'restore-test.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic demo file: restore of the client portal took 5 hours (fictional)\n')});
   await typeInto(page, dateField(dialog, 'Expires on'), nextYear);

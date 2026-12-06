@@ -5,8 +5,12 @@
 import {drizzle} from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from '../src/lib/db/schema';
-import {ensureDemoSecondTenant, seedDemoData} from '../src/lib/seed/demo-seed';
+import {ensureDemoSecondTenant, seedDemoData, type SeedResult} from '../src/lib/seed/demo-seed';
 import {ensureDefaultWorkspace} from '../src/lib/services/workspaces';
+
+function report(result: SeedResult): void {
+  console.log(`Seeded demo data: ${result.peopleCreated} people, ${result.appsCreated} apps and ${result.entitiesCreated} legal entities added, ${result.appsSkipped} apps already there.`);
+}
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;
@@ -16,11 +20,9 @@ async function main(): Promise<void> {
   const client = postgres(url, {max: 1, onnotice: () => {}});
   try {
     const db = drizzle(client, {schema});
-    const workspaceId = await ensureDefaultWorkspace(db);
-    for (const id of [workspaceId, await ensureDemoSecondTenant(db)]) {
-      const result = await seedDemoData(db, id);
-      console.log(`Seeded demo data: ${result.peopleCreated} people, ${result.appsCreated} apps and ${result.entitiesCreated} legal entities added, ${result.appsSkipped} apps already there.`);
-    }
+    report(await seedDemoData(db, await ensureDefaultWorkspace(db)));
+    // Only once the default workspace took the demo: a database that holds real data stops above, with no second tenant.
+    report(await seedDemoData(db, await ensureDemoSecondTenant(db)));
   } finally {
     await client.end();
   }
