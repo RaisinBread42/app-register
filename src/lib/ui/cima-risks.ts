@@ -101,7 +101,7 @@ export function scoreText(likelihood: number | null, impact: number | null, scor
 
 /** The tolerance in words: the approved score and where it was approved, or a gap. */
 export function toleranceText(policy: RiskPolicy): string {
-  return policy.tolerance === null ? 'No approved risk tolerance' : `Residual score above ${policy.tolerance} escalates`;
+  return policy.tolerance === null ? 'None recorded yet' : `Residual score above ${policy.tolerance} escalates`;
 }
 
 /** An empty form for a new risk: every rating unknown until a person assesses it. */
