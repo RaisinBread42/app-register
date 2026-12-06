@@ -62,9 +62,7 @@ import {formatDate} from '@/lib/ui/register-view';
 import {AppIcon} from '../_components/AppIdentity';
 import {CardLink, PanelCard} from '../_components/Cards';
 import {FreshnessMeta} from '../_components/FreshnessMeta';
-import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
-import {GovernanceTabs} from './GovernanceTabs';
 
 /**
  * `apps`, `activePersonIds` and `notices` are null when they could not be read: the board then says so and counts nothing.
@@ -91,13 +89,16 @@ const NO_OWNER = 'No owner';
 /** Figma's decision rows: the reason badge sits in a column of its own, so every title starts at the same place. */
 const BADGE_COLUMN = '6.5rem';
 
-/** [120] Each figure's number in its state's colour when it counts something (colour means state; the words say it too). */
+/**
+ * [120] A figure's number takes the warning or error colour when it counts something in that state (colour means
+ * state; the words say it too). Healthy and the rest stay secondary: green is for a small badge with its word (brand.md).
+ */
 const HEALTH_COLOUR: Record<PortfolioFigure, string> = {
   [APP_HEALTH_FILTER.attention]: 'var(--color-text-warning)',
   [APP_HEALTH_FILTER.critical]: 'var(--color-text-error)',
   [APP_HEALTH_FILTER.stale]: 'var(--color-text-warning)',
   [APP_HEALTH_FILTER.notMonitored]: 'var(--color-text-secondary)',
-  [APP_HEALTH_FILTER.healthy]: 'var(--color-text-success)',
+  [APP_HEALTH_FILTER.healthy]: 'var(--color-text-secondary)',
 };
 const SEVERITY_COLOUR: Record<NoticeSeverity, string> = {
   [NOTICE_SEVERITY.critical]: 'var(--color-text-error)',
@@ -127,9 +128,8 @@ const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning
  */
 export function GovernanceView({apps, activePersonIds, notices, leavers = [], sources, today, now, hasDemoData = false}: Props) {
   return (
-    <PageFrame crumbs={[{label: 'Governance'}]}>
+    <>
       <PageHeader title="Governance" description={<FreshnessMeta line={freshnessLine(sources, new Date(now))} />} />
-      <GovernanceTabs current={ROUTES.governance} />
       {apps === null || activePersonIds === null || notices === null || leavers === null ? (
         <Banner
           status="error"
@@ -141,7 +141,7 @@ export function GovernanceView({apps, activePersonIds, notices, leavers = [], so
         <Board apps={apps} activePersonIds={activePersonIds} notices={notices} leavers={leavers} sources={sources} today={today} now={now} />
       )}
       <Reports hasDemoData={hasDemoData} />
-    </PageFrame>
+    </>
   );
 }
 
@@ -425,8 +425,8 @@ function Reports({hasDemoData}: {hasDemoData: boolean}) {
 }
 
 /**
- * A row of numbers (Figma "Portfolio at a glance"), each linking to the list behind it, in its state's colour when it
- * counts something, with its words below (never colour alone).
+ * A row of numbers (Figma "Portfolio at a glance"), each an underlined link to the list behind it (the link cue at
+ * rest), in its state's colour when it counts something, with its words below (never colour alone).
  */
 function FigureRow({noun, figures}: {noun: string; figures: {label: string; figure: Figure; colour: string}[]}) {
   return (
@@ -440,7 +440,7 @@ function FigureRow({noun, figures}: {noun: string; figures: {label: string; figu
               fontSize: 'var(--text-heading-1-size)',
               color: figure.count > 0 ? colour : 'var(--color-text-secondary)',
             }}>
-            <Link href={figure.href} type="inherit" color="inherit" weight="bold" label={`${figure.count} ${noun}: ${label}`}>
+            <Link href={figure.href} type="inherit" color="inherit" weight="bold" hasUnderline label={`${figure.count} ${noun}: ${label}`}>
               {String(figure.count)}
             </Link>
           </Text>

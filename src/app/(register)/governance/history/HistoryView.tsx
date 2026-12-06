@@ -14,7 +14,7 @@ import {Link} from '@astryxdesign/core/Link';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {FILTER_ALL, HISTORY_CHANGES, HISTORY_PERIOD, HISTORY_PERIODS, ROUTES, type HistoryChange, type HistoryPeriod} from '@/lib/constants';
+import {FILTER_ALL, HISTORY_CHANGES, HISTORY_PERIOD, HISTORY_PERIODS, type HistoryChange, type HistoryPeriod} from '@/lib/constants';
 import type {HistoryPage} from '@/lib/ui/api-client';
 import {
   HISTORY_CHANGE_LABEL,
@@ -27,9 +27,7 @@ import {
   type HistoryView as View,
 } from '@/lib/ui/governance-history';
 import {isoDate} from '../../_components/iso-date';
-import {PageFrame} from '../../_components/PageFrame';
 import {PageHeader} from '../../_components/PageHeader';
-import {GovernanceTabs} from '../GovernanceTabs';
 
 type Option = {value: string; label: string};
 type Props = {view: View; history: HistoryPage | null; error: string | null; apps: Option[]; owners: Option[]};
@@ -38,8 +36,8 @@ const PERIOD_OPTIONS = HISTORY_PERIODS.map((period) => ({value: period, label: H
 const CHANGE_OPTIONS = [{value: FILTER_ALL, label: 'All changes'}, ...HISTORY_CHANGES.map((change) => ({value: change, label: HISTORY_CHANGE_LABEL[change]}))];
 
 /**
- * Governance › History ([50]; [120] Figma 30:3536 / 30:3616): the Governance tabs, the period's summary, then every
- * change in it, newest first, a page at a time.
+ * Governance › History ([50]; [120] Figma 30:3536 / 30:3616): the period's summary, then every change in it, newest
+ * first, a page at a time. The frame and the Governance tabs come from the Governance layout.
  * Each filter is part of the URL, so Back and a shared link show the same list. Read-only.
  */
 export function HistoryView({view, history, error, apps, owners}: Props) {
@@ -51,9 +49,8 @@ export function HistoryView({view, history, error, apps, owners}: Props) {
   const go = (change: Partial<View>) => router.push(historyPageHref({...view, before: '', ...change}));
 
   return (
-    <PageFrame crumbs={[{label: 'Governance', href: ROUTES.governance}, {label: 'History'}]}>
+    <>
       <PageHeader title="Governance history" description="What changed across the portfolio, and who did it. This history is never rewritten." />
-      <GovernanceTabs current={ROUTES.governanceHistory} />
       {history && (
         <Card padding={5}>
           <VStack gap={1}>
@@ -119,6 +116,6 @@ export function HistoryView({view, history, error, apps, owners}: Props) {
           )}
         </VStack>
       </Card>
-    </PageFrame>
+    </>
   );
 }
