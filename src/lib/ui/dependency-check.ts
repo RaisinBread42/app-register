@@ -68,7 +68,7 @@ function deployLines({productionDeploy, notApplied}: DependencyCheck): string[] 
     : [`${source} The repository read found no other versions.`];
 }
 
-/** [155] What the read found of GitHub's production deploys: the one read (date, short commit), none, or no access. */
+/** [155] What the read found of GitHub's production deploys: the one read (date, short commit), none, no access, or [156] GitHub's rate limit. */
 function githubDeployLines({githubDeploy}: DependencyCheck): string[] {
   if (!githubDeploy) {
     return [];
@@ -83,6 +83,9 @@ function githubDeployLines({githubDeploy}: DependencyCheck): string[] {
   }
   if (status === GITHUB_DEPLOY_READ.failed) {
     return ['Production deploys on GitHub could not be read this time, so none was recorded: Check now again later'];
+  }
+  if (status === GITHUB_DEPLOY_READ.rateLimited) {
+    return ["GitHub's rate limit was reached, so production deploys on GitHub were not read: they will be read next time"];
   }
   return status === GITHUB_DEPLOY_READ.none
     ? ['No successful production deploy on GitHub, so none was recorded']

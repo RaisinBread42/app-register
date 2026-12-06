@@ -48,9 +48,10 @@ const deployment = (fields: Partial<Deployment> & Pick<Deployment, 'id' | 'state
 
 /**
  * A fake GitHub: the repository, its files on main and at each commit, and its deployments (newest first) with each
- * one's latest status. `deployments` as a number: GitHub answers the deployments call with that status. Every call is recorded.
+ * one's latest status. `deployments` as a number: GitHub answers the deployments call with that status, and [156] these
+ * `headers`. Every call is recorded.
  */
-function fakeGitHub(options: {deployments?: Deployment[] | number; filesAt?: Record<string, Record<string, string>>} = {}) {
+function fakeGitHub(options: {deployments?: Deployment[] | number; headers?: Record<string, string>; filesAt?: Record<string, Record<string, string>>} = {}) {
   const calls: string[] = [];
   const filesAt: Record<string, Record<string, string>> = {main: {'package-lock.json': MAIN_LOCK}, [DEPLOYED]: {'package-lock.json': DEPLOYED_LOCK}, ...options.filesAt};
   const deployments = options.deployments ?? [deployment({id: 9002, state: 'success'})];
@@ -60,7 +61,7 @@ function fakeGitHub(options: {deployments?: Deployment[] | number; filesAt?: Rec
     if (path === REPO) return Response.json({default_branch: 'main', pushed_at: '2026-12-05T10:00:00Z', archived: false});
     if (path === `${REPO}/deployments?per_page=100`) {
       return typeof deployments === 'number'
-        ? new Response('{"message":"Resource not accessible by personal access token"}', {status: deployments})
+        ? new Response('{"message":"Resource not accessible by personal access token"}', {status: deployments, headers: options.headers})
         : Response.json(deployments.map((listed) => ({...listed, state: undefined, creator: {login: 'avery-fictional', id: 4242}})));
     }
     const status = /^\/repos\/octo-org\/portal\/deployments\/(\d+)\/statuses\?per_page=1$/.exec(path)?.[1];
@@ -99,6 +100,10 @@ describe('[155] production deploys read from GitHub deployments', () => {
       .from(deployReports);
   const packages = async () =>
     Object.fromEntries((await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion}).from(appDependencies)).map(({name, version}) => [name, version]));
+  const whatWasRead = async (send: typeof fetch) => {
+    const result = JSON.parse(JSON.stringify(await checkNow(t.db, t.workspaceId, appId, OPERATOR_ACTOR, send))) as DependencyCheck;
+    return checkResultView(result).sections.find((section) => section.heading === 'What was read')?.lines;
+  };
 
   it('AC1: every GitHub read takes the newest successful production deployment, reads its lockfile at that commit as the repository read chooses it, and records a production deploy report', async () => {
     const github = fakeGitHub();
@@ -130,10 +135,6 @@ describe('[155] production deploys read from GitHub deployments', () => {
       {github: fakeGitHub({deployments: [failed]}), line: 'No successful production deploy on GitHub, so none was recorded'},
       {github: fakeGitHub({filesAt: {[DEPLOYED]: {'package.json': '{"dependencies":{"react":"^19.0.0"}}'}}}), line: `Did not record the production deploy on GitHub of 4 Dec 2026 (commit 4c1d9e0): its commit has no lockfile`},
     ];
-    const whatWasRead = async (send: typeof fetch) => {
-      const result = JSON.parse(JSON.stringify(await checkNow(t.db, t.workspaceId, appId, OPERATOR_ACTOR, send))) as DependencyCheck;
-      return checkResultView(result).sections.find((section) => section.heading === 'What was read')?.lines;
-    };
 
     for (const {github, line} of cases) {
       expect(await whatWasRead(github.send)).toEqual(['package-lock.json from GitHub repository octo-org/portal, branch main', line]);
@@ -142,6 +143,39 @@ describe('[155] production deploys read from GitHub deployments', () => {
     }
 
     expect((await whatWasRead(fakeGitHub().send))?.[1]).toBe('Read the production deploy on GitHub of 4 Dec 2026 (commit 4c1d9e0)');
+  }, 60_000);
+
+  const RATE_LIMITED_LINE = "GitHub's rate limit was reached, so production deploys on GitHub were not read: they will be read next time";
+  const NO_ACCESS_LINE = "The token can't read Deployments, so production deploys on GitHub were not read: give it read-only Deployments access";
+
+  it('[156] AC1: a Deployments read GitHub refuses for its rate limit (403 or 429 with no requests remaining or a Retry-After) says the rate limit was reached, not that the token lacks access', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+    const cases = [
+      fakeGitHub({deployments: 403, headers: {'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796572800'}}),
+      fakeGitHub({deployments: 403, headers: {'x-ratelimit-remaining': '4211', 'retry-after': '60'}}),
+      fakeGitHub({deployments: 429, headers: {'retry-after': '60'}}),
+    ];
+
+    for (const github of cases) {
+      expect(await whatWasRead(github.send)).toEqual(['package-lock.json from GitHub repository octo-org/portal, branch main', RATE_LIMITED_LINE]);
+      expect(await reports()).toEqual([]);
+    }
+  }, 60_000);
+
+  it("[156] AC2: a 403 with requests left in GitHub's rate limit is the token's access: it still says the token can't read Deployments", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+
+    expect((await whatWasRead(fakeGitHub({deployments: 403, headers: {'x-ratelimit-remaining': '4999'}}).send))?.[1]).toBe(NO_ACCESS_LINE);
+  }, 60_000);
+
+  it('[156] edge: the rate limit running out on a deployment status read says the rate limit was reached, and nothing is recorded', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+    const github = fakeGitHub();
+    const send = (async (input: string | URL) =>
+      String(input).includes('/statuses') ? new Response('{"message":"API rate limit exceeded"}', {status: 403, headers: {'x-ratelimit-remaining': '0'}}) : github.send(input)) as typeof fetch;
+
+    expect((await whatWasRead(send))?.[1]).toBe(RATE_LIMITED_LINE);
+    expect(await reports()).toEqual([]);
   }, 60_000);
 
   it('AC5: an Azure DevOps read is unchanged: no deployments are asked for and no deploy report is recorded', async () => {
