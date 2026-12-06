@@ -238,6 +238,9 @@ The type of application:
 - \`${APP_KIND.citizenBuilt}\`: built by staff outside IT, for example spreadsheets or low-code apps;
 - \`${APP_KIND.vendorService}\`: a whole service a supplier runs for the company, for example outsourced payroll. Not a
   service that one of your user's applications calls: that is a relationship.
+- \`${APP_KIND.infrastructure}\`: servers, networks and cloud accounts the business runs on;
+- \`${APP_KIND.physical}\`: a physical asset, such as a laptop fleet or a firewall;
+- \`${APP_KIND.interface}\`: an interface between systems, such as a file transfer or a payment feed.
 
 ## Step 4: check your plan, show one summary, get a yes, save it all
 

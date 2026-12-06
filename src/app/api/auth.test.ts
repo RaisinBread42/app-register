@@ -103,7 +103,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; incident: string; notification: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; incident: string; notification: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -148,6 +148,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       incident: incident.id,
       notification: notification.id,
     };
+    // [96] Its application linked to the entity as an asset.
+    const asset = (await api('POST', `/api/cima/entities/${entity.id}/assets`, {appId: app.id, businessFunction: 'Client onboarding'})).body.asset;
+    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId, entity: entity.id, entityRole: entityRole.id, asset: asset.id};
   });
 
   /** A real path for a route template, filled with workspace A's ids. */
@@ -169,6 +172,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{roleId}', a.entityRole)
       .replace('{incidentId}', a.incident)
       .replace('{notificationId}', a.notification)
+      .replace('{assetId}', a.asset)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

@@ -167,6 +167,17 @@ import {
   ENTITY_CONTACTS_MAX,
   ENTITY_RISK_PROFILES,
   ENTITY_ROLES,
+  ASSET_CSV_COLUMNS,
+  ASSET_CSV_ONLY_COLUMNS,
+  ASSET_GAPS,
+  ASSET_LIFECYCLES,
+  ASSET_LINK_MAX_LENGTH,
+  BUSINESS_FUNCTION_MAX_LENGTH,
+  DATA_CLASSIFICATIONS,
+  EVIDENCE_LABEL_MAX_LENGTH,
+  INVENTORY_TEXT_MAX_LENGTH,
+  ORPHAN_REASONS,
+  RECOVERY_HOURS_MAX,
   GOVERNING_BODY_MAX_LENGTH,
   LEGAL_NAME_MAX_LENGTH,
   LICENCE_TYPES,
@@ -367,6 +378,17 @@ const incidentInput: Record<string, Schema> = {
   ownerPersonId: nullable('string', {format: 'uuid'}),
   affected: {type: 'array', items: input({kind: {type: 'string', enum: [...CIMA_INCIDENT_AFFECTED_KINDS]}, appId: id, name: text}, ['kind'])},
   checks: input(Object.fromEntries(CIMA_INCIDENT_CHECKS.map((check) => [check, input({status: {type: 'string', enum: [...CIMA_INCIDENT_CHECK_STATUSES]}, note: text}, ['status'])]))),
+/** [96] The CIMA facts an entity records about one asset; null (or left out) is a gap. */
+const assetFactInput = {
+  businessFunction: {...nullable('string'), maxLength: BUSINESS_FUNCTION_MAX_LENGTH},
+  lifecycle: {type: ['string', 'null'], enum: [...ASSET_LIFECYCLES, null]},
+  dataClassification: {type: ['string', 'null'], enum: [...DATA_CLASSIFICATIONS, null]},
+  rtoHours: {type: ['integer', 'null'], minimum: 0, maximum: RECOVERY_HOURS_MAX, description: 'Recovery time objective, in hours'},
+  rpoHours: {type: ['integer', 'null'], minimum: 0, maximum: RECOVERY_HOURS_MAX, description: 'Recovery point objective, in hours'},
+  lastReviewedOn: nullable('string', {format: 'date'}),
+  inventorySystem: {...nullable('string'), maxLength: INVENTORY_TEXT_MAX_LENGTH, description: 'The outside inventory that also lists the item'},
+  inventoryRef: {...nullable('string'), maxLength: INVENTORY_TEXT_MAX_LENGTH, description: 'Its id in that inventory'},
+  inventoryUrl: {...nullable('string'), maxLength: ASSET_LINK_MAX_LENGTH, description: 'An http(s) link to it there'},
 };
 
 const entityErrors = {
@@ -776,6 +798,27 @@ const schemas = {
     },
     createdAt: timestamp,
     updatedAt: timestamp,
+  EntityAsset: strict({
+    id,
+    ...assetFactInput,
+    app: strict({
+      id,
+      name: text,
+      kind: {type: 'string', enum: [...APP_KINDS]},
+      criticality: {...nullable('string'), description: 'From the register; null is a gap'},
+      ownerName: {...text, description: 'The owner, by name only'},
+      isOwnerActive: {type: 'boolean', description: 'False once the owner has left People: a gap'},
+      archivedAt: {...nullable('string', {format: 'date-time'}), description: 'Archived in the register; the asset stays listed for the reports that named it'},
+    }),
+    evidence: {type: 'array', items: strict({id, url: text, label: text, createdAt: timestamp})},
+    gaps: {type: 'array', items: {type: 'string', enum: [...ASSET_GAPS]}, description: 'What it still lacks; an unknown value is a gap, never a pass'},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped being the entity\'s asset; null while active'},
+  }),
+  AssetOrphan: strict({
+    app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
+    reasons: {type: 'array', items: {type: 'string', enum: [...ORPHAN_REASONS]}},
   }),
   SharedSummary: strict({
     workspaceName: text,
@@ -1330,7 +1373,8 @@ const schemas = {
         action: {type: 'string', enum: [...IMPORT_ROW_ACTIONS]},
         appId: {...nullable('string', {format: 'uuid'}), description: 'The registered application an update or skip matches'},
         errors: {type: 'array', items: text, description: 'Why the row cannot be imported; empty unless action is error'},
-      }),
+        factChanges: {type: 'array', items: text, description: '[96] Asset import only: the CIMA columns whose recorded fact the row changes'},
+      }, ['factChanges']),
     },
     counts: strict(Object.fromEntries(IMPORT_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
     newPeople: {type: 'array', items: text, description: 'People the commit adds to People, by name'},
@@ -2776,6 +2820,74 @@ export const openApiSpec = {
         summary: '[100] The notification as plain text, headed with whether it is a draft. An audit event; it never marks the notification sent',
         parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id')],
         responses: {200: {description: 'Text', content: {'text/plain': {schema: {type: 'string'}}}}, 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+    '/api/cima/entities/{id}/assets': {
+      get: {
+        summary: "[96] The entity's asset register: applications of the register linked to it with their CIMA facts and gaps (archived ones last), and the orphans: its assets whose owner has left or that relate to an archived item, and active applications linked to no entity",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({assets: {type: 'array', items: ref('EntityAsset')}, orphans: {type: 'array', items: ref('AssetOrphan')}}), 'Asset register'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[96] Link an application of the register to the entity as its asset, with any facts (the compliance owner, a contributor or a tenant admin). The application is changed in the register, never here. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: id, ...assetFactInput}, ['appId'])}}},
+        responses: {201: json(strict({asset: ref('EntityAsset')}), 'Linked'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assets/{assetId}': {
+      get: {
+        summary: '[96] One asset of the entity, removed or not',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id')],
+        responses: {200: json(strict({asset: ref('EntityAsset')}), 'Asset'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: "[96] Change the asset's facts; a fact left out keeps its value. An audit event naming the facts changed",
+        parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(assetFactInput)}}},
+        responses: {200: json(strict({asset: ref('EntityAsset')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assets/{assetId}/remove': {
+      post: {
+        summary: '[96] The application stops being the entity\'s asset; the link stays as history and the application stays in the register; an audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
+        responses: {200: json(strict({asset: ref('EntityAsset')}), 'Removed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assets/{assetId}/evidence': {
+      post: {
+        summary: '[96] Add a link to evidence about the asset (an http(s) address and what it shows); an audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({url: {type: 'string', maxLength: ASSET_LINK_MAX_LENGTH}, label: {type: 'string', maxLength: EVIDENCE_LABEL_MAX_LENGTH}}, ['url', 'label'])}}},
+        responses: {201: json(strict({asset: ref('EntityAsset')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assets/import/dry-run': {
+      post: {
+        summary: '[96] Dry run of an asset CSV import: what each row would do, or why it cannot, writing nothing',
+        description:
+          `The body is the CSV file (UTF-8, at most ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB and ${CSV_IMPORT_MAX_ROWS} rows). Columns: ${ASSET_CSV_COLUMNS.join(', ')} ` +
+          `(${APP_CSV_REQUIRED.join(', ')} required; ${ASSET_CSV_ONLY_COLUMNS.join(', ')} are the CIMA facts). Rows are matched to the register as the applications import does. Safe to repeat.`,
+        parameters: [pathId('id', 'Legal entity id'), {name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}}],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({plan: ref('ImportPlan')}), 'The plan'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/assets/import': {
+      post: {
+        summary: '[96] Import assets from CSV: saves only the accepted rows without an error, and links each to the entity; an audit event with the counts',
+        description:
+          'Send the same file and `onDuplicate` as the dry run, its `planHash`, and `accept`: the lines to save, such as 2,5,9. A row with an error is never saved. ' +
+          '400 and nothing changes when the file, the register or the facts changed since the dry run. Importing the same file again adds nothing. ' +
+          '`added` are created applications, `updated` updated ones, `unchanged` every other row; `removed` is always 0.',
+        parameters: [
+          pathId('id', 'Legal entity id'),
+          idempotencyKey,
+          {name: API_QUERY.onDuplicate, in: 'query', schema: {type: 'string', enum: [...ON_DUPLICATES]}},
+          {name: API_QUERY.planHash, in: 'query', required: true, schema: text},
+          {name: API_QUERY.accept, in: 'query', required: true, schema: text},
+        ],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...entityErrors},
       },
     },
     '/api/workspaces': {

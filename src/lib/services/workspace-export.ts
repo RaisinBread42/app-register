@@ -75,6 +75,9 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaIncidentChronology,
   schema.cimaIncidentCorrections,
   schema.cimaIncidentNotifications,
+  // [96] The applications linked to each entity as its assets, with their CIMA facts and evidence links.
+  schema.entityAssets,
+  schema.entityAssetEvidence,
 ];
 
 /** Columns that are secrets: never exported. */
