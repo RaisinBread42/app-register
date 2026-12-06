@@ -4,7 +4,7 @@
 #
 #   bash scripts/e2e-scope.sh <event name> <shard>
 #
-# - Not a PR (the workflow started by hand on main, after a batch of merges): all. The shard runs its share of every
+# - Not a PR (a push to main, or the workflow started by hand): all. The shard runs its share of every
 #   e2e file (scripts/test-shards.mjs).
 # - A PR that changes how the e2e suite runs (its support files, Playwright's config, the dependencies, this workflow):
 #   all, as above.
