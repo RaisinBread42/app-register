@@ -2,10 +2,12 @@
 
 import {useState, useTransition} from 'react';
 import type {ActionResult} from '@/lib/ui/action-result';
+import {staleVersionMessageOrThrow} from '@/lib/ui/stale-version';
 
 /**
  * Runs one server action for a button or form: `isPending` blocks a second
  * click while it runs, and `error` holds the message to show next to the form.
+ * [148] A page left open across a deploy says to reload it, next to the form; any other failure is thrown as before.
  */
 export function useAction() {
   const [isPending, startTransition] = useTransition();
@@ -17,7 +19,13 @@ export function useAction() {
     }
     setError(null);
     startTransition(async () => {
-      const result = await action();
+      let result: T;
+      try {
+        result = await action();
+      } catch (error) {
+        setError(staleVersionMessageOrThrow(error));
+        return;
+      }
       if (result.ok) {
         onDone?.(result);
       } else {
