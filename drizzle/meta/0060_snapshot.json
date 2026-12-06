@@ -1,5 +1,5 @@
 {
-  "id": "facd3d5e-6985-4da5-9be0-4e3549ff3116",
+  "id": "ace3a82f-32fb-4578-985a-689f5c799a19",
   "prevId": "fd9a0458-cddd-4a24-9ed4-67b395c3f5ff",
   "version": "7",
   "dialect": "postgresql",
@@ -2213,7 +2213,7 @@
       "checkConstraints": {
         "app_package_file_skips_kind_allowed": {
           "name": "app_package_file_skips_kind_allowed",
-          "value": "\"app_package_file_skips\".\"kind\" in ('other_lockfile', 'unread_importer', 'binary_lockfile')"
+          "value": "\"app_package_file_skips\".\"kind\" in ('other_lockfile', 'unread_importer')"
         }
       },
       "isRLSEnabled": false
@@ -2284,7 +2284,7 @@
       "checkConstraints": {
         "app_package_files_file_name_allowed": {
           "name": "app_package_files_file_name_allowed",
-          "value": "\"app_package_files\".\"file_name\" in ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'npm-shrinkwrap.json', 'bun.lock', 'package.json')"
+          "value": "\"app_package_files\".\"file_name\" in ('package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json')"
         }
       },
       "isRLSEnabled": false
@@ -17449,6 +17449,23 @@
           "primaryKey": false,
           "notNull": true
         },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "score_snapshots_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
         "app_id": {
           "name": "app_id",
           "type": "uuid",
@@ -17526,6 +17543,27 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "score_snapshots_app_seq_idx": {
+          "name": "score_snapshots_app_seq_idx",
+          "columns": [
+            {
+              "expression": "app_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -17566,6 +17604,13 @@
           "columns": [
             "id",
             "workspace_id"
+          ]
+        },
+        "score_snapshots_seq_unique": {
+          "name": "score_snapshots_seq_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "seq"
           ]
         }
       },

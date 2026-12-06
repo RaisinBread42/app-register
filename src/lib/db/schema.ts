@@ -1723,12 +1723,16 @@ export const digestDeliveries = pgTable(
  * [33] An app's score each time it changed (spec §9 ScoreSnapshot), with what made it
  * change. The deductions behind it are child rows, so the rationale stays in the history
  * after a finding is handled or goes away.
+ * [54] `seq` is assigned at insert under the app lock: history order, not `created_at`
+ * (a waiter can begin earlier than the snapshot it compared against).
  */
 export const scoreSnapshots = pgTable(
   'score_snapshots',
   {
     id: id(),
     workspaceId: workspaceId(),
+    /** Assigned by the database at insert: write order under the lock, with no clock ties. */
+    seq: bigint('seq', {mode: 'number'}).generatedAlwaysAsIdentity(),
     appId: uuid('app_id').notNull(),
     score: integer('score'),
     status: text('status').$type<HealthStatus>().notNull(),
@@ -1741,8 +1745,10 @@ export const scoreSnapshots = pgTable(
   },
   (t) => [
     unique('score_snapshots_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('score_snapshots_seq_unique').on(t.seq),
     foreignKey({name: 'score_snapshots_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
     index('score_snapshots_app_idx').on(t.appId, t.computedAt),
+    index('score_snapshots_app_seq_idx').on(t.appId, t.seq),
     check('score_snapshots_status_allowed', oneOf(t.status, HEALTH_STATUSES)),
     check('score_snapshots_version_allowed', oneOf(t.scoringVersion, SCORING_VERSIONS)),
     check('score_snapshots_cause_allowed', oneOf(t.cause, SCORE_CAUSES)),
