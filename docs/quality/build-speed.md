@@ -27,7 +27,18 @@ Each build or review session finishes within 10 minutes, tests included:
   runs a production build or e2e only when a finding cannot be proved without one, and says so.
 - Plans are checked against [review-lessons.md](review-lessons.md) first, so fewer review rounds are needed.
 - After two review rounds on the same area, that area moves to its own issue (review lessons, rule 8).
-- Fewer heavy jobs at once: tests share one lock (`heavy.lock`), so parallel agents queue behind each other.
+- Fewer heavy jobs at once: tests share one lock (`heavy.lock`), so parallel agents queue behind each other. At
+  most three agents run tests at the same time.
+
+The flow, per change:
+
+1. **Build.** One agent makes one small change from a brief that names the files and the closest existing pattern,
+   runs the tests for what it touched, and fixes failures before handing over.
+2. **Verify, in parallel.** Medium or High risk only, each in a fresh agent within 10 minutes. Agent A checks
+   correctness against the acceptance criteria and the review lessons (`adversarial-tester`, on the diff). Agent B
+   checks security and data rules (`security-compliance-check`), only when the change touches personal data, auth,
+   tokens or a migration. CI runs integration and the changed e2e at the same time.
+3. **Finish.** Fix the findings once, and merge on green CI. The full suite and e2e run on main once per batch.
 
 ## What was changed (30 Nov 2026, PRs #135, #139, #140)
 
