@@ -19,7 +19,7 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 | Spec test | Status | Where |
 | --- | --- | --- |
 | T01–T12 | covered | Each feature's API and service tests, its tab's e2e file, and for T01–T05, T09, T10 and T12 also the journey (`e2e/cima-journey.e2e.ts`) |
-| T13 | **known gap** | The preview mechanics are tested ([94] AC6). The October 2026 draft instruments as a preview pack, and the VASP profile, come with [105], not merged when this ran |
+| T13 | covered | [105]: `src/app/api/cima-proposals.test.ts`, `src/lib/cima/proposals-2026.test.ts` and `e2e/cima-proposals.e2e.ts`. The demo seed loads both preview packs; every preview control is in [traceability-proposals.csv](traceability-proposals.csv) |
 | S01 tenant isolation | covered | Every CIMA API test file; the demo seed adds a second tenant to test against |
 | S02 roles | covered | Every CIMA API test file; the journey's independent reviewer cannot record and approves what someone else recorded |
 | S03 hostile input | covered | Assets, evidence and providers API tests |
@@ -61,7 +61,7 @@ Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed aft
 
 ## Coverage gaps
 
-- **T13 and [105].** The preview pack of the October 2026 drafts and the VASP profile are not in this branch. When [105] merges, the seed's VASP profile and the traceability rows marked "proposal, not in force" belong with it.
+- **The preview packs cite only three draft clauses.** [105] quotes draft 18.1 and VASP draft 4.2 and 16.1, the clauses the sources hold word for word. Its other eight controls are candidate workflows with no clause, cadence or date, so [traceability-proposals.csv](traceability-proposals.csv) maps them to T13 only, as `pending`.
 - **No CIMA list is paginated.** Only Governance history is (50 a page). S07 therefore measured each list in full, which is stricter than the spec's "paginated list".
 - **S07 measures the server side:** the service call and turning its answer into JSON. It does not include the network or drawing the page. The page budgets of [47] (`e2e/zzzzzz-performance.e2e.ts`) cover drawing for the main pages, on the small demo data.
 - **A contract recorded on Contracts does not clear "No contract" on Providers.** The providers register reads the arrangement's own contract link ([97]); an agreement covering the arrangement ([98]) does not count. The gap stays visible, so nothing is hidden, but it is a false gap. Left for a follow-up; the journey does not assert either way.
@@ -78,6 +78,7 @@ Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed aft
   - R1 `6` became 5.1.3, and R1 `6.1.1` became 6.1.
   - R1 3.4 changed in substance: "Rule 5.4" became "Rule 6.3".
 - No catalog clause is unmapped. `src/lib/cima/traceability.test.ts` fails on any clause of any `docs/research/cima/catalog-*.csv` that has no row, directly or through the supersession map.
+- The 11 controls of the two [105] preview packs (7 in the draft for all regulated entities, 4 in the VASP draft) are in [traceability-proposals.csv](traceability-proposals.csv), each marked "Proposal, not in force". The same test fails if one is missing, or if a preview reference (`CIMA-R4…`) appears in the matrix of clauses in force.
 
 ## Source verification status
 
@@ -88,5 +89,5 @@ From [docs/research/cima/sources.md](../../research/cima/sources.md), retrieved 
   - The effective or commencement date of the Rule and the Statement of Guidance: neither document states one, so the catalogs leave it blank.
   - The "issued in 2020" history in the 2026 consultation papers.
   - Gazette publication, which is outside cima.ky.
-- **Drafts, not in force:** the October 2026 consultation drafts (a consolidated cybersecurity and incident reporting Rule and Statement of Guidance, and a VASP supplement). Their comment period closed on 10 November 2026. No final text or commencement date had been published on 2026-12-05. They are not in the catalogs, and nothing in the app treats them as in force.
+- **Drafts, not in force:** the October 2026 consultation drafts (a consolidated cybersecurity and incident reporting Rule and Statement of Guidance, and a VASP supplement). Their comment period closed on 10 November 2026. No final text or commencement date had been published on 2026-12-05. They are not in the catalogs. [105] loads them only as preview packs, whose controls start `CIMA-R4`, never count in readiness and are never published, so nothing in the app treats them as in force.
 - `obligation_type` in the catalogs is a first pass that a person still needs to review (sources.md lists the borderline rows).

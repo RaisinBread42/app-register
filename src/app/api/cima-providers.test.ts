@@ -21,9 +21,10 @@ import {
 import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
 import {parseCsv} from '@/lib/csv';
 import {newId} from '@/lib/db/ids';
-import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, people, workspaces} from '@/lib/db/schema';
+import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, legalEntities, people, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createArrangement, createProvider} from '@/lib/services/cima-providers';
 import {loadDemoData, removeDemoData} from '@/lib/services/onboarding';
 import {listLeavers, personFootprint} from '@/lib/services/leavers';
 import {createPerson, updatePerson} from '@/lib/services/people';
@@ -418,21 +419,22 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(detail).toContain(leaverId);
   });
 
-  it('removing demo data succeeds when a demo person owns a real arrangement: the arrangement stays, with no owner, and shows that as a gap', async () => {
-    // Demo data goes into an empty register, so clear the fixtures' apps and people first.
+  it('removing demo data succeeds when a demo person owns an arrangement: [107] demo data loads only into a workspace with no legal entity, so the arrangement is on a demo entity and goes with it', async () => {
+    // Demo data goes into an empty register, so clear the fixtures' apps, people and [107] legal entity first.
+    await t.db.delete(legalEntities).where(eq(legalEntities.workspaceId, workspaceA));
     await t.db.delete(apps).where(eq(apps.workspaceId, workspaceA));
     await t.db.delete(people).where(eq(people.workspaceId, workspaceA));
     await loadDemoData(t.db, workspaceA, '2026-11-29');
     const [demoPerson] = await t.db.select({id: people.id}).from(people).where(eq(people.workspaceId, workspaceA)).limit(1);
-    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
-    const arrangement = await completeDueDiligence((await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id})).id);
-    expect(arrangement.gaps).toEqual([]);
+    const [demoEntity] = await t.db.select({id: legalEntities.id}).from(legalEntities).where(eq(legalEntities.workspaceId, workspaceA)).limit(1);
+    const tenantAdmin = {userId: null, isTenantAdmin: true};
+    const provider = await createProvider(t.db, workspaceA, demoEntity.id, {legalName: 'Northwind Cloud Ltd'}, SYSTEM_ACTOR, tenantAdmin);
+    const arrangement = await createArrangement(t.db, workspaceA, demoEntity.id, provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', ownerId: demoPerson.id}, SYSTEM_ACTOR, tenantAdmin);
 
     const {removed} = await removeDemoData(t.db, workspaceA);
     expect(removed.people).toBeGreaterThan(0);
-    const [kept] = (await register()).providers[0].arrangements;
-    expect(kept).toMatchObject({id: arrangement.id, service: 'Hosting', owner: null, gaps: [ARRANGEMENT_GAP.ownerMissing]});
-    expect(await t.db.select({ownerId: cimaArrangements.ownerId, workspaceId: cimaArrangements.workspaceId}).from(cimaArrangements)).toEqual([{ownerId: null, workspaceId: workspaceA}]);
+    expect(removed.legalEntities).toBeGreaterThan(0);
+    expect(await t.db.select({id: cimaArrangements.id}).from(cimaArrangements).where(eq(cimaArrangements.id, arrangement.id))).toEqual([]);
   });
 
   it("a leaver's open arrangements show in their footprint for hand-over, only to someone who may read the entity", async () => {

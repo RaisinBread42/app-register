@@ -83,52 +83,52 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
 
   // Onboard: the independent reviewer gets an account, the legal entity is added and the reviewer given their role.
   await page.goto('/settings?section=users');
-  await page.getByRole('button', {name: '+ Add user'}).click();
+  await page.getByRole('button', {name: '+ Add user', exact: true}).click();
   let dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: /^Name/}).fill(reviewerName);
   await dialog.getByRole('textbox', {name: /^Email/}).fill(reviewerEmail);
   await dialog.getByRole('textbox', {name: /^Starting password/}).fill(reviewerPassword);
-  await dialog.getByRole('button', {name: 'Add user'}).click();
+  await dialog.getByRole('button', {name: 'Add user', exact: true}).click();
   await expect(dialog).toBeHidden();
 
   const entity = `Harbour Point ${tag} Corporate Services Ltd`;
   await page.goto('/governance/cima');
-  await page.getByRole('button', {name: 'Add legal entity'}).click();
+  await page.getByRole('button', {name: 'Add legal entity', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Legal name'}).fill(entity);
   await choose(page, dialog, 'Licence type', 'Corporate services');
-  await dialog.getByRole('button', {name: 'Add legal entity'}).click();
+  await dialog.getByRole('button', {name: 'Add legal entity', exact: true}).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole('link', {name: entity}).click();
+  await page.getByRole('link', {name: entity, exact: true}).click();
   await expect(page.getByRole('heading', {level: 1, name: entity})).toBeVisible();
   const overview = page.url();
   await expectNoClaim(page);
 
   await tabLink(page, 'Settings').click();
-  await page.getByRole('button', {name: 'Give a role'}).click();
+  await page.getByRole('button', {name: 'Give a role', exact: true}).click();
   dialog = page.getByRole('dialog');
-  // A searchable Selector is a button that opens a list (add-archive.e2e.ts).
-  await dialog.getByRole('button', {name: /^Member/}).click();
+  // A searchable Selector is a button named by its label, its required marker and its value (add-archive.e2e.ts).
+  await dialog.getByRole('button', {name: 'Member Required Choose a member', exact: true}).click();
   await page.getByRole('option', {name: reviewerName}).click();
   // Each role option carries what the role may do, so it is matched by how its name starts.
   await dialog.getByRole('combobox', {name: 'Role'}).click();
   await page.getByRole('option', {name: /^Independent reviewer\b/}).click();
-  await dialog.getByRole('button', {name: 'Give role'}).click();
+  await dialog.getByRole('button', {name: 'Give role', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('table', {name: 'Roles on this legal entity'})).toContainText('Independent reviewer');
 
   // T01: the CIMA pack is loaded, its source mapping reviewed and published; nothing is verified yet, and readiness says so.
   await page.goto(`${overview}/controls`);
-  await page.getByRole('button', {name: `Load ${PACK}`}).click();
+  await page.getByRole('button', {name: `Load ${PACK}`, exact: true}).click();
   await expect(page.getByText('Not active until reviewed')).toBeVisible();
-  await page.getByRole('button', {name: 'Review source mapping'}).click();
+  await page.getByRole('button', {name: 'Review source mapping', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'What you checked'}).fill('Checked each clause against the April 2023 documents.');
-  await dialog.getByRole('button', {name: 'Mark as reviewed'}).click();
+  await dialog.getByRole('button', {name: 'Mark as reviewed', exact: true}).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', {name: 'Publish version 1'}).click();
+  await page.getByRole('button', {name: 'Publish version 1', exact: true}).click();
   dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', {name: 'Publish'}).click();
+  await dialog.getByRole('button', {name: 'Publish', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('First version: 118 controls')).toBeVisible();
   await page.goto(overview);
@@ -138,7 +138,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
 
   // T02: the apps come in from a CSV; the critical one without recovery objectives is a gap.
   await tabLink(page, 'Assets').click();
-  await page.getByRole('button', {name: 'Import from CSV'}).click();
+  await page.getByRole('button', {name: 'Import from CSV', exact: true}).click();
   dialog = page.getByRole('dialog', {name: 'Import assets'});
   const file = [
     'name,kind,criticality,owner_name,owner_email,rto_hours',
@@ -146,8 +146,8 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
     `Staff Directory ${tag},in_house,low,Sam Rivera ${tag},sam.${tag}@example.test,48`,
   ].join('\n');
   await dialog.locator('input[type=file]').setInputFiles({name: 'apps.csv', mimeType: 'text/csv', buffer: Buffer.from(file)});
-  await dialog.getByRole('button', {name: 'Check file'}).click();
-  await dialog.getByRole('button', {name: 'Import 2 rows'}).click();
+  await dialog.getByRole('button', {name: 'Check file', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Import 2 rows', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('row').filter({hasText: portal})).toContainText('Critical, without RTO and RPO');
   await expect(page.getByRole('heading', {level: 2, name: '2 assets have gaps, of 2'})).toBeVisible();
@@ -155,40 +155,40 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
 
   // T03: a provider the portal relies on, and a material arrangement that shows what it lacks.
   await tabLink(page, 'Providers').click();
-  await page.getByRole('button', {name: 'Add provider'}).click();
+  await page.getByRole('button', {name: 'Add provider', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Legal name'}).fill(provider);
-  // A multi-selector's trigger is a button named by its label.
-  await dialog.getByRole('button', {name: 'Applications that rely on it'}).click();
+  // A searchable multi-selector's trigger is a button named by its label and its optional marker.
+  await dialog.getByRole('button', {name: 'Applications that rely on it Optional', exact: true}).click();
   await page.getByRole('option', {name: portal}).click();
   await dialog.getByRole('textbox', {name: 'Legal name'}).click();
-  await dialog.getByRole('button', {name: 'Add provider'}).click();
+  await dialog.getByRole('button', {name: 'Add provider', exact: true}).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole('link', {name: provider}).first().click();
-  await page.getByRole('button', {name: 'Add arrangement'}).click();
+  await page.getByRole('link', {name: provider, exact: true}).first().click();
+  await page.getByRole('button', {name: 'Add arrangement', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Service'}).fill(SERVICE);
   await choose(page, dialog, 'Materiality', 'Material');
   await dialog.getByRole('textbox', {name: 'Why'}).fill('Holds client data');
-  await dialog.getByRole('button', {name: 'Add arrangement'}).click();
+  await dialog.getByRole('button', {name: 'Add arrangement', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('No contract, Due diligence not complete')).toBeVisible();
 
   // T04: the contract with that provider, covering the arrangement: its notice deadline comes first.
   await tabLink(page, 'Contracts').click();
-  await page.getByRole('button', {name: 'Add agreement'}).click();
+  await page.getByRole('button', {name: 'Add agreement', exact: true}).click();
   dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', {name: /^Provider/}).click();
+  await dialog.getByRole('button', {name: 'Provider Required Select…', exact: true}).click();
   await page.getByRole('option', {name: provider}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).fill('Stratus master services agreement');
   // Without a search box, a multi-selector's trigger is a combobox.
-  await dialog.getByRole('combobox', {name: /^Arrangements it covers/}).click();
+  await dialog.getByRole('combobox', {name: 'Arrangements it covers Optional', exact: true}).click();
   await page.getByRole('option', {name: SERVICE}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).click();
   await typeInto(page, dateField(dialog, 'Ends or renews'), '2027-12-31');
   await dialog.getByRole('spinbutton', {name: /Notice period \(days\)/}).fill('60');
   await page.keyboard.press('Tab');
-  await dialog.getByRole('button', {name: 'Add agreement'}).click();
+  await dialog.getByRole('button', {name: 'Add agreement', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', {level: 2, name: 'Next notice deadline: 1 Nov 2027, Stratus master services agreement'})).toBeVisible();
   // Back on the providers, the arrangement's due diligence is still a gap.
@@ -198,7 +198,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
 
   // T05: a risk scored 4 × 5; with no approved tolerance, that stays a gap.
   await tabLink(page, 'Risks').click();
-  await page.getByRole('button', {name: 'Add risk'}).click();
+  await page.getByRole('button', {name: 'Add risk', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Risk'}).fill('Single cloud region for client records');
   await choose(page, dialog, 'Inherent likelihood', '4');
@@ -206,7 +206,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await choose(page, dialog, 'Residual likelihood', '4');
   await choose(page, dialog, 'Residual impact', '4');
   await choose(page, dialog, 'Treatment', 'Mitigate');
-  await dialog.getByRole('button', {name: 'Add risk'}).click();
+  await dialog.getByRole('button', {name: 'Add risk', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('cell', {name: '4 × 5 = 20'})).toBeVisible();
   await expect(page.getByText('No approved risk tolerance', {exact: true})).toBeVisible();
@@ -215,28 +215,28 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   // T10: evidence for Rule 6.5.1 as a link, and a synthetic file that waits for its malware scan (no scanner here).
   const nextYear = new Date(Date.now() + 365 * DAY_MS).toISOString().slice(0, 10);
   await page.goto(`${overview}/evidence`);
-  await page.getByRole('button', {name: 'Add evidence'}).click();
+  await page.getByRole('button', {name: 'Add evidence', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Title'}).fill(EVIDENCE);
-  await dialog.getByRole('button', {name: 'Controls it is evidence for'}).click();
+  await dialog.getByRole('button', {name: 'Controls it is evidence for', exact: true}).click();
   await page.getByRole('combobox', {name: 'Search options'}).fill('6.5.1');
   await page.getByRole('option', {name: /^Rule 6\.5\.1 ·/}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).click();
   await dialog.getByRole('textbox', {name: 'Link'}).fill('https://docs.example.test/outsourcing-review-2026');
   await typeInto(page, dateField(dialog, 'Expires on'), nextYear);
-  await dialog.getByRole('button', {name: 'Add evidence'}).click();
+  await dialog.getByRole('button', {name: 'Add evidence', exact: true}).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', {name: 'Add evidence'}).click();
+  await page.getByRole('button', {name: 'Add evidence', exact: true}).click();
   dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', {name: 'Title'}).fill(FILE_EVIDENCE);
-  await dialog.getByRole('button', {name: 'Controls it is evidence for'}).click();
+  await dialog.getByRole('button', {name: 'Controls it is evidence for', exact: true}).click();
   await page.getByRole('combobox', {name: 'Search options'}).fill('6.5.1');
   await page.getByRole('option', {name: /^Rule 6\.5\.1 ·/}).click();
   await dialog.getByRole('textbox', {name: 'Title'}).click();
   await dialog.getByRole('radio', {name: /^A file/}).click();
   await dialog.locator('input[type=file]').setInputFiles({name: 'restore-test.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic demo file: restore of the client portal took 5 hours (fictional)\n')});
   await typeInto(page, dateField(dialog, 'Expires on'), nextYear);
-  await dialog.getByRole('button', {name: 'Add evidence'}).click();
+  await dialog.getByRole('button', {name: 'Add evidence', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('row').filter({hasText: FILE_EVIDENCE}).getByText('Waiting for malware scan')).toBeVisible();
   await expect(page.getByRole('row').filter({hasText: EVIDENCE}).getByText('Awaiting review')).toBeVisible();
@@ -247,14 +247,15 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await reviewer.goto('/sign-in');
   await reviewer.getByRole('textbox', {name: /^Email/}).fill(reviewerEmail);
   await reviewer.getByRole('textbox', {name: /^Password/}).fill(reviewerPassword);
-  await reviewer.getByRole('button', {name: 'Sign in'}).click();
+  await reviewer.getByRole('button', {name: 'Sign in', exact: true}).click();
   await expect(reviewer).not.toHaveURL(/\/sign-in/);
   await reviewer.goto(`${overview}/evidence`);
+  // An absence is checked by any button whose name holds the words, which is stricter than the full name.
   await expect(reviewer.getByRole('button', {name: 'Add evidence'})).toHaveCount(0);
-  await reviewer.getByRole('link', {name: EVIDENCE}).click();
+  await reviewer.getByRole('link', {name: EVIDENCE, exact: true}).click();
   const drawer = reviewer.getByRole('dialog', {name: EVIDENCE});
-  await drawer.getByRole('button', {name: 'Review version 1'}).click();
-  await reviewer.getByRole('dialog', {name: 'Review version 1'}).getByRole('button', {name: 'Mark as reviewed'}).click();
+  await drawer.getByRole('button', {name: 'Review version 1', exact: true}).click();
+  await reviewer.getByRole('dialog', {name: 'Review version 1'}).getByRole('button', {name: 'Mark as reviewed', exact: true}).click();
   await expect(drawer.getByText(new RegExp(`^${reviewerName}, `))).toBeVisible();
   await reviewer.keyboard.press('Escape');
 
@@ -265,13 +266,13 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await expect(preview.getByText('Draft: not approved')).toBeVisible();
   await expect(preview.getByText('Product-generated inspection aid, not an official CIMA form')).toBeVisible();
   await expectNoClaim(page);
-  await preview.getByRole('button', {name: 'Close'}).click();
-  await page.getByRole('button', {name: 'Generate snapshot'}).click();
+  await preview.getByRole('button', {name: 'Close', exact: true}).click();
+  await page.getByRole('button', {name: 'Generate snapshot', exact: true}).click();
   const snapshots = page.getByRole('table', {name: 'Report snapshots'});
   await expect(snapshots.getByRole('row').nth(1)).toContainText('Draft');
   await expect(snapshots.getByRole('button', {name: 'Approve'})).toHaveCount(0);
   await reviewer.goto(`${overview}/reports`);
-  await reviewer.getByRole('table', {name: 'Report snapshots'}).getByRole('button', {name: 'Approve'}).click();
+  await reviewer.getByRole('table', {name: 'Report snapshots'}).getByRole('button', {name: 'Approve', exact: true}).click();
   await expect(reviewer.getByRole('table', {name: 'Report snapshots'}).getByRole('row').nth(1)).toContainText(`${reviewerName}, `);
   await reviewer.context().close();
   await page.reload();
@@ -287,7 +288,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
 
   // T09: an incident after the snapshot, potentially material: notify now.
   await tabLink(page, 'Incidents').click();
-  await page.getByRole('button', {name: 'Record an incident'}).click();
+  await page.getByRole('button', {name: 'Record an incident', exact: true}).click();
   dialog = page.getByRole('dialog');
   const yesterday = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
   await dialog.getByRole('textbox', {name: 'Title'}).fill(INCIDENT);
@@ -295,7 +296,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await typeInto(page, timeField(dialog), '09:00');
   await choose(page, dialog, 'Severity', 'High');
   await choose(page, dialog, 'Materiality', 'Potentially material');
-  await dialog.getByRole('button', {name: 'Record incident'}).click();
+  await dialog.getByRole('button', {name: 'Record incident', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText(`Notify now: ${INCIDENT}`)).toBeVisible();
   await expectNoClaim(page);
@@ -304,7 +305,7 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await tabLink(page, 'Reports').click();
   const [again] = await Promise.all([page.waitForEvent('download'), snapshots.getByRole('button', {name: 'ZIP', exact: true}).click()]);
   expect(await verifiedManifest(again)).toEqual(approved);
-  const [current] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name: 'Export ZIP'}).click()]);
+  const [current] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name: 'Export ZIP', exact: true}).click()]);
   expect(incidentRecords(await verifiedManifest(current))).toBe('1');
 
   // The Overview at the end: the incident and the gaps come first, and nothing claims readiness.

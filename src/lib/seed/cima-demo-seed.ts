@@ -41,7 +41,8 @@ import {createLegalEntity, type EntityCaller} from '@/lib/services/legal-entitie
  * [107] The fictional CIMA demo (spec §6, AC1), loaded with the rest of the demo data (demo-seed.ts): a Cayman corporate
  * services entity with two critical apps and one internal app, a cloud provider with a material outsourced service, an
  * incomplete contract, an overdue assessment, a failed restore test, an expired evidence item and a potentially
- * material incident, beside a private fund profile that the cybersecurity pack does not apply to. Every name is made up
+ * material incident, beside a private fund profile that the cybersecurity pack does not apply to and [105] a VASP with
+ * the VASP profile. The October 2026 drafts are loaded only as previews, never as in force. Every name is made up
  * and the one evidence file is a line of synthetic text. Removing the demo data removes all of it (onboarding.ts).
  *
  * The seed acts as a tenant admin through the services wherever a script may act. What only a signed-in person may do
@@ -52,6 +53,8 @@ import {createLegalEntity, type EntityCaller} from '@/lib/services/legal-entitie
 
 export const DEMO_CIMA_ENTITY_NAME = 'Harbour Point Corporate Services Ltd';
 export const DEMO_PRIVATE_FUND_NAME = 'Coral Bay Private Fund LP';
+/** [105] A virtual asset service provider: the entity the VASP profile (a preview of a draft, not in force) is for. */
+export const DEMO_VASP_NAME = 'Seagrape Digital Assets Ltd';
 export const DEMO_CLOUD_PROVIDER_NAME = 'Stratus Cloud Services Ltd';
 /** The entity's apps, from DEMO_APPS: two critical apps and one internal app. */
 export const DEMO_CIMA_APPS = {portal: 'Northwind Portal', vault: 'Client Records Vault', internal: 'Staff Directory'} as const;
@@ -108,7 +111,23 @@ export async function seedCimaDemoData(db: AppDatabase, workspaceId: string, dem
     await createLegalEntity(db, workspaceId, {legalName: DEMO_PRIVATE_FUND_NAME, licenceType: LICENCE_TYPE.privateFund, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.low}, actor, null, now);
     entitiesCreated += 1;
   }
+  if (!(await hasEntity(db, workspaceId, DEMO_VASP_NAME))) {
+    await seedVasp(db, workspaceId, actor, now);
+    entitiesCreated += 1;
+  }
   return {entitiesCreated};
+}
+
+/**
+ * [105] The VASP: the in-force pack, and beside it the two October 2026 drafts as previews (the draft for every regulated
+ * entity and the VASP profile that supplements it). Each is loaded, not reviewed: a proposal, not in force, so it shows
+ * under its draft watermark and never counts in readiness or a report.
+ */
+async function seedVasp(db: AppDatabase, workspaceId: string, actor: Actor, now: Date): Promise<void> {
+  const entity = await createLegalEntity(db, workspaceId, {legalName: DEMO_VASP_NAME, licenceType: LICENCE_TYPE.vasp, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.high}, actor, null, now);
+  for (const packKey of [PACK_KEY.cimaCyber2023, PACK_KEY.cimaCyberProposal2026, PACK_KEY.cimaVaspProposal2026]) {
+    await loadControlPack(db, workspaceId, entity.id, {packKey}, actor, TENANT_ADMIN, now);
+  }
 }
 
 async function hasEntity(db: AppDatabase, workspaceId: string, legalName: string): Promise<boolean> {
@@ -142,8 +161,10 @@ async function seedCorporateServices(db: AppDatabase, workspaceId: string, {appI
   );
   const entityId = entity.id;
   const today = todayIn(DEFAULT_ENTITY_TIME_ZONE, now);
-  // Loaded, not reviewed: a person checks the source mapping before it is published (C4).
+  // Loaded, not reviewed: a person checks the source mapping before it is published (C4). [105] The October 2026 draft
+  // for every regulated entity is loaded beside it as a preview: a proposal, not in force.
   await loadControlPack(db, workspaceId, entityId, {packKey: PACK_KEY.cimaCyber2023}, actor, TENANT_ADMIN, now);
+  await loadControlPack(db, workspaceId, entityId, {packKey: PACK_KEY.cimaCyberProposal2026}, actor, TENANT_ADMIN, now);
 
   const portal = await linkEntityAsset(
     db,

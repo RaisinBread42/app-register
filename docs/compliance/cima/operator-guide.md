@@ -13,7 +13,10 @@ App Register helps an entity keep its own records for the CIMA cybersecurity Rul
   - an overdue annual assessment and a failed restore test (5 hours against a 4-hour RTO);
   - an expired evidence item, a synthetic file waiting for its malware scan, and a potentially material incident found yesterday.
 - **Coral Bay Private Fund LP**, a private fund. The cybersecurity instruments exclude private funds (footnote 1 to clause 3.1), so the pack does not apply to it.
+- **Seagrape Digital Assets Ltd**, a virtual asset service provider (VASP), with the CIMA pack and both [105] preview packs: the October 2026 draft for all regulated entities and the VASP profile.
+- Harbour Point also has the preview of the draft for all regulated entities.
 - The control pack is loaded but **not reviewed or published**: its source mapping stays a gap for a real person to check.
+- A preview pack is a **proposal, not in force**: its title says so, its controls start `CIMA-R4`, and it never counts in readiness or makes a deadline.
 - A second workspace, **Lagoon Demo Tenant**, holds the same demo, so tenant isolation can be checked against real-looking records (S01).
 
 **Loading it.**
@@ -76,5 +79,6 @@ See [migration-notes.md](migration-notes.md). In short:
 
 - [traceability.csv](traceability.csv) maps every clause of the current Rule and Statement of Guidance to a feature, its tests and how it is covered: in the app, by outside evidence, not applicable, or `pending` (each entity decides; the app shows it as a gap until someone does).
 - [r1-supersession.csv](r1-supersession.csv) maps the earlier Rule upload to the current text.
+- [traceability-proposals.csv](traceability-proposals.csv) lists every control of the [105] preview packs, each marked "Proposal, not in force". They are kept apart from the clauses in force.
 - [spec-tests.csv](spec-tests.csv) maps every spec test (T01–T13, S01–S07) to its tests.
-- `src/lib/cima/traceability.test.ts` fails on any clause or spec test that is unmapped, and on any test file that is listed but missing.
+- `src/lib/cima/traceability.test.ts` fails on any clause, preview control or spec test that is unmapped, and on any test file that is listed but missing.

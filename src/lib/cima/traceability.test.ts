@@ -1,9 +1,21 @@
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, expect, it} from 'vitest';
-import {CADENCE_POLICY, CONTROL_CADENCES, CONTROL_COVERAGE, CONTROL_COVERAGES, SPEC_FEATURE_IDS, SPEC_TEST_IDS, SPEC_TEST_STATUS, SPEC_TEST_STATUSES} from '@/lib/constants';
+import {
+  CADENCE_POLICY,
+  CONTROL_CADENCES,
+  CONTROL_COVERAGE,
+  CONTROL_COVERAGES,
+  PROPOSAL_CONTROL_REF_PREFIX,
+  PROPOSAL_TITLE_PREFIX,
+  SPEC_FEATURE_IDS,
+  SPEC_TEST_IDS,
+  SPEC_TEST_STATUS,
+  SPEC_TEST_STATUSES,
+} from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
 import {CIMA_CYBER_2023} from './packs';
+import {PROPOSAL_2026_CONTROLS, VASP_PROPOSAL_2026_CONTROLS} from './proposals-2026';
 import {hasSourceMetadata, hasTests} from './readiness';
 
 /** [94] AC1, AC7: the CIMA pack is the catalog, one control per clause, and the traceability matrix covers every clause. */
@@ -127,6 +139,8 @@ const allCatalogs = readdirSync(path.join(process.cwd(), CATALOG_FOLDER))
   .flatMap((file) => read(`${CATALOG_FOLDER}/${file}`).map((row): Record<string, string> => ({...row, file})));
 const supersession = read('docs/compliance/cima/r1-supersession.csv');
 const specTests = read('docs/compliance/cima/spec-tests.csv');
+/** [105] The preview packs' controls: drafts, so they have their own matrix and never sit beside a clause in force. */
+const proposalMatrix = read('docs/compliance/cima/traceability-proposals.csv');
 const paths = (cell: string) => cell.split(' ').filter((file) => file !== '');
 const mentions = (file: string, words: string[]) => words.some((word) => new RegExp(`(\\b${word}\\b|\\[${word}\\])`).test(readFileSync(path.join(process.cwd(), file), 'utf8')));
 
@@ -166,6 +180,26 @@ describe('[107] CIMA traceability: every catalog clause and spec test', () => {
         expect(row.note.trim(), row.test_id).not.toBe('');
       }
     }
+  });
+
+  it('AC4, T13: every [105] preview control is in the proposals matrix, marked "proposal, not in force", and none is in the matrix of clauses in force', () => {
+    const previews = [...PROPOSAL_2026_CONTROLS, ...VASP_PROPOSAL_2026_CONTROLS];
+    expect(proposalMatrix.map((row) => row.control_id)).toEqual(previews.map((control) => control.controlRef));
+    previews.forEach((control, index) => {
+      expect(control.controlRef.startsWith(PROPOSAL_CONTROL_REF_PREFIX), control.controlRef).toBe(true);
+      expect(proposalMatrix[index]).toEqual({
+        source_id: control.sourceId,
+        clause_ref: control.clauseRef,
+        control_id: control.controlRef,
+        clause_heading: control.clauseHeading,
+        feature_id: control.featureId,
+        test_ids: control.testIds.join(' '),
+        evidence_type: control.requiredEvidence,
+        coverage: control.coverage,
+        status: PROPOSAL_TITLE_PREFIX,
+      });
+    });
+    expect(matrix.filter((row) => row.control_id.startsWith(PROPOSAL_CONTROL_REF_PREFIX))).toEqual([]);
   });
 
   it('edge: the check catches a new clause nobody mapped, and a superseded clause whose replacement is not mapped', () => {

@@ -15,6 +15,8 @@ import {
   LICENCE_TYPE,
   NOTIFICATION_CLOCK,
   PACK_KEY,
+  PROPOSAL_CONTROL_REF_PREFIX,
+  PROPOSAL_TITLE_PREFIX,
 } from '@/lib/constants';
 import {todayIn} from '@/lib/contract-dates';
 import {legalEntities, evidenceVersions, workspaces} from '@/lib/db/schema';
@@ -27,11 +29,11 @@ import {continuityRegister} from '@/lib/services/cima-continuity';
 import {listEvidence} from '@/lib/services/cima-evidence';
 import {listIncidents} from '@/lib/services/cima-incidents';
 import {providerRegister} from '@/lib/services/cima-providers';
-import {loadControlPack} from '@/lib/services/control-packs';
+import {listEntityControls, loadControlPack} from '@/lib/services/control-packs';
 import {listEntityAssets} from '@/lib/services/entity-assets';
 import {createLegalEntity, listLegalEntities} from '@/lib/services/legal-entities';
 import {loadDemoData, removeDemoData} from '@/lib/services/onboarding';
-import {DEMO_CIMA_APPS, DEMO_CIMA_ENTITY_NAME, DEMO_CLOUD_PROVIDER_NAME, DEMO_EXPIRED_EVIDENCE_TITLE, DEMO_FILE_EVIDENCE_TITLE, DEMO_MATERIAL_SERVICE, DEMO_PRIVATE_FUND_NAME} from './cima-demo-seed';
+import {DEMO_CIMA_APPS, DEMO_CIMA_ENTITY_NAME, DEMO_CLOUD_PROVIDER_NAME, DEMO_EXPIRED_EVIDENCE_TITLE, DEMO_FILE_EVIDENCE_TITLE, DEMO_MATERIAL_SERVICE, DEMO_PRIVATE_FUND_NAME, DEMO_VASP_NAME} from './cima-demo-seed';
 import {ensureDemoSecondTenant, seedDemoData} from './demo-seed';
 
 /** [107] The fictional CIMA demo (spec §6, AC1): what it holds, that a repeat adds nothing, and that the demo's removal takes it away. */
@@ -42,17 +44,17 @@ const ADMIN = {userId: null, isTenantAdmin: true};
 async function entitiesOf(db: Awaited<ReturnType<typeof createTestDb>>['db'], workspaceId: string) {
   const entities = await listLegalEntities(db, workspaceId, ADMIN);
   const byName = (name: string) => entities.find((entity) => entity.legalName === name)!;
-  return {entities, corporate: byName(DEMO_CIMA_ENTITY_NAME), fund: byName(DEMO_PRIVATE_FUND_NAME)};
+  return {entities, corporate: byName(DEMO_CIMA_ENTITY_NAME), fund: byName(DEMO_PRIVATE_FUND_NAME), vasp: byName(DEMO_VASP_NAME)};
 }
 
 describe('[107] CIMA demo seed', () => {
-  it('AC1: the seed holds a corporate services entity with two critical apps and one internal app, a cloud provider with a material service, an incomplete contract, an overdue assessment, a failed restore test, an expired evidence item, a potentially material incident, a private fund profile and a second tenant, with synthetic files only', async () => {
+  it('AC1: the seed holds a corporate services entity with two critical apps and one internal app, a cloud provider with a material service, an incomplete contract, an overdue assessment, a failed restore test, an expired evidence item, a potentially material incident, a private fund profile, [105] a VASP with the VASP profile, and a second tenant, with synthetic files only', async () => {
     const t = await createTestDb();
     const now = new Date();
     await seedDemoData(t.db, t.workspaceId, TODAY, now);
     const secondTenant = await ensureDemoSecondTenant(t.db);
     await seedDemoData(t.db, secondTenant, TODAY, now);
-    const {corporate, fund} = await entitiesOf(t.db, t.workspaceId);
+    const {corporate, fund, vasp} = await entitiesOf(t.db, t.workspaceId);
     const entityId = corporate.id;
     expect(corporate).toMatchObject({licenceType: LICENCE_TYPE.corporateServices, timeZone: DEFAULT_ENTITY_TIME_ZONE});
 
@@ -104,9 +106,24 @@ describe('[107] CIMA demo seed', () => {
     expect(fund.licenceType).toBe(LICENCE_TYPE.privateFund);
     await expect(loadControlPack(t.db, t.workspaceId, fund.id, {packKey: PACK_KEY.cimaCyber2023}, DEMO_ACTOR, ADMIN)).rejects.toThrow(/does not apply to this entity's licence/);
 
+    // [105] The October 2026 drafts are loaded only as previews, never in force: the draft for every regulated entity
+    // beside the corporate services entity's pack, and for the VASP also the VASP profile.
+    const packsOf = async (entityId: string) => {
+      const view = await listEntityControls(t.db, t.workspaceId, entityId);
+      return {view, keys: view.packs.map((pack) => [pack.packKey, pack.isPreview]).sort()};
+    };
+    expect((await packsOf(entityId)).keys).toEqual([[PACK_KEY.cimaCyber2023, false], [PACK_KEY.cimaCyberProposal2026, true]].sort());
+    const vaspPacks = await packsOf(vasp.id);
+    expect(vasp.licenceType).toBe(LICENCE_TYPE.vasp);
+    expect(vaspPacks.keys).toEqual([[PACK_KEY.cimaCyber2023, false], [PACK_KEY.cimaCyberProposal2026, true], [PACK_KEY.cimaVaspProposal2026, true]].sort());
+    const previews = vaspPacks.view.controls.filter((control) => control.isPreview);
+    expect(previews.length).toBeGreaterThan(0);
+    expect(previews.every((control) => control.controlRef.startsWith(PROPOSAL_CONTROL_REF_PREFIX))).toBe(true);
+    expect(vaspPacks.view.packs.filter((pack) => pack.isPreview).every((pack) => pack.title.startsWith(PROPOSAL_TITLE_PREFIX))).toBe(true);
+
     // The second tenant holds its own entities; neither tenant lists the other's.
     const second = await entitiesOf(t.db, secondTenant);
-    expect(second.entities).toHaveLength(2);
+    expect(second.entities).toHaveLength(3);
     expect(second.entities.map((entity) => entity.id)).not.toContain(entityId);
     const [{n: tenants}] = await t.db.select({n: count()}).from(workspaces);
     expect(tenants).toBe(2);
@@ -115,7 +132,7 @@ describe('[107] CIMA demo seed', () => {
   it('edge: seeding again adds nothing, and the entities keep their ids', async () => {
     const t = await createTestDb();
     const first = await seedDemoData(t.db, t.workspaceId, TODAY);
-    expect(first.entitiesCreated).toBe(2);
+    expect(first.entitiesCreated).toBe(3);
     const before = (await entitiesOf(t.db, t.workspaceId)).entities.map((entity) => entity.id).sort();
     const again = await seedDemoData(t.db, t.workspaceId, TODAY);
     expect(again).toMatchObject({appsCreated: 0, entitiesCreated: 0});
@@ -125,9 +142,9 @@ describe('[107] CIMA demo seed', () => {
   it('edge: removing the demo data removes its legal entities and everything recorded on them', async () => {
     const t = await createTestDb();
     await loadDemoData(t.db, t.workspaceId, TODAY);
-    expect((await listLegalEntities(t.db, t.workspaceId, ADMIN)).length).toBe(2);
+    expect((await listLegalEntities(t.db, t.workspaceId, ADMIN)).length).toBe(3);
     const {removed} = await removeDemoData(t.db, t.workspaceId);
-    expect(removed.legalEntities).toBe(2);
+    expect(removed.legalEntities).toBe(3);
     expect(await t.db.select().from(legalEntities).where(eq(legalEntities.workspaceId, t.workspaceId))).toEqual([]);
     // Nothing recorded on them is left behind: every CIMA table that names an entity is empty for the workspace.
     const leftovers = await t.client.query<{table_name: string}>(

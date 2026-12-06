@@ -4,7 +4,7 @@ What the CIMA work changes in the database, how it was tested on an existing reg
 
 ## The CIMA migrations
 
-Thirteen migrations, `0041_cima_entities` to `0053_cima_calendar`, add the CIMA module. Each has a hand-written inverse in `drizzle/rollback/<tag>.down.sql`.
+Fourteen migrations, `0041_cima_entities` to `0054_cima_proposals`, add the CIMA module. Each has a hand-written inverse in `drizzle/rollback/<tag>.down.sql`.
 
 | Migration | MVP issue | Adds (tables) |
 | --- | --- | --- |
@@ -21,15 +21,16 @@ Thirteen migrations, `0041_cima_entities` to `0053_cima_calendar`, add the CIMA 
 | `0051_cima_assessments` | [101] | Assessments, schedules, people, documents, attestations and board decisions and actions (8) |
 | `0052_cima_reports` | [106] | Report snapshots, their frozen files, owners, cited evidence and download links (5) |
 | `0053_cima_calendar` | [102] | Calendar tasks, reminders and reminder offsets (3) |
+| `0054_cima_proposals` | [105] | No table. Two columns on pack changes (the decision a publish carried over, and whether it cleared an approval), and a wider pack-key check that also allows the two preview packs |
 
 All of them are additive (CLAUDE.md, hard rules):
 - They only create tables, indexes and keys.
 - On tables that existed before CIMA they do one thing: replace an allow-list check with a wider one. These are the audit actions and subjects, the idempotency resource kinds, and the application kinds in `0042`. A wider list accepts every row the old one did.
-- No migration adds a column to a table that existed before, drops or renames anything, or updates or deletes a row.
+- No migration adds a column to a table that existed before CIMA, drops or renames anything, or updates or deletes a row. `0054` adds two columns to a CIMA table (`pack_changes`, from `0043`): one nullable, one with a default.
 
 ## How it was tested on an existing register (S04)
 
-- **Unit test, every pull request:** `src/lib/db/cima-migration-fixture.test.ts`. It builds a pre-CIMA register in PGlite at migration `0040`: people, a critical application, an archived one and three relationships. It then applies `0041`–`0053` and checks:
+- **Unit test, every pull request:** `src/lib/db/cima-migration-fixture.test.ts`. It builds a pre-CIMA register in PGlite at migration `0040`: people, a critical application, an archived one and three relationships. It then applies `0041`–`0054` and checks:
   - every row of every pre-CIMA table is unchanged, with the same ids;
   - the relationships list returns the same ids for each application;
   - a new legal entity can link the existing applications, and the archived one is refused.
