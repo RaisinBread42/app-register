@@ -1,5 +1,5 @@
--- Hand-written inverse of drizzle/0048_cima_continuity.sql. Run by hand (psql -f), never in UAT without a backup.
--- Roll back newest first: run this before 0047_cima_contracts's rollback (0047_cima_contracts.down.sql).
+-- Hand-written inverse of drizzle/0049_cima_continuity.sql. Run by hand (psql -f), never in UAT without a backup.
+-- Roll back newest first: run this before 0048_cima_risks's rollback (0048_cima_risks.down.sql).
 -- [104] Drops the continuity plans, their linked apps and providers, the recovery exercises with their recorded results,
 -- and the exit tasks of outsourcing arrangements: their rows are lost, so export the workspace first. Evidence, assets,
 -- providers and arrangements are kept. Audit events are append-only and kept: the [104] actions and subjects stay
@@ -12,9 +12,9 @@ DROP TABLE IF EXISTS "continuity_plan_providers";
 DROP TABLE IF EXISTS "continuity_plan_assets";
 DROP TABLE IF EXISTS "continuity_plans";
 
--- Forget the migration (hash = sha256 of 0048_cima_continuity.sql)
+-- Forget the migration (hash = sha256 of 0049_cima_continuity.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'ec3a37c801c342612081d66273ddb16398aea39836c5311eb5a7e19ba59b85bc';
+WHERE "hash" = '05e7cc95af1ef2dd2e4b29304314aded71635cde5313312d6114708e12efa505';
 
 COMMIT;

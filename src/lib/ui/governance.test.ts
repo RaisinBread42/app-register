@@ -211,8 +211,8 @@ describe('[78] what needs a decision, by owner', () => {
 
   it('[79] AC6: a person who left with access still to remove is an item needing a decision, under "No owner", linked to their leaver checklist', () => {
     const leavers = [
-      {id: 'lee', name: 'Lee Leaver', leftOn: '2026-11-20', owns: 0, backs: 0, activeAccess: 2, openNotices: 0, arrangements: 0, agreements: 0, obligations: 0},
-      {id: 'kim', name: 'Kim Done', leftOn: '2026-11-01', owns: 1, backs: 0, activeAccess: 0, openNotices: 0, arrangements: 0, agreements: 0, obligations: 0},
+      {id: 'lee', name: 'Lee Leaver', leftOn: '2026-11-20', owns: 0, backs: 0, activeAccess: 2, openNotices: 0, arrangements: 0, risks: 0, agreements: 0, obligations: 0},
+      {id: 'kim', name: 'Kim Done', leftOn: '2026-11-01', owns: 1, backs: 0, activeAccess: 0, openNotices: 0, arrangements: 0, risks: 0, agreements: 0, obligations: 0},
     ];
     const groups = decisionsByOwner([app('Fine')], ACTIVE, [], TODAY, leavers);
     expect(groups).toEqual([

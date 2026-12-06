@@ -40,6 +40,9 @@ import {
   type AgreementTerms,
   type ClauseInput,
   type ObligationInput,
+  type DueDiligenceCheckInput,
+  type RiskInput,
+  type RiskPolicyInput,
   type AssetFactsInput,
   type EntityControlInput,
   type StatusChangeInput,
@@ -800,9 +803,23 @@ export async function terminateArrangementAction(
   return result;
 }
 
+/** [99] Records one area of an arrangement's due diligence. */
+export async function recordDueDiligenceCheckAction(idempotencyKey: string, entityId: string, arrangementId: string, input: DueDiligenceCheckInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().recordDueDiligenceCheck(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
 /** [98] Records a contract agreement with one of the entity's providers, with its first version of the terms. */
 export async function createAgreementAction(idempotencyKey: string, entityId: string, input: AgreementInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().createAgreement(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Marks an arrangement's due diligence reviewed, once every area is recorded; the next review follows the policy. */
+export async function reviewDueDiligenceAction(idempotencyKey: string, entityId: string, arrangementId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().reviewDueDiligence(idempotencyKey, entityId, arrangementId));
   refreshCima();
   return result;
 }
@@ -814,9 +831,23 @@ export async function updateAgreementAction(idempotencyKey: string, entityId: st
   return result;
 }
 
+/** [99] Asks for an exception to an arrangement's due diligence, until a date. Someone else approves it. */
+export async function requestDueDiligenceExceptionAction(idempotencyKey: string, entityId: string, arrangementId: string, input: {reason: string; expiresOn: string | null}): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().requestDueDiligenceException(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
 /** [98] Records a new version of an agreement's terms; the earlier version and its clause review stay as they were. */
 export async function addAgreementVersionAction(idempotencyKey: string, entityId: string, agreementId: string, input: Partial<AgreementTerms>): Promise<ActionResult> {
   const result = await runAction(() => apiClient().addAgreementVersion(idempotencyKey, entityId, agreementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Approves someone else's exception to an arrangement's due diligence. */
+export async function approveDueDiligenceExceptionAction(idempotencyKey: string, entityId: string, arrangementId: string, exceptionId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveDueDiligenceException(idempotencyKey, entityId, arrangementId, exceptionId));
   refreshCima();
   return result;
 }
@@ -828,9 +859,23 @@ export async function recordClauseAction(idempotencyKey: string, entityId: strin
   return result;
 }
 
+/** [99] Adds a risk to a legal entity's risk register. */
+export async function createRiskAction(idempotencyKey: string, entityId: string, input: RiskInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createRisk(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
 /** [98] A person approves a clause someone else recorded, such as an AI extraction. */
 export async function approveClauseAction(idempotencyKey: string, entityId: string, clauseId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().approveClause(idempotencyKey, entityId, clauseId));
+  refreshCima();
+  return result;
+}
+
+/** [99] Changes a risk; a changed assessment needs approving again. */
+export async function updateRiskAction(idempotencyKey: string, entityId: string, riskId: string, input: Partial<RiskInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateRisk(idempotencyKey, entityId, riskId, input));
   refreshCima();
   return result;
 }
@@ -842,9 +887,23 @@ export async function addObligationAction(idempotencyKey: string, entityId: stri
   return result;
 }
 
+/** [99] Approves someone else's risk assessment. */
+export async function approveRiskAction(idempotencyKey: string, entityId: string, riskId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().approveRisk(idempotencyKey, entityId, riskId));
+  refreshCima();
+  return result;
+}
+
 /** [98] Changes an open obligation, or marks it met. */
 export async function updateObligationAction(idempotencyKey: string, entityId: string, obligationId: string, input: ObligationInput): Promise<ActionResult> {
   const result = await runAction(() => apiClient().updateObligation(idempotencyKey, entityId, obligationId, input));
+  refreshCima();
+  return result;
+}
+
+/** [99] Records the entity's approved risk tolerance and its review intervals. */
+export async function updateRiskPolicyAction(idempotencyKey: string, entityId: string, input: Partial<RiskPolicyInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateRiskPolicy(idempotencyKey, entityId, input));
   refreshCima();
   return result;
 }
