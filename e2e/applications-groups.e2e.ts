@@ -90,20 +90,24 @@ test('AC3: healthy rows are quieter than rows that need attention, and every sta
   await expect(healthy.getByText('Healthy', {exact: true})).toBeVisible();
   // [77] A critical score says "Critical" (the mockup's "48 Critical"), with "stale since …" once its reading is stale.
   await expect(needsHelp.getByRole('cell').nth(3), 'the Health cell').toContainText(/\d+\s*Critical/);
-  // [117] A row that needs attention says so in its Status (a dot and a word, amber or red); a healthy row's status is
-  // the small "No active issues" in green, with no fill, and its score is plain text beside its small badge.
-  const needsHelpStatus = needsHelp.getByRole('cell').nth(1).getByText(/\S/).first();
-  expect([TEXT_WARNING, TEXT_ERROR], 'the status that needs attention is coloured').toContain(await needsHelpStatus.evaluate((element) => getComputedStyle(element).color));
+  // [77] A score that needs attention reads in its state's colour (amber, or red when critical); a healthy score is plain
+  // text, with no fill, beside its small badge.
+  const needsHelpScore = needsHelp.getByText(/^\d+$/).first();
+  expect([TEXT_WARNING, TEXT_ERROR], 'the score that needs attention is coloured').toContain(await needsHelpScore.evaluate((element) => getComputedStyle(element).color));
+  // [117] Its Status says so too: a notice's severity badge (as on Notices) or the health's dot, never in a calm state.
+  // A healthy row's status is the small "No active issues" in green, with no fill.
+  const needsHelpState = await needsHelp.getByRole('cell').nth(1).locator('[data-variant]').first().getAttribute('data-variant');
+  expect(['error', 'red', 'warning', 'yellow'], 'the status that needs attention is in a warning or error state').toContain(needsHelpState);
   const healthyStatus = healthy.getByRole('cell').nth(1).getByText('No active issues', {exact: true});
   expect(await healthyStatus.evaluate((element) => getComputedStyle(element).color), 'the healthy status is calm').toBe(TEXT_SUCCESS);
   expect(await fillInCell(healthyStatus), 'the healthy status has no fill').toBeNull();
   const healthyScore = healthy.getByText(/^\d+$/).first();
   expect(await healthyScore.evaluate((element) => getComputedStyle(element).color), 'the healthy score is plain text').toBe(TEXT_PRIMARY);
   expect(await fillInCell(healthyScore), 'the healthy score has no fill').toBeNull();
-  // Every row's health says what it is in words ([117] "No checks" under the "—" of a row nothing has scored).
+  // Every row's health says what it is in words.
   const words = await page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link')}).allInnerTexts();
   for (const text of words) {
-    expect(text, text.slice(0, 60)).toMatch(/Healthy|Needs attention|Critical|Not monitored|No score yet|Check failed|No checks|stale/i);
+    expect(text, text.slice(0, 60)).toMatch(/Healthy|Needs attention|Critical|Not monitored|No score yet|Check failed|stale/i);
   }
 });
 

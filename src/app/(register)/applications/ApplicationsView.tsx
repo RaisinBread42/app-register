@@ -22,6 +22,7 @@ import {
   APP_CRITICALITIES,
   APP_GROUP,
   APP_GROUPS,
+  APP_HEALTH_FILTER,
   APP_LIST_SORTS,
   APP_LIST_TAB,
   APP_STATE,
@@ -65,12 +66,14 @@ import {
 } from '@/lib/ui/catalog';
 import {
   APP_LIST_SORT_LABEL,
+  CHECK_FAILED,
   CRITICALITY_LABEL,
   CRITICALITY_NOT_SET,
   HEALTH_FILTER_OPTIONS,
   KIND_LABEL,
   KIND_OPTIONS,
   NOTICE_SEVERITY_LABEL,
+  NOTICE_SEVERITY_VARIANT,
 } from '@/lib/ui/copy';
 import {appListQuery, appListViewFrom} from '@/lib/ui/list-filters';
 import {rememberListQuery} from '@/lib/ui/list-memory';
@@ -114,13 +117,28 @@ const STATUS_COLOR: Record<StatusTone, string> = {
   [STATUS_TONE.success]: 'var(--color-text-success)',
   [STATUS_TONE.neutral]: 'var(--color-text-secondary)',
 };
-/** [117] Critical and high are the loudest, medium amber, low and unrated quiet: the brand's urgency ramp. */
-const SEVERITY_TONE: Record<NoticeSeverity, StatusTone> = {
-  [NOTICE_SEVERITY.critical]: STATUS_TONE.error,
-  [NOTICE_SEVERITY.high]: STATUS_TONE.error,
-  [NOTICE_SEVERITY.medium]: STATUS_TONE.warning,
-  [NOTICE_SEVERITY.low]: STATUS_TONE.neutral,
-  [NOTICE_SEVERITY.unknown]: STATUS_TONE.neutral,
+/**
+ * [117] How loud a row's status is, on the brand's urgency ramp (brand.md): Critical, then High, then amber, then
+ * Low (blue), then quiet. The Status column shows the louder of the row's highest notice and its health, the notice
+ * when they are as loud as each other.
+ */
+const SEVERITY_RANK: Record<NoticeSeverity, number> = {
+  [NOTICE_SEVERITY.critical]: 4,
+  [NOTICE_SEVERITY.high]: 3,
+  [NOTICE_SEVERITY.medium]: 2,
+  [NOTICE_SEVERITY.low]: 1,
+  [NOTICE_SEVERITY.unknown]: 0,
+};
+const DEADLINE_TAG_RANK: Record<ComingUpTone, number> = {
+  [COMING_UP_TONE.passed]: 4,
+  [COMING_UP_TONE.soon]: 2,
+  [COMING_UP_TONE.later]: 0,
+};
+const TONE_RANK: Record<StatusTone, number> = {
+  [STATUS_TONE.error]: 4,
+  [STATUS_TONE.warning]: 2,
+  [STATUS_TONE.neutral]: 0,
+  [STATUS_TONE.success]: -1,
 };
 /** [69] Each group's heading, in its state's colour on the list's own surface (never a band in the page colour); [77] with its dot. */
 const GROUP_HEADING: Record<AppGroup, {label: string; color: string; dot: 'warning' | 'success' | 'neutral'}> = {
@@ -133,14 +151,15 @@ const SCORE_COLOR: Partial<Record<HealthStatus, string>> = {
   [HEALTH_STATUS.critical]: 'var(--color-text-error)',
   [HEALTH_STATUS.attention]: 'var(--color-text-warning)',
 };
-/** [77] A deadline notice's tag: passed is the loudest, soon amber, later quiet. */
-const DEADLINE_TAG_TONE: Record<ComingUpTone, StatusTone> = {
-  [COMING_UP_TONE.passed]: STATUS_TONE.error,
-  [COMING_UP_TONE.soon]: STATUS_TONE.warning,
-  [COMING_UP_TONE.later]: STATUS_TONE.neutral,
+/** [77] A deadline notice's tag, as on Overview and the application's page: passed is the loudest, soon amber, later quiet. */
+const DEADLINE_TAG_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
+  [COMING_UP_TONE.passed]: 'error',
+  [COMING_UP_TONE.soon]: 'warning',
+  [COMING_UP_TONE.later]: 'neutral',
 };
 /** No open notice is known, but the last check failed: never an all-clear ([31]). */
 const NONE_KNOWN_FAILED = 'None known: last check failed';
+const DEADLINE_PASSED = 'Notice deadline passed';
 const AGENT_GUIDE_TOOLTIP =
   'Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.';
 
@@ -277,6 +296,18 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
    * filter. [77] Notices comes in by URL (Governance links to it): shown only while set, so a filtered list says so.
    */
   const isHealthShown = tab !== APP_LIST_TAB.notMonitored;
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const isTabFocusDue = useRef(false);
+  /** [117] Picking "Not monitored" in Health opens that tab, which has no Health control: keyboard focus moves to the tab. */
+  const pickHealth = (health: string) => {
+    isTabFocusDue.current = health === APP_HEALTH_FILTER.notMonitored;
+    update({health});
+  };
+  useEffect(() => {
+    if (isHealthShown || !isTabFocusDue.current) return;
+    isTabFocusDue.current = false;
+    tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, [isHealthShown]);
   /** [117] The owners still active here: an owner who is not has left the organisation, and the row says so. */
   const activeOwnerIds = useMemo(() => new Set(people.map((person) => person.value)), [people]);
 
@@ -333,7 +364,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
         <VStack gap={4}>
           {/* [117] The view switch on the page with the search at its right, over one hairline (Figma 30:2598). */}
           <HStack gap={3} hAlign="between" vAlign="end" wrap="wrap" style={{borderBottom: 'var(--border-width) solid var(--color-border)'}}>
-            <HStack maxWidth="100%" style={{minWidth: 0}}>
+            <HStack ref={tabsRef} maxWidth="100%" style={{minWidth: 0}}>
               <TabList value={tab} onChange={(value) => switchTab(value as AppListTab)} role="tablist" aria-label="Applications view">
                 {LIST_TABS.map((item) => (
                   <Tab
@@ -363,7 +394,7 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
                 <FilterSelector label="Type" options={TYPE_FILTERS} value={view.kind} onChange={(value) => update({kind: value})} />
                 <FilterSelector label="Owner" anyWord="anyone" options={owners} value={view.owner} onChange={(value) => update({owner: value})} hasSearch />
                 <FilterSelector label="Criticality" options={CRITICALITY_FILTERS} value={view.criticality} onChange={(value) => update({criticality: value})} />
-                {isHealthShown && <FilterSelector label="Health" options={HEALTH_FILTER_OPTIONS} value={view.health} onChange={(value) => update({health: value})} />}
+                {isHealthShown && <FilterSelector label="Health" options={HEALTH_FILTER_OPTIONS} value={view.health} onChange={pickHealth} />}
                 {view.openNotices && (
                   <FilterSelector label="Notices" options={NOTICE_FILTERS} value={UI_QUERY_ON} onChange={(value) => update({openNotices: value === UI_QUERY_ON})} />
                 )}
@@ -417,7 +448,14 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
                     }
                     columns={[
                       {key: 'name', header: 'Application', width: proportional(2, {minWidth: 170}), renderCell: (app: App) => <AppCell app={app} meta={appMeta(app)} />},
-                      {key: 'status', header: 'Status', width: proportional(1.2, {minWidth: 110}), renderCell: (app: App) => <StatusCell app={app} issue={issues.get(app.id)} today={today} />},
+                      {
+                        key: 'status',
+                        header: 'Status',
+                        width: proportional(1.2, {minWidth: 110}),
+                        renderCell: (app: App) => (
+                          <StatusCell app={app} issue={issues.get(app.id)} isAttention={appGroup(app, issues) === APP_GROUP.attention} isNoticesKnown={issueRecord !== null} today={today} />
+                        ),
+                      },
                       {
                         key: 'issue',
                         header: 'Highest issue',
@@ -430,12 +468,11 @@ export function ApplicationsView({apps, issues: issueRecord, archivedApps, unarc
                       {key: 'open', header: '', width: pixel(44), renderCell: (app: App) => <OpenLink app={app} />},
                     ]}
                   />
-                  <HStack gap={3} paddingInline={4} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">
-                    <HStack role="status">
-                      <Text type="supporting" color="secondary">
-                        {`Showing ${shown.length} of ${apps.length} ${apps.length === 1 ? 'application' : 'applications'}`}
-                      </Text>
-                    </HStack>
+                  {/* [117] One live region for the count and the order, so a new sort is announced too. */}
+                  <HStack role="status" gap={3} paddingInline={4} paddingBlock={4} hAlign="between" vAlign="center" wrap="wrap">
+                    <Text type="supporting" color="secondary">
+                      {`Showing ${shown.length} of ${apps.length} ${apps.length === 1 ? 'application' : 'applications'}`}
+                    </Text>{' '}
                     <Text type="supporting" color="secondary">
                       {`Sorted by ${lowerFirst(APP_LIST_SORT_LABEL[deferredView.sort])}`}
                     </Text>
@@ -500,11 +537,36 @@ function GroupHeader({group, count}: {group: AppGroup; count: number}) {
 }
 
 /**
- * [117] The row's state as a dot and its word (Figma "Flat inventory row"): the highest open notice's severity, or a
- * deadline's "Due in 6 days"; without one, what is known of its health, never an all-clear after a failed check.
+ * [117] The row's state (Figma "Flat inventory row"): the louder of its highest open notice and its health. A notice
+ * shows as it does on Notices, Overview and the application's page (its severity badge, or a deadline's "Due in 6
+ * days"); the health as a dot and its word. Never an all-clear it cannot know: not in the Need attention group, not
+ * after a failed check, and not while the notices could not be read.
  */
-function StatusCell({app, issue, today}: {app: App; issue: IssueSummary | undefined; today: string}) {
-  const {label, tone} = rowStatus(app, issue, today);
+function StatusCell({app, issue, isAttention, isNoticesKnown, today}: {app: App; issue: IssueSummary | undefined; isAttention: boolean; isNoticesKnown: boolean; today: string}) {
+  const health = healthStatus(app, today);
+  if (issue) {
+    const tag = deadlineTag(issue, today);
+    const notice = tag
+      ? {label: tag.label, variant: DEADLINE_TAG_VARIANT[tag.tone], rank: DEADLINE_TAG_RANK[tag.tone]}
+      : {label: NOTICE_SEVERITY_LABEL[issue.severity], variant: NOTICE_SEVERITY_VARIANT[issue.severity], rank: SEVERITY_RANK[issue.severity]};
+    if (notice.rank >= TONE_RANK[health.tone]) {
+      return (
+        <HStack style={{flex: 'none'}}>
+          <Badge label={notice.label} variant={notice.variant} />
+        </HStack>
+      );
+    }
+  }
+  // Past here a calm health means no open notice. The Need attention group is never calm (a passed deadline whose
+  // notice is snoozed), and without the notices nothing is: the words in grey, with no dot.
+  const {label, tone} = health.tone === STATUS_TONE.success && isAttention ? {label: 'Needs attention', tone: STATUS_TONE.warning} : health;
+  if (tone === STATUS_TONE.success && !isNoticesKnown) {
+    return (
+      <Text size="sm" color="secondary">
+        {label}
+      </Text>
+    );
+  }
   return (
     <HStack gap={2} vAlign="center" style={{flex: 'none'}}>
       <StatusDot variant={tone} label={label} aria-hidden />
@@ -515,45 +577,51 @@ function StatusCell({app, issue, today}: {app: App; issue: IssueSummary | undefi
   );
 }
 
-function rowStatus(app: App, issue: IssueSummary | undefined, today: string): {label: string; tone: StatusTone} {
-  if (issue) {
-    const tag = deadlineTag(issue, today);
-    return tag ? {label: tag.label, tone: DEADLINE_TAG_TONE[tag.tone]} : {label: NOTICE_SEVERITY_LABEL[issue.severity], tone: SEVERITY_TONE[issue.severity]};
-  }
+/** [117] What the row's health says, loudest first: a critical score, a passed deadline, a score or check to look at. */
+function healthStatus(app: App, today: string): {label: string; tone: StatusTone} {
   const state = scoreState(app.health);
-  if (state === HEALTH_STATUS.na) {
-    return {label: healthWord(app.health), tone: app.health.hasFailedCheck ? STATUS_TONE.warning : STATUS_TONE.neutral};
-  }
-  if (state === HEALTH_STATUS.ok) {
-    return app.health.hasFailedCheck ? {label: NONE_KNOWN_FAILED, tone: STATUS_TONE.warning} : {label: 'No active issues', tone: STATUS_TONE.success};
-  }
-  return {label: rowHealthWord(app.health), tone: state === HEALTH_STATUS.critical ? STATUS_TONE.error : STATUS_TONE.warning};
+  if (state === HEALTH_STATUS.critical) return {label: rowHealthWord(app.health), tone: STATUS_TONE.error};
+  if (nextDate(app, today)?.isOverdue) return {label: DEADLINE_PASSED, tone: STATUS_TONE.error};
+  if (state === HEALTH_STATUS.attention) return {label: rowHealthWord(app.health), tone: STATUS_TONE.warning};
+  if (app.health.hasFailedCheck) return {label: CHECK_FAILED, tone: STATUS_TONE.warning};
+  if (state === HEALTH_STATUS.na) return {label: healthWord(app.health), tone: STATUS_TONE.neutral};
+  return {label: 'No active issues', tone: STATUS_TONE.success};
 }
 
 /**
- * [117] The score, bold, with its coverage below ([32]: every score says how much of it was checked); "—" and "No
- * checks" when nothing has scored it. [77] A score keeps its verdict beside it (tokens.md: scores sit next to a
- * verdict): the word in its state's colour, or a small "Healthy" badge.
+ * [117] The score, bold, with its coverage below ([32]: every score says how much of it was checked). Unscored, "—"
+ * over what is known in words ("Not monitored", [31] "Check failed" in amber, spec §8 "Insufficient data"), and "No
+ * checks" only when nothing can be checked. [77] A score reads in its state's colour and keeps its verdict beside it
+ * (tokens.md: scores sit next to a verdict): the word in its state's colour, or a small "Healthy" badge.
  */
 function HealthCell({app}: {app: App}) {
   const state = scoreState(app.health);
   const coverage = coverageShort(app.health);
   if (state === HEALTH_STATUS.na) {
+    const isUncheckable = !app.health.hasFailedCheck && app.health.coverage.total === 0;
+    const detail = coverage ?? (isUncheckable ? 'No checks' : null);
     return (
       <VStack gap={0.5}>
-        <Text size="sm" weight="semibold">
-          —
-        </Text>
-        <Text type="supporting" color="secondary">
-          {coverage ?? 'No checks'}
-        </Text>
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <Text size="sm" weight="semibold">
+            —
+          </Text>
+          <Text type="supporting" style={{color: STATUS_COLOR[app.health.hasFailedCheck ? STATUS_TONE.warning : STATUS_TONE.neutral]}}>
+            {healthWord(app.health)}
+          </Text>
+        </HStack>
+        {detail && (
+          <Text type="supporting" color="secondary">
+            {detail}
+          </Text>
+        )}
       </VStack>
     );
   }
   return (
     <VStack gap={0.5}>
       <HStack gap={2} vAlign="center" wrap="wrap">
-        <Text size="sm" weight="semibold" hasTabularNumbers>
+        <Text size="sm" weight="semibold" hasTabularNumbers style={{color: SCORE_COLOR[state]}}>
           {String(app.health.score)}
         </Text>
         {state === HEALTH_STATUS.ok ? (
@@ -633,7 +701,7 @@ function NextDateCell({app, today}: {app: App; today: string}) {
         {formatDate(next.date)}
       </Text>
       {next.isOverdue ? (
-        <Badge label="Notice deadline passed" variant="red" />
+        <Badge label={DEADLINE_PASSED} variant="red" />
       ) : (
         <Text type="supporting" color="secondary">
           {next.kind === DATE_KIND.notice ? 'notice deadline' : 'renewal'}

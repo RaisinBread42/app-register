@@ -76,12 +76,9 @@ test('ADV31-E1 AC2/AC5: an outage turns the seeded readings stale; the list and 
 test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red score once its reading is stale', async ({page}) => {
   await openApplications(page);
   const northwind = await listRow(page, 'Northwind Portal');
-  // [117] The score itself is plain, as in the Figma row; the verdict beside it carries its state ("Critical, stale
-  // since …"): still the error red ([115] theme, #B83249).
-  const health = page.locator('tbody tr').filter({hasText: 'Northwind Portal'}).first().locator('td').nth(3);
-  await expect(health.getByText('58', {exact: true})).toBeVisible();
-  const verdict = health.getByText(/^Critical/);
-  expect(await verdict.evaluate((element) => getComputedStyle(element).color), 'the score\'s verdict stays red').toBe('rgb(184, 50, 73)');
+  // [77] A score reads in its state's colour (the mockup's "48 Critical"), no longer in a pill: still the error red.
+  const score = page.locator('tbody tr').filter({hasText: 'Northwind Portal'}).first().getByText('58', {exact: true});
+  expect(await score.evaluate((element) => getComputedStyle(element).color), 'the score stays red').toBe('rgb(180, 42, 62)');
   expect(northwind.text).toMatch(/stale since/i);
 });
 

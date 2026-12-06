@@ -43,7 +43,8 @@ const lowNotice = (post: (path: string, data: unknown) => Promise<unknown>, appI
 
 const appRow = (page: Page, name: string) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link', {name, exact: true})});
 /** The list has rendered (not the streamed "Loading…" fallback): its "Showing N of M applications" line is on screen. */
-const listShown = (page: Page) => expect(page.getByRole('status').filter({hasText: /^Showing \d+ of \d+ applications?$/})).toBeVisible();
+/** [117] The foot's live region: the count, then the order it is sorted in. */
+const listShown = (page: Page) => expect(page.getByRole('status').filter({hasText: /^Showing \d+ of \d+ applications? Sorted by /})).toBeVisible();
 const appRows = (page: Page) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link')});
 
 /** Visible, button-sized things filled with the brand purple, traced to their control (the AC2 test's method). */

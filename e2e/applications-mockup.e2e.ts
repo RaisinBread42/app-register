@@ -211,7 +211,7 @@ test('AC3 filter row of secondary controls on the page, above the list: Type: an
   await page.context().close();
 });
 
-test('AC4 the flat inventory row: the name over "type · category · vendor", the status as a dot and word in its state\'s colour (a deadline as "Due in 6 days"), the highest issue, the score with its verdict and coverage, the owner, the next date over its kind, and a chevron to the application', async ({browser}) => {
+test('AC4 the flat inventory row: the name over "type · category · vendor", the status (a notice\'s severity badge as on Notices, a deadline as "Due in 6 days", or the health as a dot and word in its state\'s colour), the highest issue, the score in its state\'s colour with its verdict and coverage, the owner, the next date over its kind, and a chevron to the application', async ({browser}) => {
   const page = await mockupWorkspace(browser);
   await page.goto('/applications');
   await expect(row(page, 'Harbour Bookings')).toBeVisible();
@@ -219,13 +219,14 @@ test('AC4 the flat inventory row: the name over "type · category · vendor", th
   expect(headers).toEqual(['Application', 'Status', 'Highest issue', 'Health', 'Owner', 'Next date']);
   /** The Status cell's word, read from the row's second cell. */
   const status = (locator: Locator) => locator.locator('td').nth(1).getByText(/\S/).first();
+  /** The Status cell's badges, as "text=variant" (a status dot counts too). */
+  const statusBadges = (locator: Locator) => badges(locator.locator('td').nth(1));
 
   const harbour = row(page, 'Harbour Bookings');
   await expect(harbour).toContainText('In-house · Bookings');
   await expect(status(harbour)).toHaveText('Critical');
-  expect(await colour(status(harbour)), 'a critical notice is red').toBe(TEXT_ERROR);
-  await expect(harbour.locator('td').nth(1).locator('[role="img"][aria-hidden="true"]'), 'with its dot').toHaveCount(1);
-  expect(await colour(harbour.getByText(/^\d+$/)), '[117] the score itself is plain, as in the Figma row').toBe(TEXT_PRIMARY);
+  expect(await statusBadges(harbour), 'a critical notice is the solid red badge, as on Notices (brand.md urgency ramp)').toEqual(['Critical=error']);
+  expect(await colour(harbour.getByText(/^\d+$/)), 'a critical score is red').toBe(TEXT_ERROR);
   expect(await colour(harbour.locator('td').nth(3).getByText('Critical', {exact: true})), 'its verdict beside it is red').toBe(TEXT_ERROR);
   await expect(harbour.getByRole('link', {name: 'Booking fee triples'})).toBeVisible();
   await expect(harbour.locator('td').nth(3), 'the coverage under the score').toContainText(/\d+ of \d+ checked/);
@@ -239,12 +240,13 @@ test('AC4 the flat inventory row: the name over "type · category · vendor", th
   const ledger = row(page, 'Ledger Cloud');
   await expect(ledger).toContainText('SaaS (bought) · Finance · Contoso');
   await expect(status(ledger)).toHaveText('High');
-  expect(await colour(status(ledger)), 'a high notice is red too').toBe(TEXT_ERROR);
-  expect(await colour(ledger.getByText('Needs attention', {exact: true})), 'a score that needs attention says so in amber').toBe(TEXT_WARNING);
+  expect(await statusBadges(ledger), 'a high notice is red on its muted background, quieter than Critical').toEqual(['High=red']);
+  expect(await colour(ledger.getByText(/^\d+$/)), 'a score that needs attention is amber').toBe(TEXT_WARNING);
+  expect(await colour(ledger.getByText('Needs attention', {exact: true})), 'its verdict says so in amber').toBe(TEXT_WARNING);
 
   const payroll = row(page, 'Payroll Cloud');
   await expect(status(payroll), 'a deadline shows when it is due, not a severity').toHaveText('Due in 6 days');
-  expect(await colour(status(payroll))).toBe(TEXT_WARNING);
+  expect(await statusBadges(payroll), 'in amber, as on Overview').toEqual(['Due in 6 days=warning']);
   const deadline = payroll.getByText(/^\d{1,2} \w{3} \d{4}$/);
   expect(Number(await deadline.evaluate((element) => getComputedStyle(element).fontWeight)), 'the date stands out (medium)').toBeGreaterThanOrEqual(500);
   expect(await colour(payroll.getByText('notice deadline', {exact: true})), 'its kind is quiet below it').toBe(TEXT_SECONDARY);
@@ -254,6 +256,7 @@ test('AC4 the flat inventory row: the name over "type · category · vendor", th
   expect(await badges(crm)).toContain('Healthy=green');
   await expect(status(crm)).toHaveText('No active issues');
   expect(await colour(status(crm)), 'calm, in the success colour').toBe(TEXT_SUCCESS);
+  expect(await statusBadges(crm), 'with its green dot').toEqual(['=success']);
   await expect(crm).toContainText('renewal');
   await expect(crm).toContainText('Avery Owner');
   await expect(crm, 'an owner still here is not flagged').not.toContainText('Left organisation');
@@ -262,7 +265,8 @@ test('AC4 the flat inventory row: the name over "type · category · vendor", th
   await expect(wiki).toContainText('Citizen-built · Knowledge');
   await expect(status(wiki), 'nothing checked says so in words, in grey').toHaveText('Not monitored');
   expect(await colour(status(wiki))).toBe(TEXT_SECONDARY);
-  await expect(wiki.locator('td').nth(3)).toHaveText(/^—\s*No checks$/);
+  expect(await statusBadges(wiki), 'with its grey dot').toEqual(['=neutral']);
+  await expect(wiki.locator('td').nth(3), 'the Health cell says so in words, and that nothing can be checked').toHaveText(/^—\s*Not monitored\s*No checks$/);
   await expect(wiki.getByRole('link', {name: 'Set up monitoring to start checks'})).toBeVisible();
   await expect(wiki).toContainText('None ahead');
   await page.context().close();
@@ -291,11 +295,13 @@ test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", 
     return null;
   });
   expect(surface, 'on the list\'s own surface, not the page colour').toBe('rgb(255, 255, 255)');
-  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'})).toBeVisible();
-  await expect(page.getByText('Sorted by highest priority first', {exact: true})).toBeVisible();
+  // [117] The count and the order share one live region, so a new sort is announced too.
+  const foot = page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'});
+  await expect(foot).toBeVisible();
+  await expect(foot.getByText('Sorted by highest priority first', {exact: true})).toBeVisible();
   await page.goto('/applications?sort=name');
-  await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 applications'})).toBeVisible();
-  await expect(page.getByText('Sorted by name (A–Z)', {exact: true})).toBeVisible();
+  await expect(foot).toBeVisible();
+  await expect(foot.getByText('Sorted by name (A–Z)', {exact: true})).toBeVisible();
   await page.context().close();
 });
 
