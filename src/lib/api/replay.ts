@@ -22,6 +22,8 @@ import {getArrangement, getProvider} from '@/lib/services/cima-providers';
 import {getControlPackById, getEntityControlById} from '@/lib/services/control-packs';
 import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
+import {getEvidenceById, listRetention} from '@/lib/services/cima-evidence';
+import {getFindingById} from '@/lib/services/cima-findings';
 import {getShareLink} from '@/lib/services/share-links';
 import {listCredentials} from '@/lib/services/source-sync';
 import {getInvitation, getWorkspace} from '@/lib/services/workspaces';
@@ -87,6 +89,12 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {asset: await getEntityAsset(db, workspaceId, resource.id)};
     case RESOURCE_KIND.cimaIncident:
       return {incident: await getIncident(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.evidence:
+      return {evidence: await getEvidenceById(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.finding:
+      return {finding: await getFindingById(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.evidenceRetention:
+      return {retention: await listRetention(db, workspaceId, resource.id)};
     case RESOURCE_KIND.shareLink:
       return {shareLink: {...(await getShareLink(db, workspaceId, resource.id)), token: null, url: null}};
     case RESOURCE_KIND.dependencyImport:

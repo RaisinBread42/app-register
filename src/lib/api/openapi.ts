@@ -187,6 +187,26 @@ import {
   CONTROL_RATIONALE_MAX_LENGTH,
   CONTROL_STATUSES,
   EVIDENCE_STATE,
+  EVIDENCE_DOWNLOAD_LINK_MS,
+  EVIDENCE_DOWNLOAD_RATE_LIMIT,
+  EVIDENCE_FILE_EXTENSIONS,
+  EVIDENCE_FILE_MAX_BYTES,
+  EVIDENCE_GAPS,
+  EVIDENCE_KINDS,
+  EVIDENCE_LINKS_MAX,
+  EVIDENCE_RATE_WINDOW_MS,
+  EVIDENCE_TEXT_MAX_LENGTH,
+  EVIDENCE_TITLE_MAX_LENGTH,
+  EVIDENCE_UPLOAD_RATE_LIMIT,
+  FINDING_CLOSURES,
+  FINDING_GAPS,
+  FINDING_SEVERITIES,
+  FINDING_STATUSES,
+  OCTET_STREAM,
+  RETENTION_MEASURES,
+  RETENTION_MONTHS_MAX,
+  RETEST_RESULTS,
+  SCAN_STATUSES,
   OBLIGATION_TYPES,
   PACK_CHANGES,
   PACK_KEYS,
@@ -418,6 +438,28 @@ const incidentInput: Record<string, Schema> = {
   ownerPersonId: nullable('string', {format: 'uuid'}),
   affected: {type: 'array', items: input({kind: {type: 'string', enum: [...CIMA_INCIDENT_AFFECTED_KINDS]}, appId: id, name: text}, ['kind'])},
   checks: input(Object.fromEntries(CIMA_INCIDENT_CHECKS.map((check) => [check, input({status: {type: 'string', enum: [...CIMA_INCIDENT_CHECK_STATUSES]}, note: text}, ['status'])]))),
+};
+
+/** [95] The fields of evidence a caller sets on add or change. */
+const evidenceInput = {
+  title: {type: 'string', minLength: 1, maxLength: EVIDENCE_TITLE_MAX_LENGTH},
+  source: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH},
+  scope: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH},
+  ownerUserId: {...nullable('string'), format: 'uuid'},
+  classification: {type: ['string', 'null'], enum: [...DATA_CLASSIFICATIONS, null]},
+  controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
+  assetIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
+};
+
+/** [95] The fields of a finding a caller sets on open or change. */
+const findingInput = {
+  title: {type: 'string', minLength: 1, maxLength: EVIDENCE_TITLE_MAX_LENGTH},
+  severity: {type: 'string', enum: [...FINDING_SEVERITIES]},
+  source: {type: 'string', minLength: 1, maxLength: EVIDENCE_TEXT_MAX_LENGTH},
+  action: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH},
+  ownerUserId: {...nullable('string'), format: 'uuid'},
+  dueOn: nullable('string', {format: 'date'}),
+  controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
 };
 
 const entityErrors = {
@@ -935,7 +977,13 @@ const schemas = {
     decidedByName: nullable('string'),
     approvedByName: nullable('string'),
     owner: {oneOf: [personRef, {type: 'null'}], description: 'Null until someone owns it: a gap'},
-    evidence: {type: 'string', enum: [EVIDENCE_STATE.missing], description: 'No evidence is recorded against controls yet: missing, never a pass'},
+    evidence: {type: 'string', enum: Object.values(EVIDENCE_STATE), description: "[95] The best state of its evidence: current, stale (expired: it reopens the control) or missing. Only a link, or a file whose malware scan is clean, counts"},
+    linkedEvidence: {
+      type: 'array',
+      description: '[95] Its active evidence, each by its current version: a person must review a current version before the control is verified',
+      items: strict({id, title: text, version: {type: 'integer', minimum: 1}, expiresOn: day, state: {type: 'string', enum: Object.values(EVIDENCE_STATE)}, isReviewed: {type: 'boolean'}}),
+    },
+    openFindings: {type: 'array', description: '[95] Open findings about it: while any is open the control is failed', items: strict({id, title: text})},
     status: {type: 'string', enum: [...CONTROL_STATUSES], description: 'By precedence: not applicable (approved), pending applicability, failed, overdue, missing or stale evidence, pending review, verified'},
   }),
   EntityAsset: strict({
@@ -955,6 +1003,88 @@ const schemas = {
     createdAt: timestamp,
     updatedAt: timestamp,
     removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped being the entity\'s asset; null while active'},
+  }),
+  EvidenceVersion: strict({
+    id,
+    version: {type: 'integer', minimum: 1},
+    kind: {type: 'string', enum: [...EVIDENCE_KINDS]},
+    collectedOn: day,
+    expiresOn: day,
+    url: {...nullable('string'), description: 'A link version: where the evidence is'},
+    fileName: {...nullable('string'), description: 'A file version: its cleaned name'},
+    contentType: nullable('string'),
+    sizeBytes: nullable('integer'),
+    sha256: {...nullable('string'), description: "A file version's SHA-256 checksum, kept when the evidence is replaced or its files are deleted"},
+    scanStatus: {type: ['string', 'null'], enum: [...SCAN_STATUSES, null], description: 'A file waits for its malware scan (pending); only a clean one can be downloaded or count for a control'},
+    scannedAt: nullable('string', {format: 'date-time'}),
+    addedByUserId: nullable('string', {format: 'uuid'}),
+    addedByName: text,
+    reviewedByUserId: nullable('string', {format: 'uuid'}),
+    reviewedByName: nullable('string'),
+    reviewedAt: nullable('string', {format: 'date-time'}),
+    filesDeletedAt: nullable('string', {format: 'date-time'}),
+    isDownloadable: {type: 'boolean'},
+    state: {type: 'string', enum: Object.values(EVIDENCE_STATE)},
+    createdAt: timestamp,
+  }),
+  Evidence: strict({
+    id,
+    entityId: id,
+    title: text,
+    source: {...nullable('string'), description: 'Null is a gap'},
+    scope: {...nullable('string'), description: 'Null is a gap'},
+    owner: {oneOf: [personRef, {type: 'null'}], description: 'Null when nobody is accountable (none named, or no longer a member): a gap'},
+    classification: {type: ['string', 'null'], enum: [...DATA_CLASSIFICATIONS, null]},
+    isOnLegalHold: {type: 'boolean'},
+    legalHoldReason: nullable('string'),
+    legalHoldByName: nullable('string'),
+    legalHoldAt: nullable('string', {format: 'date-time'}),
+    archivedAt: nullable('string', {format: 'date-time'}),
+    current: ref('EvidenceVersion'),
+    versions: {type: 'array', items: ref('EvidenceVersion'), description: 'Newest first'},
+    controlRefs: {type: 'array', items: text},
+    assets: {type: 'array', items: strict({id, name: text})},
+    retention: strict({
+      measures: {type: 'array', items: {type: 'string', enum: [...RETENTION_MEASURES]}},
+      unset: {type: 'array', items: {type: 'string', enum: [...RETENTION_MEASURES]}, description: 'Measures with no retention period set: its files are kept until one is'},
+      keptUntil: {...nullable('string', {format: 'date'}), description: 'Its latest expiry plus the longest period of its measures; null while unknown or with no measure'},
+    }),
+    gaps: {type: 'array', items: {type: 'string', enum: [...EVIDENCE_GAPS]}},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  RetentionPeriod: strict({
+    measure: {type: 'string', enum: [...RETENTION_MEASURES]},
+    retentionMonths: {...nullable('integer'), description: 'Months evidence is kept after it expires; null until set (no period is assumed)'},
+    setByName: nullable('string'),
+    updatedAt: nullable('string', {format: 'date-time'}),
+  }),
+  Finding: strict({
+    id,
+    entityId: id,
+    title: text,
+    severity: {type: 'string', enum: [...FINDING_SEVERITIES]},
+    source: text,
+    action: {...nullable('string'), description: 'The remediation; null is a gap'},
+    owner: {oneOf: [personRef, {type: 'null'}], description: 'Null when nobody is accountable: a gap'},
+    dueOn: nullable('string', {format: 'date'}),
+    status: {type: 'string', enum: [...FINDING_STATUSES]},
+    controlRefs: {type: 'array', items: text},
+    retests: {
+      type: 'array',
+      description: 'The latest first',
+      items: strict({id, result: {type: 'string', enum: [...RETEST_RESULTS]}, testedOn: day, note: nullable('string'), evidenceId: nullable('string', {format: 'uuid'}), recordedByUserId: nullable('string', {format: 'uuid'}), recordedByName: text, createdAt: timestamp}),
+    },
+    closureRationale: nullable('string'),
+    rationaleByUserId: {...nullable('string', {format: 'uuid'}), description: 'Who wrote the rationale; they cannot close the finding on it'},
+    rationaleByName: nullable('string'),
+    rationaleAt: nullable('string', {format: 'date-time'}),
+    closedAt: nullable('string', {format: 'date-time'}),
+    closedByName: nullable('string'),
+    closureBasis: {type: ['string', 'null'], enum: [...FINDING_CLOSURES, null]},
+    gaps: {type: 'array', items: {type: 'string', enum: [...FINDING_GAPS]}},
+    createdAt: timestamp,
+    updatedAt: timestamp,
   }),
   AssetOrphan: strict({
     app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
@@ -3104,6 +3234,178 @@ export const openApiSpec = {
         parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({url: {type: 'string', maxLength: ASSET_LINK_MAX_LENGTH}, label: {type: 'string', maxLength: EVIDENCE_LABEL_MAX_LENGTH}}, ['url', 'label'])}}},
         responses: {201: json(strict({asset: ref('EntityAsset')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence': {
+      get: {
+        summary: "[95] The entity's evidence records, newest first, each with every version (never the files) and its gaps; the retention period per measure; and whether a malware scanner is set up. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {
+          200: json(strict({evidence: {type: 'array', items: ref('Evidence')}, retention: {type: 'array', items: ref('RetentionPeriod')}, isScannerSetUp: {type: 'boolean'}}), 'Evidence'),
+          401: errors[401],
+          403: entityErrors[403],
+          404: entityErrors[404],
+          500: errors[500],
+        },
+      },
+      post: {
+        summary: '[95] Add evidence (compliance owner or contributor, signed in: an API key gets 403): a link, or a file kept in the database. A file waits for its malware scan and cannot be downloaded until it is clean. Uploads count against the limit before the file is checked. An audit event',
+        description:
+          `A file is sent as base64 (contentBase64) with its name: at most ${EVIDENCE_FILE_MAX_BYTES / BYTES_PER_MB} MB, one of ${EVIDENCE_FILE_EXTENSIONS.join(', ')}, and its bytes must match its type. ` +
+          `Its name is cleaned (no path). At most ${EVIDENCE_UPLOAD_RATE_LIMIT} uploads per person every ${EVIDENCE_RATE_WINDOW_MS / 60_000} minutes (429). ` +
+          `controlIds are the entity's controls, assetIds its assets (at most ${EVIDENCE_LINKS_MAX} each). collectedOn is today or earlier; expiresOn is after it.`,
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  ...evidenceInput,
+                  collectedOn: day,
+                  expiresOn: day,
+                  url: {type: 'string', maxLength: ASSET_LINK_MAX_LENGTH},
+                  file: input({name: text, contentBase64: text}, ['name', 'contentBase64']),
+                },
+                ['title', 'collectedOn', 'expiresOn'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({evidence: ref('Evidence')}), 'Added'), ...entityErrors, 429: json(ref('Error'), 'Too many uploads by this person: try again after Retry-After seconds')},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}': {
+      get: {
+        summary: '[95] One evidence record with every version',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id')],
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Evidence'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: "[95] Change the fields sent of open evidence (compliance owner or contributor); a field left out keeps its value. Linking another control clears the current version's review, so every linked control waits for a new one; removing a link keeps it. An audit event per field changed, with its earlier and new value (free text by name only). Archived evidence is a 400",
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(evidenceInput)}}},
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/versions': {
+      post: {
+        summary: '[95] Replace the evidence with a new version (a link or a file, with its dates), signed in (an API key gets 403); every earlier version keeps its checksum. A file waits for its malware scan. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({collectedOn: day, expiresOn: day, url: {type: 'string', maxLength: ASSET_LINK_MAX_LENGTH}, file: input({name: text, contentBase64: text}, ['name', 'contentBase64'])}, ['collectedOn', 'expiresOn'])}},
+        },
+        responses: {201: json(strict({evidence: ref('Evidence')}), 'Replaced'), ...entityErrors, 429: json(ref('Error'), 'Too many uploads by this person: try again after Retry-After seconds')},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/review': {
+      post: {
+        summary: '[95] Review the current version (compliance owner or independent reviewer, signed in): never the person who added it, never a file before its scan is clean, never an expired one. Only a reviewed version verifies a control. A repeat is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({version: {type: 'integer', minimum: 1}}, ['version'])}}},
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Reviewed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/archive': {
+      post: {
+        summary: '[95] Archive the evidence (compliance owner or contributor): it stays as history and stops counting for its controls. A repeat is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Archived'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/legal-hold': {
+      post: {
+        summary: '[95] Put the evidence on legal hold with a reason, or take it off (compliance owner, signed in). Its files cannot be deleted while on hold. Asking for the state it is in is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({isOnHold: {type: 'boolean'}, reason: {type: 'string', maxLength: EVIDENCE_TEXT_MAX_LENGTH}}, ['isOnHold'])}}},
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/delete-files': {
+      post: {
+        summary: '[95] Delete the stored files of the evidence once past its retention (compliance owner, signed in): refused (400) on legal hold, for evidence never linked to a control, while a measure it was ever linked to has no retention period (unlinking keeps the measure), and until the longest of those periods has passed since it expired. The records, checksums and history stay; the evidence is archived. A repeat is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id'), idempotencyKey],
+        responses: {200: json(strict({evidence: ref('Evidence')}), 'Files deleted'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence/{evidenceId}/download-links': {
+      post: {
+        summary: `[95] A single-use link to download one version's file (the current one unless version says), for this person or key only, valid ${EVIDENCE_DOWNLOAD_LINK_MS / 60_000} minutes. Only a clean file that is still kept. Anyone with a role on the entity; at most ${EVIDENCE_DOWNLOAD_RATE_LIMIT} per person every ${EVIDENCE_RATE_WINDOW_MS / 60_000} minutes (429). Safe to repeat`,
+        parameters: [pathId('id', 'Legal entity id'), pathId('evidenceId', 'Evidence id')],
+        requestBody: {required: false, content: {'application/json': {schema: input({version: {type: 'integer', minimum: 1}})}}},
+        responses: {
+          200: json(strict({link: strict({url: text, expiresAt: timestamp, version: {type: 'integer', minimum: 1}})}), 'Link'),
+          ...entityErrors,
+          429: json(ref('Error'), 'Too many downloads by this person: try again after Retry-After seconds'),
+        },
+      },
+    },
+    '/api/cima/entities/{id}/evidence-downloads/{token}': {
+      get: {
+        summary: '[95] The file behind a download link: once, for the person or key it was made for, while it lasts and the file is clean. Always an attachment (application/octet-stream, nosniff, never cached); an audit event records the download. Any other link is a 404',
+        parameters: [pathId('id', 'Legal entity id'), {name: 'token', in: 'path', required: true, schema: text}],
+        responses: {200: {description: 'The file, as an attachment', content: {[OCTET_STREAM]: {schema: {type: 'string', format: 'binary'}}}}, ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/evidence-scans': {
+      post: {
+        summary: "[95] Scan the entity's files still waiting for their malware scan (compliance owner or contributor). With no scanner set up (CLAMAV_ADDRESS), nothing is scanned and every file keeps waiting. Safe to repeat",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {
+          200: json(strict({scan: strict({isScannerSetUp: {type: 'boolean'}, scanned: {type: 'integer'}, clean: {type: 'integer'}, infected: {type: 'integer'}, failed: {type: 'integer'}, waiting: {type: 'integer'}})}), 'Scanned'),
+          ...entityErrors,
+        },
+      },
+    },
+    '/api/cima/entities/{id}/evidence-retention': {
+      post: {
+        summary: '[95] Set how many months evidence of one measure is kept after it expires (compliance owner, signed in). No period is assumed for any measure. An audit event with the earlier and new period',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({measure: {type: 'string', enum: [...RETENTION_MEASURES]}, retentionMonths: {type: 'integer', minimum: 1, maximum: RETENTION_MONTHS_MAX}}, ['measure', 'retentionMonths'])}},
+        },
+        responses: {200: json(strict({retention: {type: 'array', items: ref('RetentionPeriod')}}), 'Set'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/findings': {
+      get: {
+        summary: "[95] The entity's findings, newest first, with their retests and gaps. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({findings: {type: 'array', items: ref('Finding')}}), 'Findings'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[95] Open a finding (compliance owner or contributor): title, severity and source are required. Its controls are failed while it is open. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(findingInput, ['title', 'severity', 'source'])}}},
+        responses: {201: json(strict({finding: ref('Finding')}), 'Opened'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/findings/{findingId}': {
+      patch: {
+        summary: '[95] Change the fields sent of an open finding (compliance owner or contributor). A closure rationale needs a signed-in person, recorded as its writer. A contributor can only add controls: taking one off needs the compliance owner or a tenant admin (403). An audit event per field changed. A closed finding is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...findingInput, closureRationale: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH}})}}},
+        responses: {200: json(strict({finding: ref('Finding')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/findings/{findingId}/retests': {
+      post: {
+        summary: '[95] Record a retest of an open finding, signed in (an API key gets 403): pass or fail, the day it was done (not in the future, not before the finding was opened), a note and optional evidence of this entity. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({result: {type: 'string', enum: [...RETEST_RESULTS]}, testedOn: day, note: {type: 'string', maxLength: EVIDENCE_TEXT_MAX_LENGTH}, evidenceId: {...nullable('string'), format: 'uuid'}}, ['result', 'testedOn'])}},
+        },
+        responses: {201: json(strict({finding: ref('Finding')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/findings/{findingId}/close': {
+      post: {
+        summary: '[95] Close a finding (compliance owner or independent reviewer, signed in) on its latest retest when it passed, or on its rationale; never on a retest the closer recorded or a rationale they wrote (403). With neither it is a 400; so is closing it again',
+        parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
+        responses: {200: json(strict({finding: ref('Finding')}), 'Closed'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/assets/import/dry-run': {
