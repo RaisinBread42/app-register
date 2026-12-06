@@ -2178,11 +2178,30 @@ export const SOURCE_PROVIDER = {github: 'github', azureDevOps: 'azure_devops'} a
 export const SOURCE_PROVIDERS = Object.values(SOURCE_PROVIDER);
 export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
 /**
- * [42] The only files read from a linked repository, at its root on the default branch, in this order: the lockfile
- * first (exact versions), else package.json (decision D18). No other content is read or stored.
+ * [42] The only files read from a linked repository, at its root on the default branch: a lockfile first (exact
+ * versions), else package.json (decision D18). [132] Which lockfile, when there are several, follows `chooseManifest`
+ * (`src/lib/lockfile-choice.ts`). No other content is read or stored.
  */
-export const MANIFEST_FILES = ['package-lock.json', 'package.json'] as const;
+export const MANIFEST_FILE = {npmLockfile: 'package-lock.json', pnpmLockfile: 'pnpm-lock.yaml', packageJson: 'package.json'} as const;
+export const MANIFEST_FILES = Object.values(MANIFEST_FILE);
 export type ManifestFile = (typeof MANIFEST_FILES)[number];
+/** [132] The lockfiles a repository may hold, in the order a tie between them is settled. */
+export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile] as const;
+export type Lockfile = (typeof LOCKFILES)[number];
+/** [132] package.json's `packageManager` field ("pnpm@9.15.0") names the tool, and so the lockfile, the project uses. */
+export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile};
+/** [132] The pnpm-lock.yaml formats read: pnpm 8 writes 6.0 (6.1 by some), pnpm 9 and 10 write 9.0. */
+export const PNPM_LOCKFILE_FORMATS = ['6.0', '6.1', '9.0'] as const;
+/** [132] The importer of a pnpm workspace that is the project at the repository root; the others are not read. */
+export const PNPM_ROOT_IMPORTER = '.';
+/** [132] Most other importers of a pnpm workspace listed as not read. */
+export const UNREAD_IMPORTERS_MAX = 50;
+/** [132] What a package file read left aside, so the Dependencies tab can say so: another lockfile, or a workspace project. */
+export const PACKAGE_FILE_SKIP = {otherLockfile: 'other_lockfile', unreadImporter: 'unread_importer'} as const;
+export const PACKAGE_FILE_SKIPS = Object.values(PACKAGE_FILE_SKIP);
+export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
+/** [132] A dependency on a local folder or file (pnpm `link:` and `file:`, npm `file:`): no registry knows it, so it cannot be checked. */
+export const LOCAL_VERSION_PREFIXES = ['link:', 'file:'] as const;
 /** [131] What Check now's repository read came to: read a package file, failed (or found none), or no repository is linked. */
 export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'not_linked'} as const;
 export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);

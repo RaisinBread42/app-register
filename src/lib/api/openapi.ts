@@ -59,6 +59,7 @@ import {
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
+  LOCKFILES,
   CHECK_READ_STATUSES,
   CHECK_NOTICES_STATUSES,
   STORED_VERSIONS_ORIGINS,
@@ -977,6 +978,7 @@ const schemas = {
     alerts: {type: 'array', items: ref('NoticeAlert')},
     dependencies: {type: 'array', items: ref('Dependency')},
     indirectPackages: ref('IndirectSummary'),
+    packageFile: {oneOf: [ref('PackageFileRead'), {type: 'null'}], description: '[132] The package file the dependencies were last read from; null before any import or repository read'},
     hosting: {type: 'array', items: ref('Hosting')},
     contractHistory: {type: 'array', items: ref('ContractVersion'), description: 'Every version of the contract, newest first'},
     contractDecisions: {type: 'array', items: decision, description: 'Every decision recorded at a deadline, newest first'},
@@ -1106,8 +1108,14 @@ const schemas = {
     isAtRisk: {type: 'boolean', description: 'A critical, high or unrated advisory not marked Not affected makes it count in the status, at-risk counts, score and notices'},
   }),
   /** [130] What the app detail answer shows of its indirect packages. */
+  PackageFileRead: strict({
+    file: {type: 'string', enum: [...MANIFEST_FILES], description: 'Which file was read'},
+    readAt: {type: 'string', format: 'date-time'},
+    otherLockfiles: {type: 'array', items: {type: 'string', enum: [...LOCKFILES]}, description: 'Other lockfiles the repository has: the one read was changed more recently'},
+    unreadImporters: {type: 'array', items: text, description: 'Projects of a pnpm workspace other than the root one: not read'},
+  }),
   IndirectSummary: strict({
-    readAt: {...nullable('string', {format: 'date-time'}), description: 'When a package-lock.json (npm 7 or later) last gave them; null when none has, so they are unknown'},
+    readAt: {...nullable('string', {format: 'date-time'}), description: 'When a lockfile (package-lock.json from npm 7 or later, or pnpm-lock.yaml) last gave them; null when none has, so they are unknown'},
     count: {...count, description: 'Indirect packages read'},
     atRisk: {...count, description: 'Those with a critical, high or unrated advisory not marked Not affected'},
     notChecked: {...count, description: 'Those OSV has not answered for yet: unknown, never a pass'},
@@ -1994,8 +2002,8 @@ const schemas = {
   PackageFile: {
     type: 'object',
     description:
-      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), sent as it is on disk. ' +
-      'It must have `lockfileVersion` and `packages`, or at least one of `dependencies`, `devDependencies` and ' +
+      'An npm package.json or package-lock.json (lockfileVersion 2 or 3), or [132] a pnpm-lock.yaml (lockfileVersion 6 or 9: the root project is read, other workspace projects are listed as not read), sent as it is on disk. ' +
+      'A JSON file must have `lockfileVersion` and `packages`, or at least one of `dependencies`, `devDependencies` and ' +
       `\`optionalDependencies\` (an empty one counts). At most ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB.`,
   },
   DependencyInput: input(dependencyFields, ['name', 'currentVersion']),

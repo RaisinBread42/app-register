@@ -12,7 +12,10 @@ import {
   type MatchStatus,
   type NoticeCategory,
 } from '@/lib/constants';
-import type {AppDetail, Dependency, NotAffected, Repository} from './api-client';
+import type {AppDetail, Dependency, NotAffected, PackageFile, Repository} from './api-client';
+import {dependencyStatus} from '@/lib/services/dependency-health';
+import {LOCAL_PACKAGE_NOTE} from './copy';
+import {statusNote} from './register-view';
 import {
   attentionMeta,
   checkedAgo,
@@ -25,6 +28,7 @@ import {
   notAffectedNotes,
   packageFixRows,
   packageState,
+  packageFileWarnings,
   packagesLine,
   reasonLength,
   repositoryLabel,
@@ -140,8 +144,30 @@ describe('[77] the Dependencies tab', () => {
 
   it('the header says how many packages, from which file and when it was read, and when they were checked', () => {
     const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
-    expect(packagesLine([xlsx, next, react], repository, NOW)).toBe('3 packages from package-lock.json · read 2 days ago · checked 4 min ago');
-    expect(packagesLine([dependency('react', {checkedAt: null})], null, NOW)).toBe('1 package · not checked yet');
+    expect(packagesLine([xlsx, next, react], repository, null, NOW)).toBe('3 packages from package-lock.json · read 2 days ago · checked 4 min ago');
+    expect(packagesLine([dependency('react', {checkedAt: null})], null, null, NOW)).toBe('1 package · not checked yet');
+  });
+
+  it('[132] AC3: the header names the package file last read, imported or from the repository, and when', () => {
+    const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
+    const imported: PackageFile = {file: 'pnpm-lock.yaml', readAt: new Date(NOW.getTime() - 2 * 60_000).toISOString(), otherLockfiles: [], unreadImporters: []};
+    expect(packagesLine([xlsx, next, react], repository, imported, NOW)).toBe('3 packages from pnpm-lock.yaml · read 2 min ago · checked 4 min ago');
+    expect(packageFileWarnings(imported)).toEqual([]);
+  });
+
+  it('[132] AC2 and AC4: the tab warns that two lockfiles were found, naming the one read, and lists workspace projects not read', () => {
+    const read: PackageFile = {file: 'pnpm-lock.yaml', readAt: TWO_DAYS_AGO, otherLockfiles: ['package-lock.json'], unreadImporters: ['packages/api', 'packages/web']};
+    expect(packageFileWarnings(read).map((warning) => `${warning.title}: ${warning.description}`)).toEqual([
+      'Two lockfiles found: read pnpm-lock.yaml: pnpm-lock.yaml was changed most recently, so it was read; package-lock.json was not. Set "packageManager" in package.json to choose.',
+      'Only the root project of this pnpm workspace was read: Not read: packages/api and packages/web. Link each project\'s repository folder to its own application to track it.',
+    ]);
+  });
+
+  it('[132] edge: a local link: or file: package is shown as not checkable, never as a range or a pass', () => {
+    expect(statusNote(dependency('@harbor/shared', {currentVersion: 'link:../shared', status: HEALTH_STATUS.na, checkError: DEPENDENCY_CHECK_ERROR.invalidVersion}))).toBe(LOCAL_PACKAGE_NOTE);
+    // Its health: no deduction for a "range", and unknown (n/a) rather than ok, even once the check has run.
+    const local = {name: '@harbor/shared', currentVersion: 'file:../shared', latestVersion: null, isDev: false, checkedAt: NOW, checkError: DEPENDENCY_CHECK_ERROR.invalidVersion, vulnerabilities: [], advisories: []};
+    expect(dependencyStatus(local)).toBe(HEALTH_STATUS.na);
   });
 });
 

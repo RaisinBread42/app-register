@@ -26,6 +26,7 @@ import {appDependencies, appEnvironments, appHosting, appIcons, appNoticeMatches
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
+import {getPackageFile, type PackageFileView} from './package-files';
 import {countedIndirectPackages, indirectReadingsByApp, indirectSummary, type IndirectSummary} from './indirect-packages';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {enteredNoticesByApp} from './entered-notices';
@@ -108,6 +109,8 @@ export type AppDetailView = AppView & {
   dependencies: DependencyView[];
   /** [130] The indirect runtime packages a lockfile gave: when, how many, how many at risk, and every one with an advisory. */
   indirectPackages: IndirectSummary;
+  /** [132] The package file the dependencies were last read from, when, and what that read left aside; null before any. */
+  packageFile: PackageFileView | null;
   hosting: HostingView[];
   /** [34] Every contract version and every decision, newest first. */
   contractHistory: ContractVersionView[];
@@ -371,6 +374,7 @@ export async function getApp(
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
     indirectPackages: await indirectSummary(db, workspaceId, id),
+    packageFile: await getPackageFile(db, workspaceId, id),
     hosting,
     contractHistory: history.versions,
     contractDecisions: history.decisions,

@@ -21,7 +21,8 @@ import type {
   Hosting,
   HostingIncident,
 } from "./api-client";
-import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, NO_SCORE_TITLE, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
+import { isLocalVersion } from "@/lib/services/package-versions";
+import { CHECK_ERROR_LABEL, CHECK_FAILED, LOCAL_PACKAGE_NOTE, DIMENSION_NAME, NO_SCORE_TITLE, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
 
 /**
  * Display-only shaping of data the pages already loaded: dates, statuses,
@@ -59,6 +60,9 @@ export function worstAdvisoriesFirst<T extends Advisory>(advisories: T[]): T[] {
  * answer, or that it has not been checked yet. Null when there is nothing to add.
  */
 export function statusNote(dependency: Dependency): string | null {
+  if (isLocalVersion(dependency.currentVersion)) {
+    return LOCAL_PACKAGE_NOTE;
+  }
   if (dependency.checkError) {
     return CHECK_ERROR_LABEL[dependency.checkError];
   }

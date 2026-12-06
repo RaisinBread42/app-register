@@ -16,7 +16,7 @@ import {
   type PackageState,
   type SourceProvider,
 } from '@/lib/constants';
-import type {Advisory, AppDetail, Dependency, NotAffected, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
+import type {Advisory, AppDetail, Dependency, NotAffected, PackageFile, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
 import {ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
 import {isCodeFixable} from './fix-instructions';
 import type {InboxRow} from './notice-inbox';
@@ -220,10 +220,46 @@ export function notAffectedNotes(dependency: Pick<Dependency, 'name' | 'advisori
   });
 }
 
-/** The Dependencies tab's header: "14 packages from package-lock.json · read 2 days ago · checked 4 min ago". */
-export function packagesLine(dependencies: Dependency[], repository: Repository | null, now: Date): string {
+/**
+ * The Dependencies tab's header: "14 packages from package-lock.json · read 2 days ago · checked 4 min ago". [132] The
+ * file and time are the last package file read (an import or a repository read); before [132] only a repository named them.
+ */
+export function packagesLine(dependencies: Dependency[], repository: Repository | null, packageFile: PackageFile | null, now: Date): string {
   const count = `${dependencies.length} ${dependencies.length === 1 ? 'package' : 'packages'}`;
-  const source = repository?.manifestFile ? [`${count} from ${repository.manifestFile}`, ...(repository.syncedAt ? [`read ${timeAgo(repository.syncedAt, now)}`] : [])] : [count];
+  const read = packageFile ? {file: packageFile.file, at: packageFile.readAt} : repository?.manifestFile ? {file: repository.manifestFile, at: repository.syncedAt} : null;
+  const source = read ? [`${count} from ${read.file}`, ...(read.at ? [`read ${timeAgo(read.at, now)}`] : [])] : [count];
   const checked = checkTimes({dependencies, hosting: []}).dependencies;
   return [...source, checked ? `checked ${timeAgo(checked, now)}` : notCheckedYet].join(' · ');
+}
+
+/** [132] One thing the last package file read left aside, as the Dependencies tab warns of it. */
+export type PackageFileWarning = {title: string; description: string};
+
+/**
+ * [132] What the last package file read left aside: other lockfiles in the repository (the one read was changed most
+ * recently), and the projects of a pnpm workspace other than the root one. None when it left nothing aside.
+ */
+export function packageFileWarnings(packageFile: PackageFile | null): PackageFileWarning[] {
+  if (!packageFile) return [];
+  const warnings: PackageFileWarning[] = [];
+  const others = packageFile.otherLockfiles;
+  if (others.length > 0) {
+    warnings.push({
+      title: `${others.length === 1 ? 'Two' : others.length + 1} lockfiles found: read ${packageFile.file}`,
+      description: `${packageFile.file} was changed most recently, so it was read; ${listed(others)} ${others.length === 1 ? 'was' : 'were'} not. Set "packageManager" in package.json to choose.`,
+    });
+  }
+  const importers = packageFile.unreadImporters;
+  if (importers.length > 0) {
+    warnings.push({
+      title: 'Only the root project of this pnpm workspace was read',
+      description: `Not read: ${listed(importers)}. Link each project's repository folder to its own application to track it.`,
+    });
+  }
+  return warnings;
+}
+
+/** "a", "a and b", "a, b and c". */
+function listed(names: string[]): string {
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }
