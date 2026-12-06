@@ -34,6 +34,7 @@ function match(app: string, component = 'xlsx', status: MatchStatus = MATCH_STAT
     snoozedUntil: null,
     statusChangedAt: null,
     assignee: null,
+    whereItRuns: null,
   };
 }
 

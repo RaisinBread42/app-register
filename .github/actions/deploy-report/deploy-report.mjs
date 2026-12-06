@@ -9,8 +9,8 @@
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
- * DEPLOY_BUILD_ID, DEPLOY_ENVIRONMENT, DEPLOY_COMMIT, DEPLOY_COMPONENT (default main: which pipeline of the application
- * this is, when several deploy it) and DEPLOY_LOCKFILE (the lockfile's path; when empty, chosen as App Register chooses:
+ * DEPLOY_BUILD_ID, DEPLOY_ENVIRONMENT, DEPLOY_COMMIT, DEPLOY_BRANCH ([150] the branch built; left out when empty),
+ * DEPLOY_COMPONENT (default main: which pipeline of the application this is, when several deploy it) and DEPLOY_LOCKFILE (the lockfile's path; when empty, chosen as App Register chooses:
  * package.json's packageManager, else the only lockfile, else the one the last commit changed most recently).
  * The address must be https, so the key never travels in clear; http is accepted for localhost only, for tests.
  */
@@ -665,9 +665,10 @@ function enclosing(tree, folder) {
  * The report's body. [130] The indirect list goes with it while the report stays within App Register's limits; past
  * them it is left out (App Register then keeps the app's indirect packages as they were), and `isIndirectLeftOut` says so.
  */
-/** @param {{buildId: string, environment: string, component: string, commit: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report */
-export function reportBody({buildId, environment, component, commit, packages, indirectPackages = null}) {
-  const direct = {buildId, environment, component, commit, packages};
+/** @param {{buildId: string, environment: string, component: string, commit: string, branch?: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report */
+export function reportBody({buildId, environment, component, commit, branch = '', packages, indirectPackages = null}) {
+  // [150] The branch goes only when known: App Register then names it on the notices this build's packages raise.
+  const direct = {buildId, environment, component, commit, ...(branch ? {branch} : {}), packages};
   if (!indirectPackages) {
     return {body: JSON.stringify(direct), isIndirectLeftOut: false};
   }
@@ -678,12 +679,12 @@ export function reportBody({buildId, environment, component, commit, packages, i
 
 /**
  * Posts the report and answers App Register's summary of it; any answer other than 200 or 201 is an error.
- * @param {{url: string, apiKey: string, appId: string, buildId: string, environment: string, component?: string, commit: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report
+ * @param {{url: string, apiKey: string, appId: string, buildId: string, environment: string, component?: string, commit: string, branch?: string, packages: ReportPackage[], indirectPackages?: IndirectReportPackage[] | null}} report
  * @param {typeof fetch} [send]
  */
-export async function sendReport({url, apiKey, appId, buildId, environment, component = DEFAULT_COMPONENT, commit, packages, indirectPackages = null}, send = fetch) {
+export async function sendReport({url, apiKey, appId, buildId, environment, component = DEFAULT_COMPONENT, commit, branch = '', packages, indirectPackages = null}, send = fetch) {
   const endpoint = `${registerUrl(url)}/api/apps/${encodeURIComponent(appId)}/deploy-reports`;
-  const {body, isIndirectLeftOut} = reportBody({buildId, environment, component, commit, packages, indirectPackages});
+  const {body, isIndirectLeftOut} = reportBody({buildId, environment, component, commit, branch, packages, indirectPackages});
   if (isIndirectLeftOut) {
     console.warn(`App Register: ${indirectPackages.length} indirect packages are past the report's limits, so they were left out of this report`);
   }
@@ -723,6 +724,7 @@ async function main() {
     environment: required('DEPLOY_ENVIRONMENT'),
     component: process.env.DEPLOY_COMPONENT?.trim() || DEFAULT_COMPONENT,
     commit: required('DEPLOY_COMMIT'),
+    branch: process.env.DEPLOY_BRANCH?.trim() ?? '',
     packages: read ? read.packages : packagesFromLockfile(lockfile),
     indirectPackages: read ? read.indirectPackages : indirectFromLockfile(lockfile),
   });

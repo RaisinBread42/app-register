@@ -28,6 +28,7 @@ function match(app: string, status: MatchStatus, snoozedUntil: string | null = n
     snoozedUntil,
     statusChangedAt: '2026-11-29T09:00:00Z',
     assignee: null,
+    whereItRuns: null,
   };
 }
 

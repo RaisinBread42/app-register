@@ -26,11 +26,12 @@ import {DeadlinePassedError, SourceReadError, sendBefore, unlessOutOfTime, type 
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {lockActiveApp} from './app-scope';
-import {comparePackages, importDependencies, parsePackageFile, type ImportedPackage, type PackageChange} from './dependency-import';
+import {comparePackages, importDependencies, readPackages, type ImportedPackage, type PackageChange} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {recordAppEvent} from './notice-actions';
+import {clearRepositoryPackages, replaceRepositoryPackages, repositoryPackagesOf} from './repository-packages';
 import {listWorkspaceIdsStalestFirst} from './workspaces';
 
 /**
@@ -316,6 +317,8 @@ export async function linkRepository(
     .insert(appRepositories)
     .values({id: newId(), workspaceId, appId, ...values})
     .onConflictDoUpdate({target: [appRepositories.workspaceId, appRepositories.appId], set: values});
+  // [150] Versions read from the repository linked before are not this one's.
+  await clearRepositoryPackages(db, workspaceId, appId);
   return (await getRepository(db, workspaceId, appId))!;
 }
 
@@ -526,6 +529,7 @@ export async function linkCodeLinksOnHost(db: AppDatabase, workspaceId: string, 
 export async function unlinkRepository(db: AppDatabase, workspaceId: string, appId: string): Promise<void> {
   await assertAppInWorkspace(db, workspaceId, appId);
   await db.delete(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId)));
+  await clearRepositoryPackages(db, workspaceId, appId);
 }
 
 /** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
@@ -582,7 +586,8 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
         // [131] Worked out under the app's lock first, so it is what the import applies, whatever else writes meanwhile.
         await lockActiveApp(tx, workspaceId, appId);
-        const packages = parsePackageFile(read.manifest.text, read.manifest.packageJson);
+        const file = readPackages(read.manifest.text, read.manifest.packageJson);
+        const {packages} = file;
         const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
         // Only another version is a difference to show: a package the file lacks may be another deploy component's.
         applied = {
@@ -597,6 +602,11 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
           packageJson: read.manifest.packageJson,
           changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
         });
+        // [150] What the repository has, kept apart from what production runs.
+        await replaceRepositoryPackages(tx, workspaceId, appId, repositoryPackagesOf(file));
+      } else if (!read.isArchived) {
+        // No package file any more: the versions read before are not the repository's now.
+        await clearRepositoryPackages(tx, workspaceId, appId);
       }
       await tx
         .update(appRepositories)

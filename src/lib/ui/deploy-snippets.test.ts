@@ -27,7 +27,7 @@ describe('[88] the deploy steps on Sources and syncing', () => {
     // The same call: the action's script with the variables the action passes it, each one set in the Azure Pipelines step.
     const action = read(`${DEPLOY_ACTION.path}/action.yml`);
     const variables = [...action.matchAll(/^ {8}([A-Z_]+): /gm)].map((match) => match[1]);
-    expect(variables).toHaveLength(8);
+    expect(variables).toHaveLength(9); // [150] DEPLOY_BRANCH is the ninth
     const pipeline = azurePipelinesStep(DOCS_EXAMPLE);
     expect(variables.filter((variable) => !pipeline.includes(`\n    ${variable}: `))).toEqual([]);
     expect(action).toContain(`run: node "$GITHUB_ACTION_PATH/${DEPLOY_ACTION.script}"`);

@@ -41,6 +41,7 @@ function match(app: string, status: MatchStatus = MATCH_STATUS.new, resolvedAt: 
     snoozedUntil: null,
     statusChangedAt: null,
     assignee: null,
+    whereItRuns: null,
   };
 }
 

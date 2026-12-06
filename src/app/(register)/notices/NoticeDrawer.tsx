@@ -22,6 +22,7 @@ import {APP_TAB, AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_C
 import type {Dependency, Notice} from '@/lib/ui/api-client';
 import {MATCH_CONFIDENCE_LABEL} from '@/lib/ui/copy';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
+import {whereItRunsLine} from '@/lib/ui/notice-where';
 import {nextStep, notAffectedChoice, tomorrow, type InboxRow, type NotAffectedPackage} from '@/lib/ui/notice-inbox';
 import {affectsDetail, alsoOnThisPackage, noticePill, otherNoticeLine, panelMeta, sourceLine} from '@/lib/ui/notice-panel';
 import {formatDate} from '@/lib/ui/register-view';
@@ -98,6 +99,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
     return null;
   }
   const {notice, match} = row;
+  const where = whereItRunsLine(match.whereItRuns, match.component, now);
   // [36] A licensing or pricing notice a person entered: no source checks it again.
   const isEntered = (ENTERED_NOTICE_CATEGORIES as readonly string[]).includes(notice.category);
   const isOpen = OPEN_MATCH_STATUSES.includes(match.status);
@@ -179,7 +181,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
               label="Copy fix instructions"
               variant="ghost"
               size="sm"
-              markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages})}
+              markdown={() => fixInstructions({app: {name: match.app.name, repositoryUrl: app?.repositoryUrl ?? null}, rows: [row], dependencies: app?.packages, now})}
             />
           )}
         </VStack>
@@ -290,6 +292,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
           <MetadataListItem label="Why we think so">
             <VStack gap={2} hAlign="start">
               <Text>{match.matchReason}</Text>
+              {where && <Text weight="semibold">{where}</Text>}
               <Badge label={MATCH_CONFIDENCE_LABEL[match.confidence]} variant="neutral" />
             </VStack>
           </MetadataListItem>

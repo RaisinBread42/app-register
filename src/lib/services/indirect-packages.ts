@@ -39,9 +39,10 @@ import {packageKey, type IndirectPackage} from './lockfile-tree';
 
 /**
  * An advisory found on an indirect package, with the first version OSV lists as fixing it there (null: it lists none),
- * and (AC8) the Not affected record that applies to it on that package and version, if any.
+ * and (AC8) the Not affected record that applies to it on that package and version, if any. [150] Its highest fixed
+ * version is stored, never read back into the API.
  */
-export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null};
+export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null; highestFixedVersion?: string | null};
 
 /** An indirect package with the direct packages that bring it in (up to INDIRECT_VIA_MAX of `viaCount`) and its advisories. */
 export type IndirectPackageRecord = AppIndirectPackageRow & {via: string[]; advisories: IndirectAdvisory[]};
@@ -465,7 +466,7 @@ export async function replaceIndirectAdvisories(tx: AppDatabase, workspaceId: st
   }
   const rows = found.flatMap(({packageId, advisories}) =>
     advisories.map((advisory, position) => ({
-      row: {id: newId(), workspaceId, packageId, advisoryId: advisory.id, severity: advisory.severity, summary: advisory.summary, fixedVersion: advisory.fixedVersion, position},
+      row: {id: newId(), workspaceId, packageId, advisoryId: advisory.id, severity: advisory.severity, summary: advisory.summary, fixedVersion: advisory.fixedVersion, highestFixedVersion: advisory.highestFixedVersion ?? null, position},
       aliases: advisory.aliases,
     })),
   );

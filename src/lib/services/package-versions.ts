@@ -63,3 +63,8 @@ export function isNewerThanLatest(current: string, latest: string | null): boole
   }
   return difference > 0;
 }
+
+/** [150] True when the exact `version` is `floor` or newer (compared as `isNewerThanLatest` does); false when either is not exact. */
+export function isAtLeast(version: string, floor: string): boolean {
+  return (isExactVersion(version) && version === floor) || isNewerThanLatest(version, floor);
+}

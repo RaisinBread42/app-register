@@ -31,7 +31,7 @@ import {checkIndirectPackages} from './indirect-health';
 import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
-import {createPackageSources, isNpmPackageName, mapWithLimit, type PackageSources} from './package-sources';
+import {createPackageSources, isNpmPackageName, mapWithLimit, type CheckedAdvisory, type PackageSources} from './package-sources';
 import {isExactVersion, isLocalVersion, versionLag} from './package-versions';
 import {recordSourceOutcomes, type SourceOutcome} from './source-checks';
 
@@ -187,7 +187,7 @@ type CheckResult = {
   /** Null keeps the stored value: the registry does not know the package, or gave no usable answer. */
   latestVersion: string | null;
   /** Null keeps the stored advisories: the source gave no usable answer, or the version is not exact. */
-  advisories: Advisory[] | null;
+  advisories: CheckedAdvisory[] | null;
   checkError: DependencyCheckError | null;
 };
 

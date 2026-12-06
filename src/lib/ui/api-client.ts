@@ -70,6 +70,7 @@ import {
   type EmailProvider,
   type MatchConfidence,
   type MatchStatus,
+  type RepositoryFix,
   type NoticeCategory,
   type HistoryChange,
   type IconFailure,
@@ -535,6 +536,8 @@ export type DeployReport = {
   environment: string;
   component: string;
   commit: string;
+  /** [150] The branch the build came from; null when the report named none. */
+  branch: string | null;
   packageCount: number;
   receivedAt: string;
   changes: {added: number; removed: number; changed: number; noticesResolved: number};
@@ -604,6 +607,14 @@ export type NoticeMatch = {
   snoozedUntil: string | null;
   statusChangedAt: string | null;
   assignee: PersonRef | null;
+  /** [150] An OSV advisory's: where the affected version runs and what the repository has of it; null for other notices. */
+  whereItRuns: WhereItRuns | null;
+};
+
+/** [150] The latest production deploy (while deploys say what runs) and the repository's last read, as the API gives them. */
+export type WhereItRuns = {
+  deploy: {environment: string; branch: string | null; commit: string; deployedAt: string} | null;
+  repository: {branch: string | null; readAt: string; versions: string[]; fix: RepositoryFix} | null;
 };
 
 export type Notice = {
