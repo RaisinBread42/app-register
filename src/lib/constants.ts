@@ -163,6 +163,8 @@ export const APP_TAB = {
   relationships: 'relationships',
   /** [79] The people who have access to the app, and the access removed. */
   access: 'access',
+  /** [128] The app's deploy reports, newest first, and what each changed. */
+  deploys: 'deploys',
   activity: 'activity',
 } as const;
 export const APP_TABS = Object.values(APP_TAB);
@@ -472,6 +474,8 @@ export const API_SUB_ROUTE = {
   deployReports: 'deploy-reports',
   /** [33][45] `GET /api/apps/:id/score-history`. */
   scoreHistory: 'score-history',
+  /** [128] `GET /api/apps/:id/last-deployed`. */
+  lastDeployed: 'last-deployed',
   sync: 'sync',
   rotate: 'rotate',
   /** [41] `POST /api/people/:id/remove-personal-data`. */
@@ -2264,6 +2268,15 @@ export const DEPLOY_ENVIRONMENT_PRODUCTION = APP_ENVIRONMENT.production;
 export const DEPLOY_COMPONENT_DEFAULT = 'main';
 /** While an app has a production deploy report this recent, the nightly repository re-read only adds packages it lacks. */
 export const DEPLOYS_ARE_TRUTH_DAYS = 30;
+/** [128] How many deploy reports one page of an app's deploy history lists, unless asked for fewer or more (at most the max). */
+export const DEPLOY_HISTORY_PAGE_DEFAULT = 20;
+export const DEPLOY_HISTORY_PAGE_MAX = 100;
+/** [128] Most facts listed with one deploy report (a first deploy can add thousands); its counts still count them all. */
+export const DEPLOY_REPORT_FACTS_MAX = 100;
+/** [128] Most environments "Last deployed" names (production first, then the most recently deployed); the rest are counted. */
+export const LAST_DEPLOYED_MAX_ENVIRONMENTS = 4;
+/** [128] How many characters of a commit the Deploys tab shows; the copy button copies all of it. */
+export const SHORT_COMMIT_LENGTH = 7;
 /** [40] Most changes the weekly digest names for one application; the rest are counted. */
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */

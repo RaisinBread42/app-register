@@ -106,7 +106,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string; assessment: string; decision: string; boardAction: string; calendarDelivery: string; snapshot: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; deployReport: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; plan: string; exercise: string; exitTask: string; securityTask: string; assessment: string; decision: string; boardAction: string; calendarDelivery: string; snapshot: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -127,6 +127,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     const app = (await api('POST', '/api/apps', {name: 'Contoso CRM', kind: 'saas', ownerId: person.id, renewalDate: '2027-06-30', noticeDeadline: '2027-04-30'})).body.app;
     const dependency = (await api('POST', `/api/apps/${app.id}/dependencies`, {name: 'left-pad', currentVersion: '1.0.0'})).body.dependency;
     const hosting = (await api('POST', `/api/apps/${app.id}/hosting`, {provider: 'Self-hosted box', service: 'VM'})).body.hosting;
+    // [128] A deploy report (uat: it changes nothing), so the deploy history has something of A's to give away.
+    const deployReport = (await api('POST', `/api/apps/${app.id}/deploy-reports`, {buildId: 'contoso-7', environment: 'uat', commit: 'c0ffee1', packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.0.1'}]})).body.report;
     const notice = (await api('POST', '/api/notices', {category: 'pricing', severity: 'high', title: 'Price rises 8%', summary: 'From £10 to £10.80.', appIds: [app.id]})).body.notice;
     const alert = (await api('GET', `/api/apps/${app.id}`)).body.app.alerts[0];
     const apiKey = (await api('POST', '/api/api-keys', {name: 'A agent'})).body.apiKey;
@@ -174,6 +176,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       person: person.id,
       dependency: dependency.id,
       hosting: hosting.id,
+      deployReport: deployReport.id,
       notice: notice.id,
       match: notice.matches[0].id,
       alert: alert.id,

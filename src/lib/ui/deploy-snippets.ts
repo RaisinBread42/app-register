@@ -26,6 +26,12 @@ export function deployScriptUrl(): string {
   return `${GITHUB_WEB_URL}/${DEPLOY_ACTION.repository}/blob/${DEPLOY_ACTION.sha}/${DEPLOY_ACTION.path}/${DEPLOY_ACTION.script}`;
 }
 
+/**
+ * [128] The environment line's comment: a pipeline that deploys to uat or staging must say so, or its report counts as
+ * production and changes the application's packages.
+ */
+const ENVIRONMENT_HINT = '# set to the environment this pipeline deploys to: production, uat, staging…';
+
 export function githubActionsStep({url, appId}: SnippetValues): string {
   return [
     '- name: Tell App Register what was deployed',
@@ -35,7 +41,7 @@ export function githubActionsStep({url, appId}: SnippetValues): string {
     `    url: ${url}`,
     `    api-key: \${{ secrets.${DEPLOY_KEY_SECRET} }}`,
     `    app-id: ${appId}`,
-    '    environment: production',
+    `    environment: production ${ENVIRONMENT_HINT}`,
     '    component: main # one name per pipeline when several deploy this application',
   ].join('\n');
 }
@@ -50,7 +56,7 @@ export function azurePipelinesStep({url, appId}: SnippetValues): string {
     `    ${DEPLOY_KEY_SECRET}: $(${DEPLOY_KEY_SECRET}) # a secret pipeline variable`,
     `    APP_REGISTER_APP_ID: ${appId}`,
     '    DEPLOY_BUILD_ID: $(Build.BuildId)',
-    '    DEPLOY_ENVIRONMENT: production',
+    `    DEPLOY_ENVIRONMENT: production ${ENVIRONMENT_HINT}`,
     '    DEPLOY_COMPONENT: main',
     '    DEPLOY_COMMIT: $(Build.SourceVersion)',
     '    DEPLOY_LOCKFILE: package-lock.json',
