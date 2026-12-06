@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ENV, HTTP_STATUS, JSON_CONTENT_TYPE} from '@/lib/constants';
+import {COGNITO_SIGN_IN_REFERENCE_COOKIE, ENV, HTTP_STATUS, JSON_CONTENT_TYPE, ROUTES, SESSION_COOKIE} from '@/lib/constants';
 import {TEST_COGNITO} from '@/lib/services/test/fake-cognito';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
 import {signOutAction} from './actions';
@@ -10,10 +10,10 @@ import {signOutAction} from './actions';
  * the sign-out call to the API then answers 401. Does the browser still go to Cognito's /logout?
  */
 
-const deleted: string[] = [];
+const deleted: unknown[] = [];
 vi.mock('next/cache', () => ({revalidatePath: vi.fn()}));
 vi.mock('next/headers', () => ({
-  cookies: async () => ({get: () => ({value: 'ars_ended-session'}), delete: (name: string) => void deleted.push(name)}),
+  cookies: async () => ({get: () => ({value: 'ars_ended-session'}), delete: (cookie: unknown) => void deleted.push(cookie)}),
 }));
 
 const COGNITO_ENV = {
@@ -60,7 +60,8 @@ describe('ADV82 sign-out with AWS Cognito', () => {
 
     const destination = await redirectOf(signOutAction);
 
-    expect(deleted, 'the App Register cookie is cleared').toHaveLength(1);
+    // [111] With the sign-in page's reference to someone in no workspace yet, if this browser has one.
+    expect(deleted, 'the App Register cookie is cleared').toEqual([SESSION_COOKIE, {name: COGNITO_SIGN_IN_REFERENCE_COOKIE, path: ROUTES.signIn}]);
     expect(destination, 'the browser must reach Cognito /logout, or Cognito signs the next person straight back in').toBe(cognitoSignOutUrl(TEST_COGNITO));
   });
 });

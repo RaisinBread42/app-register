@@ -39,10 +39,23 @@ export function colour(name: string, mode: Mode): string | null {
 }
 
 /** A part's colour in one mode: its value for that mode, else its value for both; null when it is not set. */
-export function partColour({on, thing, state, when}: Part, mode: Mode): string | null {
-  const matches = SETTINGS.filter((setting) => setting.on === on && setting.thing === thing && setting.state === state && setting.when === when);
+export function partColour(part: Part, mode: Mode): string | null {
+  const matches = settingsOf(part);
   const setting = matches.find((candidate) => candidate.mode === mode) ?? matches.find((candidate) => !candidate.mode);
   return setting ? resolve(setting.value, mode) : null;
+}
+
+/**
+ * Whether a part's colour is saved for light and for dark, and not for both at once. An inverted surface (a toast) takes
+ * the value saved for its own scheme; a value saved for both modes is resolved there in the page's scheme instead.
+ */
+export function isSetPerMode(part: Part): boolean {
+  const modes = settingsOf(part).map((setting) => setting.mode);
+  return modes.includes('light') && modes.includes('dark') && !modes.includes(undefined);
+}
+
+function settingsOf({on, thing, state, when}: Part): Setting[] {
+  return SETTINGS.filter((setting) => setting.on === on && setting.thing === thing && setting.state === state && setting.when === when);
 }
 
 function resolve(value: string, mode: Mode): string | null {

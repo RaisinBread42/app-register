@@ -245,9 +245,15 @@ export type AuthProvider = (typeof AUTH_PROVIDER)[keyof typeof AUTH_PROVIDER];
  */
 export const COGNITO_FLOW_COOKIE = 'app_register_cognito_flow';
 export const COGNITO_FLOW_MINUTES = 10;
-/** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
-export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
+/**
+ * [82][111] Who signed in with Cognito but is in no workspace yet, for a few minutes: a sealed reference (their user id
+ * and when it ends), so the sign-in page asks the API for their email and every open invitation each time it renders.
+ * No invitation and no email in any cookie.
+ */
+export const COGNITO_SIGN_IN_REFERENCE_COOKIE = 'app_register_sign_in_reference';
 export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
+/** [111] What a sign-in reference is for, sealed inside it, so nothing else sealed with the same key reads as one. */
+export const SIGN_IN_REFERENCE_PURPOSE = 'cognito-sign-in-reference';
 export const COGNITO_SCOPES = 'openid email profile';
 export const COGNITO_RESPONSE_TYPE = 'code';
 export const COGNITO_GRANT_TYPE = 'authorization_code';
@@ -284,7 +290,8 @@ export const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 /**
  * [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page (the words are on that page), and as
  * the API's `code` on a 403: an unverified email, an account linked to a different sign-in, an email that belongs to
- * another account, or a person in no workspace yet (sign-up is open; access needs an invitation).
+ * another account, or a person in no workspace yet ([111]: they can start their own). [111] Too many workspaces were
+ * started from one address or by one person in the last hour (the API's 429).
  */
 export const SIGN_IN_ERROR = {
   notConfigured: 'not-configured',
@@ -294,6 +301,8 @@ export const SIGN_IN_ERROR = {
   linkedElsewhere: 'linked-elsewhere',
   emailTaken: 'email-taken',
   noWorkspace: 'no-workspace',
+  tooManyWorkspaces: 'too-many-workspaces',
+  invitationClosed: 'invitation-closed',
 } as const;
 export const SIGN_IN_ERRORS = Object.values(SIGN_IN_ERROR);
 export type SignInError = (typeof SIGN_IN_ERRORS)[number];
@@ -323,6 +332,8 @@ export const API_ROUTES = {
   stackChecks: `${API_PATH_PREFIX}/stack-checks`,
   /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
   cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
+  /** [111] `POST` (no token) with the sign-in reference: the email and open invitations of someone in no workspace yet. */
+  cognitoSignInInvitations: `${API_PATH_PREFIX}/sessions/cognito/invitations`,
   /** [37] The workspace's users and their roles (Admin only). */
   users: `${API_PATH_PREFIX}/users`,
   apps: `${API_PATH_PREFIX}/apps`,
@@ -395,6 +406,8 @@ export const API_ROUTES = {
   workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
+  /** [111] The signed-in person's own open invitations; `POST …/:id/accept` joins that workspace. */
+  invitations: `${API_PATH_PREFIX}/invitations`,
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
   shareLinks: `${API_PATH_PREFIX}/share-links`,
   shared: `${API_PATH_PREFIX}/shared`,
@@ -470,6 +483,8 @@ export const API_SUB_ROUTE = {
   disconnect: 'disconnect',
   /** [81] `POST /api/workspaces/:id/switch` */
   switch: 'switch',
+  /** [111] `POST /api/invitations/:id/accept` */
+  accept: 'accept',
   /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
   dryRun: 'dry-run',
   deliveries: 'deliveries',
@@ -568,6 +583,7 @@ export const WEB_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, HTTPS_PROTOCOL];
 
 export const MS_PER_DAY = 86_400_000;
 export const MS_PER_HOUR = 3_600_000;
+export const MS_PER_SECOND = 1000;
 export const HOURS_PER_DAY = 24;
 /**
  * A source that last answered longer ago than this is treated as out of date, so no
@@ -1085,6 +1101,12 @@ export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
 export const INVITATION_DAYS = 14;
+/**
+ * [111] Sign-up is open, so anyone can be an Admin and invite: each person (or, for an API key, each workspace's keys)
+ * sends at most this many invitations per window, counted from the invitations themselves.
+ */
+export const INVITATION_RATE_LIMIT = 20;
+export const INVITATION_RATE_WINDOW_MS = MS_PER_HOUR;
 /** [90] How long a read-only share link works: 14 days unless the Admin picks another length, never more than 90. */
 export const SHARE_LINK_DEFAULT_DAYS = 14;
 export const SHARE_LINK_MAX_DAYS = 90;
@@ -1098,6 +1120,19 @@ export const SHARE_VIEW_RATE_WINDOW_MS = 60_000;
 export const WORKSPACE_CHANNEL = 'app-register-workspace';
 /** [81] The slug of a workspace whose name has no letters or digits to make one from. */
 export const WORKSPACE_SLUG_FALLBACK = 'workspace';
+/**
+ * [111] Sign-up is open, so workspace creation is limited: at most this many new workspaces per person, and as many per
+ * visitor address (an IPv6 /64 counts as one), in each window; and against bulk sign-up, a sign-up (a workspace started
+ * by someone in no workspace) only while everyone together made fewer than WORKSPACE_CREATE_RATE_LIMIT_TOTAL in the
+ * window (as [91] caps everyone's checks). People already in a workspace are never held up by that cap.
+ */
+export const WORKSPACE_CREATE_RATE_LIMIT = 10;
+export const WORKSPACE_CREATE_RATE_LIMIT_TOTAL = 100;
+export const WORKSPACE_CREATE_RATE_WINDOW_MS = MS_PER_HOUR;
+/** [111] What a request's address is counted as when it cannot be read: all such requests share one count. */
+export const WORKSPACE_CREATE_UNKNOWN_ADDRESS = 'unknown';
+/** [111] The advisory lock sign-ups take in turn, so a burst of them never counts past WORKSPACE_CREATE_RATE_LIMIT_TOTAL. */
+export const WORKSPACE_SIGN_UP_LOCK = 'workspace-sign-ups';
 
 export const PERSON_STATUS = {
   active: 'active',

@@ -224,7 +224,8 @@ export const obsidianTheme = {
     "--color-icon-error": "light-dark(#b83249, #e97580)",
     "--color-border-error": "light-dark(#e6babc, #e97580)",
     "--color-background-error-inverted": "light-dark(#AA071E, #A3283C)",
-    "--size-element-md": "2.125rem"
+    "--size-element-md": "2.125rem",
+    "--focus-outline-color": "light-dark(var(--color-accent), #9AA8FA)"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"
@@ -360,17 +361,18 @@ export const obsidianTheme = {
       },
       "variant:secondary": {
         "border": "1px solid var(--color-border-emphasized)",
-        "backgroundColor": "var(--color-background-muted)",
         "color": "var(--color-text-primary)",
         "@light": {
           ":hover": {
             "backgroundColor": "#E4E9F1"
-          }
+          },
+          "backgroundColor": "#F0F3F8"
         },
         "@dark": {
           ":hover": {
             "backgroundColor": "#2C3446"
-          }
+          },
+          "backgroundColor": "#252C3B"
         },
         ":hover": {
           "borderColor": "var(--color-border-emphasized)"
@@ -379,13 +381,15 @@ export const obsidianTheme = {
     },
     "badge": {
       "variant:neutral": {
-        "backgroundColor": "var(--color-background-muted)",
+        "backgroundColor": "var(--color-background-gray)",
         "color": "var(--color-text-gray)",
         "@light": {
-          "color": "#4F5C71"
+          "color": "#4F5C71",
+          "backgroundColor": "#F0F3F8"
         },
         "@dark": {
-          "color": "#ABB5C8"
+          "color": "#ABB5C8",
+          "backgroundColor": "#252C3B"
         }
       },
       "variant:red": {
@@ -810,6 +814,38 @@ export const obsidianTheme = {
     "top-nav-item": {
       "selected": {
         "backgroundColor": "var(--color-accent-muted)"
+      }
+    },
+    "table-body": {
+      "base": {
+        "@light": {
+          "--color-background-muted": "#FFFFFF"
+        },
+        "@dark": {
+          "--color-background-muted": "#1B202C"
+        }
+      }
+    },
+    "layout-content": {
+      "base": {
+        ":where(.astryx-app-shell [role=\"main\"])": {
+          "backgroundColor": "transparent"
+        }
+      }
+    },
+    "app-shell": {
+      "base": {
+        "backgroundColor": "var(--color-background-body)"
+      }
+    },
+    "app-shell-header": {
+      "base": {
+        "backgroundColor": "var(--color-background-body)"
+      }
+    },
+    "app-shell-sidenav": {
+      "base": {
+        "backgroundColor": "var(--color-background-body)"
       }
     }
   },

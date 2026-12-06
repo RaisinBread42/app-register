@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import {VIEWPORTS} from './e2e-config';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [77] Applications matches its approved mockup: the header's counts and freshness, a quiet AI agent guide, Import CSV
@@ -12,13 +13,13 @@ import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} fro
  * (e2e/fresh-workspace.ts), so the counts are exact. Fictional data only.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_PRIMARY = 'rgb(30, 24, 48)';
-const TEXT_WARNING = 'rgb(143, 84, 7)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
-const TEXT_SUCCESS = 'rgb(19, 112, 63)';
-const MUTED = 'rgb(242, 240, 246)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_PRIMARY = THEME.textPrimary;
+const TEXT_WARNING = THEME.textWarning;
+const TEXT_ERROR = THEME.textError;
+const TEXT_SUCCESS = THEME.textSuccess;
+const MUTED = THEME.backgroundMuted;
 
 /** A UTC date `days` from today, as the API takes dates. */
 const isoDay = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
@@ -71,10 +72,10 @@ const row = (page: Page, name: string) => table(page).locator('tbody tr').filter
 const colour = (locator: Locator) => locator.evaluate((element) => getComputedStyle(element).color);
 /** Each badge in a row as "text=variant". */
 const badges = (locator: Locator) => locator.locator('[data-variant]').evaluateAll((nodes) => nodes.map((node) => `${node.textContent}=${node.getAttribute('data-variant')}`));
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [69] AC2 method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [69] AC2 method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;
@@ -95,7 +96,7 @@ test('AC1 header: "5 active · 3 need attention · checked …" with the count i
   const [guideBox, importBox, addBox] = [await guide.boundingBox(), await importCsv.boundingBox(), await add.boundingBox()];
   expect(guideBox!.x, 'the AI agent guide comes first').toBeLessThan(importBox!.x);
   expect(importBox!.x, 'then Import CSV, then Add application').toBeLessThan(addBox!.x);
-  expect(await colour(guide), 'the guide reads as a link (brand purple text, no fill)').toBe(ACCENT);
+  expect(await colour(guide), 'the guide reads as a link (the accent\'s link text, no fill)').toBe(THEME.textAccent);
   expect(await primaries(page), 'one primary').toEqual(['Add application']);
   await expect(async () => {
     await page.mouse.move(0, 0);
@@ -239,7 +240,7 @@ test('AC5 group headers: a dot and "Need attention · 3", "Not monitored · 1", 
     }
     return null;
   });
-  expect(surface, 'on the list\'s own surface, not the page colour').toBe('rgb(255, 255, 255)');
+  expect(surface, 'on the list\'s own surface, not the page colour').toBe(THEME.backgroundSurface);
   await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 · needs attention first'})).toBeVisible();
   await page.goto('/applications?sort=name');
   await expect(page.getByRole('status').filter({hasText: 'Showing 5 of 5 · name (A–Z)'})).toBeVisible();
