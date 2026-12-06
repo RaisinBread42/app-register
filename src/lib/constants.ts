@@ -505,7 +505,7 @@ export const API_SUB_ROUTE = {
   decision: 'decision',
   /** `POST /api/apps/:id/dependencies/refresh` */
   refresh: 'refresh',
-  /** [130] `GET /api/apps/:id/indirect-packages`: every indirect runtime package a lockfile gave. */
+  /** [130] `GET /api/apps/:id/indirect-packages`: every indirect runtime package a lockfile gave; AC8 `…/:packageId/not-affected` (and `/withdraw`). */
   indirectPackages: 'indirect-packages',
   /** `POST /api/api-keys/:id/revoke`, [81] `POST /api/workspace/invitations/:id/revoke` */
   revoke: 'revoke',
@@ -1971,10 +1971,11 @@ export const ADVISORY_SEVERITIES = Object.values(ADVISORY_SEVERITY);
 export type AdvisorySeverity = (typeof ADVISORY_SEVERITIES)[number];
 
 /**
- * [130] Indirect packages: the runtime packages a lockfile installs that are not direct dependencies. Only Critical and
- * High advisories on them count (status, at-risk counts, score, notices, alerts, digest); the rest are shown only.
+ * [130] Indirect packages: the runtime packages a lockfile installs that are not direct dependencies. Critical and High
+ * advisories on them count (status, at-risk counts, score, notices, alerts, digest), and so does an unrated one, as on
+ * a direct package: unknown is a gap, never a pass. Moderate and Low ones are shown only.
  */
-export const COUNTED_INDIRECT_SEVERITIES: readonly AdvisorySeverity[] = [ADVISORY_SEVERITY.critical, ADVISORY_SEVERITY.high];
+export const COUNTED_INDIRECT_SEVERITIES: readonly AdvisorySeverity[] = [ADVISORY_SEVERITY.critical, ADVISORY_SEVERITY.high, ADVISORY_SEVERITY.unknown];
 /** [130] Most direct packages stored as bringing in one indirect package; `via_count` keeps how many there are. */
 export const INDIRECT_VIA_MAX = 20;
 /** [130] How many indirect packages one check asks OSV about before it writes their answers (OSV only, no npm call). */
@@ -1982,11 +1983,16 @@ export const INDIRECT_CHECK_SLICE = 1000;
 /** [130] Most rows one insert writes, so a 3,000-package lockfile is a few statements, never one per package. */
 export const INDIRECT_WRITE_CHUNK = 1000;
 /**
- * [130] Most dependency links followed when working out what brings each indirect package in, across a whole lockfile.
- * A large real project follows a few hundred thousand; past this the packages are still read, without "brought in by",
- * so a crafted file cannot hold a request for long.
+ * [130] Most folders looked in when working out what brings each indirect package in, across a whole lockfile: each
+ * folder Node would try for each dependency link counts. Past this the packages are still read, without "brought in
+ * by", so a crafted file cannot hold a request for long.
  */
 export const INDIRECT_WALK_MAX_STEPS = 1_000_000;
+/**
+ * [130] Most `node_modules` folders a lockfile path may nest. npm 7+ hoists, so a real lockfile nests a few deep; a
+ * package nested deeper is still read, without "brought in by", and what it needs is not followed.
+ */
+export const INDIRECT_NESTING_MAX = 32;
 /** [130] The subject of the one change fact an import, read or deploy records for its indirect packages. */
 export const INDIRECT_PACKAGES_SUBJECT = 'indirect packages';
 
@@ -2221,7 +2227,7 @@ export type PackageState = (typeof PACKAGE_STATE)[keyof typeof PACKAGE_STATE];
 
 // [85] Sync engine: deploy reports, the change log and proposals
 /** Where a fact or a proposal came from. Later sources ([86] Azure, [87] Entra ID) add theirs here. */
-export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id'} as const;
+export const SYNC_SOURCE = {deployReport: 'deploy_report', github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id', fileImport: 'file_import'} as const;
 export const SYNC_SOURCES = Object.values(SYNC_SOURCE);
 export type SyncSource = (typeof SYNC_SOURCES)[number];
 /** How a source is named to people, and as the source of a relationship an API key accepts. */
@@ -2231,6 +2237,8 @@ export const SYNC_SOURCE_LABEL: Record<SyncSource, string> = {
   [SYNC_SOURCE.azureDevOps]: 'Azure DevOps',
   [SYNC_SOURCE.entraId]: 'Microsoft Entra ID',
   [SYNC_SOURCE.azure]: 'Azure',
+  /** [130] A package file someone imported: only its indirect packages' one line is a fact. */
+  [SYNC_SOURCE.fileImport]: 'Package file import',
 };
 /** The sync source of a repository read from each code host. */
 export const SYNC_SOURCE_OF_PROVIDER: Record<SourceProvider, SyncSource> = {

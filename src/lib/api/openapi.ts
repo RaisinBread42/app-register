@@ -1070,10 +1070,18 @@ const schemas = {
   IndirectAdvisory: strict({
     id: {...text, examples: ['GHSA-p6mc-m468-83gw']},
     aliases: {type: 'array', items: text},
-    severity: {type: 'string', enum: [...ADVISORY_SEVERITIES], description: 'critical and high count as on a direct dependency; medium and low are shown only'},
+    severity: {
+      type: 'string',
+      enum: [...ADVISORY_SEVERITIES],
+      description: 'critical, high and unknown (unrated: a gap, never a pass) count as on a direct dependency; medium and low are shown only',
+    },
     summary: text,
     url: {type: 'string', format: 'uri'},
     fixedVersion: {...nullable('string'), description: 'The first version OSV lists as fixing it above the one installed; null when it lists none'},
+    notAffected: {
+      oneOf: [ref('NotAffected'), {type: 'null'}],
+      description: "[130] AC8: a person's Not affected record in force on it for this name and version (it then counts nowhere); null when there is none",
+    },
   }),
   /** [130] A package the lockfile installs that is not a direct dependency: read-only, OSV-checked, no Update available. */
   IndirectPackage: strict({
@@ -1085,13 +1093,15 @@ const schemas = {
     advisories: {type: 'array', items: ref('IndirectAdvisory')},
     checkedAt: {...nullable('string', {format: 'date-time'}), description: 'When OSV last answered for this name and version; null until then'},
     checkError: {type: ['string', 'null'], enum: [...DEPENDENCY_CHECK_ERRORS, null]},
-    isAtRisk: {type: 'boolean', description: 'A critical or high advisory makes it count in the status, at-risk counts, score and notices'},
+    isAtRisk: {type: 'boolean', description: 'A critical, high or unrated advisory not marked Not affected makes it count in the status, at-risk counts, score and notices'},
   }),
   /** [130] What the app detail answer shows of its indirect packages. */
   IndirectSummary: strict({
     readAt: {...nullable('string', {format: 'date-time'}), description: 'When a package-lock.json (npm 7 or later) last gave them; null when none has, so they are unknown'},
     count: {...count, description: 'Indirect packages read'},
-    atRisk: {...count, description: 'Those with a critical or high advisory'},
+    atRisk: {...count, description: 'Those with a critical, high or unrated advisory not marked Not affected'},
+    notChecked: {...count, description: 'Those OSV has not answered for yet: unknown, never a pass'},
+    failed: {...count, description: 'Those whose latest OSV check failed: they keep their last answer, which is stale, and the check retries'},
     withAdvisories: {type: 'array', items: ref('IndirectPackage'), description: 'Every one with an advisory, at risk first; the full list is GET /api/apps/{id}/indirect-packages'},
   }),
   Deduction: strict({
@@ -3004,6 +3014,41 @@ export const openApiSpec = {
           403: errors[403],
           404: errors[404],
         },
+      },
+    },
+    '/api/apps/{id}/indirect-packages/{packageId}/not-affected': {
+      post: {
+        summary: "[130] Mark an advisory OSV found Not affected on an indirect package's installed version",
+        description:
+          "[129]'s rules (AC8): a signed-in person only (an API key or an AI agent gets 403). While the app has that name and version " +
+          'installed, the advisory counts nowhere: status, at-risk counts, score, notices (the match closes), alerts and digest. Marking ' +
+          'it again while one applies, or an archived app, is refused; an advisory not on the package, or a package that is also a direct ' +
+          'dependency at that version, is a 404.',
+        parameters: [appId, pathId('packageId', 'Indirect package id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  advisoryId: {...text, description: 'The advisory id, or one of its aliases'},
+                  reason: {type: 'string', minLength: NOT_AFFECTED_REASON_MIN_LENGTH, maxLength: NOT_AFFECTED_REASON_MAX_LENGTH, description: 'Why this version is not affected (trimmed)'},
+                },
+                ['advisoryId', 'reason'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({app: ref('AppDetail')}), 'Marked'), ...errors},
+      },
+    },
+    '/api/apps/{id}/indirect-packages/{packageId}/not-affected/withdraw': {
+      post: {
+        summary: "[130] Withdraw the Not affected record that applies to an indirect package's advisory: it counts again at once",
+        description: 'The same callers as marking. One with no record in force on the version installed is a 400.',
+        parameters: [appId, pathId('packageId', 'Indirect package id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({advisoryId: text}, ['advisoryId'])}}},
+        responses: {200: json(strict({app: ref('AppDetail')}), 'Withdrawn'), ...errors},
       },
     },
     '/api/apps/{id}/dependencies/{dependencyId}/not-affected': {

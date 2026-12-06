@@ -14,6 +14,8 @@ import * as appDependencyNotAffectedWithdraw from '@/app/api/apps/[id]/dependenc
 import * as appDependencyRefresh from '@/app/api/apps/[id]/dependencies/refresh/route';
 import * as appDependencies from '@/app/api/apps/[id]/dependencies/route';
 import * as appIndirectPackages from '@/app/api/apps/[id]/indirect-packages/route';
+import * as appIndirectNotAffected from '@/app/api/apps/[id]/indirect-packages/[packageId]/not-affected/route';
+import * as appIndirectNotAffectedWithdraw from '@/app/api/apps/[id]/indirect-packages/[packageId]/not-affected/withdraw/route';
 import * as appHostingEntry from '@/app/api/apps/[id]/hosting/[hostingId]/route';
 import * as appHostingRefresh from '@/app/api/apps/[id]/hosting/refresh/route';
 import * as appHosting from '@/app/api/apps/[id]/hosting/route';
@@ -243,6 +245,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/dependencies/refresh': appDependencyRefresh,
   '/api/apps/{id}/dependencies/{dependencyId}': appDependency,
   '/api/apps/{id}/indirect-packages': appIndirectPackages,
+  '/api/apps/{id}/indirect-packages/{packageId}/not-affected': appIndirectNotAffected,
+  '/api/apps/{id}/indirect-packages/{packageId}/not-affected/withdraw': appIndirectNotAffectedWithdraw,
   '/api/apps/{id}/dependencies/{dependencyId}/not-affected': appDependencyNotAffected,
   '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw': appDependencyNotAffectedWithdraw,
   '/api/apps/{id}/hosting': appHosting,

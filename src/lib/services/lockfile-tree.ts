@@ -1,4 +1,4 @@
-import {DEPENDENCY_VERSION_MAX_LENGTH, INDIRECT_VIA_MAX, INDIRECT_WALK_MAX_STEPS} from '@/lib/constants';
+import {DEPENDENCY_VERSION_MAX_LENGTH, INDIRECT_NESTING_MAX, INDIRECT_VIA_MAX, INDIRECT_WALK_MAX_STEPS} from '@/lib/constants';
 import {isNpmPackageName} from './package-sources';
 import {isPlainObject} from './validation';
 
@@ -25,12 +25,17 @@ const NEEDS = ['dependencies', 'optionalDependencies', 'peerDependencies'] as co
 /** Whitespace or a control character: no version written by npm has one. */
 const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 
-/** The indirect runtime packages of a lockfile's `packages` section, by name then version. */
+/**
+ * The indirect runtime packages of a lockfile's `packages` section, by name then version. Only runtime dependencies count
+ * as direct here: a package listed in devDependencies that a runtime package needs (the lockfile does not mark it dev)
+ * runs in production, so it is an indirect package, and the walk goes through it to what it needs.
+ */
 export function indirectRuntimePackages(installed: Installed, direct: DirectInstall[]): IndirectPackage[] {
-  const directPaths = new Set(direct.map((item) => MODULES + item.listedAs));
+  const runtime = direct.filter((item) => !item.isDev);
+  const directPaths = new Set(runtime.map((item) => MODULES + item.listedAs));
   // Past the walk's limit nothing is known of what brings each in: none is shown rather than a part.
-  const viaByPath = reachedFrom(installed, direct.filter((item) => !item.isDev), directPaths) ?? new Map<string, Set<string>>();
-  const directKeys = new Set(direct.map((item) => packageKey(item.name, item.version)));
+  const viaByPath = reachedFrom(installed, runtime, directPaths) ?? new Map<string, Set<string>>();
+  const directKeys = new Set(runtime.map((item) => packageKey(item.name, item.version)));
   const byKey = new Map<string, {name: string; version: string; via: Set<string>}>();
   for (const [path, entry] of Object.entries(installed)) {
     const found = runtimeInstall(path, entry);
@@ -76,12 +81,35 @@ function runtimeInstall(path: string, entry: unknown): {name: string; version: s
 }
 
 /**
+ * The lockfile's folders as a tree, read once: the packages installed in each folder's node_modules, by the name they
+ * are installed under ('' is the project's own folder), and how many node_modules deep each path is.
+ */
+type Tree = {inFolder: Map<string, Map<string, string>>; depthOf: Map<string, number>; parentOf: Map<string, string>};
+
+function treeOf(installed: Installed): Tree {
+  const tree: Tree = {inFolder: new Map(), depthOf: new Map(), parentOf: new Map()};
+  for (const path of Object.keys(installed)) {
+    const at = path.lastIndexOf(MODULES);
+    if (at === -1) {
+      continue;
+    }
+    const folder = at === 0 ? '' : path.slice(0, at - 1);
+    const names = tree.inFolder.get(folder) ?? new Map<string, string>();
+    tree.inFolder.set(folder, names.set(path.slice(at + MODULES.length), path));
+    tree.depthOf.set(path, path.split(MODULES).length - 1);
+  }
+  return tree;
+}
+
+/**
  * For each installed path, the direct runtime dependencies whose tree reaches it. A walk stops at another direct
- * dependency: what that one needs, it brings in itself. Null past INDIRECT_WALK_MAX_STEPS links followed.
+ * dependency (what that one needs, it brings in itself) and at a path nested deeper than INDIRECT_NESTING_MAX. Null past
+ * INDIRECT_WALK_MAX_STEPS folders looked in.
  */
 function reachedFrom(installed: Installed, roots: DirectInstall[], directPaths: Set<string>): Map<string, Set<string>> | null {
+  const tree = treeOf(installed);
   const viaByPath = new Map<string, Set<string>>();
-  let steps = 0;
+  const walk = {steps: 0};
   for (const root of roots) {
     const start = MODULES + root.listedAs;
     const seen = new Set<string>([start]);
@@ -90,11 +118,11 @@ function reachedFrom(installed: Installed, roots: DirectInstall[], directPaths: 
       const path = queue.pop()!;
       const from = followLink(installed, path);
       for (const needed of neededNames(installed[from])) {
-        if (++steps > INDIRECT_WALK_MAX_STEPS) {
+        const target = resolve(tree, from, needed, walk);
+        if (walk.steps > INDIRECT_WALK_MAX_STEPS) {
           return null;
         }
-        const target = resolve(installed, from, needed);
-        if (target !== null && !seen.has(target) && !directPaths.has(target)) {
+        if (target !== null && !seen.has(target) && !directPaths.has(target) && tree.depthOf.get(target)! <= INDIRECT_NESTING_MAX) {
           seen.add(target);
           queue.push(target);
           viaByPath.set(target, (viaByPath.get(target) ?? new Set<string>()).add(root.name));
@@ -118,18 +146,30 @@ function neededNames(entry: unknown): string[] {
   return NEEDS.flatMap((key) => (isPlainObject(entry[key]) ? Object.keys(entry[key]) : []));
 }
 
-/** Where Node finds `name` from the package at `from`: its own node_modules, then each enclosing one, up to the root's. */
-function resolve(installed: Installed, from: string, name: string): string | null {
-  let base = from;
-  for (;;) {
-    const candidate = base === '' ? MODULES + name : `${base}/${MODULES}${name}`;
-    if (installed[candidate] !== undefined) {
-      return candidate;
+/**
+ * Where Node finds `name` from the folder `from`: its own node_modules, then each enclosing one, up to the project's.
+ * Each folder looked in is a step of the walk, and none builds a path: the tree is looked up.
+ */
+function resolve(tree: Tree, from: string, name: string, walk: {steps: number}): string | null {
+  for (let folder: string | null = from; folder !== null && ++walk.steps <= INDIRECT_WALK_MAX_STEPS; folder = enclosing(tree, folder)) {
+    const found = tree.inFolder.get(folder)?.get(name);
+    if (found !== undefined) {
+      return found;
     }
-    if (base === '') {
-      return null;
-    }
-    const parent = base.lastIndexOf(NESTED_MODULES);
-    base = parent === -1 ? '' : base.slice(0, parent);
   }
+  return null;
+}
+
+/** The folder whose node_modules holds `folder` ('' for a top-level one); null for the project's own. Worked out once per folder. */
+function enclosing(tree: Tree, folder: string): string | null {
+  if (folder === '') {
+    return null;
+  }
+  let parent = tree.parentOf.get(folder);
+  if (parent === undefined) {
+    const at = folder.lastIndexOf(NESTED_MODULES);
+    parent = at === -1 ? '' : folder.slice(0, at);
+    tree.parentOf.set(folder, parent);
+  }
+  return parent;
 }

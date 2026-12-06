@@ -174,6 +174,20 @@ export async function withdrawNotAffectedAction(idempotencyKey: string, appId: s
   return result;
 }
 
+/** [130] AC8: marks an advisory Not affected on an indirect package's installed version. */
+export async function markIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markIndirectNotAffected(idempotencyKey, appId, packageId, {advisoryId, reason}));
+  refreshApps();
+  return result;
+}
+
+/** [130] AC8: withdraws the Not affected record that applies to an indirect package's advisory. */
+export async function withdrawIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawIndirectNotAffected(idempotencyKey, appId, packageId, advisoryId));
+  refreshApps();
+  return result;
+}
+
 export async function refreshDependenciesAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().refreshDependencies(appId));
   refreshApps();

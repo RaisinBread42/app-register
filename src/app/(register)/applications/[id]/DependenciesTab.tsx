@@ -188,7 +188,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
       <VStack paddingInline={5} paddingBlock={4}>
         <FootNote>Latest versions come from the npm registry and advisories from OSV.dev, checked daily and after every change.</FootNote>
       </VStack>
-      <IndirectPackages appId={app.id} summary={app.indirectPackages} now={now} />
+      <IndirectPackages appId={app.id} summary={app.indirectPackages} now={now} isReadOnly={isReadOnly} />
       <EditDialog
         title={editing ? `Edit ${editing.name}` : 'Add dependency'}
         isOpen={editing !== undefined}

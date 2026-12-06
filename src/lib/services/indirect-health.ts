@@ -12,7 +12,8 @@ import {
 import type {AppDatabase} from '@/lib/db/client';
 import {appIndirectPackages} from '@/lib/db/schema';
 import type {Finding} from './health';
-import {chunks, isCountedSeverity, replaceIndirectAdvisories, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
+import {affectingAdvisories, foundAdvisoryIds, type KnownAdvisories} from './dependency-advisories';
+import {chunks, isCountedAdvisory, replaceIndirectAdvisories, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import type {PackageSources} from './package-sources';
 import {isExactVersion} from './package-versions';
 import type {SourceOutcome} from './source-checks';
@@ -107,21 +108,42 @@ async function markUnavailable(db: AppDatabase, ids: string[]): Promise<void> {
 export type IndirectFacts = Pick<IndirectPackageRecord, 'name' | 'version' | 'advisories'>;
 
 /**
- * [130] The points an app loses for its indirect packages: each Critical or High advisory counts as it does on a direct
- * package (ADVISORY_POINTS); Moderate and Low ones count nowhere. Packages come from `countedIndirectPackages`.
+ * [130] The points an app loses for its indirect packages: each counted advisory (Critical, High, or unrated: unknown is a
+ * gap, never a pass) costs what it costs on a direct package (ADVISORY_POINTS); Moderate and Low ones count nowhere, nor
+ * does one marked Not affected (AC8). One advisory costs points once per app: not again when a direct package (`direct`)
+ * already counts it, and once however many indirect versions it is on. Packages come from `countedIndirectPackages`.
  */
-export function indirectDeductions(packages: IndirectFacts[]): Finding[] {
+export function indirectDeductions(packages: IndirectFacts[], direct: KnownAdvisories[] = []): Finding[] {
+  const counted = directlyCounted(direct);
   return packages.flatMap((row) =>
-    row.advisories
-      .filter((advisory) => isCountedSeverity(advisory.severity))
-      .map((advisory) => ({
-        dimension: HEALTH_DIMENSION.dependencies,
-        label: `${SEVERITY_WORD[advisory.severity]} advisory in ${row.name} ${row.version} (indirect)`,
-        detail: advisory.summary ? `${advisory.id} · ${advisory.summary}` : advisory.id,
-        points: ADVISORY_POINTS[advisory.severity],
-        confidence: MATCH_CONFIDENCE.high,
-        dueOn: null,
-      })),
+    row.advisories.filter(isCountedAdvisory).flatMap((advisory) => {
+      const ids = [advisory.id, ...advisory.aliases].map((id) => id.toUpperCase());
+      if (ids.some((id) => counted.has(id))) {
+        return [];
+      }
+      ids.forEach((id) => counted.add(id));
+      return [
+        {
+          dimension: HEALTH_DIMENSION.dependencies,
+          label: `${SEVERITY_WORD[advisory.severity]} advisory in ${row.name} ${row.version} (indirect)`,
+          detail: advisory.summary ? `${advisory.id} · ${advisory.summary}` : advisory.id,
+          points: ADVISORY_POINTS[advisory.severity],
+          confidence: MATCH_CONFIDENCE.high,
+          dueOn: null,
+        },
+      ];
+    }),
+  );
+}
+
+/** Every id (and alias) the app's direct packages already count, upper-cased: what they found and what was recorded by hand. */
+function directlyCounted(direct: KnownAdvisories[]): Set<string> {
+  return new Set(
+    direct.flatMap((dependency) => {
+      const found = foundAdvisoryIds(dependency);
+      const byHand = dependency.vulnerabilities.filter((id) => !found.has(id.toUpperCase()));
+      return [...affectingAdvisories(dependency).flatMap((advisory) => [advisory.id, ...advisory.aliases]), ...byHand].map((id) => id.toUpperCase());
+    }),
   );
 }
 

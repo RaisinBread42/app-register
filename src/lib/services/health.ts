@@ -17,6 +17,7 @@ import {
 } from '@/lib/constants';
 import {dependencyDeductions, dependencyStatus, type DependencyFacts} from './dependency-health';
 import {indirectDeductions, type IndirectFacts} from './indirect-health';
+import type {IndirectReadings} from './indirect-packages';
 import {enteredFindings, type DeadlineFacts, type EnteredNoticeFacts} from './entered-health';
 import {hostingDeductions, hostingStatus, isMonitored, type HostingFacts} from './hosting-health';
 import {isNpmPackageName} from './package-sources';
@@ -75,8 +76,10 @@ export type AppHealth = {
  */
 export type HealthFacts = {
   dependencies: DependencyFacts[];
-  /** [130] The indirect packages a Critical or High advisory makes count (`countedIndirectPackages`); left out, none. */
+  /** [130] The indirect packages a counted advisory makes count (`countedIndirectPackages`); left out, none. */
   indirect?: IndirectFacts[];
+  /** [130] How many indirect packages there are and what OSV answered for them (`indirectReadingsByApp`); left out, none. */
+  indirectReadings?: IndirectReadings;
   hosting: HostingFacts[];
   today: string;
   app?: AppContext;
@@ -95,7 +98,10 @@ const ENTERED_DIMENSIONS: readonly HealthDimension[] = Object.values(ENTERED_NOT
 /** When a dimension's oldest reading still shown was taken, if a later check of its source failed. */
 const STALE_SINCE: Partial<Record<HealthDimension, (facts: HealthFacts) => Date | null>> = {
   [HEALTH_DIMENSION.dependencies]: (facts) =>
-    oldest(facts.dependencies.filter((dependency) => dependency.checkError === DEPENDENCY_CHECK_ERROR.unavailable).map((dependency) => dependency.checkedAt)),
+    oldest([
+      ...facts.dependencies.filter((dependency) => dependency.checkError === DEPENDENCY_CHECK_ERROR.unavailable).map((dependency) => dependency.checkedAt),
+      facts.indirectReadings?.failedSince ?? null,
+    ]),
   [HEALTH_DIMENSION.hosting]: (facts) => oldest(facts.hosting.filter((row) => row.healthError !== null).map((row) => row.lastGoodCheckAt)),
 };
 
@@ -107,7 +113,7 @@ function oldest(times: (Date | null)[]): Date | null {
 
 /** One reporter per dimension. */
 const REPORTERS: Record<HealthDimension, Reporter> = {
-  [HEALTH_DIMENSION.dependencies]: (facts) => withIndirect(dependencyDeductions(facts.dependencies), indirectDeductions(facts.indirect ?? [])),
+  [HEALTH_DIMENSION.dependencies]: (facts) => withIndirect(dependencyDeductions(facts.dependencies), indirectDeductions(facts.indirect ?? [], facts.dependencies)),
   [HEALTH_DIMENSION.hosting]: (facts) => hostingDeductions(facts.hosting, facts.today),
   [HEALTH_DIMENSION.licence]: (facts) => enteredFindings(HEALTH_DIMENSION.licence, facts.entered ?? [], facts.deadline ?? null),
   [HEALTH_DIMENSION.pricing]: (facts) => enteredFindings(HEALTH_DIMENSION.pricing, facts.entered ?? [], null),
@@ -162,6 +168,7 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
   const staleSince = oldest(staleTimes);
   const hasFailedCheck =
     facts.dependencies.some((dependency) => dependency.checkError === DEPENDENCY_CHECK_ERROR.unavailable) ||
+    (facts.indirectReadings?.failed ?? 0) > 0 ||
     facts.hosting.some((row) => row.healthError !== null);
   const covered = coverage(facts);
   const known = {dimensions, hasFailedCheck, scoringVersion: version, coverage: covered};
@@ -185,15 +192,17 @@ export function appHealth(facts: HealthFacts, version: ScoringVersion = DEFAULT_
 /**
  * Items with a reading (current or stale) out of those a source can check; unknown never counts as covered.
  * A package the registry does not know (a private one) cannot be checked, so it is not counted; a version
- * that is a range is counted but never covered, since its advisories cannot be checked.
+ * that is a range is counted but never covered, since its advisories cannot be checked. [130] Indirect packages count
+ * too: one OSV has not answered for yet is not covered.
  */
 export function coverage(facts: HealthFacts): Coverage {
   const dependencies = facts.dependencies.filter((dependency) => isNpmPackageName(dependency.name) && dependency.checkError !== DEPENDENCY_CHECK_ERROR.notFound);
   const hosting = facts.hosting.filter(isMonitored);
   const hasReading = (dependency: DependencyFacts) => dependencyStatus(dependency) !== HEALTH_STATUS.na && dependency.checkError !== DEPENDENCY_CHECK_ERROR.invalidVersion;
+  const indirect = facts.indirectReadings ?? {withReading: 0, count: 0};
   return {
-    checked: dependencies.filter(hasReading).length + hosting.filter((row) => hostingStatus(row, facts.today) !== HEALTH_STATUS.na).length,
-    total: dependencies.length + hosting.length,
+    checked: dependencies.filter(hasReading).length + indirect.withReading + hosting.filter((row) => hostingStatus(row, facts.today) !== HEALTH_STATUS.na).length,
+    total: dependencies.length + indirect.count + hosting.length,
   };
 }
 

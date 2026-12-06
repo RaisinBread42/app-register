@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {INDIRECT_NESTING_MAX} from '@/lib/constants';
 import {indirectFromLockfile} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 import {readPackages} from './dependency-import';
 
@@ -34,6 +35,33 @@ const LOCKFILE = {
     'node_modules/fsevents': {version: '2.3.3', devOptional: true},
   },
 };
+
+/** ajv is listed only in devDependencies, but the runtime package mcp-kit needs it, so npm does not mark it dev: it runs in production. */
+const DEV_LISTED_RUNTIME = {
+  lockfileVersion: 3,
+  packages: {
+    '': {name: 'harbor-portal', dependencies: {'mcp-kit': '^1.0.0'}, devDependencies: {ajv: '^8.0.0'}},
+    'node_modules/mcp-kit': {version: '1.0.0', dependencies: {ajv: '^8.0.0'}},
+    'node_modules/ajv': {version: '8.18.0', dependencies: {'fast-uri': '^3.0.1'}},
+    'node_modules/fast-uri': {version: '3.1.0'},
+  },
+};
+
+/** A chain of `depth` packages nested under each other, every root needing its head; the deepest needs `needs` names installed nowhere. */
+function deepChain(depth: number, needs: number, roots: number) {
+  const packages: Record<string, {version: string; dependencies: Record<string, string>}> = {'': {version: '', dependencies: {}}};
+  let path = 'node_modules/c0';
+  for (let d = 0; d < depth; d++) {
+    path = d === 0 ? path : `${path}/node_modules/c${d}`;
+    packages[path] = {version: '1.0.0', dependencies: d === depth - 1 ? {} : {[`c${d + 1}`]: '1.0.0'}};
+  }
+  packages[path].dependencies = Object.fromEntries(Array.from({length: needs}, (_, n) => [`gone-${n}`, '1.0.0']));
+  for (let r = 0; r < roots; r++) {
+    packages[''].dependencies[`root-${r}`] = '1.0.0';
+    packages[`node_modules/root-${r}`] = {version: '1.0.0', dependencies: {c0: '1.0.0'}};
+  }
+  return {lockfileVersion: 3, packages};
+}
 
 const read = (lockfile: object = LOCKFILE) => readPackages(JSON.stringify(lockfile)).indirect ?? [];
 const found = (lockfile?: object) => read(lockfile).map(({name, version}) => `${name}@${version}`);
@@ -109,6 +137,30 @@ describe('[130] indirect packages from a lockfile', () => {
     expect(indirect.every((item) => item.via.length === 0 && item.viaCount === 0)).toBe(true);
     // The deploy action gives up the same way.
     expect(indirectFromLockfile(JSON.stringify({lockfileVersion: 3, packages})).every((item: {via: string[]}) => item.via.length === 0)).toBe(true);
+  });
+
+  it('security: a small crafted lockfile nested a hundred deep is read quickly; past INDIRECT_NESTING_MAX a package has no "brought in by" and what it needs is not followed', () => {
+    const lockfile = deepChain(100, 2000, 20);
+    expect(JSON.stringify(lockfile).length).toBeLessThan(200_000);
+    const started = performance.now();
+    const indirect = read(lockfile);
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const viaOf = (depth: number) => indirect.find((item) => item.name === `c${depth}`)?.via;
+    expect(viaOf(INDIRECT_NESTING_MAX - 1)).toHaveLength(20);
+    expect(viaOf(INDIRECT_NESTING_MAX)).toEqual([]);
+    expect(indirect).toHaveLength(100);
+    const action = performance.now();
+    expect(indirectFromLockfile(JSON.stringify(lockfile))).toEqual(indirect.map((item) => ({ecosystem: 'npm', ...item})));
+    expect(performance.now() - action).toBeLessThan(5_000);
+  });
+
+  it('edge: a package listed only in devDependencies that a runtime package needs runs, so it is an indirect package brought in by that runtime package, and so is what it needs; the deploy action sends it too', () => {
+    const indirect = read(DEV_LISTED_RUNTIME);
+    expect(indirect.map(({name, version, via}) => ({name, version, via}))).toEqual([
+      {name: 'ajv', version: '8.18.0', via: ['mcp-kit']},
+      {name: 'fast-uri', version: '3.1.0', via: ['mcp-kit']},
+    ]);
+    expect(indirectFromLockfile(JSON.stringify(DEV_LISTED_RUNTIME))).toEqual(indirect.map((item) => ({ecosystem: 'npm', ...item})));
   });
 
   it('the deploy action reads the same indirect packages, with the same "brought in by", as App Register does', () => {

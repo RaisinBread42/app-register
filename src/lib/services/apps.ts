@@ -26,7 +26,7 @@ import {appDependencies, appEnvironments, appHosting, appIcons, appNoticeMatches
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
-import {countedIndirectPackages, indirectSummary, type IndirectSummary} from './indirect-packages';
+import {countedIndirectPackages, indirectReadingsByApp, indirectSummary, type IndirectSummary} from './indirect-packages';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {enteredNoticesByApp} from './entered-notices';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
@@ -219,6 +219,7 @@ async function factsByApp(
   const appIds = rows.map((row) => row.app.id);
   const dependencies = await dependenciesByApp(db, workspaceId, appIds);
   const indirect = await countedIndirectPackages(db, workspaceId, appIds);
+  const indirectReadings = await indirectReadingsByApp(db, workspaceId, appIds);
   const hosting = await hostingByApp(db, workspaceId, appIds);
   const environments = await environmentsByApp(db, workspaceId, appIds);
   const entered = await enteredNoticesByApp(db, workspaceId, appIds);
@@ -228,6 +229,7 @@ async function factsByApp(
       {
         dependencies: dependencies.get(row.app.id) ?? [],
         indirect: indirect.get(row.app.id) ?? [],
+        indirectReadings: indirectReadings.get(row.app.id),
         hosting: hosting.get(row.app.id) ?? [],
         today,
         app: {criticality: row.app.criticality as AppCriticality | null, environments: environments.get(row.app.id) ?? []},
@@ -362,7 +364,8 @@ export async function getApp(
   const history = await contractHistory(db, workspaceId, id);
   const entered = (await enteredNoticesByApp(db, workspaceId, [id])).get(id) ?? [];
   const indirect = (await countedIndirectPackages(db, workspaceId, [id])).get(id) ?? [];
-  const facts: HealthFacts = {dependencies, indirect, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
+  const indirectReadings = (await indirectReadingsByApp(db, workspaceId, [id])).get(id);
+  const facts: HealthFacts = {dependencies, indirect, indirectReadings, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
   return {
     ...toAppView(row, facts, await getScoringVersion(db, workspaceId), contract),
     alerts: await listAlertsForApp(db, workspaceId, id),

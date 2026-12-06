@@ -236,14 +236,17 @@ export async function checkDeployedVersions(db: AppDatabase, workspaceId: string
   const isIndirectMoved = await hasFact(db, workspaceId, deployReportId, CHANGE_KIND.indirectPackagesChanged);
   const before = isIndirectMoved ? await openIndirectMatches(db, workspaceId, report.appId) : [];
   const resolved = await checkAfterDeploy(db, workspaceId, report.appId);
-  if (isIndirectMoved) {
-    await recordIndirectAdvisoryFacts(db, workspaceId, report, before, await openIndirectMatches(db, workspaceId, report.appId));
-  }
   const moved = await db
     .select()
     .from(changeLogEntries)
     .where(and(eq(changeLogEntries.workspaceId, workspaceId), eq(changeLogEntries.deployReportId, deployReportId), inArray(changeLogEntries.kind, [CHANGE_KIND.packageChanged, CHANGE_KIND.packageRemoved])));
   const byName = new Map(moved.map((fact) => [fact.subject.toLowerCase(), fact]));
+  if (isIndirectMoved) {
+    // A direct package this build changed or removed records its own facts below, so it is never counted again as an indirect one.
+    const isDirectMove = (match: OpenMatch) => byName.has(match.component.toLowerCase());
+    const after = await openIndirectMatches(db, workspaceId, report.appId);
+    await recordIndirectAdvisoryFacts(db, workspaceId, report, before.filter((match) => !isDirectMove(match)), after.filter((match) => !isDirectMove(match)));
+  }
   await recordFacts(
     db,
     workspaceId,
@@ -268,8 +271,9 @@ async function hasFact(db: AppDatabase, workspaceId: string, deployReportId: str
 type OpenMatch = {noticeId: string; component: string; version: string | null; externalId: string | null};
 
 /**
- * [130] The app's open Critical and High OSV notice matches on packages that are not its direct dependencies: its
- * indirect packages' advisories, as the last notice sync left them.
+ * [130] The app's open counted OSV notice matches (Critical, High, or unrated) on packages that are not its direct
+ * dependencies now: its indirect packages' advisories, as the last notice sync left them. A direct package the deploy
+ * just removed is among them; the caller leaves those out.
  */
 async function openIndirectMatches(db: AppDatabase, workspaceId: string, appId: string): Promise<OpenMatch[]> {
   return db
@@ -289,7 +293,7 @@ async function openIndirectMatches(db: AppDatabase, workspaceId: string, appId: 
 }
 
 /**
- * [130] After a production deploy that moved indirect packages: a fact for each Critical or High advisory on them that
+ * [130] After a production deploy that moved indirect packages: a fact for each counted advisory on them that
  * the follow-up check closed (`notice_resolved`) or newly found (`advisory_found`), naming the build.
  */
 async function recordIndirectAdvisoryFacts(db: AppDatabase, workspaceId: string, report: DeployReportView, before: OpenMatch[], after: OpenMatch[]): Promise<void> {

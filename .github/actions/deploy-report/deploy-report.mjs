@@ -31,8 +31,10 @@ const NESTED_MODULES = `/${MODULES_PREFIX}`;
 const VIA_MAX = 20;
 const MAX_PACKAGES = 5000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-/** [130] Most dependency links followed to work out what brings each package in; past it, none is sent. */
+/** [130] Most folders looked in to work out what brings each package in; past it, none is sent. */
 const WALK_MAX_STEPS = 1_000_000;
+/** [130] Most node_modules folders a path may nest: a package nested deeper is sent without what brings it in. */
+const NESTING_MAX = 32;
 const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 
 /** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
@@ -74,14 +76,13 @@ export function indirectFromLockfile(text) {
   if (!installed || !root) {
     throw new Error('This package-lock.json has no "packages" section: create it with npm 7 or newer');
   }
-  const dev = new Set(Object.keys(root.devDependencies ?? {}));
-  const runtime = new Set(RUNTIME_SECTIONS.flatMap((section) => Object.keys(root[section] ?? {})));
-  const direct = [...new Set([...dev, ...runtime])].map((listedAs) => {
+  // Only runtime dependencies are direct: one listed in devDependencies that a runtime package needs runs, so it is sent here.
+  const direct = [...new Set(RUNTIME_SECTIONS.flatMap((section) => Object.keys(root[section] ?? {})))].map((listedAs) => {
     const entry = installed[MODULES_PREFIX + listedAs];
-    return {listedAs, name: entry?.name ?? listedAs, version: entry?.version, isDev: !runtime.has(listedAs)};
+    return {listedAs, name: entry?.name ?? listedAs, version: entry?.version};
   });
   const directPaths = new Set(direct.map((item) => MODULES_PREFIX + item.listedAs));
-  const viaByPath = reachedFrom(installed, direct.filter((item) => !item.isDev), directPaths) ?? new Map();
+  const viaByPath = reachedFrom(installed, direct, directPaths) ?? new Map();
   const directKeys = new Set(direct.map((item) => `${item.name.toLowerCase()}@${item.version}`));
   const byKey = new Map();
   for (const [path, entry] of Object.entries(installed)) {
@@ -106,10 +107,30 @@ export function indirectFromLockfile(text) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
 
-/** For each installed path, the direct runtime dependencies whose tree reaches it; a walk stops at another direct one. Null past WALK_MAX_STEPS. */
+/** The lockfile's folders as a tree, read once: the packages in each folder's node_modules by name, and each path's depth. */
+function treeOf(installed) {
+  const tree = {inFolder: new Map(), depthOf: new Map(), parentOf: new Map()};
+  for (const path of Object.keys(installed)) {
+    const at = path.lastIndexOf(MODULES_PREFIX);
+    if (at === -1) {
+      continue;
+    }
+    const folder = at === 0 ? '' : path.slice(0, at - 1);
+    const names = tree.inFolder.get(folder) ?? new Map();
+    tree.inFolder.set(folder, names.set(path.slice(at + MODULES_PREFIX.length), path));
+    tree.depthOf.set(path, path.split(MODULES_PREFIX).length - 1);
+  }
+  return tree;
+}
+
+/**
+ * For each installed path, the direct runtime dependencies whose tree reaches it; a walk stops at another direct one
+ * and at a path nested deeper than NESTING_MAX. Null past WALK_MAX_STEPS folders looked in.
+ */
 function reachedFrom(installed, roots, directPaths) {
+  const tree = treeOf(installed);
   const viaByPath = new Map();
-  let steps = 0;
+  const walk = {steps: 0};
   for (const root of roots) {
     const start = MODULES_PREFIX + root.listedAs;
     const seen = new Set([start]);
@@ -120,11 +141,11 @@ function reachedFrom(installed, roots, directPaths) {
       const from = linked?.link === true && typeof linked.resolved === 'string' ? linked.resolved : path;
       const entry = installed[from] ?? {};
       for (const needed of NEEDS.flatMap((key) => Object.keys(entry[key] ?? {}))) {
-        if (++steps > WALK_MAX_STEPS) {
+        const target = resolve(tree, from, needed, walk);
+        if (walk.steps > WALK_MAX_STEPS) {
           return null;
         }
-        const target = resolve(installed, from, needed);
-        if (target !== null && !seen.has(target) && !directPaths.has(target)) {
+        if (target !== null && !seen.has(target) && !directPaths.has(target) && tree.depthOf.get(target) <= NESTING_MAX) {
           seen.add(target);
           queue.push(target);
           viaByPath.set(target, (viaByPath.get(target) ?? new Set()).add(root.name));
@@ -135,19 +156,29 @@ function reachedFrom(installed, roots, directPaths) {
   return viaByPath;
 }
 
-function resolve(installed, from, name) {
-  let base = from;
-  for (;;) {
-    const candidate = base === '' ? MODULES_PREFIX + name : `${base}/${MODULES_PREFIX}${name}`;
-    if (installed[candidate] !== undefined) {
-      return candidate;
+/** Where Node finds `name` from `from`: its own node_modules, then each enclosing one. Each folder looked in is a step. */
+function resolve(tree, from, name, walk) {
+  for (let folder = from; folder !== null && ++walk.steps <= WALK_MAX_STEPS; folder = enclosing(tree, folder)) {
+    const found = tree.inFolder.get(folder)?.get(name);
+    if (found !== undefined) {
+      return found;
     }
-    if (base === '') {
-      return null;
-    }
-    const parent = base.lastIndexOf(NESTED_MODULES);
-    base = parent === -1 ? '' : base.slice(0, parent);
   }
+  return null;
+}
+
+/** The folder whose node_modules holds `folder` ('' for a top-level one); null for the project's own. */
+function enclosing(tree, folder) {
+  if (folder === '') {
+    return null;
+  }
+  let parent = tree.parentOf.get(folder);
+  if (parent === undefined) {
+    const at = folder.lastIndexOf(NESTED_MODULES);
+    parent = at === -1 ? '' : folder.slice(0, at);
+    tree.parentOf.set(folder, parent);
+  }
+  return parent;
 }
 
 /**

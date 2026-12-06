@@ -1,5 +1,5 @@
 {
-  "id": "bc7a7c26-69fe-488c-86c7-4a7b800aa816",
+  "id": "b677e21f-5139-4c0c-b0ca-b525aff59247",
   "prevId": "6d234228-ff30-434a-828a-1f1ab60ba85f",
   "version": "7",
   "dialect": "postgresql",
@@ -3637,7 +3637,7 @@
       "checkConstraints": {
         "change_log_entries_source_allowed": {
           "name": "change_log_entries_source_allowed",
-          "value": "\"change_log_entries\".\"source\" in ('deploy_report', 'github', 'azure_devops', 'azure', 'entra_id')"
+          "value": "\"change_log_entries\".\"source\" in ('deploy_report', 'github', 'azure_devops', 'azure', 'entra_id', 'file_import')"
         },
         "change_log_entries_kind_allowed": {
           "name": "change_log_entries_kind_allowed",
@@ -14547,6 +14547,206 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.indirect_not_affected": {
+      "name": "indirect_not_affected",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "app_id": {
+          "name": "app_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "advisory_id": {
+          "name": "advisory_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "package_name": {
+          "name": "package_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_by_user_id": {
+          "name": "decided_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by_name": {
+          "name": "decided_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "withdrawn_by_user_id": {
+          "name": "withdrawn_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "withdrawn_at": {
+          "name": "withdrawn_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "indirect_not_affected_active_unique": {
+          "name": "indirect_not_affected_active_unique",
+          "columns": [
+            {
+              "expression": "app_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "package_name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "advisory_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"indirect_not_affected\".\"withdrawn_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "indirect_not_affected_workspace_id_workspaces_id_fk": {
+          "name": "indirect_not_affected_workspace_id_workspaces_id_fk",
+          "tableFrom": "indirect_not_affected",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "indirect_not_affected_decided_by_user_id_users_id_fk": {
+          "name": "indirect_not_affected_decided_by_user_id_users_id_fk",
+          "tableFrom": "indirect_not_affected",
+          "tableTo": "users",
+          "columnsFrom": [
+            "decided_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "indirect_not_affected_withdrawn_by_user_id_users_id_fk": {
+          "name": "indirect_not_affected_withdrawn_by_user_id_users_id_fk",
+          "tableFrom": "indirect_not_affected",
+          "tableTo": "users",
+          "columnsFrom": [
+            "withdrawn_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "indirect_not_affected_app_fk": {
+          "name": "indirect_not_affected_app_fk",
+          "tableFrom": "indirect_not_affected",
+          "tableTo": "apps",
+          "columnsFrom": [
+            "app_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "indirect_not_affected_id_workspace_unique": {
+          "name": "indirect_not_affected_id_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "workspace_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "indirect_not_affected_reason_length": {
+          "name": "indirect_not_affected_reason_length",
+          "value": "char_length(\"indirect_not_affected\".\"reason\") between 10 and 1000"
+        },
+        "indirect_not_affected_withdrawn_by_someone": {
+          "name": "indirect_not_affected_withdrawn_by_someone",
+          "value": "\"indirect_not_affected\".\"withdrawn_by_user_id\" is null or \"indirect_not_affected\".\"withdrawn_at\" is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.indirect_package_advisories": {
       "name": "indirect_package_advisories",
       "schema": "",
@@ -16452,7 +16652,7 @@
       "checkConstraints": {
         "proposals_source_allowed": {
           "name": "proposals_source_allowed",
-          "value": "\"proposals\".\"source\" in ('deploy_report', 'github', 'azure_devops', 'azure', 'entra_id')"
+          "value": "\"proposals\".\"source\" in ('deploy_report', 'github', 'azure_devops', 'azure', 'entra_id', 'file_import')"
         },
         "proposals_kind_allowed": {
           "name": "proposals_kind_allowed",

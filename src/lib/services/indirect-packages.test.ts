@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {drizzle} from 'drizzle-orm/pglite';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_POINTS, ADVISORY_SEVERITY, APP_KIND, CHANGE_KIND, GITHUB_API_URL, MONITORING_FOLLOW_UP_BUDGET_MS, NPM_REGISTRY_URL, OSV_API_URL, OSV_BATCH_SIZE} from '@/lib/constants';
+import {ADVISORY_POINTS, ADVISORY_SEVERITY, APP_KIND, CHANGE_KIND, GITHUB_API_URL, HEALTH_STATUS, MONITORING_FOLLOW_UP_BUDGET_MS, NPM_REGISTRY_URL, OSV_API_URL, OSV_BATCH_SIZE, SYNC_SOURCE} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import * as schema from '@/lib/db/schema';
 import {changeLogEntries} from '@/lib/db/schema';
@@ -128,7 +128,7 @@ describe('[130] indirect packages', () => {
     expect((await listIndirectPackages(t.db, t.workspaceId, appId)).every((item) => item.checkedAt !== null)).toBe(true);
   });
 
-  it('AC5: a Critical or High advisory on an indirect package counts as on a direct one (at-risk count, score, notice, Applications); Moderate and Low are shown only', async () => {
+  it('AC5: a Critical or High (or unrated) advisory on an indirect package counts as on a direct one (at-risk count, score, notice, Applications); Moderate and Low are shown only', async () => {
     await importDependencies(t.db, t.workspaceId, appId, lockfile());
     await check();
 
@@ -150,6 +150,61 @@ describe('[130] indirect packages', () => {
     expect(listed?.health.score).toBe(app.health.score);
   });
 
+  it('edge: one advisory costs points once per app: not again on a second indirect version, nor on an indirect package when a direct one already counts it', async () => {
+    const registry = {latest: {...REGISTRY.latest, debug: '4.4.0'}, advisories: {...REGISTRY.advisories, 'debug@4.3.7': REGISTRY.advisories?.['debug@2.6.9'] ?? []}};
+    const labels = async () => ((await getApp(t.db, t.workspaceId, appId)).health.dimensions.dependencies?.deductions ?? []).map((item) => item.label).filter((label) => label.includes('advisory'));
+    await importDependencies(t.db, t.workspaceId, appId, lockfile());
+    await check(createPackageSources(fakeRegistry(registry).fetch));
+    expect(await labels(), 'debug 2.6.9 and 4.3.7 share the advisory').toEqual(['Critical advisory in body-parser 1.20.3 (indirect)', 'High advisory in debug 2.6.9 (indirect)']);
+
+    // The app lists debug 2.6.9 itself now: the direct package counts the advisory, and debug 4.3.7 does not again.
+    const withDirectDebug = JSON.parse(lockfile());
+    withDirectDebug.packages[''].dependencies.debug = '2.6.9';
+    await importDependencies(t.db, t.workspaceId, appId, JSON.stringify(withDirectDebug));
+    await check(createPackageSources(fakeRegistry(registry).fetch));
+    expect(await labels()).toEqual(['Critical advisory in body-parser 1.20.3 (indirect)', 'High advisory in debug 2.6.9']);
+  });
+
+  it('edge: an unrated advisory on an indirect package counts as an unrated one on a direct package does, and puts the package at risk: unknown is never a pass', async () => {
+    const registry = {...REGISTRY, advisories: {...REGISTRY.advisories, 'ms@2.0.0': [{id: 'GHSA-msms-9999-zzzz', summary: 'Unrated parsing issue in ms'}]}};
+    await importDependencies(t.db, t.workspaceId, appId, lockfile());
+    await check(createPackageSources(fakeRegistry(registry).fetch));
+    const app = await getApp(t.db, t.workspaceId, appId);
+    expect(app.indirectPackages.withAdvisories.find((item) => item.name === 'ms')).toMatchObject({isAtRisk: true, advisories: [{severity: ADVISORY_SEVERITY.unknown}]});
+    expect(app.health.dimensions.dependencies?.deductions.find((item) => item.label.includes(' ms '))).toMatchObject({label: 'Unrated advisory in ms 2.0.0 (indirect)', points: ADVISORY_POINTS[ADVISORY_SEVERITY.unknown]});
+  });
+
+  it('edge: when OSV gives no answer for the indirect packages, the app is not left green: its health flags the failed check and reads stale, and the Indirect header counts them', async () => {
+    await importDependencies(t.db, t.workspaceId, appId, lockfile());
+    const clean = () => createPackageSources(fakeRegistry({latest: REGISTRY.latest}).fetch);
+    await check(clean());
+    expect((await getApp(t.db, t.workspaceId, appId)).health).toMatchObject({status: HEALTH_STATUS.ok, hasFailedCheck: false});
+
+    // The direct packages are answered; the indirect batch is not (an OSV outage part-way).
+    const good = clean();
+    let calls = 0;
+    const indirectDown: PackageSources = {
+      latestVersion: good.latestVersion,
+      async advisories(packages, signal) {
+        calls++;
+        if (calls > 1) throw new Error('OSV answered 503');
+        return good.advisories(packages, signal);
+      },
+    };
+    await check(indirectDown);
+    const app = await getApp(t.db, t.workspaceId, appId);
+    expect(app.health).toMatchObject({status: HEALTH_STATUS.stale, hasFailedCheck: true});
+    expect(app.indirectPackages).toMatchObject({count: 4, failed: 4, notChecked: 0});
+  });
+
+  it('edge: indirect packages OSV has not answered for yet count in coverage, as not covered', async () => {
+    await importDependencies(t.db, t.workspaceId, appId, lockfile());
+    expect((await getApp(t.db, t.workspaceId, appId)).indirectPackages).toMatchObject({count: 4, notChecked: 4});
+    expect((await getApp(t.db, t.workspaceId, appId)).health.coverage).toEqual({checked: 0, total: 7});
+    await check();
+    expect((await getApp(t.db, t.workspaceId, appId)).health.coverage).toEqual({checked: 7, total: 7});
+  });
+
   it('AC7: the notice names the direct package that brings it in and the fixed version, or says OSV lists none, and says to update it or mark it Not affected', async () => {
     await importDependencies(t.db, t.workspaceId, appId, lockfile());
     await check();
@@ -162,16 +217,19 @@ describe('[130] indirect packages', () => {
     expect(reasons['GHSA-bdyp-2222-bbbb']).toContain('OSV lists no fixed version of body-parser yet: update express');
   });
 
-  it('a repository read records one summary fact for its indirect packages, not one per package', async () => {
+  it('a package file import and a repository read each record one summary fact for their indirect packages, not one per package', async () => {
+    const facts = () => t.db.select({source: changeLogEntries.source, toValue: changeLogEntries.toValue}).from(changeLogEntries).where(eq(changeLogEntries.kind, CHANGE_KIND.indirectPackagesChanged));
+    await importDependencies(t.db, t.workspaceId, appId, lockfile());
+    expect(await facts(), 'a file someone imported').toEqual([{source: SYNC_SOURCE.fileImport, toValue: '3'}]);
+
     vi.stubEnv('CREDENTIALS_KEY', randomBytes(32).toString('base64'));
     const credential = await addCredential(t.db, t.workspaceId, {label: 'Read-only portal token', token: TOKEN}, ACTOR);
     await linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId: credential.id});
-    const facts = () => t.db.select({toValue: changeLogEntries.toValue}).from(changeLogEntries).where(eq(changeLogEntries.kind, CHANGE_KIND.indirectPackagesChanged));
-
-    await syncRepository(t.db, t.workspaceId, appId, fakeGitHub(lockfile()));
-    expect(await facts()).toEqual([{toValue: '3'}]);
     await syncRepository(t.db, t.workspaceId, appId, fakeGitHub(lockfile('1.20.4')));
-    expect(await facts(), 'body-parser moved: one name changed').toEqual([{toValue: '3'}, {toValue: '1'}]);
+    expect(await facts(), 'body-parser moved: one name changed').toEqual([
+      {source: SYNC_SOURCE.fileImport, toValue: '3'},
+      {source: SYNC_SOURCE.github, toValue: '1'},
+    ]);
     await syncRepository(t.db, t.workspaceId, appId, fakeGitHub(lockfile('1.20.4')));
     expect(await facts(), 'nothing changed, nothing recorded').toHaveLength(2);
   }, 60_000);

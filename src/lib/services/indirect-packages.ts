@@ -1,5 +1,14 @@
-import {and, asc, eq, inArray, sql, type SQL} from 'drizzle-orm';
-import {ADVISORY_SEVERITIES, CHANGE_KIND, COUNTED_INDIRECT_SEVERITIES, INDIRECT_PACKAGES_SUBJECT, INDIRECT_WRITE_CHUNK, PACKAGE_ECOSYSTEM, type AdvisorySeverity} from '@/lib/constants';
+import {and, asc, desc, eq, inArray, isNull, sql, type SQL} from 'drizzle-orm';
+import {
+  ADVISORY_SEVERITIES,
+  CHANGE_KIND,
+  COUNTED_INDIRECT_SEVERITIES,
+  DEPENDENCY_CHECK_ERROR,
+  INDIRECT_PACKAGES_SUBJECT,
+  INDIRECT_WRITE_CHUNK,
+  PACKAGE_ECOSYSTEM,
+  type AdvisorySeverity,
+} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {
@@ -9,11 +18,13 @@ import {
   appIndirectReads,
   apps,
   indirectAdvisoryAliases,
+  indirectNotAffected,
   indirectPackageAdvisories,
   type AppIndirectPackageRow,
 } from '@/lib/db/schema';
 import {advisoryUrl, type Advisory} from './advisories';
 import {recordFacts, type ChangeSource} from './change-log';
+import {isNotAffected, type FoundAdvisory, type NotAffectedRecord} from './dependency-advisories';
 import {NotFoundError} from './errors';
 import {packageKey, type IndirectPackage} from './lockfile-tree';
 
@@ -21,12 +32,15 @@ import {packageKey, type IndirectPackage} from './lockfile-tree';
  * [130] An app's indirect runtime packages: what its lockfile installs that is not a direct dependency, one row per
  * name and version, with the direct packages that bring each in and the advisories OSV lists for it. Kept apart from
  * `app_dependencies`, so nothing that reads direct dependencies (Update available, counts, exports, the API's
- * dependency list, deploy removals) ever sees them; only what must count Critical and High advisories reads them here.
+ * dependency list, deploy removals) ever sees them; only what must count their advisories reads them here.
  * Every read and write is a few statements whatever the number of packages, never one per package.
  */
 
-/** An advisory found on an indirect package, with the first version OSV lists as fixing it there (null: it lists none). */
-export type IndirectAdvisory = Advisory & {fixedVersion: string | null};
+/**
+ * An advisory found on an indirect package, with the first version OSV lists as fixing it there (null: it lists none),
+ * and (AC8) the Not affected record that applies to it on that package and version, if any.
+ */
+export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null};
 
 /** An indirect package with the direct packages that bring it in (up to INDIRECT_VIA_MAX of `viaCount`) and its advisories. */
 export type IndirectPackageRecord = AppIndirectPackageRow & {via: string[]; advisories: IndirectAdvisory[]};
@@ -35,15 +49,23 @@ export type IndirectPackageRecord = AppIndirectPackageRow & {via: string[]; advi
 export type IndirectPackageView = Pick<AppIndirectPackageRow, 'id' | 'name' | 'version' | 'viaCount' | 'checkedAt' | 'checkError'> & {
   via: string[];
   advisories: IndirectAdvisory[];
-  /** True when a Critical or High advisory makes it count (status, at-risk counts, score, notices). */
+  /** True when a counted advisory (Critical, High or unrated, not marked Not affected) makes it count (status, at-risk counts, score, notices). */
   isAtRisk: boolean;
 };
 
 /**
  * What the app's Dependencies tab and detail answer show of its indirect packages: when a lockfile last gave them (null:
- * none has, so they are unknown, never "none"), how many, how many are at risk, and every one with an advisory.
+ * none has, so they are unknown, never "none"), how many, how many are at risk, how many OSV has not answered for yet
+ * (`notChecked`) or failed to answer for on its latest attempt (`failed`), and every one with an advisory.
  */
-export type IndirectSummary = {readAt: Date | null; count: number; atRisk: number; withAdvisories: IndirectPackageView[]};
+export type IndirectSummary = {readAt: Date | null; count: number; atRisk: number; notChecked: number; failed: number; withAdvisories: IndirectPackageView[]};
+
+/**
+ * [130] What the score reads of an app's indirect packages beyond their advisories, as for direct ones: how many there
+ * are, how many have a reading (current or stale), how many OSV has not answered for yet, how many it failed to answer
+ * for on its latest attempt, and the oldest reading those still show. Unknown is never a pass.
+ */
+export type IndirectReadings = {count: number; withReading: number; notChecked: number; failed: number; failedSince: Date | null};
 
 /** How a list of indirect packages is applied: as `applyPackages` applies direct ones. */
 export type IndirectApplyOptions = {isAddOnly?: boolean; isNewPackagesOnly?: boolean; deployComponent?: string};
@@ -221,12 +243,49 @@ export async function loadIndirectPackages(db: AppDatabase, where: SQL | undefin
   const ids = rows.map((row) => row.id);
   const via = await viasOf(db, ids);
   const advisories = await advisoriesOf(db, ids);
-  return rows.map((row) => ({...row, via: via.get(row.id) ?? [], advisories: advisories.get(row.id) ?? []}));
+  const marks = await indirectMarks(db, rows[0].workspaceId, [...new Set(rows.map((row) => row.appId))]);
+  return rows.map((row) => {
+    const onRow = marks.filter(({appId, record}) => appId === row.appId && record.packageName === row.name && record.version === row.version).map(({record}) => record);
+    return {...row, via: via.get(row.id) ?? [], advisories: (advisories.get(row.id) ?? []).map((advisory) => ({...advisory, notAffected: markOn(advisory, onRow)}))};
+  });
+}
+
+type IndirectMark = {appId: string; record: NotAffectedRecord};
+
+/**
+ * [130] AC8: the Not affected records in force on the apps' indirect packages, latest first. Each covers one package name
+ * and version, so it applies while the app has them installed.
+ */
+export async function indirectMarks(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<IndirectMark[]> {
+  const marks: IndirectMark[] = [];
+  for (const part of chunks(appIds)) {
+    const rows = await db
+      .select()
+      .from(indirectNotAffected)
+      .where(and(eq(indirectNotAffected.workspaceId, workspaceId), inArray(indirectNotAffected.appId, part), isNull(indirectNotAffected.withdrawnAt)))
+      .orderBy(desc(indirectNotAffected.decidedAt), desc(indirectNotAffected.id));
+    for (const {id, appId, advisoryId, packageName, version, reason, decidedByName, decidedByUserId, decidedAt} of rows) {
+      marks.push({appId, record: {id, advisoryId, packageName, version, reason, decidedBy: decidedByName, decidedByUserId, decidedAt, isApplying: true}});
+    }
+  }
+  return marks;
+}
+
+/** The record on one advisory of a package (by its id or an alias, any case), or null. */
+function markOn(advisory: Advisory, records: NotAffectedRecord[]): NotAffectedRecord | null {
+  const ids = new Set([advisory.id, ...advisory.aliases].map((id) => id.toUpperCase()));
+  return records.find((record) => ids.has(record.advisoryId.toUpperCase())) ?? null;
+}
+
+/** An advisory that counts on an indirect package: Critical, High or unrated, and not marked Not affected (AC8). */
+export function isCountedAdvisory(advisory: IndirectAdvisory): boolean {
+  return isCountedSeverity(advisory.severity) && !isNotAffected(advisory);
 }
 
 /**
- * [130] The app's indirect packages that a Critical or High advisory makes count, each with only those advisories: what
- * the score and the notices read. Several apps at once, in a fixed number of statements.
+ * [130] The app's indirect packages that a counted advisory (Critical, High or unrated, not marked Not affected) makes
+ * count, each with only those advisories: what the score and the notices read. Several apps at once, in a fixed number
+ * of statements.
  */
 export async function countedIndirectPackages(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<Map<string, IndirectPackageRecord[]>> {
   const byApp = new Map<string, IndirectPackageRecord[]>();
@@ -239,10 +298,34 @@ export async function countedIndirectPackages(db: AppDatabase, workspaceId: stri
   )}))`;
   const rows = await loadIndirectPackages(db, and(eq(appIndirectPackages.workspaceId, workspaceId), inArray(appIndirectPackages.appId, appIds), atRisk));
   for (const row of rows) {
-    const counted = {...row, advisories: row.advisories.filter((advisory) => isCountedSeverity(advisory.severity))};
-    byApp.set(row.appId, [...(byApp.get(row.appId) ?? []), counted]);
+    const counted = {...row, advisories: row.advisories.filter(isCountedAdvisory)};
+    if (counted.advisories.length > 0) {
+      byApp.set(row.appId, [...(byApp.get(row.appId) ?? []), counted]);
+    }
   }
   return byApp;
+}
+
+/** [130] Each app's indirect readings (`IndirectReadings`), several apps at once in one statement; an app with none is left out. */
+export async function indirectReadingsByApp(db: AppDatabase, workspaceId: string, appIds: string[]): Promise<Map<string, IndirectReadings>> {
+  if (appIds.length === 0) {
+    return new Map();
+  }
+  const {checkedAt, checkError} = appIndirectPackages;
+  const isFailed = sql`${checkError} = ${DEPENDENCY_CHECK_ERROR.unavailable}`;
+  const rows = await db
+    .select({
+      appId: appIndirectPackages.appId,
+      count: sql<number>`count(*)::int`,
+      withReading: sql<number>`(count(*) filter (where ${checkedAt} is not null and ${checkError} is distinct from ${DEPENDENCY_CHECK_ERROR.invalidVersion}))::int`,
+      notChecked: sql<number>`(count(*) filter (where ${checkedAt} is null and ${checkError} is null))::int`,
+      failed: sql<number>`(count(*) filter (where ${isFailed}))::int`,
+      failedSince: sql<Date | null>`min(${checkedAt}) filter (where ${isFailed})`.mapWith(checkedAt),
+    })
+    .from(appIndirectPackages)
+    .where(and(eq(appIndirectPackages.workspaceId, workspaceId), inArray(appIndirectPackages.appId, appIds), notAlsoDirect))
+    .groupBy(appIndirectPackages.appId);
+  return new Map(rows.map(({appId, ...readings}) => [appId, readings]));
 }
 
 export function isCountedSeverity(severity: AdvisorySeverity): boolean {
@@ -252,10 +335,10 @@ export function isCountedSeverity(severity: AdvisorySeverity): boolean {
 /** What the app detail shows of its indirect packages: the counts, and every one with an advisory, at risk first. */
 export async function indirectSummary(db: AppDatabase, workspaceId: string, appId: string): Promise<IndirectSummary> {
   const [read] = await db.select({readAt: appIndirectReads.readAt}).from(appIndirectReads).where(and(eq(appIndirectReads.workspaceId, workspaceId), eq(appIndirectReads.appId, appId)));
-  const [{count}] = await db.select({count: sql<number>`count(*)::int`}).from(appIndirectPackages).where(and(appRows(workspaceId, appId), notAlsoDirect));
+  const {count, notChecked, failed} = (await indirectReadingsByApp(db, workspaceId, [appId])).get(appId) ?? {count: 0, notChecked: 0, failed: 0};
   const withAdvisory = sql`exists (select 1 from ${indirectPackageAdvisories} a where a.package_id = ${appIndirectPackages.id})`;
   const packages = (await loadIndirectPackages(db, and(appRows(workspaceId, appId), withAdvisory))).map(toView);
-  return {readAt: read?.readAt ?? null, count, atRisk: packages.filter((row) => row.isAtRisk).length, withAdvisories: riskiestFirst(packages)};
+  return {readAt: read?.readAt ?? null, count, atRisk: packages.filter((row) => row.isAtRisk).length, notChecked, failed, withAdvisories: riskiestFirst(packages)};
 }
 
 /** [130] The versions of an app's indirect packages now installed under each of `names`, by name (lower case), joined. */
@@ -292,7 +375,7 @@ function toView(row: IndirectPackageRecord): IndirectPackageView {
     advisories: row.advisories,
     checkedAt: row.checkedAt,
     checkError: row.checkError,
-    isAtRisk: row.advisories.some((advisory) => isCountedSeverity(advisory.severity)),
+    isAtRisk: row.advisories.some(isCountedAdvisory),
   };
 }
 

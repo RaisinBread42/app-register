@@ -44,10 +44,10 @@ import {activeAppsIn} from './app-scope';
 import {areNoticeSummariesEnabled} from './notice-summary-settings';
 import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
-import {affectingAdvisories, findAdvisory, foundAdvisoryIds, loadDependencies, type DependencyRecord} from './dependency-advisories';
+import {affectingAdvisories, findAdvisory, foundAdvisoryIds, loadDependencies, type DependencyRecord, type NotAffectedRecord} from './dependency-advisories';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
-import {countedIndirectPackages, isCountedSeverity, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
+import {countedIndirectPackages, indirectMarks, indirectVersionsOf, isCountedAdvisory, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
 
@@ -314,8 +314,8 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
 }
 
 /**
- * [130] The notices of an app's indirect packages: one per Critical or High advisory and package name (Moderate and Low
- * ones count nowhere), under the same dedupe key as a direct package's, so an advisory is one notice whatever brings it
+ * [130] The notices of an app's indirect packages: one per counted advisory (Critical, High or unrated; Moderate and Low
+ * ones count nowhere, nor does one marked Not affected) and package name, under the same dedupe key as a direct package's, so an advisory is one notice whatever brings it
  * in. The match names the direct packages that bring it in and the version that fixes it, or says OSV lists none, and
  * the fix is to update those, or to mark the advisory Not affected. A notice a direct package already derives for the
  * same component is left to it: counted once, as direct.
@@ -324,7 +324,7 @@ export function indirectNotices(app: {name: string}, packages: IndirectPackageRe
   const taken = new Set(derived.map((notice) => key(notice.dedupeKey, notice.match.component)));
   const byNoticeAndName = new Map<string, {advisory: IndirectAdvisory; name: string; versions: string[]; via: string[]; fixes: string[]}>();
   for (const row of packages) {
-    for (const advisory of row.advisories.filter((found) => isCountedSeverity(found.severity))) {
+    for (const advisory of row.advisories.filter(isCountedAdvisory)) {
       const id = key(key(NOTICE_SOURCE.osv, advisory.id), row.name);
       const group = byNoticeAndName.get(id) ?? {advisory, name: row.name, versions: [], via: [], fixes: []};
       group.versions.push(row.version);
@@ -458,10 +458,11 @@ export async function syncAppNotices(
       .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
     // An archived app's notices close because of the archiving (its own event), not because a source stopped.
     const closed = app.archivedAt || resolved.length === 0 ? [] : await tx.select().from(notices).where(inArray(notices.id, resolved.map((row) => row.noticeId)));
+    const indirectNow = closed.length === 0 ? null : await indirectState(tx, workspaceId, appId, resolved.map((row) => row.component));
     for (const row of app.archivedAt ? [] : resolved) {
       const notice = closed.find((candidate) => candidate.id === row.noticeId);
       // [129] Why it closed, not why it opened; a notice other than a package's keeps its reason as before.
-      const why = notice ? closingReason(app.name, row.component, notice, dependencies) : null;
+      const why = notice ? closingReason(app.name, row.component, notice, dependencies, indirectNow) : null;
       const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.notAffectedId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
@@ -483,13 +484,14 @@ function closingReason(
   component: string,
   notice: {category: string; source: string; sourceName: string; externalId: string | null},
   dependencies: DependencyRecord[],
+  indirect: IndirectState | null,
 ): {note: string; notAffectedId: string | null} | null {
   if (notice.category !== NOTICE_CATEGORY.security) {
     return null;
   }
   const dependency = dependencies.find((row) => row.name.toLowerCase() === component.toLowerCase());
   if (!dependency) {
-    return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
+    return indirectClosingReason(appName, component, notice.externalId, indirect);
   }
   const record = notice.externalId ? findAdvisory(dependency, notice.externalId)?.notAffected : null;
   if (record?.isApplying) {
@@ -501,6 +503,33 @@ function closingReason(
   const isAnswered = dependency.checkedAt !== null && dependency.checkError === null;
   const answer = isAnswered ? `which ${notice.sourceName} does not list as affected` : `not yet checked by ${notice.sourceName}`;
   return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}`, notAffectedId: null};
+}
+
+/** [130] The app's indirect packages as a closing note needs them: the Not affected records in force, and the versions installed by name. */
+type IndirectState = {marks: NotAffectedRecord[]; versions: Map<string, string>};
+
+async function indirectState(tx: AppDatabase, workspaceId: string, appId: string, components: string[]): Promise<IndirectState> {
+  const marks = (await indirectMarks(tx, workspaceId, [appId])).map(({record}) => record);
+  return {marks, versions: await indirectVersionsOf(tx, workspaceId, appId, components)};
+}
+
+/**
+ * [130] Why a sync closed a match on a package that is not a direct dependency: gone, marked Not affected (AC8) on a
+ * version still installed, or now at another version.
+ */
+function indirectClosingReason(appName: string, component: string, advisoryId: string | null, indirect: IndirectState | null): {note: string; notAffectedId: string | null} {
+  const versions = indirect?.versions.get(component.toLowerCase());
+  if (!indirect || !versions) {
+    return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
+  }
+  const installed = versions.split(', ');
+  const mark = indirect.marks.find(
+    (record) => record.packageName.toLowerCase() === component.toLowerCase() && installed.includes(record.version) && record.advisoryId.toUpperCase() === advisoryId?.toUpperCase(),
+  );
+  if (mark) {
+    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${mark.decidedAt.toISOString().slice(0, 10)}`, notAffectedId: mark.id};
+  }
+  return {note: `${appName} now uses ${component} ${versions} as an indirect package`, notAffectedId: null};
 }
 
 /**

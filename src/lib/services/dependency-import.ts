@@ -1,5 +1,5 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, type ChangeKind} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, SYNC_SOURCE, type ChangeKind} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
@@ -176,12 +176,11 @@ export async function importDependencies(
   return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
     const {summary} = await applyPackages(tx, workspaceId, appId, packages, options);
-    // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are.
+    // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are. Their one
+    // summary line is a fact for every import: a file someone imported, with no other source, is a package file import.
     if (indirect !== null) {
       const changed = await applyIndirectPackages(tx, workspaceId, appId, indirect, options);
-      if (options.changeSource) {
-        await recordIndirectChange(tx, workspaceId, appId, changed, options.changeSource);
-      }
+      await recordIndirectChange(tx, workspaceId, appId, changed, options.changeSource ?? {source: SYNC_SOURCE.fileImport, occurredAt: new Date()});
     }
     return summary;
   });

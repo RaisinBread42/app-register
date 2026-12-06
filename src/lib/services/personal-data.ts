@@ -28,6 +28,7 @@ import {
   digestDeliveries,
   digestRecipients,
   entityControls,
+  indirectNotAffected,
   evidenceItems,
   evidenceRetention,
   evidenceVersions,
@@ -268,6 +269,8 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
   // [129] Who marked an advisory Not affected on a package version.
   await tx.update(dependencyNotAffected).set({decidedByName: REMOVED_PERSON_NAME}).where(and(eq(dependencyNotAffected.workspaceId, workspaceId), eq(dependencyNotAffected.decidedByUserId, user.id)));
+  // [130] AC8: and on an indirect package's version.
+  await tx.update(indirectNotAffected).set({decidedByName: REMOVED_PERSON_NAME}).where(and(eq(indirectNotAffected.workspaceId, workspaceId), eq(indirectNotAffected.decidedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number; calendarReminders: number};

@@ -137,6 +137,7 @@ const ALL_TABLES = [
   'hosting_incidents',
   'idempotency_keys',
   'indirect_advisory_aliases',
+  'indirect_not_affected',
   'indirect_package_advisories',
   'legal_entities',
   'legal_entity_contacts',
@@ -240,7 +241,7 @@ const TABLES_0053 = ['cima_calendar_reminder_offsets', 'cima_calendar_reminders'
 // [129] Not affected records on one advisory of one package version.
 const TABLES_0056 = ['dependency_not_affected'];
 /** [130] The indirect runtime packages, what brings each in, their advisories and when a lockfile last gave them. */
-const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_package_advisories'];
+const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -1065,7 +1066,7 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
   });
 
-  it('[130] migration 0057 only adds the indirect package tables and widens the change kind check, keeping every kind main has; an app holds a package once per name and version; its rollback drops just those tables and keeps every app and fact', async () => {
+  it('[130] migration 0057 only adds the indirect package tables and widens the change kind and source checks, keeping every kind and source main has; an app holds a package once per name and version, and one Not affected record in force on each; its rollback drops just those tables and keeps every app and fact', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
     const count = async (sql: string) => (await t.client.query<{n: number}>(sql)).rows[0].n;
@@ -1074,7 +1075,17 @@ describe('database schema', () => {
     for (const kind of ['package_added', 'package_removed', 'package_changed', 'notice_resolved', 'sign_in_people_changed', 'runtime_changed', 'indirect_packages_changed', 'advisory_found']) {
       expect(kinds).toContain(`'${kind}'`);
     }
+    for (const name of ['change_log_entries_source_allowed', 'proposals_source_allowed']) {
+      const sources = await check(name);
+      for (const source of ['deploy_report', 'github', 'azure_devops', 'azure', 'entra_id', 'file_import']) {
+        expect(sources).toContain(`'${source}'`);
+      }
+    }
     const {appId} = await seedWorkspace(t, t.workspaceId);
+    const mark = `insert into indirect_not_affected (id, workspace_id, app_id, advisory_id, package_name, version, reason, decided_by_name, decided_at) values ($1, $2, $3, 'GHSA-dbug-1111-aaaa', 'debug', '2.6.9', $4, 'Marina Shore', now())`;
+    await t.client.query(mark, [newId(), t.workspaceId, appId, 'Only the patched build of debug ships here.']);
+    await expect(databaseError(t.client.query(mark, [newId(), t.workspaceId, appId, 'Marked again by someone else.']))).rejects.toThrow(/indirect_not_affected_active_unique/);
+    await expect(databaseError(t.client.query(mark.replace("'2.6.9'", "'4.3.7'"), [newId(), t.workspaceId, appId, 'Too short']))).rejects.toThrow(/indirect_not_affected_reason_length/);
     const indirect = `insert into app_indirect_packages (id, workspace_id, app_id, name, version) values ($1, $2, $3, $4, $5)`;
     await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '2.6.9']);
     await t.client.query(indirect, [newId(), t.workspaceId, appId, 'debug', '4.3.7']);
@@ -1085,6 +1096,8 @@ describe('database schema', () => {
     expect((await tables()).filter((name) => TABLES_0057.includes(name))).toEqual([]);
     expect(await check('change_log_entries_kind_allowed')).not.toContain("'advisory_found'");
     expect(await check('change_log_entries_kind_allowed')).toContain("'runtime_changed'");
+    expect(await check('change_log_entries_source_allowed')).not.toContain("'file_import'");
+    expect(await check('proposals_source_allowed')).toContain("'entra_id'");
     expect(await count(`select count(*)::int as n from change_log_entries where kind = 'advisory_found'`)).toBe(1);
     expect(await count(`select count(*)::int as n from apps`)).toBe(appsBefore);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});

@@ -80,7 +80,7 @@ const app = (extra: Partial<AppDetail> = {}): AppDetail =>
     contract: null,
     contractHistory: [],
     contractDecisions: [],
-    indirectPackages: {readAt: null, count: 0, atRisk: 0, withAdvisories: []},
+    indirectPackages: {readAt: null, count: 0, atRisk: 0, notChecked: 0, failed: 0, withAdvisories: []},
     alerts: [],
     dependencies: [
       dependency('xlsx', {currentVersion: '0.20.3', latestVersion: '0.18.5', status: HEALTH_STATUS.critical, advisories: [{id: 'GHSA-4r6h', aliases: [], severity: ADVISORY_SEVERITY.critical, summary: 'Prototype pollution', url: 'https://osv.dev/vulnerability/GHSA-4r6h'}]}),
@@ -291,6 +291,8 @@ describe('[130] the Indirect section of the Dependencies tab', () => {
       readAt: '2026-11-28T12:00:00.000Z',
       count: 312,
       atRisk: 1,
+      notChecked: 0,
+      failed: 0,
       withAdvisories: [
         indirect('body-parser', '1.20.3', ['express', 'next'], [advisory('GHSA-bdyp-2222-bbbb', ADVISORY_SEVERITY.high, '1.20.4')], 4),
         indirect('ms', '2.0.0', ['express'], [advisory('GHSA-msms-3333-cccc', ADVISORY_SEVERITY.medium, null)]),

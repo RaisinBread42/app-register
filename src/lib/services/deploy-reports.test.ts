@@ -237,7 +237,7 @@ describe('[130] deploy reports and indirect packages', () => {
     expect(await indirectNow()).toEqual(['body-parser@1.20.4', 'debug@2.6.9']);
   }, 60_000);
 
-  it('AC10: a production deploy records one summary fact, plus a fact for each Critical or High advisory on an indirect package it closed or newly found', async () => {
+  it('AC10: a production deploy records one summary fact, plus a fact for each counted advisory (Critical, High or unrated) on an indirect package it closed or newly found', async () => {
     vi.stubGlobal(
       'fetch',
       fakeRegistry({
@@ -258,6 +258,29 @@ describe('[130] deploy reports and indirect packages', () => {
       {kind: CHANGE_KIND.advisoryFound, subject: 'qs', from: '6.11.0', to: 'GHSA-qsqs-4444-dddd'},
       {kind: CHANGE_KIND.indirectPackagesChanged, subject: 'indirect packages', from: null, to: '2'},
       {kind: CHANGE_KIND.noticeResolved, subject: 'body-parser', from: '1.20.3', to: '1.20.4'},
+    ]);
+  }, 60_000);
+
+  it('edge: a direct package the deploy removed is recorded resolved once, as a direct one, while an indirect package it removed outright still records its advisory closed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      fakeRegistry({
+        latest: {express: '4.21.2', 'old-lodash': '4.17.21'},
+        advisories: {
+          'old-lodash@4.17.20': [{id: 'GHSA-lodh-5555-eeee', severity: 'CRITICAL', summary: 'Prototype pollution in old-lodash'}],
+          'body-parser@1.20.3': [{id: 'GHSA-bdyp-2222-bbbb', severity: 'CRITICAL', summary: 'Prototype pollution in body-parser'}],
+        },
+      }).fetch,
+    );
+    const first = await receiveDeployReport(t.db, t.workspaceId, appId, {...withIndirect('411', [indirect('body-parser', '1.20.3'), indirect('debug', '2.6.9')]), packages: [npm('express', '4.21.2'), npm('old-lodash', '4.17.20')]}, {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, first.report.id);
+
+    // The next build drops old-lodash, and body-parser with it.
+    const next = await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('412', [indirect('debug', '2.6.9')]), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, next.report.id);
+    expect((await factsOf('412')).filter((fact) => fact.kind === CHANGE_KIND.noticeResolved)).toEqual([
+      {kind: CHANGE_KIND.noticeResolved, subject: 'body-parser', from: '1.20.3', to: null},
+      {kind: CHANGE_KIND.noticeResolved, subject: 'old-lodash', from: '4.17.20', to: null},
     ]);
   }, 60_000);
 

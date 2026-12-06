@@ -1010,6 +1010,46 @@ export const indirectAdvisoryAliases = pgTable(
   ],
 );
 
+/**
+ * [130] AC8: a person's Not affected record on an indirect package's advisory, with [129]'s rules. Kept by the app, package
+ * name and version rather than a package row, since a lockfile read replaces rows: it applies while the app has that
+ * name and version installed, and again if they come back.
+ */
+export const indirectNotAffected = pgTable(
+  'indirect_not_affected',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    /** The advisory's id as monitoring found it, such as GHSA-xxxx-xxxx-xxxx. */
+    advisoryId: text('advisory_id').notNull(),
+    packageName: text('package_name').notNull(),
+    version: text('version').notNull(),
+    reason: text('reason').notNull(),
+    decidedByUserId: uuid('decided_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    decidedByName: text('decided_by_name').notNull(),
+    decidedAt: timestamp('decided_at', {withTimezone: true}).notNull(),
+    withdrawnByUserId: uuid('withdrawn_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    withdrawnAt: timestamp('withdrawn_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('indirect_not_affected_id_workspace_unique').on(t.id, t.workspaceId),
+    foreignKey({
+      name: 'indirect_not_affected_app_fk',
+      columns: [t.appId, t.workspaceId],
+      foreignColumns: [apps.id, apps.workspaceId],
+    }).onDelete('cascade'),
+    // One record in force per app, package name, version and advisory; also serves "an app's records in force".
+    uniqueIndex('indirect_not_affected_active_unique').on(t.appId, t.packageName, t.version, t.advisoryId).where(sql`${t.withdrawnAt} is null`),
+    check(
+      'indirect_not_affected_reason_length',
+      sql`char_length(${t.reason}) between ${sql.raw(String(NOT_AFFECTED_REASON_MIN_LENGTH))} and ${sql.raw(String(NOT_AFFECTED_REASON_MAX_LENGTH))}`,
+    ),
+    check('indirect_not_affected_withdrawn_by_someone', sql`${t.withdrawnByUserId} is null or ${t.withdrawnAt} is not null`),
+  ],
+);
+
 /** What an app runs on or pulls in: a library or SDK, added by hand or imported from a package file. */
 export const appDependencies = pgTable(
   'app_dependencies',
@@ -2747,6 +2787,7 @@ export type NoticeAlertRow = typeof noticeAlerts.$inferSelect;
 export type AppDependencyRow = typeof appDependencies.$inferSelect;
 /** [130] An indirect runtime package of an app (`app_indirect_packages`). */
 export type AppIndirectPackageRow = typeof appIndirectPackages.$inferSelect;
+export type IndirectNotAffectedRow = typeof indirectNotAffected.$inferSelect;
 export type AppHostingRow = typeof appHosting.$inferSelect;
 export type NoticeRow = typeof notices.$inferSelect;
 export type AppNoticeMatchRow = typeof appNoticeMatches.$inferSelect;

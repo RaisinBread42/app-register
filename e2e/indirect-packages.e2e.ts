@@ -7,7 +7,7 @@ import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 /**
  * [130] An imported package-lock.json gives the app its indirect packages: the Dependencies tab's Indirect section
  * counts them, shows the one at risk first with its version, advisory and the direct package that brings it in, and
- * lists the rest on "Show all". Outside sources are blocked in e2e, so the advisory OSV would find is stored straight
+ * lists the rest on "Show all"; its advisory can be marked Not affected and withdrawn. Outside sources are blocked in e2e, so the advisory OSV would find is stored straight
  * in the throwaway database. Its own workspace; fictional data only.
  */
 
@@ -73,6 +73,22 @@ test('an imported lockfile shows an indirect package at risk with the direct pac
   await expect(indirect).toContainText('ms');
   await expect(indirect).not.toContainText('lint-kit');
   await expectNoHorizontalScroll(page);
+  await expectNoAxeViolations(page);
+
+  // [130] AC8: a person marks the advisory Not affected on body-parser 1.20.3, as on a direct package, then withdraws it.
+  await indirect.getByRole('button', {name: 'Mark GHSA-e2e1-3000-bbbb Not affected on body-parser', exact: true}).click();
+  const mark = page.getByRole('dialog', {name: 'Not affected on body-parser 1.20.3'});
+  await mark.getByRole('textbox', {name: 'Why this version is not affected'}).fill('Our proxy rejects the oversized bodies this needs.');
+  await mark.getByRole('button', {name: 'Mark not affected', exact: true}).click();
+  await expect(mark).toBeHidden();
+  await expect(indirect.getByText('Not affected', {exact: true})).toBeVisible();
+  await expect(indirect.getByRole('link', {name: /^High advisory GHSA-e2e1-3000-bbbb/})).toHaveCount(0);
+  await expect(page.getByRole('tab', {name: 'Dependencies', exact: true})).toBeVisible();
+
+  await indirect.getByRole('button', {name: 'Withdraw Not affected on GHSA-e2e1-3000-bbbb', exact: true}).click();
+  await page.getByRole('alertdialog').getByRole('button', {name: 'Withdraw', exact: true}).click();
+  await expect(indirect.getByText('Not affected', {exact: true})).toHaveCount(0);
+  await expect(page.getByRole('tab', {name: 'Dependencies · 1 at risk'})).toBeVisible();
   await expectNoAxeViolations(page);
   await page.context().close();
 });

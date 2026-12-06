@@ -16,7 +16,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appNoticeMatches, apps, auditEvents, dependencyNotAffected, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
+import {appNoticeMatches, apps, auditEvents, dependencyNotAffected, indirectNotAffected, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -351,20 +351,30 @@ function personNamed(personId: AnyPgColumn, personWorkspaceId: AnyPgColumn, valu
  * copies who made it, and personal-data removal ([41]) replaces that copy, so the note never names a removed person.
  */
 const closingMark = alias(dependencyNotAffected, 'closing_mark');
+/** [130] AC8: the same for a mark on an indirect package's advisory. */
+const closingIndirectMark = alias(indirectNotAffected, 'closing_indirect_mark');
+const isClosingEvent = (workspaceId: AnyPgColumn, id: AnyPgColumn) =>
+  and(eq(auditEvents.action, AUDIT_ACTION.noticeResolved), eq(workspaceId, auditEvents.workspaceId), eq(sql`${id}::text`, auditEvents.fromValue));
 
 /** Audit events with the names a history line needs: the app, the notice and its source, and the people an owner change or assignment names. */
 export function selectAuditEvents(db: AppDatabase) {
   return db
-    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name, deciderName: closingMark.decidedByName})
+    .select({
+      event: auditEvents,
+      appName: apps.name,
+      noticeTitle: notices.title,
+      noticeSource: notices.sourceName,
+      fromName: fromPerson.name,
+      toName: toPerson.name,
+      deciderName: sql<string | null>`coalesce(${closingMark.decidedByName}, ${closingIndirectMark.decidedByName})`,
+    })
     .from(auditEvents)
     .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
     .leftJoin(notices, and(eq(notices.id, auditEvents.noticeId), eq(notices.workspaceId, auditEvents.workspaceId)))
     .leftJoin(fromPerson, personNamed(fromPerson.id, fromPerson.workspaceId, auditEvents.fromValue))
     .leftJoin(toPerson, personNamed(toPerson.id, toPerson.workspaceId, auditEvents.toValue))
-    .leftJoin(
-      closingMark,
-      and(eq(auditEvents.action, AUDIT_ACTION.noticeResolved), eq(closingMark.workspaceId, auditEvents.workspaceId), eq(sql`${closingMark.id}::text`, auditEvents.fromValue)),
-    )
+    .leftJoin(closingMark, isClosingEvent(closingMark.workspaceId, closingMark.id))
+    .leftJoin(closingIndirectMark, isClosingEvent(closingIndirectMark.workspaceId, closingIndirectMark.id))
     .$dynamic();
 }
 
