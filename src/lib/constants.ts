@@ -3527,3 +3527,17 @@ export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records
 export const REPORT_FILE_PART = {bundle: 'inspection-bundle', current: 'current', redacted: 'redacted'} as const;
 /** [106] The advisory lock that orders generating a snapshot and removing a person's data in one workspace. */
 export const REPORT_SNAPSHOT_LOCK = 'cima_report_snapshots';
+/**
+ * [107] S05: what a restore check finds wrong with a restored copy. A stored file whose bytes no longer hash to the
+ * SHA-256 recorded with it (an evidence version, or a report snapshot's frozen CSV or PDF), or a snapshot that cites an
+ * evidence version the copy no longer holds.
+ */
+export const RESTORE_PROBLEM = {
+  evidenceChecksum: 'evidence_checksum',
+  reportCsvChecksum: 'report_csv_checksum',
+  reportPdfChecksum: 'report_pdf_checksum',
+  missingCitedVersion: 'missing_cited_version',
+} as const;
+export type RestoreProblem = (typeof RESTORE_PROBLEM)[keyof typeof RESTORE_PROBLEM];
+/** [107] How many stored files a restore check reads at a time, so a large copy never sits in memory at once. */
+export const RESTORE_CHECK_BATCH = 50;
