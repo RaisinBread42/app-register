@@ -1,8 +1,10 @@
 import {randomBytes} from 'node:crypto';
-import {eq} from 'drizzle-orm';
+import {and, eq} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/pglite';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   APP_KIND,
+  AUDIT_ACTION,
   CHANGE_KIND,
   DEPENDENCY_SOURCE,
   DEPLOY_REPORT_MAX_PACKAGES,
@@ -11,7 +13,9 @@ import {
   PROPOSAL_STATUS,
   SYNC_SOURCE,
 } from '@/lib/constants';
-import {appDependencies, appNoticeMatches, changeLogEntries, deployReports, proposals} from '@/lib/db/schema';
+import type {AppDatabase} from '@/lib/db/client';
+import * as schema from '@/lib/db/schema';
+import {appDependencies, appNoticeMatches, auditEvents, changeLogEntries, deployReports, proposals} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApp} from './apps';
 import {decideProposal, listChanges} from './change-log';
@@ -283,6 +287,39 @@ describe('[130] deploy reports and indirect packages', () => {
       {kind: CHANGE_KIND.noticeResolved, subject: 'old-lodash', from: '4.17.20', to: null},
     ]);
   }, 60_000);
+
+  it('edge: a deploy that fixes an indirect package whose name is also a direct package at another version records the advisory closed, once, and its note names both versions in use', async () => {
+    const DEBUG_ADVISORY = {id: 'GHSA-dbug-2222-bbbb', severity: 'HIGH', summary: 'ReDoS in debug'};
+    vi.stubGlobal('fetch', fakeRegistry({latest: {express: '4.21.2', debug: '4.3.4'}, advisories: {'debug@2.6.9': [DEBUG_ADVISORY]}}).fetch);
+    // The app uses debug 4.3.4 itself; express brings in debug 2.6.9.
+    const build = (buildId: string, debug: string) => ({...withIndirect(buildId, [indirect('debug', debug)]), packages: [npm('express', '4.21.2'), npm('debug', '4.3.4')]});
+    const first = await receiveDeployReport(t.db, t.workspaceId, appId, build('501', '2.6.9'), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, first.report.id);
+    expect((await factsOf('501')).filter((fact) => fact.kind === CHANGE_KIND.advisoryFound)).toEqual([{kind: CHANGE_KIND.advisoryFound, subject: 'debug', from: '2.6.9', to: DEBUG_ADVISORY.id}]);
+
+    const next = await receiveDeployReport(t.db, t.workspaceId, appId, build('502', '2.6.10'), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, next.report.id);
+
+    expect(await factsOf('502')).toEqual([
+      {kind: CHANGE_KIND.indirectPackagesChanged, subject: 'indirect packages', from: null, to: '1'},
+      {kind: CHANGE_KIND.noticeResolved, subject: 'debug', from: '2.6.9', to: '2.6.10'},
+    ]);
+    const [closed] = await t.db.select({note: auditEvents.note}).from(auditEvents).where(and(eq(auditEvents.appId, appId), eq(auditEvents.action, AUDIT_ACTION.noticeResolved)));
+    expect(closed.note).toContain('now uses debug 4.3.4, which OSV does not list as affected, and debug 2.6.10 as an indirect package');
+  }, 60_000);
+
+  it('edge: a production report whose 3,000 kept indirect packages each change how many packages bring them in is applied in a few statements, never one per package or per count', async () => {
+    const list = (shift: number) => Array.from({length: 3000}, (_, n) => ({...indirect(`harbor-lib-${n}`, '1.0.0'), viaCount: 1 + ((n + shift) % 3000)}));
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('601', list(0)), {now: NOW});
+    let statements = 0;
+    const counted = drizzle(t.client, {schema, logger: {logQuery: () => statements++}}) as unknown as AppDatabase;
+
+    await receiveDeployReport(counted, t.workspaceId, appId, withIndirect('602', list(1)), {now: NOW});
+
+    expect(statements).toBeLessThan(100);
+    const viaCounts = (await listIndirectPackages(t.db, t.workspaceId, appId)).filter((row) => ['harbor-lib-0', 'harbor-lib-2999'].includes(row.name)).map((row) => [row.name, row.viaCount]);
+    expect(viaCounts.sort()).toEqual([['harbor-lib-0', 2], ['harbor-lib-2999', 1]]);
+  }, 120_000);
 
   it('edge: an indirect list that is not a list, is over the cap, names a package twice or has a bad "brought in by" is refused whole, and nothing changes', async () => {
     const huge = Array.from({length: DEPLOY_REPORT_MAX_PACKAGES + 1}, (_, index) => indirect(`pkg-${index}`, '1.0.0'));

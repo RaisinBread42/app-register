@@ -1941,7 +1941,7 @@ const schemas = {
       ...count,
       description: `Packages whose current version this check did not answer: Check now starts no work after ${CHECK_NOW_DEADLINE_MS / 1000} s, and an answer is dropped when another write moves the package on meanwhile. They keep what they had and go first next time`,
     },
-    indirectNotKnown: {...count, description: '[130] Indirect packages whose advisories are not known: OSV has not answered for them yet, or its last try failed (it is retried). Unknown, never a pass'},
+    indirectNotKnown: {...count, description: '[130] Indirect packages this check did not answer for: never answered, OSV did not answer, or Check now ran out of time first. Their advisories are not known: unknown, never a pass'},
     notices: {
       type: 'string',
       enum: [...CHECK_NOTICES_STATUSES],
@@ -1975,7 +1975,7 @@ const schemas = {
       description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories (an indirect one through the package that brings it in), mark them Not affected ([129], a signed-in person) if the version is fixed outside the registry, or record why the risk is accepted. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.notFound`, `refresh.unavailable`, `refresh.invalidVersion`, `notChecked` and `indirectNotKnown` are 0 and `notices` is updated',
       items: strict({
         name: text,
-        currentVersion: {...text, description: 'For an indirect package, each version installed, comma separated'},
+        currentVersion: {...text, description: 'For an indirect package, the versions its open notices are on, comma separated'},
         isIndirect: {type: 'boolean', description: '[130] An indirect package, brought in by another package'},
         notices: {type: 'array', items: ref('CheckNowNotice')},
       }),

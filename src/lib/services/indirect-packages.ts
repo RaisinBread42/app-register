@@ -1,10 +1,11 @@
-import {and, asc, desc, eq, inArray, isNull, sql, type SQL} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL} from 'drizzle-orm';
 import {
   ADVISORY_SEVERITIES,
   CHANGE_KIND,
   COUNTED_INDIRECT_SEVERITIES,
   DEPENDENCY_CHECK_ERROR,
   INDIRECT_PACKAGES_SUBJECT,
+  INDIRECT_VERSIONS_SEPARATOR,
   INDIRECT_WRITE_CHUNK,
   PACKAGE_ECOSYSTEM,
   type AdvisorySeverity,
@@ -175,24 +176,18 @@ async function keptWithNewVia(tx: AppDatabase, kept: KeptPackage[]): Promise<Set
 }
 
 /**
- * Brings the kept rows' via count and pipeline component up to date: one statement per distinct pair of values (a
- * handful), never one per package.
+ * Brings the kept rows' via count and pipeline component up to date: one statement per INDIRECT_WRITE_CHUNK rows, each
+ * row's own count from a VALUES list, never one statement per package or per distinct count.
  */
 async function updateKept(tx: AppDatabase, kept: KeptPackage[], viaChanged: Set<string>, deployComponent: string | undefined): Promise<void> {
-  const groups = new Map<string, {viaCount: number; ids: string[]}>();
-  for (const {row, item} of kept) {
-    const isComponentChanged = deployComponent !== undefined && row.deployComponent !== deployComponent;
-    if (viaChanged.has(row.id) || isComponentChanged) {
-      const group = groups.get(String(item.viaCount)) ?? {viaCount: item.viaCount, ids: []};
-      group.ids.push(row.id);
-      groups.set(String(item.viaCount), group);
-    }
-  }
-  const component = deployComponent === undefined ? {} : {deployComponent};
-  for (const {viaCount, ids} of groups.values()) {
-    for (const part of chunks(ids)) {
-      await tx.update(appIndirectPackages).set({viaCount, ...component}).where(inArray(appIndirectPackages.id, part));
-    }
+  const changed = kept.filter(({row}) => viaChanged.has(row.id) || (deployComponent !== undefined && row.deployComponent !== deployComponent));
+  const component = deployComponent === undefined ? sql`` : sql`, deploy_component = ${deployComponent}`;
+  for (const part of chunks(changed)) {
+    const values = sql.join(
+      part.map(({row, item}) => sql`(${row.id}::uuid, ${item.viaCount}::int)`),
+      sql`, `,
+    );
+    await tx.execute(sql`update ${appIndirectPackages} set via_count = v.via_count, updated_at = now()${component} from (values ${values}) as v(id, via_count) where ${appIndirectPackages.id} = v.id`);
   }
 }
 
@@ -328,6 +323,36 @@ export async function indirectReadingsByApp(db: AppDatabase, workspaceId: string
   return new Map(rows.map(({appId, ...readings}) => [appId, readings]));
 }
 
+/**
+ * [130] How many of the app's indirect packages a check that began at `since` did not answer: never answered, OSV's last
+ * try failed, or left out when the time ran out (an older answer, or none). Their advisories are not known now.
+ */
+export async function indirectNotAnsweredSince(db: AppDatabase, workspaceId: string, appId: string, since: Date): Promise<number> {
+  const {checkedAt, checkError} = appIndirectPackages;
+  const [row] = await db
+    .select({count: sql<number>`count(*)::int`})
+    .from(appIndirectPackages)
+    .where(and(appRows(workspaceId, appId), notAlsoDirect, or(isNull(checkedAt), lt(checkedAt, since), eq(checkError, DEPENDENCY_CHECK_ERROR.unavailable))));
+  return row?.count ?? 0;
+}
+
+/**
+ * [130] Whether a notice match on a package name is on the app's indirect package of that name rather than its direct
+ * one: there is an indirect one (`indirectVersions`, as `indirectVersionsOf` lists them), and either no direct one or the
+ * match's version is not the direct one's but is installed as an indirect one (an indirect match lists each version it
+ * is on). A version that is neither falls back to the name: direct when there is a direct one.
+ */
+export function isIndirectMatch(matchVersion: string | null, directVersion: string | undefined, indirectVersions: string | undefined): boolean {
+  if (indirectVersions === undefined) {
+    return false;
+  }
+  if (directVersion === undefined) {
+    return true;
+  }
+  const installed = indirectVersions.split(INDIRECT_VERSIONS_SEPARATOR);
+  return matchVersion !== null && matchVersion !== directVersion && matchVersion.split(INDIRECT_VERSIONS_SEPARATOR).every((version) => installed.includes(version));
+}
+
 export function isCountedSeverity(severity: AdvisorySeverity): boolean {
   return COUNTED_INDIRECT_SEVERITIES.includes(severity);
 }
@@ -353,7 +378,7 @@ export async function indirectVersionsOf(db: AppDatabase, workspaceId: string, a
     : [];
   const versions = new Map<string, string[]>();
   rows.forEach((row) => versions.set(row.name.toLowerCase(), [...(versions.get(row.name.toLowerCase()) ?? []), row.version]));
-  return new Map([...versions].map(([name, list]) => [name, list.join(', ')]));
+  return new Map([...versions].map(([name, list]) => [name, list.join(INDIRECT_VERSIONS_SEPARATOR)]));
 }
 
 /** Every indirect package of an app of the workspace (an archived one's too, as history), at risk first; 404 for any other app. */

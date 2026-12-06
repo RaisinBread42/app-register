@@ -20,6 +20,7 @@ import {
   NOT_AFFECTED_CLOSING_NOTE,
   NOTICE_STATE,
   NOTICE_STATES,
+  INDIRECT_VERSIONS_SEPARATOR,
   NOTICE_SUMMARY_MAX_LENGTH,
   NOTICE_TITLE_MAX_LENGTH,
   SCORE_CAUSE,
@@ -47,7 +48,7 @@ import {recordScoreChangeSafely} from './score-history';
 import {affectingAdvisories, findAdvisory, foundAdvisoryIds, loadDependencies, type DependencyRecord, type NotAffectedRecord} from './dependency-advisories';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
-import {countedIndirectPackages, indirectMarks, indirectVersionsOf, isCountedAdvisory, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
+import {countedIndirectPackages, indirectMarks, indirectVersionsOf, isCountedAdvisory, isIndirectMatch, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
 
@@ -353,9 +354,9 @@ export function indirectNotices(app: {name: string}, packages: IndirectPackageRe
         dueOn: null,
         match: {
           component: name,
-          version: versions.join(', '),
+          version: versions.join(INDIRECT_VERSIONS_SEPARATOR),
           region: null,
-          matchReason: `${app.name} uses ${name} ${versions.join(', ')} as an indirect package, brought in by ${through}, which OSV lists as affected by ${advisory.id}. ${fix}: update ${through} to a version that brings in a fixed one, or mark the advisory Not affected.`,
+          matchReason: `${app.name} uses ${name} ${versions.join(INDIRECT_VERSIONS_SEPARATOR)} as an indirect package, brought in by ${through}, which OSV lists as affected by ${advisory.id}. ${fix}: update ${through} to a version that brings in a fixed one, or mark the advisory Not affected.`,
           confidence: MATCH_CONFIDENCE.high,
         },
       };
@@ -455,14 +456,14 @@ export async function syncAppNotices(
           ),
         ),
       )
-      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
+      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, version: appNoticeMatches.version, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
     // An archived app's notices close because of the archiving (its own event), not because a source stopped.
     const closed = app.archivedAt || resolved.length === 0 ? [] : await tx.select().from(notices).where(inArray(notices.id, resolved.map((row) => row.noticeId)));
     const indirectNow = closed.length === 0 ? null : await indirectState(tx, workspaceId, appId, resolved.map((row) => row.component));
     for (const row of app.archivedAt ? [] : resolved) {
       const notice = closed.find((candidate) => candidate.id === row.noticeId);
       // [129] Why it closed, not why it opened; a notice other than a package's keeps its reason as before.
-      const why = notice ? closingReason(app.name, row.component, notice, dependencies, indirectNow) : null;
+      const why = notice ? closingReason(app.name, row, notice, dependencies, indirectNow) : null;
       const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.notAffectedId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
@@ -481,7 +482,7 @@ export async function syncAppNotices(
  */
 function closingReason(
   appName: string,
-  component: string,
+  {component, version}: {component: string; version: string | null},
   notice: {category: string; source: string; sourceName: string; externalId: string | null},
   dependencies: DependencyRecord[],
   indirect: IndirectState | null,
@@ -490,7 +491,9 @@ function closingReason(
     return null;
   }
   const dependency = dependencies.find((row) => row.name.toLowerCase() === component.toLowerCase());
-  if (!dependency) {
+  const indirectVersions = indirect?.versions.get(component.toLowerCase());
+  // [130] A name can be both a direct package and an indirect one at another version: the match's version says which.
+  if (!dependency || isIndirectMatch(version, dependency.currentVersion, indirectVersions)) {
     return indirectClosingReason(appName, component, notice.externalId, indirect);
   }
   const record = notice.externalId ? findAdvisory(dependency, notice.externalId)?.notAffected : null;
@@ -502,7 +505,9 @@ function closingReason(
   }
   const isAnswered = dependency.checkedAt !== null && dependency.checkError === null;
   const answer = isAnswered ? `which ${notice.sourceName} does not list as affected` : `not yet checked by ${notice.sourceName}`;
-  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}`, notAffectedId: null};
+  // [130] The version it matched is neither in use now, and the name is an indirect package too: say what each is now.
+  const alsoIndirect = indirectVersions !== undefined && version !== dependency.currentVersion ? `, and ${component} ${indirectVersions} as an indirect package` : '';
+  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}${alsoIndirect}`, notAffectedId: null};
 }
 
 /** [130] The app's indirect packages as a closing note needs them: the Not affected records in force, and the versions installed by name. */
@@ -522,7 +527,7 @@ function indirectClosingReason(appName: string, component: string, advisoryId: s
   if (!indirect || !versions) {
     return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
   }
-  const installed = versions.split(', ');
+  const installed = versions.split(INDIRECT_VERSIONS_SEPARATOR);
   const mark = indirect.marks.find(
     (record) => record.packageName.toLowerCase() === component.toLowerCase() && installed.includes(record.version) && record.advisoryId.toUpperCase() === advisoryId?.toUpperCase(),
   );

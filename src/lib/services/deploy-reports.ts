@@ -241,17 +241,22 @@ export async function checkDeployedVersions(db: AppDatabase, workspaceId: string
     .from(changeLogEntries)
     .where(and(eq(changeLogEntries.workspaceId, workspaceId), eq(changeLogEntries.deployReportId, deployReportId), inArray(changeLogEntries.kind, [CHANGE_KIND.packageChanged, CHANGE_KIND.packageRemoved])));
   const byName = new Map(moved.map((fact) => [fact.subject.toLowerCase(), fact]));
+  // An indirect advisory the check closed records its own fact, so it is never counted again as a direct one.
+  const indirectClosed = new Set<string>();
   if (isIndirectMoved) {
-    // A direct package this build changed or removed records its own facts below, so it is never counted again as an indirect one.
-    const isDirectMove = (match: OpenMatch) => byName.has(match.component.toLowerCase());
+    // A direct package this build changed or removed (its match is on the version it had) records its own facts below,
+    // so it is never counted again as an indirect one; an indirect package of the same name at another version is.
+    const isDirectMove = (match: OpenMatch) => match.version !== null && byName.get(match.component.toLowerCase())?.fromValue === match.version;
     const after = await openIndirectMatches(db, workspaceId, report.appId);
-    await recordIndirectAdvisoryFacts(db, workspaceId, report, before.filter((match) => !isDirectMove(match)), after.filter((match) => !isDirectMove(match)));
+    const closed = await recordIndirectAdvisoryFacts(db, workspaceId, report, before.filter((match) => !isDirectMove(match)), after.filter((match) => !isDirectMove(match)));
+    closed.forEach((match) => indirectClosed.add(matchKey(match)));
   }
   await recordFacts(
     db,
     workspaceId,
-    resolved.flatMap(({noticeId, component}) => {
-      const fact = byName.get(component.toLowerCase());
+    resolved.flatMap((match) => {
+      const {noticeId, component} = match;
+      const fact = indirectClosed.has(matchKey(match)) ? undefined : byName.get(component.toLowerCase());
       return fact
         ? [{appId: report.appId, source: SYNC_SOURCE.deployReport, kind: CHANGE_KIND.noticeResolved, subject: fact.subject, fromValue: fact.fromValue, toValue: fact.toValue, buildId: report.buildId, deployReportId, noticeId, occurredAt: new Date()}]
         : [];
@@ -270,10 +275,13 @@ async function hasFact(db: AppDatabase, workspaceId: string, deployReportId: str
 
 type OpenMatch = {noticeId: string; component: string; version: string | null; externalId: string | null};
 
+const matchKey = (match: {noticeId: string; component: string}) => `${match.noticeId}:${match.component.toLowerCase()}`;
+
 /**
- * [130] The app's open counted OSV notice matches (Critical, High, or unrated) on packages that are not its direct
- * dependencies now: its indirect packages' advisories, as the last notice sync left them. A direct package the deploy
- * just removed is among them; the caller leaves those out.
+ * [130] The app's open counted OSV notice matches (Critical, High, or unrated) on versions that are not a direct
+ * dependency's now: its indirect packages' advisories, as the last notice sync left them, including one whose name is
+ * also a direct package at another version. A direct package the deploy just changed or removed (its match is on the
+ * version it had) is among them; the caller leaves those out.
  */
 async function openIndirectMatches(db: AppDatabase, workspaceId: string, appId: string): Promise<OpenMatch[]> {
   return db
@@ -287,26 +295,27 @@ async function openIndirectMatches(db: AppDatabase, workspaceId: string, appId: 
         isNull(appNoticeMatches.resolvedAt),
         eq(notices.source, NOTICE_SOURCE.osv),
         inArray(notices.severity, COUNTED_INDIRECT_SEVERITIES),
-        sql`not exists (select 1 from ${appDependencies} d where d.app_id = ${appId} and lower(d.name) = lower(${appNoticeMatches.component}))`,
+        sql`not exists (select 1 from ${appDependencies} d where d.app_id = ${appId} and lower(d.name) = lower(${appNoticeMatches.component}) and d.current_version = ${appNoticeMatches.version})`,
       ),
     );
 }
 
 /**
  * [130] After a production deploy that moved indirect packages: a fact for each counted advisory on them that
- * the follow-up check closed (`notice_resolved`) or newly found (`advisory_found`), naming the build.
+ * the follow-up check closed (`notice_resolved`) or newly found (`advisory_found`), naming the build. Answers the
+ * matches it recorded closed.
  */
-async function recordIndirectAdvisoryFacts(db: AppDatabase, workspaceId: string, report: DeployReportView, before: OpenMatch[], after: OpenMatch[]): Promise<void> {
-  const keyOf = (match: OpenMatch) => `${match.noticeId}:${match.component.toLowerCase()}`;
-  const [wasOpen, isOpen] = [new Set(before.map(keyOf)), new Set(after.map(keyOf))];
+async function recordIndirectAdvisoryFacts(db: AppDatabase, workspaceId: string, report: DeployReportView, before: OpenMatch[], after: OpenMatch[]): Promise<OpenMatch[]> {
+  const [wasOpen, isOpen] = [new Set(before.map(matchKey)), new Set(after.map(matchKey))];
   const base = {appId: report.appId, source: SYNC_SOURCE.deployReport, buildId: report.buildId, deployReportId: report.id, occurredAt: new Date()};
-  const closed = before.filter((match) => !isOpen.has(keyOf(match)));
+  const closed = before.filter((match) => !isOpen.has(matchKey(match)));
   // What runs now: the versions installed under that name, or none when the build no longer brings it in.
   const versionsNow = await indirectVersionsOf(db, workspaceId, report.appId, closed.map((match) => match.component));
   await recordFacts(db, workspaceId, [
     ...closed.map((match) => ({...base, kind: CHANGE_KIND.noticeResolved, subject: match.component, fromValue: match.version, toValue: versionsNow.get(match.component.toLowerCase()) ?? null, noticeId: match.noticeId})),
-    ...after.filter((match) => !wasOpen.has(keyOf(match))).map((match) => ({...base, kind: CHANGE_KIND.advisoryFound, subject: match.component, fromValue: match.version, toValue: match.externalId, noticeId: match.noticeId})),
+    ...after.filter((match) => !wasOpen.has(matchKey(match))).map((match) => ({...base, kind: CHANGE_KIND.advisoryFound, subject: match.component, fromValue: match.version, toValue: match.externalId, noticeId: match.noticeId})),
   ]);
+  return closed;
 }
 
 /** True when a production deploy reported on the app in the last DEPLOYS_ARE_TRUTH_DAYS days: deploys then say what runs. */

@@ -1993,6 +1993,8 @@ export const INDIRECT_WALK_MAX_STEPS = 1_000_000;
  * package nested deeper is still read, without "brought in by", and what it needs is not followed.
  */
 export const INDIRECT_NESTING_MAX = 32;
+/** [130] Between the versions of one indirect package name in a notice match ("2.6.9, 3.2.7"), and in a list of them. */
+export const INDIRECT_VERSIONS_SEPARATOR = ', ';
 /** [130] The subject of the one change fact an import, read or deploy records for its indirect packages. */
 export const INDIRECT_PACKAGES_SUBJECT = 'indirect packages';
 

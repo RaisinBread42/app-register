@@ -114,7 +114,7 @@ function notKnownLines({refresh, notChecked, indirectNotKnown, notices}: Depende
     ...(refresh.invalidVersion > 0 ? [`${plural(refresh.invalidVersion, 'package')} with a version that is not exact, so OSV cannot be asked about ${itOrThem(refresh.invalidVersion)}: import package-lock.json for exact versions.`] : []),
     ...(refresh.unavailable > 0 ? [`${plural(refresh.unavailable, 'package')} could not be checked: a source did not answer in time. Their last reading is kept.`] : []),
     ...(notChecked > 0 ? [`${plural(notChecked, 'package')} not checked: Check now ran out of time, or the version changed while it checked. Check now again to check them.`] : []),
-    ...(indirectNotKnown > 0 ? [`${plural(indirectNotKnown, 'indirect package')} with advisories not known: OSV has not answered for ${itOrThem(indirectNotKnown)} yet, or its last check failed and will be retried.`] : []),
+    ...(indirectNotKnown > 0 ? [`${plural(indirectNotKnown, 'indirect package')} with advisories not known: this check got no answer from OSV for ${itOrThem(indirectNotKnown)} (it ran out of time, or OSV did not answer). Check now again to check ${itOrThem(indirectNotKnown)}.`] : []),
     ...NOTICES_NOT_KNOWN[notices],
   ];
 }
