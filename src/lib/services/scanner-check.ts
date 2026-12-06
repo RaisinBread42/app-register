@@ -16,7 +16,7 @@ import {
   SCANNER_SIGNATURES_WATCH_MS,
   type ScannerCheckStatus,
 } from '@/lib/constants';
-import {createRateLimiter} from '@/lib/rate-limit';
+import {createRateLimiter, type RateLimiter} from '@/lib/rate-limit';
 import {errorCode} from '@/lib/services/errors';
 
 /**
@@ -31,8 +31,16 @@ export type ScannerSignatures = {version: number; date: string; isStale: boolean
 /** One count for the whole server: the limits are on clamd, not on a visitor or a caller. */
 const WHOLE_SERVER = 'scanner-check';
 
-/** [142] Reloads are limited for the whole server too: a reload briefly doubles clamd's memory. */
-const allowReload = createRateLimiter(1, SCANNER_RELOAD_INTERVAL_MS);
+/**
+ * [142] Reloads are limited for the whole server too: a reload briefly doubles clamd's memory. The limit, and the signature
+ * version clamd last reported, live on globalThis: the production build loads this module twice (for the route and for
+ * src/instrumentation.ts), and both copies must share them.
+ */
+type ReloadState = {allowReload: RateLimiter; lastVersion: number};
+const shared = globalThis as typeof globalThis & {scannerReload?: ReloadState};
+shared.scannerReload ??= {allowReload: createRateLimiter(1, SCANNER_RELOAD_INTERVAL_MS), lastVersion: 0};
+const reloadState = shared.scannerReload;
+const isReloadAllowedForServer = () => reloadState.allowReload(WHOLE_SERVER).isAllowed;
 
 export type ScannerCheck = {
   status: ScannerCheckStatus;
@@ -150,10 +158,14 @@ export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number; i
 /**
  * [142] When clamd's signatures are more than SCANNER_SIGNATURES_RELOAD_DAYS old, asks it to load its database again, if
  * allowed: true once it answered RELOADING. A failure leaves the check's verdict as it is and is logged by code only.
+ * A version lower than the one clamd last reported means its container restarted with the image's database (often after
+ * being killed during a reload): it reloads then whatever the hourly limit says, as no reload is running, once.
  */
 async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures, timeoutMs: number, isReloadAllowed: () => boolean, now: Date): Promise<boolean> {
+  const isRestarted = signatures.version < reloadState.lastVersion;
+  reloadState.lastVersion = signatures.version;
   const isOld = now.getTime() - new Date(signatures.date).getTime() > SCANNER_SIGNATURES_RELOAD_DAYS * MS_PER_DAY;
-  if (!isOld || !isReloadAllowed()) {
+  if (!isOld || !(isRestarted || isReloadAllowed())) {
     return false;
   }
   try {
@@ -172,7 +184,7 @@ async function reloadIfOld(address: ClamdAddress, signatures: ScannerSignatures,
  */
 export async function reloadOldSignatures(
   address: ClamdAddress,
-  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, isReloadAllowed = () => allowReload(WHOLE_SERVER).isAllowed}: Omit<ScannerCheckOptions, 'startupWaitMs'> = {},
+  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, isReloadAllowed = isReloadAllowedForServer}: Omit<ScannerCheckOptions, 'startupWaitMs'> = {},
 ): Promise<boolean> {
   try {
     const signatures = readSignatures(await clamdVersion(address, timeoutMs), new Date());
@@ -202,7 +214,7 @@ export function watchScannerSignatures(address = parseClamdAddress(process.env[E
  */
 export async function checkScanner(
   address: ClamdAddress | null,
-  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS, isReloadAllowed = () => allowReload(WHOLE_SERVER).isAllowed}: ScannerCheckOptions = {},
+  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS, isReloadAllowed = isReloadAllowedForServer}: ScannerCheckOptions = {},
 ): Promise<ScannerCheck> {
   const startedAt = performance.now();
   const clock: Clock = {startedAt, attemptAt: startedAt};

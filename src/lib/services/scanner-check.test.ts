@@ -239,6 +239,31 @@ describe('[139] the scanner check', () => {
     expect([await reloadedAt(start), await reloadedAt(start + hour - 1), await reloadedAt(start + hour)]).toEqual([true, false, true]);
   });
 
+  it('[142] review: the route and the watch share the hourly reload limit, even when the server loads this module twice (as the production build does)', async () => {
+    // An hour no other test has used, so the server-wide count starts afresh.
+    vi.setSystemTime(Date.UTC(2032, 0, 1));
+    vi.resetModules();
+    const route = await import('./scanner-check');
+    vi.resetModules();
+    const watch = await import('./scanner-check');
+    expect(route).not.toBe(watch);
+    const clamd = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - 7 * MS_PER_DAY))}`});
+    expect([(await route.checkScanner(clamd.address)).isReloadRequested, await watch.reloadOldSignatures(clamd.address)]).toEqual([true, false]);
+    expect(clamd.commands).toEqual([VERSION, INSTREAM, RELOAD, VERSION]);
+  });
+
+  it('[142] review: a clamav container that restarts with the image\'s older database is reloaded at once, even within the hour, and only once', async () => {
+    const before = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION + 1}/${ctime(new Date())}`});
+    const restarted = await fakeClamd({version: `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - 7 * MS_PER_DAY))}`});
+    const never = () => false;
+    const looks = [
+      await reloadOldSignatures(before.address, {isReloadAllowed: never}),
+      await reloadOldSignatures(restarted.address, {isReloadAllowed: never}),
+      await reloadOldSignatures(restarted.address, {isReloadAllowed: never}),
+    ];
+    expect(looks).toEqual([false, true, false]);
+  });
+
   it('[142] a reload clamd refuses or answers oddly leaves the verdict as it was: the check passes and says no reload was requested', async () => {
     const old = `ClamAV 1.4.7/${SIGNATURE_VERSION}/${ctime(new Date(Date.now() - 7 * MS_PER_DAY))}`;
     const clamd = await fakeClamd({version: old, reload: 'UNKNOWN COMMAND'});
