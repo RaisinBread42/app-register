@@ -104,6 +104,8 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.shareLinkRevoked]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.relationshipAdded]: HISTORY_CHANGE.relationship,
   [AUDIT_ACTION.relationshipRemoved]: HISTORY_CHANGE.relationship,
+  // [143] Where its code is read from: a link of the application, like a relationship.
+  [AUDIT_ACTION.repositoryLinked]: HISTORY_CHANGE.relationship,
   [AUDIT_ACTION.accessAdded]: HISTORY_CHANGE.access,
   [AUDIT_ACTION.accessRemoved]: HISTORY_CHANGE.access,
   // [93] Never listed here (CIMA_AUDIT_SUBJECTS are left out of the history); a kind only so the map stays complete.

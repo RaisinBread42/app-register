@@ -29,6 +29,8 @@ const source = (fields: Partial<ConnectedSource> & Pick<ConnectedSource, 'id' | 
   repositories: null,
   repositoriesNotRead: null,
   isRevoked: false,
+  codeLinksNotRead: null,
+  codeLinksMissing: null,
   ...fields,
 });
 
@@ -117,7 +119,7 @@ describe('[88] Settings › Sources and syncing', () => {
       scope: 'Old portal token',
       status: SOURCE_SYNC_STATUS.failing,
       lastFailedAt: '2026-12-05T08:00:00.000Z',
-      error: 'The token was revoked: link each application to another token on its Dependencies tab',
+      error: 'The token was revoked: add a token that can read these repositories, and each application with a Code link is linked to it on the next read',
       nextRunAt: null,
       appsFed: 1,
       appsNotUpdated: 2,
@@ -129,7 +131,7 @@ describe('[88] Settings › Sources and syncing', () => {
     const banner = html.indexOf('GitHub (Old portal token) was revoked, but applications still use it');
     expect(banner).toBeGreaterThanOrEqual(0);
     expect(banner).toBeLessThan(html.indexOf('Connected sources'));
-    expect(html).toContain('link each application to another token on its Dependencies tab. 2 applications are not being updated from it.');
+    expect(html).toContain('each application with a Code link is linked to it on the next read. 2 applications are not being updated from it.');
     expect(html).toContain('Revoked 1 h ago');
     expect(html).not.toContain('Replace token');
     expect(primaryActions(html)).toEqual(['Connect a source']);
@@ -150,5 +152,33 @@ describe('[88] Settings › Sources and syncing', () => {
     expect(quiet).toContain('Last connected 2 days ago');
     expect(quiet).not.toContain('secret was replaced');
     expect(quiet).toContain('0 assistants connected now');
+  });
+});
+
+describe('[143] Sources and syncing says each application is read from its Code link', () => {
+  const readable = (html: string) => shown(html).replaceAll('&#x27;', "'");
+  const codeHost = (fields: Partial<ConnectedSource>) =>
+    source({id: 'cred-github', kind: CONNECTED_SOURCE_KIND.github, scope: 'Harbour repositories', appsFed: 3, codeLinksNotRead: {total: 0, names: []}, codeLinksMissing: {total: 0, names: []}, ...fields});
+
+  it("AC5: a GitHub or Azure DevOps row says it reads the repository in each application's Code link, counts the applications it feeds, and names those whose Code link no connected token can read", () => {
+    const html = readable(page([codeHost({codeLinksNotRead: {total: 2, names: ['Harbour Bookings', 'Harbour Wiki']}})]));
+
+    expect(html).toContain("The repository in each application's Code link, and its package file.");
+    expect(html).toContain('3 applications');
+    expect(html).toContain('2 Code links no connected token can read: Harbour Bookings, Harbour Wiki');
+    expect(html).not.toContain('with no Code link');
+  });
+
+  it('AC6: one line says how deploy reports and repository reads combine: production deploys win, the repository read shows what is coming', () => {
+    expect(readable(page(ANSWERING))).toContain(
+      'Deploy reports and repository reads combine: while an application reports production deploys, its versions come from them, and its repository read shows what is coming.',
+    );
+  });
+
+  it('AC8: a code host row says each application needs its Code link, and counts and names the active applications that have none', () => {
+    const html = readable(page([codeHost({codeLinksMissing: {total: 7, names: ['Crew Rota', 'Fabrikam Payroll', 'Harbour Bookings', 'Northwind Portal', 'Tide Tables']}})]));
+
+    expect(html).toContain('Each application needs its Code link.');
+    expect(html).toContain('7 applications with no Code link: Crew Rota, Fabrikam Payroll, Harbour Bookings, Northwind Portal, Tide Tables and 2 more');
   });
 });

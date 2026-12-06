@@ -421,4 +421,24 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const versions = await t.db.select({version: appDependencies.currentVersion}).from(appDependencies).where(eq(appDependencies.appId, appId));
     expect(versions.map((row) => row.version).sort()).toEqual(['1.1.0', '3.9.0']);
   }, 60_000);
+
+  it('[143] AC1: saving a Code link a connected token can read links it, and Check now links one and reads it straight away', async () => {
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    const owner = (await api('POST', '/api/people', {name: 'Avery Owner', email: 'avery-143@example.test'})).body.person;
+    const codeLink = 'https://github.com/octo-org/portal';
+    const saved = await newApp('Northwind Portal');
+    expect((await api('PATCH', `/api/apps/${saved}`, {repositoryUrl: codeLink})).status).toBe(200);
+    expect((await api('GET', `/api/apps/${saved}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id});
+
+    // GitHub refuses the token when the app is created, so nothing is linked until Check now.
+    repositoryNowHas({status: 401});
+    const created = (await api('POST', '/api/apps', {name: 'Harbour Portal', kind: APP_KIND.inHouse, ownerId: owner.id, repositoryUrl: codeLink})).body.app.id as string;
+    expect((await api('GET', `/api/apps/${created}/repository`)).body.repository).toBeNull();
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+
+    const {body} = await checkNow(created);
+
+    expect(body.read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'octo-org/portal', file: 'package-lock.json'});
+    expect(body.changes).toEqual([{kind: CHANGE_KIND.packageAdded, name: 'left-pad', from: null, to: '1.3.0'}]);
+  }, 60_000);
 });

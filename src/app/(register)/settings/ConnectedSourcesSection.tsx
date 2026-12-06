@@ -11,7 +11,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {CONNECT_A_SOURCE_ANCHOR, CONNECTED_SOURCE_KIND, ROUTES, SOURCE_SYNC_STATUS} from '@/lib/constants';
 import type {ConnectedSource} from '@/lib/ui/api-client';
-import {SOURCE_COPY, failingDescription, failingTitle, feedsLine, fixLabel, isCodeHost, isFixable, nextRunLine, sourceScope, sourcesSummary, statusBadge, statusLine} from '@/lib/ui/connected-sources';
+import {SOURCE_COPY, codeLinkLines, failingDescription, failingTitle, feedsLine, fixLabel, isCodeHost, isFixable, nextRunLine, sourceScope, sourcesSummary, statusBadge, statusLine} from '@/lib/ui/connected-sources';
 import {PanelCard} from '../_components/Cards';
 import {connectionKey} from '../_components/EditDialog';
 import {AzureConnectDialog} from './AzureSection';
@@ -36,7 +36,7 @@ type FixProps = {
  * [88] AC2: each failing source leads Sources and syncing, saying what is wrong (the connector's message, which says how
  * to fix it), how many applications are not being updated, and that what was read before is kept. The first fix (a new
  * token or secret) is the page's one primary action; it opens the same dialog as the source's own card. A revoked token
- * still used has no button: its message names each application's Dependencies tab, where it is linked to another token.
+ * still used has no button: its message says to add a token that can read the Code links ([143]), linked on the next read.
  */
 export function FailingSources({sources, isKeySet, rotateKeys, azure, entra, connectKeys}: FixProps) {
   const [fixing, setFixing] = useState<ConnectedSource | null>(null);
@@ -70,8 +70,9 @@ export function FailingSources({sources, isKeySet, rotateKeys, azure, entra, con
 
 /**
  * [88] AC1: every connected source in one table, failing first: what it reads, how its last read went and when, when it
- * runs next, and how many applications it feeds. "Connect a source" goes down to the connector cards; it is the page's
- * primary action only when nothing is failing and the plan has room.
+ * runs next, and how many applications it feeds. [143] A code host's row names the applications it cannot read: a Code
+ * link no token reads, or none at all; and one line says how deploy reports and repository reads combine. "Connect a
+ * source" goes down to the connector cards; it is the page's primary action only when nothing is failing and the plan has room.
  */
 export function ConnectedSourcesSection({sources, now, isConnectPrimary}: {sources: ConnectedSource[]; now: string; isConnectPrimary: boolean}) {
   const at = new Date(now);
@@ -115,13 +116,30 @@ export function ConnectedSourcesSection({sources, now, isConnectPrimary}: {sourc
             ),
           },
           {key: 'nextRunAt', header: 'Next run', width: column(1.1), renderCell: (source: ConnectedSource) => <Text size="sm">{nextRunLine(source, at)}</Text>},
-          {key: 'appsFed', header: 'Feeds', width: column(1), renderCell: (source: ConnectedSource) => <Text size="sm">{feedsLine(source)}</Text>},
+          {
+            key: 'appsFed',
+            header: 'Feeds',
+            width: column(1.3),
+            renderCell: (source: ConnectedSource) => (
+              <VStack gap={0.5}>
+                <Text size="sm">{feedsLine(source)}</Text>
+                {codeLinkLines(source).map((line) => (
+                  <Text key={line} type="supporting" color="secondary">
+                    {line}
+                  </Text>
+                ))}
+              </VStack>
+            ),
+          },
         ]}
       />
       <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
-        <VStack style={{flex: '1 1 20rem', minWidth: 0}}>
+        <VStack gap={1} style={{flex: '1 1 20rem', minWidth: 0}}>
           <Text type="supporting" color="secondary">
             New applications and services a read finds wait for your OK in <Link href={ROUTES.changes}>New this week</Link>; facts like versions are recorded by themselves.
+          </Text>
+          <Text type="supporting" color="secondary">
+            Deploy reports and repository reads combine: while an application reports production deploys, its versions come from them, and its repository read shows what is coming.
           </Text>
         </VStack>
         <Button label="Connect a source" variant={isConnectPrimary ? 'primary' : 'secondary'} href={`#${CONNECT_A_SOURCE_ANCHOR}`} />

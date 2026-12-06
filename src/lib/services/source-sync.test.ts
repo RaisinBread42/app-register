@@ -1,11 +1,14 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {APP_KIND, AUDIT_ACTION, GITHUB_API_URL, MANIFEST_FILES} from '@/lib/constants';
-import {appDependencies, appRepositories, auditEvents, sourceCredentials} from '@/lib/db/schema';
+import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CODE_LINK_MAX_TOKENS, GITHUB_API_URL, MANIFEST_FILES, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
+import {newId} from '@/lib/db/ids';
+import {appDependencies, appRepositories, auditEvents, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {createApp} from './apps';
+import {OPERATOR_ACTOR} from './actor';
+import {archiveApp, createApp} from './apps';
 import {createPerson} from './people';
+import {setWorkspacePlan} from './plans';
 import {addCredential, linkRepository, listCredentials, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
 
 /** [42] Read-only GitHub sync against a fake GitHub API: what is read, encrypted tokens, rotation and revocation. Fictional data only. */
@@ -109,5 +112,128 @@ describe('[42] GitHub sync', () => {
     for (const name of ['../../user', 'portal?x=1', 'a b']) {
       await expect(linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name, credentialId: credential.id})).rejects.toThrow(/GitHub account and repository/);
     }
+  }, 60_000);
+});
+
+/** [143] A fake GitHub that answers a repository only to the tokens allowed to read it (404 to any other, as GitHub does); every call is recorded. */
+function fakeCodeLinkHost(readers: Record<string, string[]>) {
+  const calls: {path: string; token: string}[] = [];
+  const send = vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const path = String(input).replace(GITHUB_API_URL, '');
+    const token = String((init?.headers as Record<string, string>).authorization).replace('Bearer ', '');
+    calls.push({path, token});
+    const [, owner, name, rest] = /^\/repos\/([^/]+)\/([^/]+)(.*)$/.exec(path) ?? [];
+    if (!(readers[`${owner}/${name}`.toLowerCase()] ?? []).includes(token)) return new Response('{"message":"Not Found"}', {status: 404});
+    if (rest === '') return Response.json({default_branch: 'main', pushed_at: '2026-12-01T10:00:00Z', archived: false});
+    return rest === '/contents/package-lock.json?ref=main' ? new Response(LOCK) : new Response('{"message":"Not Found"}', {status: 404});
+  });
+  return {send: send as unknown as typeof fetch, calls, metadataCalls: () => calls.filter((call) => !call.path.includes('/contents/'))};
+}
+
+describe('[143] each Code link a connected token can read is linked and read, with no linking by hand', () => {
+  const HARBOUR_URL = 'https://github.com/harbour-digital/harbour-bookings';
+  const HARBOUR_TOKEN = 'github_pat_11FICTIONAL2222222222_harbourreadonly';
+  const OTHER_TOKEN = 'github_pat_11FICTIONAL3333333333_otherorgreadonly';
+  let t: TestDb;
+  let ownerId: string;
+
+  beforeEach(async () => {
+    vi.stubEnv('CREDENTIALS_KEY', randomBytes(32).toString('base64'));
+    t = await createTestDb();
+    await setWorkspacePlan(t.db, t.workspaceId, PLAN.paid, OPERATOR_ACTOR);
+    ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'})).id;
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  const newApp = async (name: string, repositoryUrl: string | null) => (await createApp(t.db, t.workspaceId, {name, kind: APP_KIND.inHouse, ownerId, repositoryUrl})).id;
+  const token = (label: string, value: string, organization?: string) => addCredential(t.db, t.workspaceId, {label, token: value, organization}, ACTOR);
+  const links = () => t.db.select({appId: appRepositories.appId, owner: appRepositories.owner, name: appRepositories.name, credentialId: appRepositories.credentialId}).from(appRepositories);
+  const history = () =>
+    t.db.select({appId: auditEvents.appId, actor: auditEvents.actor, from: auditEvents.fromValue, to: auditEvents.toValue, note: auditEvents.note}).from(auditEvents).where(eq(auditEvents.action, AUDIT_ACTION.repositoryLinked));
+
+  it('AC1: the daily read links an application to the repository in its Code link with a token that can read it, its organisation\'s token first, records it in history like a link by hand, and reads it', async () => {
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    await token('Any repository', OTHER_TOKEN);
+    const harbour = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [OTHER_TOKEN, HARBOUR_TOKEN]});
+
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    expect(host.metadataCalls()[0]).toEqual({path: '/repos/harbour-digital/harbour-bookings', token: HARBOUR_TOKEN});
+    expect(await links()).toEqual([{appId, owner: 'harbour-digital', name: 'harbour-bookings', credentialId: harbour.id}]);
+    expect(await history()).toEqual([{appId, actor: ACTOR_SYSTEM_NAME, from: null, to: SOURCE_PROVIDER.github, note: 'GitHub'}]);
+    expect(await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion}).from(appDependencies)).toEqual([{name: 'react', version: '19.1.0'}]);
+  }, 60_000);
+
+  it('AC2: a Code link naming another repository wins once a token can read it; until then the repository linked before stays and is still read', async () => {
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    const portal = await token('Portal', TOKEN);
+    await linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    const before = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
+
+    expect(await syncAllRepositories(t.db, t.workspaceId, before.send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    expect(await links()).toEqual([{appId, owner: 'octo-org', name: 'portal', credentialId: portal.id}]);
+    expect(await history()).toEqual([]);
+
+    const harbour = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    expect(await syncAllRepositories(t.db, t.workspaceId, fakeCodeLinkHost({'octo-org/portal': [TOKEN], 'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]}).send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    expect(await links()).toEqual([{appId, owner: 'harbour-digital', name: 'harbour-bookings', credentialId: harbour.id}]);
+    expect(await history()).toEqual([{appId, actor: ACTOR_SYSTEM_NAME, from: null, to: SOURCE_PROVIDER.github, note: 'GitHub, in place of the repository linked before'}]);
+  }, 60_000);
+
+  it('AC7: an application linked before, with no Code link, keeps its link and is still read', async () => {
+    const appId = await newApp('Northwind Portal', null);
+    const portal = await token('Portal', TOKEN);
+    await linkRepository(t.db, t.workspaceId, appId, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
+
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    expect(await links()).toEqual([{appId, owner: 'octo-org', name: 'portal', credentialId: portal.id}]);
+    expect(await history()).toEqual([]);
+    expect(host.metadataCalls()).toEqual([{path: '/repos/octo-org/portal', token: TOKEN}]);
+  }, 60_000);
+
+  it('security: only the workspace\'s own tokens are tried, and a Code link on another host or with a name that could steer the URL calls nothing', async () => {
+    const theirs = newId();
+    await t.db.insert(workspaces).values({id: theirs, name: 'Fabrikam', slug: 'fabrikam'});
+    await addCredential(t.db, theirs, {label: 'Fabrikam token', token: HARBOUR_TOKEN, organization: 'harbour-digital'}, ACTOR);
+    await newApp('Harbour Bookings', HARBOUR_URL);
+    await newApp('Harbour Wiki', 'https://gitlab.com/harbour-digital/harbour-wiki');
+    await newApp('Harbour Admin', 'https://github.com/harbour-digital/harbour-admin%3Fper_page=1');
+    await token('Any repository', OTHER_TOKEN);
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN], 'harbour-digital/harbour-admin': [OTHER_TOKEN]});
+
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 0, failed: 0, notRead: 0});
+    expect(host.calls).toEqual([{path: '/repos/harbour-digital/harbour-bookings', token: OTHER_TOKEN}]);
+    expect(await links()).toEqual([]);
+  }, 60_000);
+
+  it('edge: at most five tokens are tried for a Code link, and an archived application is never linked', async () => {
+    await newApp('Harbour Bookings', HARBOUR_URL);
+    const retired = await newApp('Harbour Legacy', 'https://github.com/harbour-digital/harbour-legacy');
+    await archiveApp(t.db, t.workspaceId, retired);
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      await token(`Token ${n}`, `github_pat_11FICTIONAL${n}${n}${n}${n}${n}${n}${n}${n}${n}${n}_cannotreadanything`);
+    }
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-legacy': [OTHER_TOKEN]});
+
+    await syncAllRepositories(t.db, t.workspaceId, host.send);
+    expect(host.calls.map((call) => call.path)).toEqual(Array(CODE_LINK_MAX_TOKENS).fill('/repos/harbour-digital/harbour-bookings'));
+    expect(await links()).toEqual([]);
+  }, 60_000);
+
+  it('edge: a link to the Code link\'s repository (in any case) is kept, but one whose token was revoked is moved to a token that can read it', async () => {
+    const appId = await newApp('Harbour Bookings', 'https://github.com/Harbour-Digital/Harbour-Bookings.git');
+    const first = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    await linkRepository(t.db, t.workspaceId, appId, {owner: 'harbour-digital', name: 'harbour-bookings', credentialId: first.id});
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN, OTHER_TOKEN]});
+    await syncAllRepositories(t.db, t.workspaceId, host.send);
+    expect(await history()).toEqual([]);
+
+    await revokeCredential(t.db, t.workspaceId, first.id, ACTOR);
+    const second = await token('Any repository', OTHER_TOKEN);
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    expect(await links()).toEqual([{appId, owner: 'Harbour-Digital', name: 'Harbour-Bookings', credentialId: second.id}]);
+    expect((await history()).map((event) => event.note)).toEqual(['GitHub, in place of the repository linked before']);
   }, 60_000);
 });

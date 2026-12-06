@@ -34,6 +34,7 @@ const APP_ACTIONS: readonly string[] = [
   AUDIT_ACTION.alertRetried,
   AUDIT_ACTION.relationshipAdded,
   AUDIT_ACTION.relationshipRemoved,
+  AUDIT_ACTION.repositoryLinked,
 ];
 
 /** What happened, in words: who, what, to which notice on which app (or which app), and the new status when there is one. */

@@ -27,6 +27,8 @@ const source = (fields: Partial<ConnectedSource> & Pick<ConnectedSource, 'id' | 
   repositories: null,
   repositoriesNotRead: null,
   isRevoked: false,
+  codeLinksNotRead: null,
+  codeLinksMissing: null,
   ...fields,
 });
 const failing = {status: SOURCE_SYNC_STATUS.failing, lastFailedAt: '2026-12-05T05:18:00.000Z', error: 'Fictional failure: fix it', appsNotUpdated: 1};

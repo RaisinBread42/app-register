@@ -15,6 +15,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
+import {codeLinkRepository} from '@/lib/code-link';
 import type {AppDetail, Dependency, DependencyCheck, DependencyImport, Repository} from '@/lib/ui/api-client';
 import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
@@ -137,7 +138,8 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         </Text>
         {!isReadOnly && (
           <HStack gap={2} wrap="wrap">
-            {(app.dependencies.length > 0 || repository !== null) && (
+            {/* [143] A Code link a source may read is linked and read by Check now, packages or not. */}
+            {(app.dependencies.length > 0 || repository !== null || codeLinkRepository(app.repositoryUrl) !== null) && (
               <Button
                 label="Check now"
                 size="sm"
@@ -153,7 +155,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
       </HStack>
       {(imported || checked || remove.error || refresh.error) && (
         <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
-          {checked && <CheckResult check={checked} importLabel={IMPORT_LABEL} onImport={openImport} onDismiss={() => setChecked(null)} />}
+          {checked && <CheckResult check={checked} codeUrl={app.repositoryUrl} importLabel={IMPORT_LABEL} onImport={openImport} onDismiss={() => setChecked(null)} />}
           {imported && (
             <Banner
               status="success"

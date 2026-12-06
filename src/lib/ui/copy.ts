@@ -173,6 +173,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.azureConnectionChanged]: 'changed the Azure connection of',
   [AUDIT_ACTION.relationshipAdded]: "recorded a relationship of",
   [AUDIT_ACTION.relationshipRemoved]: "removed a relationship of",
+  [AUDIT_ACTION.repositoryLinked]: "linked the repository in the Code link of",
   [AUDIT_ACTION.accessAdded]: "recorded access to",
   [AUDIT_ACTION.accessRemoved]: "marked access removed on",
   [AUDIT_ACTION.notAffectedMarked]: 'marked',

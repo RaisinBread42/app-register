@@ -296,7 +296,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
             )}
             {tab === APP_TAB.dependencies && (
               <VStack paddingInline={5} paddingBlockEnd={5}>
-                <RepositoryPanel appId={app.id} repository={repository} credentials={credentials} isReadOnly={isArchived} />
+                <RepositoryPanel app={app} repository={repository} credentials={credentials} />
               </VStack>
             )}
             {tab === APP_TAB.hosting && (

@@ -552,7 +552,13 @@ export type ConnectedSource = {
   repositories: number | null;
   repositoriesNotRead: number | null;
   isRevoked: boolean;
+  /** [143] A token's code host: active applications whose Code link there no connected token reads, and those with code but no Code link. */
+  codeLinksNotRead: AppsNamed | null;
+  codeLinksMissing: AppsNamed | null;
 };
+
+/** [143] How many active applications, and the first few of their names. */
+export type AppsNamed = {total: number; names: string[]};
 
 export type NoticeMatch = {
   id: string;
@@ -683,9 +689,7 @@ export type Candidate = {
 };
 export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
 export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
-/** [113] A repository a token can see, as `GET /api/settings/source-credentials/:id/repositories` answers it (never the token). */
-export type RepositoryChoice = {owner: string; project: string | null; name: string; isArchived: boolean};
-export type RepositoryChoices = {repositories: RepositoryChoice[]; isCapped: boolean; total: number | null};
+/** [42] An application's linked repository and what was last read of it (never the token). */
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -2322,12 +2326,6 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
     },
-    /** [113] Read from the code host now, Admin only; `organization` (and `project`) only for a token that names none. */
-    async listRepositoryChoices(id: string, scope: {organization?: string; project?: string} = {}): Promise<RepositoryChoices> {
-      const search = new URLSearchParams(Object.entries({[API_QUERY.organization]: scope.organization, [API_QUERY.project]: scope.project}).filter((entry): entry is [string, string] => Boolean(entry[1])));
-      const suffix = search.size ? `?${search}` : '';
-      return get<RepositoryChoices>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.repositories}${suffix}`);
-    },
     async getEntraConnection(): Promise<{connection: EntraConnection | null; isKeySet: boolean}> {
       return get(API_ROUTES.entraConnection);
     },
@@ -2404,12 +2402,6 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async getRepository(appId: string): Promise<Repository | null> {
       return (await get<{repository: Repository | null}>(`${appPath(appId)}/${API_SUB_ROUTE.repository}`)).repository;
-    },
-    async linkRepository(appId: string, input: {provider: SourceProvider; owner: string; project?: string; name: string; credentialId: string}): Promise<Repository> {
-      return (await request<{repository: Repository}>(HTTP_METHOD.post, `${appPath(appId)}/${API_SUB_ROUTE.repository}`, {body: input})).repository;
-    },
-    async unlinkRepository(appId: string): Promise<void> {
-      await remove(`${appPath(appId)}/${API_SUB_ROUTE.repository}`);
     },
     /** [80] Fetch the icon from the website again; the outcome is on the app. */
     async refreshIcon(appId: string): Promise<AppDetail> {
