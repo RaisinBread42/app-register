@@ -39,5 +39,6 @@ jobs:
       - name: The clamav container's log (freshclam and clamd)
         run: az containerapp logs show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --container "$CLAMAV_CONTAINER" --type console --tail 300 --format text
 
+      # [142] The system log comes as JSON only (`--format text` is refused).
       - name: The replica's system log (restarts, memory kills)
-        run: az containerapp logs show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --type system --tail 100 --format text
+        run: az containerapp logs show --name "$APP_NAME" --resource-group "$RESOURCE_GROUP" --type system --tail 100 --format json
