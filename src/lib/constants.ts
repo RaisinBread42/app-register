@@ -2193,6 +2193,8 @@ export type ManifestFile = (typeof MANIFEST_FILES)[number];
 /** [132] The lockfiles a repository may hold, in the order a tie between them is settled. */
 export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile, MANIFEST_FILE.yarnLockfile] as const;
 export type Lockfile = (typeof LOCKFILES)[number];
+/** [133] The files a repository read asks for, in order, when package.json names no lockfile (`chooseManifest`). */
+export const MANIFEST_READ_ORDER = [MANIFEST_FILE.packageJson, ...LOCKFILES] as const;
 /** [132] package.json's `packageManager` field ("pnpm@9.15.0") names the tool, and so the lockfile, the project uses. */
 export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile, yarn: MANIFEST_FILE.yarnLockfile};
 /** [132] The pnpm-lock.yaml formats read: pnpm 8 writes 6.0 (6.1 by some), pnpm 9 and 10 write 9.0. */
