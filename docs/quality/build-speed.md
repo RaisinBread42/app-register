@@ -86,7 +86,7 @@ the next feature.
 When one shard runs about 30 s longer than the others, or after adding several slow test files, record the run
 times again and commit `scripts/test-durations.json`:
 
-- Unit: download the four `unit-durations-N` artifacts of a recent CI run, then
+- Unit: download every `unit-durations-N` artifact of a recent CI run, then
   `node scripts/test-shards.mjs record unit unit-durations-*/unit-durations.json`. Each unit job writes them with
   `scripts/unit-durations-reporter.mjs`, which counts the whole time a worker spends on each file (import, hooks and
   tests). Vitest's JSON report leaves out the import and the hooks, where each file migrates its PGlite database: about
@@ -94,6 +94,27 @@ times again and commit `scripts/test-durations.json`:
   of work on one CI shard and 2.2–2.8 min on the others.
 - e2e: download the six `e2e-artifacts-N` artifacts of a recent CI run, then
   `node scripts/test-shards.mjs record e2e e2e-artifacts-*/report.json`.
+
+## Unit shards rebalanced: 8 shards, durations refreshed ([147], 6 Dec 2026)
+
+- **Why:** run 47688958400 (head 9a6f143) took 536 s. Unit shard 1 took 534 s; shards 2–6 took 172–243 s, checks 137 s.
+  70 test files added since the last recording had no recorded time, so each counted as the average (8.8 s). Among
+  them the 15 CIMA route suites (`src/app/api/cima-*.test.ts`) take 26–151 s each on CI. They sit next to each other in
+  file order, so all of them fell in shard 1: 1,507 s of recorded work there, 437–633 s on the others.
+- **Fix:** times recorded again from that run's six `unit-durations-N` artifacts (301 files; the suite's recorded work
+  went from 2,030 s to 4,090 s), and unit shards 6 → 8. With six balanced shards each still holds about 690 s
+  (about 4.6 min on a runner), so eight. No test or check changed.
+- **Estimates** (recorded seconds per shard; a runner does about 2.9 s of recorded work per second, plus about 27 s of
+  setup):
+
+  | Split | Recorded work per shard | Longest unit job |
+  |---|---|---|
+  | Before: 6 shards, stale times | 1507, 581, 633, 492, 437, 440 | 534 s (measured) |
+  | 6 shards, fresh times | 706, 720, 619, 685, 673, 687 | about 275 s |
+  | After: 8 shards, fresh times | 530, 468, 509, 539, 511, 512, 506, 516 | about 215 s |
+
+- **Cost:** two more jobs per run (16 instead of 14).
+- **Result:** see the PR's checks run.
 
 ## Batched local gate (6 Dec 2026, the product owner's call)
 
