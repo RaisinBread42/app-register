@@ -428,7 +428,7 @@ const dependencyMonitoring = {
 const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
-  unavailable: {...count, description: 'A source gave no usable answer; the previous result was kept'},
+  unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
   advisories: {...count, description: 'Advisories now known across the checked dependencies'},
 };
 
@@ -1827,6 +1827,10 @@ export const openApiSpec = {
               refresh: strict({
                 dependencies: ref('WorkspaceDependencyRefresh'),
                 hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check and there were hosting rows to check'},
+                notices: strict({
+                  apps: {...count, description: 'Active apps whose notices and daily score were brought up to date'},
+                  notRead: {...count, description: '[110] Active apps the daily job call\'s deadline came before: the next call syncs the workspace again'},
+                }),
               }),
             }),
             'Checked',

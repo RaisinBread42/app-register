@@ -58,7 +58,7 @@ export type RefreshSummary = {
   checked: number;
   /** Not on the public npm registry (private, misspelt, or not an npm package). */
   notFound: number;
-  /** A source gave no usable answer; the previous result was kept. */
+  /** A source gave no usable answer ([110] or none before the check ran out of time); the previous result was kept. */
   unavailable: number;
   /** Advisories now known across the checked dependencies. */
   advisories: number;
@@ -207,6 +207,14 @@ export async function refreshDependencyHealth(
   return summary;
 }
 
+/**
+ * [110] When a dependency was last tried, null when never, for the daily job's order. Every check writes the row, an
+ * answer or why there was none (`toStore`), so once it has a result (a check time or a check error) its updated_at is
+ * its last try. `checked_at` stays when the sources last answered, which is what people see: a package that never gets
+ * a usable answer keeps an old one, and ordering by it would keep that package's app and workspace first for good.
+ */
+export const dependencyLastTried = sql`case when ${appDependencies.checkedAt} is null and ${appDependencies.checkError} is null then null else ${appDependencies.updatedAt} end`;
+
 /** What one app's check did, what the sources answered, the notice matches it closed, and [110] how many packages it ran out of time for. */
 type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[]; leftOut: number};
 
@@ -217,16 +225,21 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   if (options.only) {
     filters.push(inArray(appDependencies.id, options.only));
   }
-  const rows = await db.select().from(appDependencies).where(and(...filters)).orderBy(asc(appDependencies.name));
+  // [110] Least recently tried first, never tried first, so a check cut short continues with what it did not reach.
+  const rows = await db
+    .select()
+    .from(appDependencies)
+    .where(and(...filters))
+    .orderBy(sql`${dependencyLastTried} asc nulls first`, asc(appDependencies.name), asc(appDependencies.id));
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
-  const {results, outcomes} = await checkPackages(rows, options.sources ?? createPackageSources(), outOfTime);
+  const {results, outcomes, leftOut} = await checkPackages(rows, options.sources ?? createPackageSources(), outOfTime);
 
   const now = new Date();
   for (const result of results) {
     await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
   }
   const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, now);
-  return {summary: summarize(results), outcomes, resolved, leftOut: rows.length - results.length};
+  return {summary: summarize(results), outcomes, resolved, leftOut};
 }
 
 /**
@@ -269,14 +282,6 @@ export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, app
   await recordSourceOutcomes(db, workspaceId, outcomes, new Date());
   return resolved;
 }
-
-/**
- * [110] When a dependency was last tried, null when never, for the daily job's order. Every check writes the row, an
- * answer or why there was none (`toStore`), so once it has a result (a check time or a check error) its updated_at is
- * its last try. `checked_at` stays when the sources last answered, which is what people see: a package that never gets
- * a usable answer keeps an old one, and ordering by it would keep that package's app and workspace first for good.
- */
-export const dependencyLastTried = sql`case when ${appDependencies.checkedAt} is null and ${appDependencies.checkError} is null then null else ${appDependencies.updatedAt} end`;
 
 /**
  * Refreshes every active app in the workspace, one app at a time. The daily job
@@ -360,12 +365,13 @@ const ADVISORIES_FAILED = 'OSV.dev did not answer';
 /**
  * The results for every row that was checked, and what the run learnt about the npm
  * registry and OSV. Rows not reached before `outOfTime` aborts are left out.
+ * [110] `leftOut` counts the rows not fully checked: those left out, and those OSV was not asked about in time.
  */
 async function checkPackages(
   rows: AppDependencyRow[],
   sources: PackageSources,
   outOfTime?: AbortSignal,
-): Promise<{results: CheckResult[]; outcomes: SourceOutcome[]}> {
+): Promise<{results: CheckResult[]; outcomes: SourceOutcome[]; leftOut: number}> {
   const looked = await mapWithLimit(rows, (row) => checkRegistry(row, sources, outOfTime));
   const results = looked.filter((result) => result !== null);
   const asked = results.filter((result) => isNpmPackageName(result.name));
@@ -380,8 +386,9 @@ async function checkPackages(
   for (const result of known.filter(({version}) => !isExactVersion(version))) {
     result.checkError = DEPENDENCY_CHECK_ERROR.invalidVersion;
   }
+  const notReached = rows.length - results.length;
   if (exact.length === 0) {
-    return {results, outcomes};
+    return {results, outcomes, leftOut: notReached};
   }
   try {
     outOfTime?.throwIfAborted();
@@ -391,15 +398,18 @@ async function checkPackages(
     });
     outcomes.push({sourceId: MONITORING_SOURCE_ID.osv, error: null});
   } catch {
-    if (outOfTime?.aborted) {
-      return {results: results.filter((result) => !exact.includes(result)), outcomes};
-    }
+    // No advisories: the earlier ones and `checkedAt` are kept, so an earlier reading shows as stale. [110] Out of time,
+    // the packages npm answered are still written, so their try is recorded and the next check starts with the others;
+    // OSV is not recorded as failed, since it was not asked in time.
     for (const result of exact) {
       result.checkError = DEPENDENCY_CHECK_ERROR.unavailable;
     }
+    if (outOfTime?.aborted) {
+      return {results, outcomes, leftOut: notReached + exact.length};
+    }
     outcomes.push({sourceId: MONITORING_SOURCE_ID.osv, error: ADVISORIES_FAILED});
   }
-  return {results, outcomes};
+  return {results, outcomes, leftOut: notReached};
 }
 
 /** What the registry says about one row, or null when there was no time left to ask. */

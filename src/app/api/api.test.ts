@@ -388,6 +388,7 @@ describe('JSON API', () => {
       refresh: {
         dependencies: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1, notRead: 0},
         hosting: {apps: 1, hosting: 1, failedSources: [], notRead: 0},
+        notices: {apps: 1, notRead: 0},
       },
     });
     expect((await api('POST', '/api/monitoring/refresh', {idempotencyKey: null, key: null})).status).toBe(401);

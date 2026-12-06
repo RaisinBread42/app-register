@@ -1281,6 +1281,11 @@ export const DAILY_JOB_SCOPE = {all: 'all'} as const;
  * 280 s per call (infra/main.bicep): 240 s of reads + 40 s for the database writes of the workspace in progress = 280 s.
  */
 export const DAILY_JOB_CALL_DEADLINE_MS = 240_000;
+/**
+ * [110] How long one workspace's package checks may take in a daily job call, never past the call's deadline. Then the
+ * call moves on to that workspace's other work and the next workspace, so no workspace's packages use the whole call.
+ */
+export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
 /** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
 export const DAILY_JOB_NOT_REACHED = 'NotReached';
 /**

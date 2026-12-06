@@ -12,6 +12,7 @@ import {
   ENV,
   GITHUB_API_URL,
   MEMBER_ROLE,
+  MONITORING_TIMEOUT_MS,
   NPM_REGISTRY_URL,
   OSV_API_URL,
   PLAN,
@@ -37,6 +38,9 @@ const failing = vi.hoisted(() => new Set<string>());
 /** [110] Workspaces whose health refresh, once done, leaves the clock (Date only, faked) `jumpMs` later. */
 const slow = vi.hoisted(() => ({ids: new Set<string>(), jumpMs: 0}));
 
+/** [110] Apps whose daily score, once recorded, leaves the clock (Date only, faked) `jumpMs` later: a slow notice sync. */
+const slowScores = vi.hoisted(() => ({appIds: new Set<string>(), jumpMs: 0}));
+
 vi.mock('@/lib/db/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/db/client')>()),
   getDb: () => t.db,
@@ -56,6 +60,19 @@ vi.mock('@/lib/services/monitoring', async (importOriginal) => {
         vi.setSystemTime(Date.now() + slow.jumpMs);
       }
       return refreshed;
+    },
+  };
+});
+
+vi.mock('@/lib/services/score-history', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/services/score-history')>();
+  return {
+    ...actual,
+    recordScoreChangeSafely: async (...args: Parameters<typeof actual.recordScoreChangeSafely>) => {
+      await actual.recordScoreChangeSafely(...args);
+      if (slowScores.appIds.has(args[2])) {
+        vi.setSystemTime(Date.now() + slowScores.jumpMs);
+      }
     },
   };
 });
@@ -150,6 +167,7 @@ describe('[110] the nightly job reads every workspace', () => {
   afterEach(() => {
     failing.clear();
     slow.ids.clear();
+    slowScores.appIds.clear();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -387,14 +405,15 @@ describe('[110] the nightly job reads every workspace', () => {
     const own = await callApi(homeKey, 'POST', '/api/monitoring/refresh');
     expect(own.status).toBe(200);
     expect(own.body.refresh.hosting).toEqual({apps: 0, hosting: 0, failedSources: [], notRead: 0});
+    // The job's call names only what the deadline did skip: the daily notice sync of the workspace's one app, not hosting.
     const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
-    expect(byWorkspace(job.body)[home]).toMatchObject({isOk: true, answer: {refresh: {hosting: {notRead: 0}}}});
+    expect(byWorkspace(job.body)[home]).toMatchObject({isOk: false, error: DAILY_JOB_NOT_REACHED, message: "Stopped by the call's deadline: refresh.notices (1)"});
   }, 60_000);
 
   /**
    * [110] Three nights of the health refresh, each the job's call and its retry. The default workspace has one package,
-   * checked quickly. `big` gets six apps of one package each, each taking 60 s of the call's 240 s, so four fit in one
-   * call; with `hasStuckPackage` also an app whose package npm never answers usably (a 503 every time). Answers, per
+   * checked quickly. `big` gets six apps of one package each, each taking 60 s, so one fits in a workspace's share of a
+   * call (DAILY_JOB_DEPENDENCY_SHARE_MS); with `hasStuckPackage` also an app whose package npm never answers usably (a 503 every time). Answers, per
    * night, whether npm was asked about the default workspace's package and which workspaces were OK on either call.
    */
   async function threeNightsOfHealthChecks(big: string, {hasStuckPackage}: {hasStuckPackage: boolean}) {
@@ -457,6 +476,115 @@ describe('[110] the nightly job reads every workspace', () => {
     const big = (await createWorkspace(t.db, morganId, 'Big Harbour')).id;
     const nights = await threeNightsOfHealthChecks(big, {hasStuckPackage: false});
     expect(nights.map((night) => night.reached.includes(client))).toEqual([true, true, true]);
+  }, 60_000);
+
+  /** [110] Time limits longer than one request's own run on the faked clock; the function it answers aborts each one the clock has passed. */
+  function limitsOnTheFakeClock() {
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const limits: {at: number; limit: AbortController}[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      if (ms <= MONITORING_TIMEOUT_MS) {
+        return realTimeout(ms);
+      }
+      const limit = new AbortController();
+      limits.push({at: Date.now() + ms, limit});
+      return limit.signal;
+    });
+    return () => limits.filter(({at}) => at <= Date.now()).forEach(({limit}) => limit.abort(new DOMException('The operation timed out', 'TimeoutError')));
+  }
+
+  /** [110] npm and OSV faked: each package whose name has `slowPart` takes `slowMs` of the faked clock once `clock.isNight`. */
+  function fakePackageSources(slowPart: string, slowMs: number, onAsked: () => void = () => {}) {
+    const npmAsked: string[] = [];
+    const clock = {isNight: false};
+    vi.stubGlobal('fetch', (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `${OSV_API_URL}/querybatch`) {
+        const {queries} = JSON.parse(String(init?.body)) as {queries: unknown[]};
+        return Response.json({results: queries.map(() => ({}))});
+      }
+      if (!url.startsWith(NPM_REGISTRY_URL)) {
+        return github.send(input, init);
+      }
+      npmAsked.push(url);
+      if (clock.isNight && url.includes(slowPart)) {
+        vi.setSystemTime(Date.now() + slowMs);
+        onAsked();
+        init?.signal?.throwIfAborted();
+      }
+      return Response.json({version: '1.0.0'});
+    }) as typeof fetch);
+    return {npmAsked, clock};
+  }
+
+  it('[110] one app too big for a call records the try of every package npm answered, and takes the least recently tried first: the default workspace is checked every night and none of the app\'s packages is left untried', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fireDueLimits = limitsOnTheFakeClock();
+    // npm answers each of the client's packages in 5 s, the six lookups taking turns; OSV answers at once.
+    const {npmAsked, clock} = fakePackageSources('/harbour-pkg-', 5_000, fireDueLimits);
+    vi.useFakeTimers({toFake: ['Date']});
+    clock.isNight = true;
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    expect((await callApi(homeKey, 'POST', `/api/apps/${portalId}/dependencies`, {body: {name: 'northwind-forms', currentVersion: '1.0.0'}})).status).toBe(201);
+    // The client's one app imports a package.json of 60 exact versions: 300 s of npm, more than a whole call. The check
+    // after the import runs out of time first, so OSV is never asked about the packages npm answered.
+    const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
+    const packageJson = {dependencies: Object.fromEntries(Array.from({length: 60}, (_, n) => [`harbour-pkg-${n}`, '1.0.0']))};
+    expect((await callApi(clientKey, 'POST', `/api/apps/${clientPortalId}/dependencies/import`, {body: packageJson})).status).toBe(200);
+    const firstNight = Date.now() + 24 * 60 * 60 * 1000;
+    const isHomeChecked: boolean[] = [];
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(firstNight + night * 24 * 60 * 60 * 1000);
+      const asked = npmAsked.length;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+      }
+      isHomeChecked.push(npmAsked.slice(asked).some((url) => url.includes('/northwind-forms/')));
+    }
+    const {dependencies} = (await callApi(clientKey, 'GET', `/api/apps/${clientPortalId}/dependencies`)).body as {dependencies: {checkedAt: string | null; checkError: string | null}[]};
+    const neverTried = dependencies.filter((dependency) => dependency.checkedAt === null && dependency.checkError === null).length;
+    expect({isHomeChecked, neverTried}).toEqual({isHomeChecked: [true, true, true], neverTried: 0});
+  }, 120_000);
+
+  it('[110] each workspace\'s package checks get a share of the call, so a workspace too big for one call no longer keeps the next one from being checked in the same call', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {npmAsked, clock} = fakePackageSources('/harbour-svc-', 60_000);
+    // The client's four apps of one package each take 60 s of npm each: the whole call's 240 s. Tried before the default
+    // workspace's package, they go first.
+    const clientKey = (await createApiKey(t.db, client, 'Client scripts')).key;
+    for (const n of [1, 2, 3, 4]) {
+      const app = await createApp(t.db, client, {name: `Harbour Service ${n}`, kind: APP_KIND.inHouse, ownerId: rileyId});
+      expect((await callApi(clientKey, 'POST', `/api/apps/${app.id}/dependencies`, {body: {name: `harbour-svc-${n}`, currentVersion: '1.0.0'}})).status).toBe(201);
+    }
+    const homeKey = (await createApiKey(t.db, home, 'Northwind scripts')).key;
+    expect((await callApi(homeKey, 'POST', `/api/apps/${portalId}/dependencies`, {body: {name: 'northwind-forms', currentVersion: '1.0.0'}})).status).toBe(201);
+    vi.useFakeTimers({toFake: ['Date']});
+    clock.isNight = true;
+    const asked = npmAsked.length;
+    const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(job.body.workspaces.map((run: WorkspaceRun) => [run.workspaceId, run.isOk])).toEqual([
+      [client, false],
+      [home, true],
+    ]);
+    expect(byWorkspace(job.body)[client].message).toContain('refresh.dependencies (3)');
+    expect(npmAsked.slice(asked).some((url) => url.includes('/northwind-forms/')), 'the default workspace is checked in the same call').toBe(true);
+  }, 60_000);
+
+  it('[110] the daily notice sync starts no app after the call\'s deadline, and the job reads that workspace as NotReached', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Both workspaces have nothing to check, so they go first, oldest first. The default one gets four more apps whose
+    // daily score takes 100 s each: three fit before the deadline (240 s).
+    for (const n of [1, 2, 3, 4]) {
+      slowScores.appIds.add((await createApp(t.db, home, {name: `Northwind Tool ${n}`, kind: APP_KIND.inHouse, ownerId: averyId})).id);
+    }
+    slowScores.jumpMs = 100_000;
+    vi.useFakeTimers({toFake: ['Date']});
+    const start = Date.now();
+    const job = await callApi(jobKey, 'POST', '/api/monitoring/refresh');
+    expect(Date.now() - start, 'the fourth slow app is not started').toBe(300_000);
+    expect(job.status).toBe(500);
+    expect(byWorkspace(job.body)[home]).toEqual({isOk: false, status: 503, error: DAILY_JOB_NOT_REACHED, message: expect.stringContaining('refresh.notices (')});
+    expect(byWorkspace(job.body)[client]).toMatchObject({isOk: false, error: DAILY_JOB_NOT_REACHED});
   }, 60_000);
 
   it('AC4: each answer gives counts per workspace by workspace id only, with no names or emails', async () => {
