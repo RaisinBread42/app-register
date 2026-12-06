@@ -20,7 +20,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApp} from './apps';
 import {decideProposal, listChanges} from './change-log';
 import {checkDeployedVersions, receiveDeployReport} from './deploy-reports';
-import {listIndirectPackages} from './indirect-packages';
+import {applyIndirectPackages, listIndirectPackages} from './indirect-packages';
 import {createPerson} from './people';
 import {listRelationships} from './relationships';
 import {fakeRegistry} from './test/fake-registry';
@@ -240,6 +240,19 @@ describe('[130] deploy reports and indirect packages', () => {
     await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('414', [indirect('body-parser', '1.20.4'), indirect('debug', '2.6.9')]), {now: NOW});
     expect(await indirectNow()).toEqual(['body-parser@1.20.4', 'debug@2.6.9']);
   }, 60_000);
+
+  it('[154] AC1: a production report replaces the indirect versions a repository read stored, so a fixed version clears the old one', async () => {
+    // As a repository read or a package file stores them: no pipeline component.
+    await applyIndirectPackages(t.db, t.workspaceId, appId, [indirect('cross-spawn', '7.0.6'), indirect('ws', '8.21.0'), indirect('ws', '8.21.3')], {}, NOW);
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('421', [indirect('cross-spawn', '7.1.2'), indirect('ws', '8.23.1')]), {now: NOW});
+    expect(await indirectNow()).toEqual(['cross-spawn@7.1.2', 'ws@8.23.1']);
+  });
+
+  it('[154] AC2: indirect packages another pipeline component reported stay when one component reports', async () => {
+    await applyIndirectPackages(t.db, t.workspaceId, appId, [indirect('ws', '8.21.3')], {deployComponent: 'worker'}, NOW);
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('422', [indirect('ws', '8.23.1')]), {now: NOW});
+    expect(await indirectNow()).toEqual(['ws@8.21.3', 'ws@8.23.1']);
+  });
 
   it('AC10: a production deploy records one summary fact, plus a fact for each counted advisory (Critical, High or unrated) on an indirect package it closed or newly found', async () => {
     vi.stubGlobal(

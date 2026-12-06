@@ -101,8 +101,10 @@ function planIndirect(existing: ExistingRow[], indirect: IndirectPackage[], opti
     }
   }
   const isRemoving = !options.isAddOnly && !options.isNewPackagesOnly;
-  // A deploy removes only what its own pipeline component reported, as for direct packages.
-  plan.gone = isRemoving ? [...byKey.values()].filter((row) => options.deployComponent === undefined || row.deployComponent === options.deployComponent) : [];
+  // A deploy removes what its own pipeline component reported, and [154] what no deploy reported (a repository read or a
+  // package file stored it): what production runs replaces the repository's versions. Another component's stay.
+  const isReplaced = (row: ExistingRow) => options.deployComponent === undefined || row.deployComponent === options.deployComponent || row.deployComponent === null;
+  plan.gone = isRemoving ? [...byKey.values()].filter(isReplaced) : [];
   return plan;
 }
 
