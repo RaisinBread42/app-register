@@ -43,7 +43,7 @@ export type PackageVersion = {name: string; version: string};
  * [130] An advisory as found for one package@version, with the first version OSV lists as fixing it there (null when it
  * lists none). Left out by a source that does not say.
  */
-export type CheckedAdvisory = Advisory & {fixedVersion?: string | null};
+export type CheckedAdvisory = Advisory & {fixedVersion?: string | null; highestFixedVersion?: string | null};
 
 /** Both lookups stop early when `signal` aborts (the caller ran out of time). */
 export type PackageSources = {
@@ -195,7 +195,8 @@ export function createPackageSources(send: Fetch = fetch): PackageSources {
       return idsPerPackage.map((ids, index) =>
         ids.flatMap((id) => {
           const detail = details.get(id);
-          return detail ? [{...detail.advisory, fixedVersion: firstFixAfter(detail.fixes.get(packages[index].name.toLowerCase()) ?? [], packages[index].version)}] : [];
+          const fixes = detail?.fixes.get(packages[index].name.toLowerCase()) ?? [];
+          return detail ? [{...detail.advisory, fixedVersion: firstFixAfter(fixes, packages[index].version), highestFixedVersion: highestFix(fixes)}] : [];
         }),
       );
     },
@@ -247,6 +248,11 @@ function compareReleases(a: string, b: string): number {
 function firstFixAfter(fixes: string[], installed: string): string | null {
   const later = fixes.filter((fixed) => compareReleases(fixed, installed) > 0).sort(compareReleases);
   return later[0] ?? null;
+}
+
+/** [150] The highest fixed version over every affected range: only at or above it is a version known to have the fix. */
+function highestFix(fixes: string[]): string | null {
+  return [...fixes].sort(compareReleases).at(-1) ?? null;
 }
 
 function malformed(): Error {

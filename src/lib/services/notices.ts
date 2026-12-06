@@ -51,6 +51,7 @@ import {loadHosting, type HostingRecord} from './hosting-incidents';
 import {countedIndirectPackages, indirectMarks, indirectVersionsOf, isCountedAdvisory, isIndirectMatch, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
+import {whereItRuns, type WhereItRuns} from './notice-where';
 
 /**
  * Notices (spec §3 P0): durable, explainable records of what changed or is due,
@@ -677,6 +678,8 @@ export type NoticeMatchView = {
   snoozedUntil: string | null;
   statusChangedAt: Date | null;
   assignee: {id: string; name: string} | null;
+  /** [150] An OSV advisory's: where the affected version runs and what the repository has of it; null for other notices. */
+  whereItRuns: WhereItRuns | null;
 };
 
 /** JSON shape of a notice in the API: the notice, its source, and the active apps it matches. */
@@ -759,7 +762,20 @@ async function loadNoticeViews(
     view.matches.push(toMatchView(match, app, person));
     byId.set(notice.id, view);
   }
-  return [...byId.values()].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  const views = [...byId.values()];
+  await addWhereItRuns(db, workspaceId, views.flatMap((view) => view.matches.map((match) => ({notice: view, match}))));
+  return views.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+}
+
+/** [150] Fills in `whereItRuns` on each match of an OSV advisory (the only notices about a package's version). */
+async function addWhereItRuns(db: AppDatabase, workspaceId: string, items: {notice: Pick<NoticeView, 'source' | 'externalId'>; match: NoticeMatchView}[]): Promise<void> {
+  const advisories = items.filter(({notice}) => notice.source === NOTICE_SOURCE.osv && notice.externalId !== null);
+  const answers = await whereItRuns(
+    db,
+    workspaceId,
+    advisories.map(({notice, match}) => ({key: match.id, appId: match.app.id, component: match.component, version: match.version, advisoryId: notice.externalId!})),
+  );
+  advisories.forEach(({match}) => (match.whereItRuns = answers.get(match.id) ?? null));
 }
 
 const assignee = alias(people, 'assignee');
@@ -782,6 +798,7 @@ function toMatchView(match: AppNoticeMatchRow, app: {id: string; name: string}, 
     snoozedUntil: status === match.status ? match.snoozedUntil : null,
     statusChangedAt: match.statusChangedAt,
     assignee: person,
+    whereItRuns: null,
   };
 }
 
@@ -789,16 +806,19 @@ function toMatchView(match: AppNoticeMatchRow, app: {id: string; name: string}, 
 export async function getMatch(db: AppDatabase, workspaceId: string, id: string): Promise<NoticeMatchView> {
   const [row] = isUuid(id)
     ? await db
-        .select({match: appNoticeMatches, app: {id: apps.id, name: apps.name}, assignee: {id: assignee.id, name: assignee.name}})
+        .select({match: appNoticeMatches, app: {id: apps.id, name: apps.name}, assignee: {id: assignee.id, name: assignee.name}, notice: {source: notices.source, externalId: notices.externalId}})
         .from(appNoticeMatches)
         .innerJoin(apps, eq(apps.id, appNoticeMatches.appId))
+        .innerJoin(notices, eq(notices.id, appNoticeMatches.noticeId))
         .leftJoin(assignee, eq(assignee.id, appNoticeMatches.assigneeId))
         .where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.id, id)))
     : [];
   if (!row) {
     throw new NotFoundError('Notice match not found');
   }
-  return toMatchView(row.match, row.app, row.assignee);
+  const match = toMatchView(row.match, row.app, row.assignee);
+  await addWhereItRuns(db, workspaceId, [{notice: {source: row.notice.source as NoticeSource, externalId: row.notice.externalId}, match}]);
+  return match;
 }
 
 function toNoticeView(notice: typeof notices.$inferSelect): Omit<NoticeView, 'generatedSummary'> {

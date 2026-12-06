@@ -1,5 +1,6 @@
 import {and, eq, gte, inArray, isNull, sql} from 'drizzle-orm';
 import {
+  BRANCH_NAME_PATTERN,
   CHANGE_KIND,
   COUNTED_INDIRECT_SEVERITIES,
   INDIRECT_VIA_MAX,
@@ -49,6 +50,8 @@ export type DeployReportView = {
   environment: string;
   component: string;
   commit: string;
+  /** [150] The branch the build came from; null when the report named none. */
+  branch: string | null;
   packageCount: number;
   receivedAt: Date;
   /** What the report changed, counted from its facts. */
@@ -59,7 +62,7 @@ export type DeployReportView = {
  * [130] `indirect` is the report's optional list of indirect runtime packages: null when it sent none (an action from
  * before [130]), which leaves the app's indirect packages as they are.
  */
-type ValidReport = {buildId: string; environment: string; component: string; commit: string; packages: ImportedPackage[]; indirect: IndirectPackage[] | null};
+type ValidReport = {buildId: string; environment: string; component: string; commit: string; branch: string | null; packages: ImportedPackage[]; indirect: IndirectPackage[] | null};
 
 /** Line breaks, tabs and other control characters (C0, DEL and C1). */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -76,6 +79,14 @@ function field(value: unknown, label: string, fallback?: string): string {
     throw new ValidationError(`${label}: 1 to ${DEPLOY_FIELD_MAX_LENGTH} characters, with no line breaks or control characters`);
   }
   return text;
+}
+
+/**
+ * [150] The optional branch, kept only when it is a plain branch name App Register can show. Anything else (left out,
+ * empty, or a name git allows but the pattern does not) is recorded as none: a branch never refuses a report.
+ */
+function branchName(value: unknown): string | null {
+  return typeof value === 'string' && BRANCH_NAME_PATTERN.test(value) ? value : null;
 }
 
 /** One listed package, held to npm's naming rule and to a version with no whitespace or control characters. */
@@ -166,6 +177,7 @@ export function validDeployReport(body: unknown): ValidReport {
     environment: field(body.environment, 'environment', DEPLOY_ENVIRONMENT_PRODUCTION),
     component: field(body.component, 'component', DEPLOY_COMPONENT_DEFAULT),
     commit: field(body.commit, 'commit'),
+    branch: branchName(body.branch),
     packages: [...byName.values()],
     indirect: reportedIndirect(body.indirectPackages, [...byName.values()]),
   };
@@ -202,7 +214,7 @@ export async function receiveDeployReport(
       return {id: existing.id, isNew: false};
     }
     const id = newId();
-    await tx.insert(deployReports).values({id, workspaceId, appId, buildId: report.buildId, environment: report.environment, component: report.component, commitSha: report.commit, packageCount: report.packages.length, receivedAt: now});
+    await tx.insert(deployReports).values({id, workspaceId, appId, buildId: report.buildId, environment: report.environment, component: report.component, commitSha: report.commit, branch: report.branch, packageCount: report.packages.length, receivedAt: now});
     const deploy = {isAddOnly: options.isAddOnly, deployComponent: report.component};
     const changeSource = {source: SYNC_SOURCE.deployReport, buildId: report.buildId, deployReportId: id, occurredAt: now};
     if (isProduction) {
@@ -353,6 +365,7 @@ export async function getDeployReport(db: AppDatabase, workspaceId: string, id: 
     environment: row.environment,
     component: row.component,
     commit: row.commitSha,
+    branch: row.branch,
     packageCount: row.packageCount,
     receivedAt: row.receivedAt,
     changes: {added: count(CHANGE_KIND.packageAdded), removed: count(CHANGE_KIND.packageRemoved), changed: count(CHANGE_KIND.packageChanged), noticesResolved: count(CHANGE_KIND.noticeResolved)},

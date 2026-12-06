@@ -77,7 +77,7 @@ async function askOsv(rows: {name: string; version: string}[], sources: PackageS
   try {
     outOfTime?.throwIfAborted();
     const found = await sources.advisories(rows.map(({name, version}) => ({name, version})), outOfTime);
-    return found.map((advisories) => advisories.map((advisory) => ({...advisory, fixedVersion: advisory.fixedVersion ?? null})));
+    return found.map((advisories) => advisories.map((advisory) => ({...advisory, fixedVersion: advisory.fixedVersion ?? null, highestFixedVersion: advisory.highestFixedVersion ?? null})));
   } catch {
     return null;
   }

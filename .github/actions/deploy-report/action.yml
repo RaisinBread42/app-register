@@ -30,6 +30,10 @@ inputs:
     description: The build's id. The same build reported twice for one environment is recorded once.
     required: false
     default: ${{ github.run_id }}
+  branch:
+    description: The branch the build came from, named on the notices its packages raise (letters, digits and . _ / + -). Empty sends none.
+    required: false
+    default: ${{ github.ref_name }}
 runs:
   using: composite
   steps:
@@ -45,3 +49,4 @@ runs:
         DEPLOY_LOCKFILE: ${{ inputs.lockfile }}
         DEPLOY_BUILD_ID: ${{ inputs.build-id }}
         DEPLOY_COMMIT: ${{ github.sha }}
+        DEPLOY_BRANCH: ${{ inputs.branch }}

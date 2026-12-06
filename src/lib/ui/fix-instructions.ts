@@ -1,7 +1,8 @@
-import {NOTICE_CATEGORY, OPEN_MATCH_STATUSES} from '@/lib/constants';
+import {NOTICE_CATEGORY, OPEN_MATCH_STATUSES, REPOSITORY_FIX} from '@/lib/constants';
 import type {Dependency, Notice} from './api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from './copy';
 import type {InboxRow} from './notice-inbox';
+import {whereItRunsLine} from './notice-where';
 import {formatDate} from './register-view';
 
 /**
@@ -23,6 +24,8 @@ export type FixInstructionsInput = {
   dependencies?: Pick<Dependency, 'name' | 'latestVersion'>[];
   /** "Copy fix instructions for all": ends with the open notices a code change cannot fix. */
   isAll?: boolean;
+  /** [150] For "deployed 8 h ago" in a package's Where line. */
+  now?: Date;
 };
 
 const SAFETY =
@@ -35,6 +38,22 @@ const STEPS = [
   'Open a pull request that changes nothing unrelated.',
   'If it cannot be fixed, write down why, so the user can record the accepted risk in App Register. If the version in use already has the fix (a build from outside the registry), say how you checked, so the user can mark the advisory Not affected there.',
 ];
+
+/** [150] When the repository already has the fix for every advisory: no code change, release the branch instead. */
+const releaseSteps = (branch: string | null) => {
+  const where = branch ?? "the repository's default branch";
+  return [
+    `Do not change the code: ${where} already has a version at or above every fix the advisory feed lists for these advisories.`,
+    `Release ${where} to production instead.`,
+    'Stop and report back: the notices clear when the next production deploy report reaches App Register.',
+  ];
+};
+
+/** [150] The branch that already has the fix for every row, as the repository's last read confirmed; undefined when not every row is confirmed. */
+function confirmedFixBranch(rows: InboxRow[]): string | null | undefined {
+  const repositories = rows.map((row) => row.match.whereItRuns?.repository);
+  return repositories.length > 0 && repositories.every((repository) => repository?.fix === REPOSITORY_FIX.fixed) ? (repositories[0]?.branch ?? null) : undefined;
+}
 
 /** Each line of outside text behind ">", so it reads as a quotation and never as part of the instructions. */
 const quoted = (text: string) =>
@@ -63,16 +82,20 @@ function noticeLines({notice}: InboxRow): string[] {
 }
 
 /** The Markdown to paste into an AI agent; the same function serves one notice, one package and the whole application. */
-export function fixInstructions({app, rows, dependencies = [], isAll = false}: FixInstructionsInput): string {
+export function fixInstructions({app, rows, dependencies = [], isAll = false, now = new Date()}: FixInstructionsInput): string {
   const open = rows.filter(isOpen);
   const fixable = open.filter((row) => isCodeFixable(row.notice));
   const groups = new Map<string, InboxRow[]>();
   for (const row of fixable) groups.set(row.match.component, [...(groups.get(row.match.component) ?? []), row]);
 
+  const fixBranch = confirmedFixBranch(fixable);
+  const isFixWaiting = fixBranch !== undefined;
   const lines = [
     `# Fix open notices in ${app.name}`,
     '',
-    `**Your task:** fix the notices below in the code of ${app.name}, open a pull request, then stop and report back. Do not change anything in App Register: the user marks the notices handled there.`,
+    isFixWaiting
+      ? `**Your task:** the code of ${app.name} already has the fix for the notices below; get it released, then stop and report back. Do not change anything in App Register.`
+      : `**Your task:** fix the notices below in the code of ${app.name}, open a pull request, then stop and report back. Do not change anything in App Register: the user marks the notices handled there.`,
     '',
     app.repositoryUrl ? `Repository: ${app.repositoryUrl}` : 'Repository: not recorded in App Register. Ask the user where the code is.',
     '',
@@ -80,16 +103,21 @@ export function fixInstructions({app, rows, dependencies = [], isAll = false}: F
   ];
   for (const [component, groupRows] of groups) {
     const latest = dependencies.find((dependency) => dependency.name === component)?.latestVersion;
+    // [150] Where it runs, once for the package; per notice when the repository fixes some of its advisories and not others.
+    const wheres = groupRows.map((row) => whereItRunsLine(row.match.whereItRuns, component, now));
+    const isOneWhere = new Set(wheres).size === 1;
     lines.push(
       '',
       `## ${component}`,
       '',
       ...valueLines('In use', groupRows[0].match.version, 'not recorded'),
       ...valueLines('Latest known', latest, 'not known'),
-      ...groupRows.flatMap(noticeLines),
+      ...(isOneWhere && wheres[0] ? [`- Where: ${wheres[0]}`] : []),
+      ...groupRows.flatMap((row, index) => [...noticeLines(row), ...(!isOneWhere && wheres[index] ? [`  - Where: ${wheres[index]}`] : [])]),
     );
   }
-  lines.push('', '## Steps', '', ...STEPS.map((step, index) => `${index + 1}. ${step}`));
+  const steps = isFixWaiting ? releaseSteps(fixBranch) : STEPS;
+  lines.push('', '## Steps', '', ...steps.map((step, index) => `${index + 1}. ${step}`));
 
   const needsPerson = open.filter((row) => !isCodeFixable(row.notice));
   if (isAll && needsPerson.length > 0) {

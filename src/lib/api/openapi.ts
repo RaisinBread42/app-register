@@ -158,6 +158,7 @@ import {
   PACKAGE_CHANGE_KINDS,
   CHECK_NOW_DEADLINE_MS,
   DEPLOYS_ARE_TRUTH_DAYS,
+  REPOSITORY_FIXES,
   AZURE_RESOURCE_KINDS,
   AZURE_UNLINKED_SHOWN,
   CHANGES_WINDOW_DAYS,
@@ -2093,6 +2094,7 @@ const schemas = {
     environment: text,
     component: text,
     commit: text,
+    branch: {...nullable('string'), description: '[150] The branch the build came from; null when the report named none'},
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
     changes: strict({added: {type: 'integer'}, removed: {type: 'integer'}, changed: {type: 'integer'}, noticesResolved: {type: 'integer'}}),
@@ -2115,6 +2117,7 @@ const schemas = {
     environment: text,
     component: text,
     commit: {...text, description: 'The full commit'},
+    branch: {...nullable('string'), description: '[150] The branch the build came from; null when the report named none'},
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
     changes: {
@@ -2436,6 +2439,30 @@ const schemas = {
     snoozedUntil: nullable('string', {format: 'date'}),
     statusChangedAt: nullable('string', {format: 'date-time'}),
     assignee: {oneOf: [personRef, {type: 'null'}]},
+    whereItRuns: {
+      oneOf: [
+        strict({
+          deploy: {
+            oneOf: [strict({environment: text, branch: nullable('string'), commit: text, deployedAt: timestamp}), {type: 'null'}],
+            description: `The app's latest ${DEPLOY_ENVIRONMENT_PRODUCTION} deploy report while deploys say what runs (the last ${DEPLOYS_ARE_TRUTH_DAYS} days); null otherwise`,
+          },
+          repository: {
+            oneOf: [
+              strict({
+                branch: nullable('string'),
+                readAt: timestamp,
+                versions: {type: 'array', items: text, description: 'The versions of the package the lockfile lists'},
+                fix: {type: 'string', enum: [...REPOSITORY_FIXES], description: 'fixed: only versions at or above the highest fixed version OSV lists for the advisory; same: the affected version; gone: not the package; other: a version not known to fix it'},
+              }),
+              {type: 'null'},
+            ],
+            description: "What the linked repository's last read has of the package; null when no read recorded its lockfile",
+          },
+        }),
+        {type: 'null'},
+      ],
+      description: '[150] An OSV advisory\'s: where the affected version runs and whether the repository already has a fix; null for other notices',
+    },
   }),
   StatusChange: input(
     {
@@ -3642,6 +3669,7 @@ export const openApiSpec = {
                   environment: {type: 'string', description: `Default ${DEPLOY_ENVIRONMENT_PRODUCTION}`},
                   component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
+                  branch: {type: 'string', description: `[150] The branch the build came from (optional). Kept when it is 1 to ${DEPLOY_FIELD_MAX_LENGTH} letters, digits and . _ / + -; any other branch is recorded as none, and the report is still accepted`},
                   packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
                   indirectPackages: {
                     type: 'array',
