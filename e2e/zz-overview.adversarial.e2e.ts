@@ -19,8 +19,8 @@ const keyNumber = async (page: Page) => {
   await expect(count).toBeVisible();
   return Number.parseInt((await count.textContent())!, 10);
 };
-/** The quiet line at the foot of the hero: "Most severe first. 1 in review. 5 handled this week." */
-const heroFoot = (page: Page) => visibleText(page, /^Most severe first\./);
+/** The quiet line at the foot of the hero: "Most severe first · 1 in review · 5 handled this week" */
+const heroFoot = (page: Page) => visibleText(page, /^Most severe first · /);
 
 test('ADV-E1 AC4: after snoozing the top critical notice, the Overview still counts it (snoozed counted separately)', async ({page, request}) => {
   await page.goto('/');
@@ -75,7 +75,7 @@ test('ADV-E3 recent activity names the application that was archived', async ({p
   expect(archived.ok()).toBe(true);
 
   await page.goto('/');
-  const activity = page.getByRole('heading', {level: 2, name: 'Recently'}).locator('xpath=..');
+  const activity = page.getByRole('list', {name: 'Recently'});
   const text = await activity.innerText();
   console.log('ADV-E3 activity:', text.replace(/\n+/g, ' / '));
   expect(text, 'the archive event should say which app').toContain('Room Booker');
