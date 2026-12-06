@@ -49,20 +49,20 @@ The CIMA handoff's S07 sets two product targets (not regulatory thresholds) for 
 
 ### Results
 
-Two runs on 6 December 2026, on the [107] branch, in the cloud development container: Node 22.23.5, PostgreSQL 16.15 on the same machine, 4 × Intel Xeon @ 2.30 GHz, 16 GiB memory. It is a shared virtual machine, so expect some spread between runs. Recording the volume took 106 s and 119 s.
+Three runs on 6 December 2026, on the [107] branch, in the cloud development container: Node 22.23.5, PostgreSQL 16.15 on the same machine, 4 × Intel Xeon @ 2.30 GHz, 16 GiB memory. The third ran after [105] (the preview packs) merged. It is a shared virtual machine, so expect some spread between runs. Recording the volume took 106 s, 119 s and 121 s.
 
 | List | p50 | p95 | max | Target: p95 under 2,000 ms |
 | --- | --- | --- | --- | --- |
-| Applications list (1,000 apps) | 40 / 42 ms | 52 / 62 ms | 58 / 64 ms | Met |
-| CIMA Assets register (1,000 assets) | 27 / 41 ms | 36 / 43 ms | 59 / 46 ms | Met |
-| CIMA Providers register (500 providers) | 32 / 38 ms | 49 / 55 ms | 55 / 56 ms | Met |
-| CIMA Evidence vault (10,000 records) | 4,814 / 4,985 ms | **5,871 / 6,078 ms** | 6,090 / 6,584 ms | **Missed** |
-| CIMA Controls (118 controls, 10,000 evidence links) | 40 / 41 ms | 54 / 55 ms | 68 / 56 ms | Met |
-| CIMA Reports tab (nine report summaries) | 5,465 / 5,585 ms | **6,487 / 6,810 ms** | 6,958 / 7,732 ms | **Missed** |
+| Applications list (1,000 apps) | 40 / 42 / 42 ms | 52 / 62 / 63 ms | 58 / 64 / 66 ms | Met |
+| CIMA Assets register (1,000 assets) | 27 / 41 / 32 ms | 36 / 43 / 45 ms | 59 / 46 / 46 ms | Met |
+| CIMA Providers register (500 providers) | 32 / 38 / 33 ms | 49 / 55 / 48 ms | 55 / 56 / 50 ms | Met |
+| CIMA Evidence vault (10,000 records) | 4,814 / 4,985 / 5,120 ms | **5,871 / 6,078 / 6,413 ms** | 6,090 / 6,584 / 7,374 ms | **Missed** |
+| CIMA Controls (118 controls, 10,000 evidence links) | 40 / 41 / 44 ms | 54 / 55 / 60 ms | 68 / 56 / 69 ms | Met |
+| CIMA Reports tab (nine report summaries) | 5,465 / 5,585 / 5,594 ms | **6,487 / 6,810 / 6,597 ms** | 6,958 / 7,732 / 6,624 ms | **Missed** |
 
 | Report job | Result | Target: within 60,000 ms |
 | --- | --- | --- |
-| Generate the snapshot | **Fails** after 6,759 ms (second run) with Postgres's `MAX_PARAMETERS_EXCEEDED`, so approval and the bundle never run | **Missed** |
+| Generate the snapshot | **Fails** in every run, after 6,759 ms (second run) and 6,031 ms (third), with Postgres's `MAX_PARAMETERS_EXCEEDED`, so approval and the bundle never run | **Missed** |
 
 Two targets are missed, and the targets stay as they are.
 

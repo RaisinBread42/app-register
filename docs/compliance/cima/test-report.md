@@ -1,6 +1,6 @@
 # CIMA test report ([107])
 
-The last CIMA issue's test run: the commands, what passed, what is still a gap, and how far the CIMA sources were verified. Fictional data only. Run on @@DATE@@ in the cloud development container (a shared virtual machine), on the [107] branch.
+The last CIMA issue's test run: the commands, what passed, what is still a gap, and how far the CIMA sources were verified. Fictional data only. Run on 6 December 2026 in the cloud development container (a shared virtual machine), on the [107] branch.
 
 App Register keeps an entity's own records for the CIMA cybersecurity Rule and Statement of Guidance. It does not claim that any entity meets them, and this report is about the product's tests, not about any entity.
 
@@ -8,7 +8,15 @@ App Register keeps an entity's own records for the CIMA cybersecurity Rule and S
 
 | What | Command | Result |
 | --- | --- | --- |
-@@RESULTS@@
+| Unit tests this issue touches or depends on (21 files: the seed, demo load and removal, legal entities, providers, restore check, migration fixture, traceability, personal data and the copy guard, schema, API spec, shell, [105] proposals and controls) | `npx vitest run <files> --maxWorkers=2` | 20 files passed, 1 skipped (`onboarding.pg.adversarial.test.ts` needs a Postgres URL); 215 tests passed, 3 skipped |
+| Type check | `npm run typecheck` | Passes |
+| Lint | `npm run lint` | 0 errors; 6 warnings, all in files this issue does not touch |
+| Magic strings | `bash scripts/magic-strings.sh` | 2 findings, both fine: a JavaScript `typeof` result in `scripts/cima-perf.ts` and a JSON Schema type in `openapi.ts` |
+| E2E: CI shard 2 (every CIMA file, the journey and the [105] proposals) and the Governance tabs, after a fresh build | `bash scripts/e2e.sh <files>` on a throwaway Postgres 16.15 | 19 passed in 3.9 minutes; the journey took 34 s. `cima-evidence.e2e.ts` ran with main's fix that loads the pack by its full name (#253) |
+| E2E: CI shard 6 and the journey, before [105] merged | `bash scripts/e2e.sh <files>` | 69 passed |
+| S05 drill | `pg_dump`, `pg_restore`, `scripts/cima-restore-check.ts` on both | Passed: no problems, the same fingerprint, every row compared the same (below) |
+| S04 drill | migrate to `0040`, add a fixture, migrate to `0054`, compare | Passed: every pre-CIMA row kept with its id (below) |
+| S07 | `npx tsx scripts/cima-perf.ts` | 4 of the 6 lists met their target; the evidence vault and the Reports tab missed it, and the report job fails. Numbers and causes in [performance.md](../../quality/performance.md) |
 
 The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue was built in a batch, CI is the check, and the full gate runs on main after the batch.
 
@@ -48,15 +56,15 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 
 Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed after it, under the heavy lock (the e2e scripts' pattern). The script is kept outside the repo; each step is below.
 
-**S05: back up and restore the e2e database.** It held what the e2e run had written: the CIMA demo in two workspaces, the per-tab runs and the journey.
-- `pg_dump -Fc` (903 KB) and `pg_restore --exit-on-error` into a new database took about 1 second.
-- `scripts/cima-restore-check.ts` on both: 4 evidence files, 27 frozen report files (CSVs and PDFs) and 2 snapshot citations checked. No problems. The same fingerprint on both (`293ab9fa…13d8`).
-- Every row of `apps` (65), `app_relationships` (6), `people` (26), `legal_entities` (19), `evidence_versions` (8), `cima_report_snapshots` (2), `cima_report_snapshot_files` (18) and `audit_events` (273) is the same in the copy (an MD5 of the sorted rows).
+**S05: back up and restore the e2e database.** It held what the e2e run below had written: the CIMA demo in two workspaces, the per-tab runs, the [105] proposal run and the journey.
+- `pg_dump -Fc` (920 KB) and `pg_restore --exit-on-error` into a new database took about 1 second.
+- `scripts/cima-restore-check.ts` on both: 4 evidence files, 27 frozen report files (CSVs and PDFs) and 2 snapshot citations checked. No problems. The same fingerprint on both (`49047462…ca1d`).
+- Every row of `apps` (21), `app_relationships` (0), `people` (12), `legal_entities` (22), `evidence_versions` (8), `cima_report_snapshots` (2), `cima_report_snapshot_files` (18) and `audit_events` (176) is the same in the copy (an MD5 of the sorted rows).
 
 **S04: a register from before CIMA, migrated.**
 - A new database was migrated to `0040_discovery` only (the first 41 migrations).
 - It was given a fixture: a workspace, two people, a critical application with a backup owner, a second application, an archived one, and three relationships (to an app, to a data store, and from the archived app).
-- Applying `0041`–`0053` took under a second. All 54 migrations are recorded.
+- Applying `0041`–`0054` took under a second. All 55 migrations are recorded.
 - Every row of all 53 pre-CIMA tables, read with the columns they had before, is unchanged after: 9 fixture rows, same ids, and the 3 relationships still there.
 
 ## Coverage gaps
