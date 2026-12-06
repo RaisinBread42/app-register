@@ -1,4 +1,15 @@
-import {CHANGE_KIND, CHECK_NOTICES, CHECK_READ_STATUS, STORED_VERSIONS_ORIGIN, SYNC_SOURCE_LABEL, SYNC_SOURCE_OF_PROVIDER, type CheckNoticesStatus, type StoredVersionsOrigin} from '@/lib/constants';
+import {
+  CHANGE_KIND,
+  CHECK_NOTICES,
+  CHECK_READ_STATUS,
+  GITHUB_DEPLOY_READ,
+  SHORT_COMMIT_LENGTH,
+  STORED_VERSIONS_ORIGIN,
+  SYNC_SOURCE_LABEL,
+  SYNC_SOURCE_OF_PROVIDER,
+  type CheckNoticesStatus,
+  type StoredVersionsOrigin,
+} from '@/lib/constants';
 import {codeLinkRepository} from '@/lib/code-link';
 import type {CheckNowChange, DependencyCheck} from './api-client';
 import {repositoryLabel} from './app-detail';
@@ -57,6 +68,24 @@ function deployLines({productionDeploy, notApplied}: DependencyCheck): string[] 
     : [`${source} The repository read found no other versions.`];
 }
 
+/** [155] What the read found of GitHub's production deploys: the one read (date, short commit), none, or no access. */
+function githubDeployLines({githubDeploy}: DependencyCheck): string[] {
+  if (!githubDeploy) {
+    return [];
+  }
+  const {status, deployedAt, commit} = githubDeploy;
+  const deploy = deployedAt && commit ? `the production deploy on GitHub of ${formatDate(deployedAt)} (commit ${commit.slice(0, SHORT_COMMIT_LENGTH)})` : '';
+  if (status === GITHUB_DEPLOY_READ.read) {
+    return [`Read ${deploy}`];
+  }
+  if (status === GITHUB_DEPLOY_READ.noLockfile) {
+    return [`Did not record ${deploy}: its commit has no lockfile`];
+  }
+  return status === GITHUB_DEPLOY_READ.none
+    ? ['No successful production deploy on GitHub, so none was recorded']
+    : ["The token can't read Deployments, so production deploys on GitHub were not read: give it read-only Deployments access"];
+}
+
 /**
  * [143] Why no repository was read, in terms of the Code link (as the page labels it): no connected source can read it,
  * it is not on GitHub or Azure DevOps, or there is none.
@@ -78,7 +107,7 @@ function whatWasRead(check: DependencyCheck, codeUrl: string | null): string[] {
   if (read.status === CHECK_READ_STATUS.read) {
     const stored = storedLines(check);
     const notGiven = stored.length > 0 ? ['The versions checked that this read did not give:', ...stored] : [];
-    return [`${read.file} from ${host} repository ${read.repository}${read.branch ? `, branch ${read.branch}` : ''}`, ...deployLines(check), ...notGiven];
+    return [`${read.file} from ${host} repository ${read.repository}${read.branch ? `, branch ${read.branch}` : ''}`, ...githubDeployLines(check), ...deployLines(check), ...notGiven];
   }
   if (read.status === CHECK_READ_STATUS.failed) {
     const lastGood = read.lastGoodReadAt ? `The last good read was on ${formatDate(read.lastGoodReadAt)}${read.file ? ` (${read.file})` : ''}.` : 'No read has worked yet.';

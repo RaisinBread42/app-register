@@ -24,6 +24,7 @@ const check = (overrides: Partial<DependencyCheck> = {}): DependencyCheck => ({
   changes: [],
   notApplied: [],
   productionDeploy: null,
+  githubDeploy: null,
   resolved: [],
   stillOpen: [],
   storedVersions: [],

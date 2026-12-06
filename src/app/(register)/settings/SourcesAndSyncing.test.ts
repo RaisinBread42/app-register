@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it, vi} from 'vitest';
@@ -181,5 +183,18 @@ describe('[143] Sources and syncing says each application is read from its Code 
 
     expect(html).toContain('Each application needs its Code link.');
     expect(html).toContain('7 applications with no Code link: Crew Rota, Fabrikam Payroll, Harbour Bookings, Northwind Portal, Tide Tables and 2 more');
+  });
+});
+
+describe('[155] a GitHub token reads production deploys, so the CI step is only for what GitHub does not record', () => {
+  it("AC4: the token help text and docs/api.md ask for read-only Metadata, Contents and Deployments, and the deploy step says it is only needed when production isn't deployed through something that records GitHub deployments, or for Azure DevOps", () => {
+    const html = page(ANSWERING).replaceAll('&#x27;', "'");
+    const docs = readFileSync(path.join(process.cwd(), 'docs/api.md'), 'utf8');
+
+    expect(html).toContain('Use a fine-grained token with read-only access to Metadata, Contents and Deployments');
+    expect(html).toContain("Add the step only when production isn't deployed through something that records GitHub deployments, or for Azure DevOps.");
+    expect(docs).toContain('Use a fine-grained token with read-only Metadata, Contents and **Deployments** access');
+    expect(docs).toContain("### The CI step\n\n[155] Only needed when production isn't deployed through something that records GitHub deployments");
+    expect(docs).toContain('or for Azure DevOps.');
   });
 });

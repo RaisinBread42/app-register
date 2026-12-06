@@ -29,7 +29,7 @@ import {indirectNotAnsweredSince, indirectVersionsOf, isIndirectMatch} from './i
 import {effectiveStatus} from './notice-actions';
 import type {ResolvedMatch} from './notices';
 import type {Actor} from './actor';
-import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type RepositoryView, type SyncReport} from './source-sync';
+import {getRepository, linkFromCodeLinks, syncRepositoryReporting, type GithubDeployView, type RepositoryView, type SyncReport} from './source-sync';
 
 /**
  * [131] Check now on an application's Dependencies tab: it links the Code link's repository when it can ([143]), and reads the linked repository's package file first (as the
@@ -93,6 +93,8 @@ export type CheckNowResult = {
   notApplied: PackageChange[];
   /** The latest production deploy report when deploys say what runs (the read then only added packages), else null. */
   productionDeploy: ProductionDeploy | null;
+  /** [155] What the read found of GitHub's production deploys; null on Azure DevOps, or with no read or a failed one. */
+  githubDeploy: GithubDeployView | null;
   resolved: ResolvedNotice[];
   stillOpen: OpenPackage[];
   /** Where the versions checked that this read did not give came from (all of them with no read or a failed read). */
@@ -134,6 +136,7 @@ export async function checkNow(db: AppDatabase, workspaceId: string, appId: stri
     changes: byName(sync?.changes ?? []),
     notApplied: byName(sync?.notApplied ?? []),
     productionDeploy: sync?.isDeploysTruth ? await latestProductionDeploy(db, workspaceId, appId) : null,
+    githubDeploy: sync?.githubDeploy ?? null,
     resolved: await resolvedNotices(db, workspaceId, check.resolved.filter(isThisChecks)),
     stillOpen: await stillOpen(db, workspaceId, appId, packages),
     storedVersions: await storedVersions(db, workspaceId, appId, packages.filter((row) => !fromRead.has(packageKey(row.name, row.currentVersion)))),

@@ -347,6 +347,16 @@ export async function hasRecentProductionDeploy(db: AppDatabase, workspaceId: st
   return row !== undefined;
 }
 
+/** [155] Whether the app has a production deploy report of this build: a GitHub deployment read again is not read further. */
+export async function hasProductionDeployReport(db: AppDatabase, workspaceId: string, appId: string, buildId: string): Promise<boolean> {
+  const [row] = await db
+    .select({id: deployReports.id})
+    .from(deployReports)
+    .where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.appId, appId), eq(deployReports.buildId, buildId), eq(deployReports.environment, DEPLOY_ENVIRONMENT_PRODUCTION)))
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function getDeployReport(db: AppDatabase, workspaceId: string, id: string): Promise<DeployReportView> {
   const [row] = isUuid(id) ? await db.select().from(deployReports).where(and(eq(deployReports.workspaceId, workspaceId), eq(deployReports.id, id))) : [];
   if (!row) {
