@@ -1,6 +1,6 @@
 import {asc, eq, getTableColumns, getTableName} from 'drizzle-orm';
 import type {PgTable} from 'drizzle-orm/pg-core';
-import {AUDIT_ACTION, AUDIT_SUBJECT, PRODUCT_NAME} from '@/lib/constants';
+import {AUDIT_ACTION, AUDIT_SUBJECT, PRODUCT_NAME, PROPOSAL_TITLE_PREFIX} from '@/lib/constants';
 import {toCsv} from '@/lib/csv';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
@@ -212,6 +212,8 @@ const readme = (exportedAt: Date) =>
     'download is in the audit trail.',
     'Report snapshots list each report with its row count and SHA-256 checksums; download the reports from the Reports',
     'tab of the legal entity. Report download links are left out: each export is in the audit trail.',
+    `DRAFT: a control pack with is_preview true (its title starts "${PROPOSAL_TITLE_PREFIX}") and its pack_controls are`,
+    'proposals from a consultation, not in force: they count in no readiness figure and set no deadline.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 

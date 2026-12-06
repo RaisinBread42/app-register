@@ -64,9 +64,16 @@ export type PackView = {
   publishedAt: Date | null;
   supersededAt: Date | null;
   changeSummary: string | null;
-  changes: {controlRef: string; change: PackChange}[];
+  changes: PackChangeView[];
   createdAt: Date;
 };
+
+/**
+ * [94] T13: one row of a version's change report. [105] With its migration: the entity's decision on the control as it
+ * was carried over when the version was published (null: none yet), and whether an approved not-applicable rationale
+ * had to be approved again because the clause changed.
+ */
+export type PackChangeView = {controlRef: string; change: PackChange; applicability: Applicability | null; isApprovalCleared: boolean};
 
 export type ControlView = {
   id: string;
@@ -312,7 +319,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
       publishedAt: pack.publishedAt,
       supersededAt: pack.supersededAt,
       changeSummary: pack.changeSummary,
-      changes: changes.filter((change) => change.packId === pack.id).map(({controlRef, change}) => ({controlRef, change})),
+      changes: changes.filter((change) => change.packId === pack.id).map(({controlRef, change, applicability, isApprovalCleared}) => ({controlRef, change, applicability, isApprovalCleared})),
       createdAt: pack.createdAt,
     })),
     controls: views,
@@ -467,6 +474,8 @@ export async function publishControlPack(
     const before = active ? await tx.select().from(packControls).where(eq(packControls.packId, active.id)) : [];
     const changes = active ? packDiff(before, controls) : [];
     const summary = changeSummaryText(changes, controls.length, !active);
+    // [105] T13: the migration, read before any approval is cleared: the decision each changed control carries over.
+    const migration = await migrationOf(tx, entityId, changes);
     if (active) {
       await tx.update(controlPacks).set({status: PACK_STATUS.superseded, supersededAt: now}).where(eq(controlPacks.id, active.id));
       // [101] An assessment not yet approved goes on against the new version; its attestations are by control reference.
@@ -497,7 +506,7 @@ export async function publishControlPack(
         .where(and(eq(cimaAssessmentAttestations.entityId, entityId), inArray(cimaAssessmentAttestations.assessmentId, openAssessments), inArray(cimaAssessmentAttestations.controlRef, changedRefs)));
     }
     if (changes.length > 0) {
-      await tx.insert(packChanges).values(changes.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
+      await tx.insert(packChanges).values(migration.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
     }
     if (input.markObligationsApplicable === true) {
       await markApplicable(tx, workspaceId, entityId, controls, publisher, now);
@@ -505,6 +514,25 @@ export async function publishControlPack(
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.packPublished, subjectKind: AUDIT_SUBJECT.controlPack, subjectId: packId, fromValue: PACK_STATUS.reviewed, toValue: PACK_STATUS.active, note: summary}, actor, now);
   });
   return getControlPack(db, workspaceId, entityId, packId);
+}
+
+/**
+ * [105] T13: what publishing does to the entity's decision on each control it adds, changes or removes. A decision is kept
+ * by control reference, so it carries over; a changed clause clears an approved not-applicable rationale.
+ */
+async function migrationOf(tx: AppDatabase, entityId: string, changes: {controlRef: string; change: PackChange}[]): Promise<PackChangeView[]> {
+  const refs = changes.map((change) => change.controlRef);
+  const decisions = refs.length
+    ? await tx
+        .select()
+        .from(entityControls)
+        .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, refs)))
+    : [];
+  const byRef = new Map(decisions.filter((row) => row.decidedAt).map((row) => [row.controlRef, row]));
+  return changes.map(({controlRef, change}) => {
+    const decision = byRef.get(controlRef);
+    return {controlRef, change, applicability: decision?.applicability ?? null, isApprovalCleared: change === PACK_CHANGE.changed && decision?.approvedAt != null};
+  });
 }
 
 /**

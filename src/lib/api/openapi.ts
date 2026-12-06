@@ -1300,7 +1300,16 @@ const schemas = {
     publishedAt: nullable('string', {format: 'date-time'}),
     supersededAt: nullable('string', {format: 'date-time'}),
     changeSummary: {...nullable('string'), description: 'What publishing changed against the version it replaced'},
-    changes: {type: 'array', items: strict({controlRef: text, change: {type: 'string', enum: [...PACK_CHANGES]}})},
+    changes: {
+      type: 'array',
+      description: 'The change report against the version it replaced, with its migration ([105]): the decision carried over and whether an approval was cleared',
+      items: strict({
+        controlRef: text,
+        change: {type: 'string', enum: [...PACK_CHANGES]},
+        applicability: {...nullable('string'), enum: [...APPLICABILITIES, null], description: "The entity's decision on the control when the version was published; null: none yet"},
+        isApprovalCleared: {type: 'boolean', description: 'The clause changed, so its approved not-applicable rationale must be approved again'},
+      }),
+    },
     createdAt: timestamp,
   }),
   EntityControl: strict({
