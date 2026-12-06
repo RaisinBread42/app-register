@@ -1,34 +1,31 @@
+import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
-import {afterEach, beforeAll} from 'vitest';
+import {afterEach, beforeAll, inject} from 'vitest';
 import {drizzle} from 'drizzle-orm/pglite';
-import {migrate} from 'drizzle-orm/pglite/migrator';
+import {MIGRATED_TEST_DB_KEY} from '@/lib/constants';
 import {ensureDefaultWorkspace} from '@/lib/services/workspaces';
-import {MIGRATIONS_FOLDER, type AppDatabase} from './client';
+import type {AppDatabase} from './client';
 import * as schema from './schema';
 
 export type TestDb = {db: AppDatabase; client: PGlite; workspaceId: string};
 
-/** The database after the real migrations, made once per test file and copied for each test. */
+/** The database after the real migrations, made once per test run (src/test-global-setup.ts) and copied for each test. */
 let migrated: Promise<Blob> | undefined;
 
-async function migrateOnce(): Promise<Blob> {
-  const client = new PGlite();
-  await migrate(drizzle(client, {schema}), {migrationsFolder: MIGRATIONS_FOLDER});
-  const dump = await client.dumpDataDir('none');
-  await client.close();
-  return dump;
+async function loadMigrated(): Promise<Blob> {
+  return new Blob([await readFile(inject(MIGRATED_TEST_DB_KEY))]);
 }
 
-// Every file that uses a test database migrates once before its tests, under the hook's time limit rather than the
-// first test's, and closes each test's databases one test later (below).
+// Every file that uses a test database reads the migrated one before its tests, under the hook's time limit rather
+// than the first test's, and closes each test's databases one test later (below).
 beforeAll(async () => {
-  migrated ??= migrateOnce();
+  migrated ??= loadMigrated();
   await migrated;
 });
 
 /** A fresh in-memory Postgres (PGlite) with the real migrations applied. */
 export async function createTestDb(): Promise<TestDb> {
-  migrated ??= migrateOnce();
+  migrated ??= loadMigrated();
   const client = new PGlite({loadDataDir: await migrated});
   thisTest.push(client);
   const db = drizzle(client, {schema});

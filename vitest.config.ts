@@ -6,6 +6,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test-setup.ts'],
+    globalSetup: ['src/test-global-setup.ts'],
   },
   resolve: {
     alias: {
