@@ -12,6 +12,7 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Icon} from '@astryxdesign/core/Icon';
 import {Link} from '@astryxdesign/core/Link';
 import {MoreMenu} from '@astryxdesign/core/MoreMenu';
 import {Tab, TabList} from '@astryxdesign/core/TabList';
@@ -59,6 +60,7 @@ import {lastDeployedLine} from '@/lib/ui/deploys';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
+import {useOpenNoticesCollapsed} from '@/lib/ui/open-notices-memory';
 import {DEFAULT_INBOX_VIEW, deadlineTag, inboxQuery, inboxRows, nextStep, notAffectedChoice, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
 import {isOverdue} from '@/lib/ui/overview';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
@@ -329,10 +331,14 @@ const BREAKDOWN: {label: string; severities: NoticeSeverity[]}[] = [
 /**
  * [71][77][119] "Is this application healthy, and why?": "Open notices" with its count and how to read them; below, the
  * summary leads as a count (counts lead, scores support) beside the notices as rows, the first next step being the
- * page's one primary action (Figma 04, "Open notices").
+ * page's one primary action (Figma 04, "Open notices"). [144] A chevron in the header collapses all but the header.
  */
 function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: InboxRow[] | null; today: string; now: Date; isPrimaryHere: boolean}) {
   const hasFixable = (rows ?? []).some((row) => isCodeFixable(row.notice));
+  // Collapsed, a long list no longer pushes the tabs down; the choice holds on every application in this browser.
+  const [isCollapsed, setIsCollapsed] = useOpenNoticesCollapsed();
+  const bodyId = useId();
+  const toggleLabel = isCollapsed ? 'Expand open notices' : 'Collapse open notices';
   return (
     <Card elevation="med" padding={0}>
       <VStack gap={0}>
@@ -349,37 +355,56 @@ function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: 
                 </>
               )}
             </Heading>
-            {rows !== null && rows.length > 0 && (
-              // Only when there is something to read: a calm, archived or unloaded hero has nothing to act on.
+            {rows !== null && rows.length > 0 && !isCollapsed && (
+              // Only when there is something to read: a calm, archived, unloaded or collapsed hero has nothing to act on.
               <Text type="supporting" color="secondary">
                 Read the finding and its source before choosing an action.
               </Text>
             )}
           </VStack>
-          {rows !== null && hasFixable && (
-            <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
-          )}
-        </HStack>
-        <Divider />
-        <HStack gap={0} vAlign="start" wrap="wrap">
-          <VStack padding={4} style={{flex: '1 1 16rem', minWidth: 0}}>
-            <HeroSummary app={app} rows={rows} today={today} now={now} />
-          </VStack>
-          <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
-            {rows === null ? (
-              <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
-            ) : rows.length === 0 ? (
-              <EmptyState
-                title="No open notices"
-                description={app.archivedAt ? 'Its notices closed when it was archived. Unarchive it to watch it again.' : 'Snoozed and handled notices are in the Notices inbox.'}
-                isCompact
-              />
-            ) : (
-              // The first next step is the page's one primary action; on a tab with its own primary action, that one is.
-              rows.map((row, index) => <AttentionRow key={row.match.id} app={app} row={row} today={today} now={now} isPrimary={isPrimaryHere && index === 0} />)
+          <HStack gap={1} vAlign="center">
+            {rows !== null && hasFixable && (
+              <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
             )}
-          </VStack>
+            <Button
+              label={toggleLabel}
+              tooltip={toggleLabel}
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              // Astryx's own disclosure chevron: down while collapsed, turned up while open.
+              icon={<Icon icon="chevronDown" style={isCollapsed ? undefined : {transform: 'rotate(180deg)'}} />}
+              aria-expanded={!isCollapsed}
+              aria-controls={bodyId}
+              onClick={() => setIsCollapsed(!isCollapsed)}
+            />
+          </HStack>
         </HStack>
+        {!isCollapsed && (
+          // Collapsed, the rows leave the page, and with them the first one's primary: never a second primary.
+          <>
+            <Divider />
+            <HStack id={bodyId} gap={0} vAlign="start" wrap="wrap">
+              <VStack padding={4} style={{flex: '1 1 16rem', minWidth: 0}}>
+                <HeroSummary app={app} rows={rows} today={today} now={now} />
+              </VStack>
+              <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
+                {rows === null ? (
+                  <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
+                ) : rows.length === 0 ? (
+                  <EmptyState
+                    title="No open notices"
+                    description={app.archivedAt ? 'Its notices closed when it was archived. Unarchive it to watch it again.' : 'Snoozed and handled notices are in the Notices inbox.'}
+                    isCompact
+                  />
+                ) : (
+                  // The first next step is the page's one primary action; on a tab with its own primary action, that one is.
+                  rows.map((row, index) => <AttentionRow key={row.match.id} app={app} row={row} today={today} now={now} isPrimary={isPrimaryHere && index === 0} />)
+                )}
+              </VStack>
+            </HStack>
+          </>
+        )}
       </VStack>
     </Card>
   );

@@ -154,6 +154,14 @@ export const UI_QUERY = {
 } as const;
 export const UI_QUERY_ON = '1';
 
+/** [144] Choices one browser remembers (localStorage keys): never sent to the server. */
+export const UI_STORAGE_KEY = {
+  /** Whether an application page's "Open notices" section is collapsed, for every application. */
+  openNoticesCollapsed: 'app-register:open-notices-collapsed',
+} as const;
+/** [144] What a collapsible section's stored choice holds; anything else reads as expanded. */
+export const SECTION_STATE = {collapsed: 'collapsed', expanded: 'expanded'} as const;
+
 /** Tabs on the application detail page. [77] No Overview tab: Dependencies opens first, and `?tab=overview` falls back to it. */
 export const APP_TAB = {
   dependencies: 'dependencies',
