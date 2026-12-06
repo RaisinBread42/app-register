@@ -205,7 +205,7 @@ export const NO_BACKUP_OWNER = "No backup owner";
 export const CRITICALITY_NOT_SET = "Not set";
 
 export const APP_LIST_SORT_LABEL: Record<AppListSort, string> = {
-  [APP_LIST_SORT.attention]: "Needs attention first",
+  [APP_LIST_SORT.attention]: "Highest priority first",
   [APP_LIST_SORT.name]: "Name (A–Z)",
   [APP_LIST_SORT.health]: "Health (lowest)",
   [APP_LIST_SORT.deadline]: "Next date (soonest)",
@@ -232,7 +232,7 @@ export const ICON_FAILURE_WORDS: Record<IconFailure, string> = {
 
 /** [70] The Notices inbox's group headings. */
 export const NOTICE_URGENCY_LABEL: Record<NoticeUrgency, string> = {
-  [NOTICE_URGENCY.actNow]: "Act now",
+  [NOTICE_URGENCY.actNow]: "High priority",
   [NOTICE_URGENCY.dueSoon]: "Due soon",
   [NOTICE_URGENCY.toLookAt]: "To look at",
   [NOTICE_URGENCY.notOpen]: "Snoozed or handled",
