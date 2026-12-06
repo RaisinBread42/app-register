@@ -105,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; assessment: string; decision: string; boardAction: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; assessment: string; decision: string; boardAction: string; plan: string; exercise: string; exitTask: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -156,6 +156,10 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     await t.db.insert(cimaAssessments).values({id: assessmentId, workspaceId: first.workspaceId, entityId: entity.id, packId: pack.id, dueOn: '2027-03-31', requiresIndependence: true, startedByName: 'Morgan Admin'});
     await t.db.insert(cimaBoardDecisions).values({id: decisionId, workspaceId: first.workspaceId, entityId: entity.id, assessmentId, decidedOn: '2026-11-30', title: 'Contoso Trust board: fund a second site', recordedByName: 'Morgan Admin'});
     await t.db.insert(cimaBoardActions).values({id: boardActionId, workspaceId: first.workspaceId, entityId: entity.id, decisionId, title: 'Contoso Trust: price two sites'});
+    // [104] A continuity plan covering that asset and provider, a recovery exercise scheduled for it, and an exit task of the arrangement.
+    const plan = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans`, {title: 'Contoso Trust continuity plan', assetIds: [asset.id], providerIds: [provider.id]})).body.plan;
+    const exercise = (await api('POST', `/api/cima/entities/${entity.id}/continuity-plans/${plan.id}/exercises`, {title: 'Restore the CRM', assetId: asset.id, scheduledOn: '2027-01-15'})).body.exercise;
+    const exitTask = (await api('POST', `/api/cima/entities/${entity.id}/arrangements/${arrangement.id}/exit-tasks`, {title: 'Export the client data'})).body.exitTask;
     a = {
       app: app.id,
       person: person.id,
@@ -184,6 +188,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       assessment: assessmentId,
       decision: decisionId,
       boardAction: boardActionId,
+      plan: plan.id,
+      exercise: exercise.id,
+      exitTask: exitTask.id,
     };
   });
 
@@ -222,6 +229,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{assessmentId}', a.assessment)
       .replace('{decisionId}', a.decision)
       .replace('{actionId}', a.boardAction)
+      .replace('{planId}', a.plan)
+      .replace('{exerciseId}', a.exercise)
+      .replace('{taskId}', a.exitTask)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

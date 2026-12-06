@@ -238,11 +238,13 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect((await terminate({terminatedOn: '2025-12-31'})).status).toBe(400);
     const terminated = await terminate({terminatedOn: '2026-11-30'});
     expect(terminated.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, terminatedOn: '2026-11-30', gaps: [ARRANGEMENT_GAP.exitEvidenceMissing, ARRANGEMENT_GAP.dataReturnEvidenceMissing]});
-    // Terminating again is refused, and so is reopening; the evidence can still be recorded.
+    // Terminating again is refused, and so is reopening; the free-text evidence can still be recorded. [104] Terminating
+    // added the exit tasks, and from then on they decide both gaps: only a person completing them with evidence closes
+    // them (cima-continuity.test.ts, "two records of one exit").
     expect((await terminate({terminatedOn: '2026-12-01'})).status).toBe(400);
     expect((await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {status: ARRANGEMENT_STATUS.active})).status).toBe(400);
     const evidenced = await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {exitEvidence: 'Exit checklist signed 2026-12-02', dataReturnEvidence: 'Deletion certificate DC-1182'});
-    expect(evidenced.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, gaps: []});
+    expect(evidenced.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, gaps: [ARRANGEMENT_GAP.exitEvidenceMissing, ARRANGEMENT_GAP.dataReturnEvidenceMissing]});
     expect(await historyOf(provider.id)).toEqual([
       [AUDIT_ACTION.arrangementChanged, 'exitEvidence, dataReturnEvidence', null, null],
       [AUDIT_ACTION.arrangementTerminated, null, ARRANGEMENT_STATUS.proposed, '2026-11-30'],

@@ -121,6 +121,11 @@ import {
   type LicenceType,
   type RegulatedStatus,
   type ArrangementCriticality,
+  type ContinuityGap,
+  type DisposalMethod,
+  type ExerciseResult,
+  type ExitTaskKind,
+  type ExitTaskStatus,
   type ArrangementGap,
   type ArrangementStatus,
   type DueDiligenceStatus,
@@ -1057,6 +1062,83 @@ export type AgreementHistoryEvent = {id: string; occurredAt: string; actor: stri
 export type CimaAgreementDetail = CimaAgreement & {versions: AgreementVersion[]; history: AgreementHistoryEvent[]};
 export type ContractReminders = {offsetDays: number[]; isDefault: boolean};
 export type ContractRegister = {agreements: CimaAgreement[]; reminders: ContractReminders};
+/** [104] Evidence of the entity by its title; null where none is linked: a gap. A recorded exercise or a done exit task keeps an archived link, marked. */
+export type EvidenceRef = {id: string; title: string; isArchived: boolean};
+/** [104] A critical app a plan covers, with its objectives from the asset (null is a gap) and its latest recorded test. */
+export type PlanAsset = {assetId: string; appId: string; name: string; criticality: AppCriticality | null; rtoHours: number | null; rpoHours: number | null; latestResult: ExerciseResult | null; latestPerformedOn: string | null};
+export type PlanProvider = {providerId: string; name: string; alternative: string | null; recoveryEvidence: EvidenceRef | null; exitPlanEvidence: EvidenceRef | null};
+/** [104] A recovery exercise (`RecoveryExercise`): scheduled, then recorded once and never changed. */
+export type RecoveryExercise = {
+  id: string;
+  planId: string;
+  asset: PersonRef;
+  title: string;
+  scheduledOn: string;
+  isOverdue: boolean;
+  isRecorded: boolean;
+  performedOn: string | null;
+  isRecovered: boolean | null;
+  recoveryMinutes: number | null;
+  dataLossMinutes: number | null;
+  targetRtoHours: number | null;
+  targetRpoHours: number | null;
+  rtoOutcome: ExerciseResult | null;
+  rpoOutcome: ExerciseResult | null;
+  result: ExerciseResult | null;
+  exceptions: string | null;
+  followUp: string | null;
+  evidence: EvidenceRef | null;
+  recordedByName: string | null;
+  recordedAt: string | null;
+  createdAt: string;
+};
+/** [104] A continuity plan (`ContinuityPlan`). A null owner is a gap. */
+export type ContinuityPlan = {
+  id: string;
+  entityId: string;
+  title: string;
+  scope: string | null;
+  owner: PersonRef | null;
+  planEvidence: EvidenceRef | null;
+  backups: string | null;
+  backupEvidence: EvidenceRef | null;
+  assets: PlanAsset[];
+  providers: PlanProvider[];
+  exercises: RecoveryExercise[];
+  gaps: ContinuityGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+/** [104] An exit task of an outsourcing arrangement (`ExitTask`). */
+export type ExitTask = {
+  id: string;
+  entityId: string;
+  arrangementId: string;
+  provider: PersonRef;
+  service: string;
+  arrangementStatus: ArrangementStatus;
+  kind: ExitTaskKind;
+  title: string;
+  dueOn: string | null;
+  status: ExitTaskStatus;
+  isOverdue: boolean;
+  disposalMethod: DisposalMethod | null;
+  evidence: EvidenceRef | null;
+  doneOn: string | null;
+  doneByName: string | null;
+  gaps: ContinuityGap[];
+  createdAt: string;
+};
+/** [104] An app or provider no plan covers; `isUnknown`: its criticality or materiality was never recorded. */
+export type UncoveredRef = PersonRef & {isUnknown: boolean};
+export type ContinuityRegister = {plans: ContinuityPlan[]; exitTasks: ExitTask[]; uncoveredApps: UncoveredRef[]; uncoveredProviders: UncoveredRef[]};
+/** [104] What adding or changing a plan sends; a field left out keeps its value. The id lists replace the plan's. */
+export type ContinuityPlanInput = {title?: string; scope?: string | null; ownerUserId?: string | null; planEvidenceId?: string | null; backups?: string | null; backupEvidenceId?: string | null; assetIds?: string[]; providerIds?: string[]};
+export type PlanProviderInput = {alternative?: string | null; recoveryEvidenceId?: string | null; exitPlanEvidenceId?: string | null};
+export type ExerciseInput = {title: string; assetId: string; scheduledOn: string};
+export type ExerciseResultInput = {performedOn: string; isRecovered: boolean; recoveryMinutes: number | null; dataLossMinutes: number | null; exceptions: string | null; followUp: string | null; evidenceId: string | null};
+export type ExitTaskInput = {kind: ExitTaskKind; title: string | null; dueOn: string | null};
+export type ExitTaskDoneInput = {doneOn: string; disposalMethod: DisposalMethod | null; evidenceId: string | null};
 /** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
 export type AssetFactsInput = {
   businessFunction: string | null;
@@ -1813,6 +1895,32 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async setContractReminders(idempotencyKey: string, id: string, offsetDays: number[]): Promise<ContractReminders> {
       return (await patch<{reminders: ContractReminders}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.contractReminders}`, idempotencyKey, {offsetDays})).reminders;
+    },
+    /** [104] A legal entity's continuity plans, the exit tasks of its arrangements, and the critical apps and providers no plan covers. */
+    async getContinuityRegister(id: string): Promise<ContinuityRegister> {
+      return get<ContinuityRegister>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans));
+    },
+    async createContinuityPlan(idempotencyKey: string, id: string, input: ContinuityPlanInput): Promise<ContinuityPlan> {
+      return (await post<{plan: ContinuityPlan}>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans), idempotencyKey, input)).plan;
+    },
+    async updateContinuityPlan(idempotencyKey: string, id: string, planId: string, input: ContinuityPlanInput): Promise<ContinuityPlan> {
+      return (await patch<{plan: ContinuityPlan}>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans, segment(planId)), idempotencyKey, input)).plan;
+    },
+    async updatePlanProvider(idempotencyKey: string, id: string, planId: string, providerId: string, input: PlanProviderInput): Promise<ContinuityPlan> {
+      return (await patch<{plan: ContinuityPlan}>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans, segment(planId), API_SUB_ROUTE.providers, segment(providerId)), idempotencyKey, input)).plan;
+    },
+    async scheduleExercise(idempotencyKey: string, id: string, planId: string, input: ExerciseInput): Promise<RecoveryExercise> {
+      return (await post<{exercise: RecoveryExercise}>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans, segment(planId), API_SUB_ROUTE.exercises), idempotencyKey, input)).exercise;
+    },
+    /** [104] A signed-in person records how an exercise went, once. */
+    async recordExerciseResult(idempotencyKey: string, id: string, exerciseId: string, input: ExerciseResultInput): Promise<RecoveryExercise> {
+      return (await post<{exercise: RecoveryExercise}>(cimaEntityPath(id, API_SUB_ROUTE.exercises, segment(exerciseId), API_SUB_ROUTE.result), idempotencyKey, input)).exercise;
+    },
+    async addExitTask(idempotencyKey: string, id: string, arrangementId: string, input: ExitTaskInput): Promise<ExitTask> {
+      return (await post<{exitTask: ExitTask}>(cimaEntityPath(id, API_SUB_ROUTE.arrangements, segment(arrangementId), API_SUB_ROUTE.exitTasks), idempotencyKey, input)).exitTask;
+    },
+    async completeExitTask(idempotencyKey: string, id: string, taskId: string, input: ExitTaskDoneInput): Promise<ExitTask> {
+      return (await post<{exitTask: ExitTask}>(cimaEntityPath(id, API_SUB_ROUTE.exitTasks, segment(taskId), API_SUB_ROUTE.complete), idempotencyKey, input)).exitTask;
     },
     async exportProviders(id: string): Promise<string> {
       return request<string>(HTTP_METHOD.get, `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${API_SUB_ROUTE.export}`, {isTextAnswer: true});

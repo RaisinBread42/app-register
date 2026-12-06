@@ -125,6 +125,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaAssessmentParticipants,
   schema.cimaBoardDecisions,
   schema.cimaBoardActions,
+  // [104] Continuity plans with their apps and providers, recovery exercises and their results, and exit tasks.
+  schema.continuityPlans,
+  schema.continuityPlanAssets,
+  schema.continuityPlanProviders,
+  schema.recoveryExercises,
+  schema.exitTasks,
 ];
 
 /**
