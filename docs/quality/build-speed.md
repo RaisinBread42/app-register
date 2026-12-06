@@ -149,6 +149,15 @@ times again and commit `scripts/test-durations.json`:
   - On UAT, first deploy (6 Dec 2026, baf0467): 1 s (`startupWaitMs` 1006). clamd was still loading when the step
     started and opened its port about 1 s later, so the step added about 1 s to the deploy.
 
+## A dependency change reruns the whole unit suite ([132], 6 Dec 2026)
+
+- [132] (PR #283) pinned js-yaml in package.json. Vitest's `--changed` reruns every test when package.json or the
+  lockfile changes, so the local gate ran the full suite: 14.9 min (891 s, 295 files, 4 workers, this cloud container),
+  against a 3 min budget. CI on the same commit: 8.0 min wall clock (17:13–17:21 UTC, all 13 jobs), against 4 min, while
+  other PRs' CI shared the runners. Both are over budget; nothing was skipped or weakened.
+- Cause: a dependency bump, which happens rarely; the PRs after it ([133]–[138]) change no dependency and return to
+  the changed-tests gate. Next fix if it recurs: run the full suite only on CI for dependency-only changes.
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry
