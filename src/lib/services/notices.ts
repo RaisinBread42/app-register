@@ -422,7 +422,9 @@ export async function syncAppNotices(
  * [129] Why a sync closed an app's match on a package's advisory, for its history: the package is gone, a person marked the
  * advisory Not affected for the version in use (the mark is named by its id, `notAffectedId`, and who made it is read
  * from the mark when the history is read, so personal-data removal holds; the reason's words are never copied), or the
- * version in use is one the source does not list. Null for any other notice, which keeps the reason it matched on.
+ * version in use is one the source does not list. That last is said only when the source answered for the version in use
+ * (checked, no check error); otherwise the version is "not yet checked". Null for any other notice, which keeps the
+ * reason it matched on.
  */
 function closingReason(
   appName: string,
@@ -444,7 +446,9 @@ function closingReason(
   if (notice.source === NOTICE_SOURCE.manual) {
     return {note: `${appName}'s ${component} ${dependency.currentVersion} no longer lists ${notice.externalId}`, notAffectedId: null};
   }
-  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, which ${notice.sourceName} does not list as affected`, notAffectedId: null};
+  const isAnswered = dependency.checkedAt !== null && dependency.checkError === null;
+  const answer = isAnswered ? `which ${notice.sourceName} does not list as affected` : `not yet checked by ${notice.sourceName}`;
+  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}`, notAffectedId: null};
 }
 
 /**

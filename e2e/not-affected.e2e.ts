@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {expect, test, type Page} from '@playwright/test';
 import postgres from 'postgres';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
+import {VIEWPORTS} from './e2e-config';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /**
@@ -26,12 +27,17 @@ async function seedCheck(dependencyId: string): Promise<void> {
   }
 }
 
-/** A state as people see it: screenshots at 360, 768 and 1280 px, and no WCAG 2.2 A/AA violation in light or dark. */
+/** A state as people see it: screenshots at 360, 768 and 1280 px, and no WCAG 2.2 A/AA violation in light or dark at each. */
 async function checkState(page: Page, name: string): Promise<void> {
   await captureAtAllWidths(page, `not-affected-${name}`);
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({colorScheme: scheme});
-    await expectNoAxeViolations(page);
+    for (const {width, height} of VIEWPORTS) {
+      await page.setViewportSize({width, height});
+      // From the top, as a person arrives: scrolled to the table, the phone's sticky header covers the top bar's links.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expectNoAxeViolations(page);
+    }
   }
   await page.emulateMedia({colorScheme: 'light'});
 }

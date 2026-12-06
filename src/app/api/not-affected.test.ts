@@ -226,6 +226,12 @@ describe('[129] marking an advisory Not affected on one package version', () => 
     expect(await closingNote(PROTOTYPE)).toBe('Contoso Reports now uses xlsx 0.20.4, which OSV does not list as affected');
   }, 60_000);
 
+  it('AC10: the closing note never claims OSV does not list a version OSV was not asked about', async () => {
+    vi.stubGlobal('fetch', fakeRegistry({...registry, isOsvDown: true}).fetch);
+    await editVersion('0.20.4');
+    expect(await closingNote(PROTOTYPE)).toBe('Contoso Reports now uses xlsx 0.20.4, not yet checked by OSV');
+  }, 60_000);
+
   it('AC10: a match closed because the package was removed says the app no longer uses it', async () => {
     expect((await callApi(tokens.admin, 'DELETE', `/api/apps/${reports}/dependencies/${(await xlsx()).id}`)).status).toBe(204);
     expect(await closingNote(PROTOTYPE)).toBe('Contoso Reports no longer uses xlsx');
