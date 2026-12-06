@@ -26,9 +26,10 @@ const COPY: Record<PlanAllowance, (used: number, limit: number) => {title: strin
 
 /**
  * [83] The calm upgrade card (mockup 7): one of the free plan's limits is all used. It says so, shows the count, and
- * has the screen's one primary action, "See the paid plan". Nothing is hidden or locked: what is there stays watched.
+ * has the screen's one primary action, "See the paid plan" ([88] secondary when a failing source's fix is the primary).
+ * Nothing is hidden or locked: what is there stays watched.
  */
-export function UpgradeCard({kind, used, limit}: {kind: PlanAllowance; used: number; limit: number}) {
+export function UpgradeCard({kind, used, limit, isPrimary = true}: {kind: PlanAllowance; used: number; limit: number; isPrimary?: boolean}) {
   const copy = COPY[kind](used, limit);
   return (
     <Card padding={5}>
@@ -41,7 +42,7 @@ export function UpgradeCard({kind, used, limit}: {kind: PlanAllowance; used: num
           <ProgressBar label={copy.progress} value={Math.min(used, limit)} max={limit} hasValueLabel formatValueLabel={() => copy.value} variant="accent" />
         </VStack>
         <VStack gap={1} hAlign="end">
-          <Button label="See the paid plan" variant="primary" size="lg" href={ROUTES.pricing} />
+          <Button label="See the paid plan" variant={isPrimary ? 'primary' : 'secondary'} size="lg" href={ROUTES.pricing} />
           <Text type="supporting" color="secondary">
             One price for the whole team · cancel any time
           </Text>

@@ -69,7 +69,7 @@ test('an Admin adds a Member in Settings › Users; the Member signs in and sees
   await expect(member.getByRole('tab', {name: 'API keys'})).toHaveCount(0);
   await expect(member.getByRole('tab', {name: 'Users'})).toHaveCount(0);
   await member.goto('/settings?section=api-keys');
-  await expect(member.getByRole('tab', {name: 'Monitoring sources', selected: true})).toBeVisible();
+  await expect(member.getByRole('tab', {name: 'Sources and syncing', selected: true})).toBeVisible();
   await expect(member.getByText(`Riley Member ${tag} · Member`)).toBeVisible();
   await member.context().close();
 });

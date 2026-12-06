@@ -2,7 +2,7 @@ import {expect, test} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations} from './helpers';
 
 /**
- * [86] Settings › Monitoring sources › Azure subscriptions: what is read before anything is connected; a service principal
+ * [86] Settings › Sources and syncing ([88]) › Azure subscriptions: what is read before anything is connected; a service principal
  * connected with fictional ids, its secret shown only by its last four characters; Azure cannot be reached here (the e2e
  * server blocks the outside network), so the card says it could not be read, never that nothing was found.
  */

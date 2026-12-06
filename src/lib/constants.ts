@@ -397,6 +397,8 @@ export const API_ROUTES = {
   azureSync: `${API_PATH_PREFIX}/sources/azure/sync`,
   /** [86] An Azure resource: `/:id/link` links it to an app (Admin only). */
   azureResources: `${API_PATH_PREFIX}/settings/azure/resources`,
+  /** [88] Every connected source with its status, last sync, next run and how many applications it feeds (Admin only). */
+  connectedSources: `${API_PATH_PREFIX}/settings/connected-sources`,
   /** [79] CSV import of who has access to which application (a dry run, then the commit). */
   accessImportDryRun: `${API_PATH_PREFIX}/access/import/dry-run`,
   accessImport: `${API_PATH_PREFIX}/access/import`,
@@ -2051,6 +2053,49 @@ export const AZURE_NAME_MAX_LENGTH = 260;
 export const AZURE_ID_MAX_LENGTH = 1000;
 /** Most unlinked resources the Azure card lists by name; the rest are counted. */
 export const AZURE_UNLINKED_SHOWN = 20;
+
+// [88] Settings › Sources and syncing
+/**
+ * When the daily job runs, in UTC: the schedule of the Container Apps job in infra/main.bicep (`cronExpression: '17 5 * * *'`).
+ * "Next run" is worked out from it, and `connected-sources.test.ts` fails if the two ever differ.
+ */
+export const DAILY_JOB_UTC = {hour: 5, minute: 17} as const;
+/** The connected sources Sources and syncing lists, in this order (failing ones first). A code host's kind is its provider. */
+export const CONNECTED_SOURCE_KIND = {
+  github: SOURCE_PROVIDER.github,
+  azureDevOps: SOURCE_PROVIDER.azureDevOps,
+  azure: 'azure',
+  entra: 'entra',
+  deployReports: 'deploy_reports',
+  mcp: 'mcp',
+} as const;
+export const CONNECTED_SOURCE_KINDS = Object.values(CONNECTED_SOURCE_KIND);
+export type ConnectedSourceKind = (typeof CONNECTED_SOURCE_KINDS)[number];
+/**
+ * How a connected source's last read went. Failing: the last read failed, so it is never shown as fine. Partial: it
+ * answered, but part of what it reads could not be (Entra ID sign-ins). Not read yet: it has never answered.
+ */
+export const SOURCE_SYNC_STATUS = {upToDate: 'up_to_date', partial: 'partial', failing: 'failing', notReadYet: 'not_read_yet'} as const;
+export const SOURCE_SYNC_STATUSES = Object.values(SOURCE_SYNC_STATUS);
+export type SourceSyncStatus = (typeof SOURCE_SYNC_STATUSES)[number];
+/**
+ * [85] The CI step's composite action, pinned to the full SHA of the commit that last changed it; docs/api.md shows the
+ * same step. When `.github/actions/deploy-report/` changes, set `sha` to that commit and update docs/api.md with it.
+ */
+export const DEPLOY_ACTION = {
+  repository: 'RaisinBread42/app-register',
+  path: '.github/actions/deploy-report',
+  script: 'deploy-report.mjs',
+  sha: '572ca736a1cad13347f481511ff0488c2958180b',
+} as const;
+/** Where a file of the action is shown on GitHub (`/<repository>/blob/<sha>/<path>`). */
+export const GITHUB_WEB_URL = 'https://github.com';
+/** [85] The secret a pipeline keeps its deploy key in, as the CI step names it. */
+export const DEPLOY_KEY_SECRET = 'APP_REGISTER_DEPLOY_KEY';
+/** [85] The address the CI step shows when this App Register is not served over https: the step refuses plain http. */
+export const EXAMPLE_REGISTER_URL = 'https://register.example.com';
+/** [88] Where "Connect a source" takes an Admin on Sources and syncing: the heading above the connector cards. */
+export const CONNECT_A_SOURCE_ANCHOR = 'connect-a-source';
 
 // [93] CIMA readiness: legal entities and entity roles (spec F01, §4 and §5; decisions C1, C2 and C9)
 /** The licence a legal entity holds. An investment fund is a mutual fund or a private fund: R1 3.1 footnote 1 treats them apart. */
