@@ -103,7 +103,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; provider: string; arrangement: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -138,7 +138,29 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [97] A provider of that entity, with an arrangement.
     const provider = (await api('POST', `/api/cima/entities/${entity.id}/providers`, {legalName: 'Contoso Trust Hosting Ltd', appIds: [app.id]})).body.provider;
     const arrangement = (await api('POST', `/api/cima/entities/${entity.id}/providers/${provider.id}/arrangements`, {service: 'Hosting', ownerId: person.id})).body.arrangement;
-    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId, entity: entity.id, entityRole: entityRole.id, asset: asset.id, pack: pack.id, control: control.id, provider: provider.id, arrangement: arrangement.id};
+    // [100] An incident on it, with a drafted notification.
+    const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
+    const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
+    a = {
+      app: app.id,
+      person: person.id,
+      dependency: dependency.id,
+      hosting: hosting.id,
+      notice: notice.id,
+      match: notice.matches[0].id,
+      alert: alert.id,
+      apiKey: apiKey.id,
+      admin: first.userId,
+      entity: entity.id,
+      entityRole: entityRole.id,
+      asset: asset.id,
+      pack: pack.id,
+      control: control.id,
+      incident: incident.id,
+      notification: notification.id,
+      provider: provider.id,
+      arrangement: arrangement.id,
+    };
   });
 
   /** A real path for a route template, filled with workspace A's ids. */
@@ -163,6 +185,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{packId}', a.pack)
       .replace('{controlId}', a.control)
       .replace('{assetId}', a.asset)
+      .replace('{incidentId}', a.incident)
+      .replace('{notificationId}', a.notification)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

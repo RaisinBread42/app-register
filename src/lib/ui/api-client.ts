@@ -19,6 +19,16 @@ import {
   HTTP_STATUS,
   PERSON_STATUS,
   JSON_CONTENT_TYPE,
+  CIMA_INCIDENT_SUB_ROUTE,
+  type IncidentAffectedKind,
+  type IncidentCheck,
+  type IncidentCheckStatus,
+  type IncidentMateriality,
+  type IncidentSeverity,
+  type NotificationClock,
+  type NotificationKind,
+  type NotificationMethod,
+  type NotificationStatus,
   type AdvisorySeverity,
   type ApiKeyScope,
   type ApiKeyStatus,
@@ -915,6 +925,67 @@ export type EntityAsset = AssetFactsInput & {
 };
 export type AssetOrphan = {app: {id: string; name: string; kind: AppKind; archivedAt: string | null}; reasons: OrphanReason[]};
 export type EntityAssetRegister = {assets: EntityAsset[]; orphans: AssetOrphan[]};
+/** [100] A CIMA incident as the list shows it (`CimaIncidentSummary` in the OpenAPI spec). Times are ISO instants. */
+export type CimaIncidentSummary = {
+  id: string;
+  entityId: string;
+  title: string;
+  discoveredAt: string;
+  correctedDiscoveredAt: string | null;
+  clockStartAt: string;
+  deadline: string;
+  severity: IncidentSeverity;
+  materiality: IncidentMateriality;
+  needsUrgentReview: boolean;
+  clock: NotificationClock;
+  owner: PersonRef | null;
+  alertedAt: string | null;
+  missedAt: string | null;
+  closedAt: string | null;
+};
+/** [100] One incident with everything recorded on it (`CimaIncident`). */
+export type CimaIncident = CimaIncidentSummary & {
+  impact: string | null;
+  response: string | null;
+  recovery: string | null;
+  findings: string | null;
+  checks: Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>;
+  affected: {id: string; kind: IncidentAffectedKind; appId: string | null; name: string}[];
+  chronology: {id: string; occurredAt: string; description: string; recordedBy: string; createdAt: string}[];
+  corrections: {id: string; field: string; fromValue: string; toValue: string; reason: string; recordedBy: string; createdAt: string}[];
+  notifications: CimaNotification[];
+  hasNoOneToAlert: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type CimaNotification = {
+  id: string;
+  kind: NotificationKind;
+  status: NotificationStatus;
+  body: string;
+  draftedBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  sentAt: string | null;
+  sentMethod: NotificationMethod | null;
+  sentRecordedBy: string | null;
+  sentRecordedAt: string | null;
+  createdAt: string;
+};
+/** [100] What the incident forms send; times are wall-clock `YYYY-MM-DDTHH:mm` in the entity's time zone. */
+export type CimaIncidentInput = {
+  title?: string;
+  discoveredAt?: string;
+  severity?: IncidentSeverity;
+  materiality?: IncidentMateriality;
+  impact?: string | null;
+  ownerPersonId?: string | null;
+  response?: string | null;
+  recovery?: string | null;
+  findings?: string | null;
+  affected?: ({kind: IncidentAffectedKind; name: string} | {kind: IncidentAffectedKind; appId: string})[];
+  checks?: Partial<Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>>;
+};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -922,6 +993,11 @@ export type FirstAdminInput = {setupPassword: string; name: string; email: strin
 
 /** Ids are UUIDs. Anything else (a slash, `..`) could step into another API path, so it is a 404 here. */
 const ID_SEGMENT = /^[A-Za-z0-9-]+$/;
+/** [100] `/api/cima/entities/:id/incidents`. */
+function cimaIncidentsPath(entityId: string): string {
+  return `${API_ROUTES.cimaEntities}/${segment(entityId)}/${CIMA_INCIDENT_SUB_ROUTE.incidents}`;
+}
+
 function segment(id: string): string {
   if (!ID_SEGMENT.test(id)) {
     throw new ApiError(HTTP_STATUS.notFound, 'Not found');
@@ -1198,6 +1274,32 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     /** [83] The workspace's plan and its limits, for the upgrade card. */
     async getPlan(): Promise<PlanUsage> {
       return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
+    },
+    /** [100] A legal entity's CIMA incidents, most urgent first, and one incident with what was recorded on it. */
+    async listCimaIncidents(entityId: string): Promise<CimaIncidentSummary[]> {
+      return (await get<{incidents: CimaIncidentSummary[]}>(cimaIncidentsPath(entityId))).incidents;
+    },
+    async getCimaIncident(entityId: string, incidentId: string): Promise<CimaIncident> {
+      return (await get<{incident: CimaIncident}>(`${cimaIncidentsPath(entityId)}/${segment(incidentId)}`)).incident;
+    },
+    async recordCimaIncident(idempotencyKey: string, entityId: string, input: CimaIncidentInput): Promise<CimaIncident> {
+      return (await post<{incident: CimaIncident}>(cimaIncidentsPath(entityId), idempotencyKey, input)).incident;
+    },
+    async updateCimaIncident(idempotencyKey: string, entityId: string, incidentId: string, input: CimaIncidentInput): Promise<CimaIncident> {
+      return (await patch<{incident: CimaIncident}>(`${cimaIncidentsPath(entityId)}/${segment(incidentId)}`, idempotencyKey, input)).incident;
+    },
+    /** [100] A step on one incident: `chronology`, `corrections`, `close` or `notifications`, with its body. */
+    async cimaIncidentStep(idempotencyKey: string, entityId: string, incidentId: string, step: string, body?: unknown): Promise<CimaIncident> {
+      return (await post<{incident: CimaIncident}>(`${cimaIncidentsPath(entityId)}/${segment(incidentId)}/${step}`, idempotencyKey, body)).incident;
+    },
+    /** [100] A step on one notification: `approve` or `sent`. */
+    async cimaNotificationStep(idempotencyKey: string, entityId: string, incidentId: string, notificationId: string, step: string, body?: unknown): Promise<CimaIncident> {
+      const path = `${cimaIncidentsPath(entityId)}/${segment(incidentId)}/${CIMA_INCIDENT_SUB_ROUTE.notifications}/${segment(notificationId)}/${step}`;
+      return (await post<{incident: CimaIncident}>(path, idempotencyKey, body)).incident;
+    },
+    async exportCimaNotification(entityId: string, incidentId: string, notificationId: string): Promise<string> {
+      const path = `${cimaIncidentsPath(entityId)}/${segment(incidentId)}/${CIMA_INCIDENT_SUB_ROUTE.notifications}/${segment(notificationId)}/${CIMA_INCIDENT_SUB_ROUTE.export}`;
+      return request<string>(HTTP_METHOD.get, path, {isTextAnswer: true});
     },
     /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
     async listLegalEntities(): Promise<LegalEntity[]> {

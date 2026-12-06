@@ -125,6 +125,18 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.entityAssetRemoved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.entityAssetEvidenceAdded]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.entityAssetsImported]: HISTORY_CHANGE.workspace,
+  // [100] Never listed either: CIMA incidents are read only behind the entity's role check.
+  [AUDIT_ACTION.incidentRecorded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentClassified]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentClosed]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentAlerted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentCorrected]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.incidentChronologyAdded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.notificationDrafted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.notificationExported]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.notificationApproved]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.notificationSent]: HISTORY_CHANGE.workspace,
 };
 
 const CURSOR_SEPARATOR = '~';

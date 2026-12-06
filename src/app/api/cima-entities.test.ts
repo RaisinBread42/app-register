@@ -88,6 +88,15 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/packs/{packId}/publish': ENTITY_ACTION.manage,
   'PATCH /api/cima/entities/{id}/controls/{controlId}': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/controls/{controlId}/approve': ENTITY_ACTION.approve,
+  // [100] Incidents: a contributor records them and their notifications; closing and approving a notification are approvals.
+  'POST /api/cima/entities/{id}/incidents': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/incidents/{incidentId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/chronology': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/corrections': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/close': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': ENTITY_ACTION.record,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
