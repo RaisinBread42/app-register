@@ -83,6 +83,7 @@ import * as azureResourceLinkRoute from '@/app/api/settings/azure/resources/[id]
 import * as appRelationshipsRoute from '@/app/api/apps/[id]/relationships/route';
 import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relationshipId]/route';
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
+import * as appLastDeployedRoute from '@/app/api/apps/[id]/last-deployed/route';
 import * as changesRoute from '@/app/api/changes/route';
 import * as proposalDecisionRoute from '@/app/api/proposals/[id]/decision/route';
 import * as discoveryRoute from '@/app/api/discovery/route';
@@ -409,6 +410,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/relationships': appRelationshipsRoute,
   '/api/apps/{id}/relationships/{relationshipId}': appRelationshipRoute,
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,
+  '/api/apps/{id}/last-deployed': appLastDeployedRoute,
   '/api/changes': changesRoute,
   '/api/proposals/{id}/decision': proposalDecisionRoute,
   '/api/discovery': discoveryRoute,

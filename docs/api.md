@@ -325,6 +325,8 @@ App Register **tracks** who has access to an application; it never grants or rev
   - A deploy never closes a notice by itself. The check that follows it asks npm and OSV about the deployed versions; only a notice that check finds no longer applies closes, and the change log names the build as the evidence. A downgrade, or an upgrade to a version that is still affected, leaves the notice open.
   - While an app has had a production report in the last 30 days, the nightly repository re-read only adds packages the app lacks: deploys say what runs.
   - A new package of a known vendor (`src/lib/package-vendors.ts`: `twilio` → Twilio, `stripe` → Stripe, `@sendgrid/mail` → SendGrid, …) becomes a **proposal**, never a change.
+- `GET /api/apps/:id/deploy-reports?limit=&before=` → `{reports, nextCursor}` ([128]): the app's deploy reports, newest first, 20 a page (`limit` up to 100). A production report has its counts (`changes`: packages added, removed and changed, notices resolved) and its `facts` from the change log (each package added with its version, removed, or moved from → to, and each notice resolved with that notice; at most 100 per report, while the counts count them all); one that changed nothing is listed with zero counts. A report of another environment changes nothing: its `changes` are zero and its `facts` empty, and `differencesFromProduction` (`count`, and `packages`: `name`, the `version` it ran and the `productionVersion` then, either null where one lacks the package; at most 100) says what it ran differently from production. `nextCursor` is the id to pass as `before` for the page before (null on the last page). Active and archived apps; needs the `apps:read` scope (a deploy key gets 403); another workspace's app is a 404.
+- `GET /api/apps/:id/last-deployed` → `{lastDeployed, moreEnvironments}` ([128]): the latest report of each environment the app has reported, production first, then the most recently deployed (at most 4); `moreEnvironments` counts the rest; empty and 0 when none was. Same access as the history.
 - The nightly repository re-read ([42], [43]) is compared the same way; its facts name GitHub or Azure DevOps as the source.
 - `GET /api/changes` → `{changes}`: New this week. Open proposals, then the facts of the last 7 days (newest 200, with `factCount`), then the notices a deploy resolved. Active apps only.
 - `POST /api/proposals/:id/decision {decision: accept | ignore}` → `{proposal}`, with an `Idempotency-Key`. Accepting a third-party service records it as a relationship ([44]) to that service (verification `person` when a person accepts). Both keep who decided and when. The same answer again changes nothing; the other answer is a 400. A proposal is a person's judgement: an AI agent gets 403 (it may list changes).
@@ -344,7 +346,7 @@ GitHub Actions, with the composite action in this repository (no runtime to inst
     url: https://register.example.com
     api-key: ${{ secrets.APP_REGISTER_DEPLOY_KEY }}
     app-id: 3f6c2a1e-0000-4000-8000-000000000000
-    environment: production
+    environment: production # set to the environment this pipeline deploys to: production, uat, staging…
     component: main # one name per pipeline when several deploy this application
 ```
 
@@ -359,7 +361,7 @@ Azure Pipelines (the same script, from a checkout of this repository or a copy o
     APP_REGISTER_DEPLOY_KEY: $(APP_REGISTER_DEPLOY_KEY) # a secret pipeline variable
     APP_REGISTER_APP_ID: 3f6c2a1e-0000-4000-8000-000000000000
     DEPLOY_BUILD_ID: $(Build.BuildId)
-    DEPLOY_ENVIRONMENT: production
+    DEPLOY_ENVIRONMENT: production # set to the environment this pipeline deploys to: production, uat, staging…
     DEPLOY_COMPONENT: main
     DEPLOY_COMMIT: $(Build.SourceVersion)
     DEPLOY_LOCKFILE: package-lock.json

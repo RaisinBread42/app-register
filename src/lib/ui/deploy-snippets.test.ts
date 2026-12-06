@@ -33,4 +33,11 @@ describe('[88] the deploy steps on Sources and syncing', () => {
     expect(action).toContain(`run: node "$GITHUB_ACTION_PATH/${DEPLOY_ACTION.script}"`);
     expect(pipeline).toContain(`- script: node ${DEPLOY_ACTION.script}\n`);
   });
+
+  it('[128] AC7: neither step leads a non-production pipeline to report as production: the environment line says to set it to the environment that pipeline deploys to', () => {
+    const hint = '# set to the environment this pipeline deploys to: production, uat, staging…';
+    const environmentLine = (step: string, name: string) => step.split('\n').find((line) => line.trimStart().startsWith(`${name}: `));
+    expect(environmentLine(githubActionsStep(DOCS_EXAMPLE), 'environment')).toBe(`    environment: production ${hint}`);
+    expect(environmentLine(azurePipelinesStep(DOCS_EXAMPLE), 'DEPLOY_ENVIRONMENT')).toBe(`    DEPLOY_ENVIRONMENT: production ${hint}`);
+  });
 });
