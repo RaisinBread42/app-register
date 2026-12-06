@@ -8,14 +8,13 @@ import {Selector} from '@astryxdesign/core/Selector';
 import {Table} from '@astryxdesign/core/Table';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import {ROUTES, cimaEntityRoute} from '@/lib/constants';
+import {cimaEntityRoute} from '@/lib/constants';
 import type {LegalEntity, PersonRef} from '@/lib/ui/api-client';
 import {LICENCE_TYPE_LABEL, REGULATED_STATUS_LABEL, myStandingLabel, profileGapsText} from '@/lib/ui/cima';
 import {NOT_SET} from '@/lib/ui/copy';
 import {createLegalEntityAction} from '../../actions';
 import {PanelCard} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
-import {PageFrame} from '../../_components/PageFrame';
 import {PageHeader} from '../../_components/PageHeader';
 import {useAction} from '../../_components/use-action';
 import {EMPTY_PROFILE, EntityProfileFields, profileToInput} from './EntityProfileFields';
@@ -39,7 +38,7 @@ export function CimaEntitiesView({entities, isAdmin, people, members, addKey}: P
   const active = entities.filter((entity) => !entity.archivedAt).length;
 
   return (
-    <PageFrame crumbs={[{label: 'Governance', href: ROUTES.governance}, {label: 'CIMA'}]}>
+    <>
       <PageHeader
         title="CIMA"
         description="The legal entities you keep CIMA records for, and who holds which role on each."
@@ -102,6 +101,6 @@ export function CimaEntitiesView({entities, isAdmin, people, members, addKey}: P
           isOptional
         />
       </EditDialog>
-    </PageFrame>
+    </>
   );
 }
