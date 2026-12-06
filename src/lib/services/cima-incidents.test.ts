@@ -3,6 +3,7 @@ import path from 'node:path';
 import {eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+  APP_KIND,
   AUDIT_ACTION,
   CIMA_INCIDENT_AFFECTED_KIND,
   CIMA_INCIDENT_CHECK_STATUS,
@@ -16,13 +17,16 @@ import {
   NOTIFICATION_KIND,
   NOTIFICATION_METHOD,
   NOTIFICATION_STATUS,
+  PERSON_STATUS,
   REMOVED_PERSON_NAME,
 } from '@/lib/constants';
+import {incidentForm, incidentFormToInput} from '@/app/(register)/governance/cima/[entityId]/incidents/IncidentFields';
 import {parseCsv} from '@/lib/csv';
-import {auditEvents, cimaIncidentChronology, cimaIncidentCorrections, cimaIncidentNotifications, cimaIncidents} from '@/lib/db/schema';
+import {apps, auditEvents, cimaIncidentChronology, cimaIncidentCorrections, cimaIncidentNotifications, cimaIncidents, people} from '@/lib/db/schema';
+import {newId} from '@/lib/db/ids';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createSinkEmail} from '@/lib/email';
-import {CLOCK_TAG, OUTER_LIMIT_COPY, clockSentence} from '@/lib/ui/cima-incidents';
+import {OUTER_LIMIT_COPY, clockSentence, clockTag, incidentsNeedingAttention, sentLine} from '@/lib/ui/cima-incidents';
 import {SYSTEM_ACTOR, userActor} from './actor';
 import {
   addChronology,
@@ -35,6 +39,7 @@ import {
   listIncidents,
   recordIncident,
   recordNotificationSent,
+  sendDueIncidentAlerts,
   sendIncidentAlert,
   updateIncident,
 } from './cima-incidents';
@@ -143,17 +148,23 @@ describe('[100] CIMA incidents and regulator notification', () => {
     expect((await listIncidents(t.db, t.workspaceId, entityId, at(80)))[0].clock).toBe(NOTIFICATION_CLOCK.overdue);
   });
 
-  it('T09: an immediate alert fires on a material classification: once, recorded, and emailed to the compliance owners without the incident’s own text', async () => {
+  it('T09: an immediate alert fires on a material classification: emailed once to the compliance owners without the incident’s own text, and recorded only once it has gone', async () => {
+    const options = {from: 'register@example.test', appUrl: 'https://register.example.test'};
     const {id, isAlertRaised} = await record();
     expect(isAlertRaised).toBe(false);
     const classified = await update(id, {materiality: CIMA_INCIDENT_MATERIALITY.material}, at(2));
     expect(classified.isAlertRaised).toBe(true);
-    expect((await update(id, {materiality: CIMA_INCIDENT_MATERIALITY.potentiallyMaterial}, at(3))).isAlertRaised).toBe(false);
-    expect((await view(id, at(3))).alertedAt).toEqual(at(2));
-    expect((await actions(id)).filter((action) => action === AUDIT_ACTION.incidentAlerted)).toHaveLength(1);
+    // The send fails: nothing is marked alerted, so the next run tries again.
+    const broken = {send: async () => Promise.reject(new Error('mail server down'))};
+    await expect(sendIncidentAlert(t.db, t.workspaceId, id, owner.actor, {...options, email: broken}, at(2))).rejects.toThrow();
+    expect((await view(id, at(2))).alertedAt).toBeNull();
 
     const email = createSinkEmail();
-    expect(await sendIncidentAlert(t.db, t.workspaceId, id, {email, from: 'register@example.test', appUrl: 'https://register.example.test'})).toBe(1);
+    expect(await sendDueIncidentAlerts(t.db, t.workspaceId, {...options, email}, at(3))).toBe(1);
+    expect((await view(id, at(3))).alertedAt).toEqual(at(3));
+    expect((await update(id, {materiality: CIMA_INCIDENT_MATERIALITY.potentiallyMaterial}, at(4))).isAlertRaised).toBe(false);
+    expect(await sendIncidentAlert(t.db, t.workspaceId, id, owner.actor, {...options, email}, at(4))).toBe(0);
+    expect((await actions(id)).filter((action) => action === AUDIT_ACTION.incidentAlerted)).toHaveLength(1);
     expect(email.messages).toHaveLength(1);
     expect(email.messages[0].to).toEqual(['olive@example.test']);
     expect(email.messages[0].text).toContain('2026-12-04 10:00 (America/Cayman)');
@@ -194,7 +205,7 @@ describe('[100] CIMA incidents and regulator notification', () => {
     const [first, second] = await listIncidents(t.db, t.workspaceId, entityId, at(2));
     expect([first.id, first.clock, first.needsUrgentReview]).toEqual([material.id, NOTIFICATION_CLOCK.notifyNow, false]);
     expect([second.id, second.clock, second.needsUrgentReview]).toEqual([unknown.id, NOTIFICATION_CLOCK.reviewUrgently, true]);
-    expect(CLOCK_TAG[first.clock].label).toBe('Notify now');
+    expect(clockTag(first).label).toBe('Notify now');
     expect(OUTER_LIMIT_COPY).toContain('outer limit, not a waiting period');
     expect(clockSentence(second.clock, second.deadline, at(2))).toContain('consult CIMA');
   });
@@ -221,7 +232,7 @@ describe('[100] CIMA incidents and regulator notification', () => {
     expect(incident.clock).toBe(NOTIFICATION_CLOCK.sent);
   });
 
-  it('AC5: the original discovery time is kept, and a correction is appended with who made it and why; a later correction never moves the clock later', async () => {
+  it('AC5: the original discovery time is kept, and a correction is appended with who made it and why; the clock runs from the earliest time any correction gave, so no later correction moves it later', async () => {
     const {id} = await record();
     const correct = (discoveredAt: string, reason: string) => correctDiscovery(t.db, t.workspaceId, entityId, id, {discoveredAt, reason}, owner.actor, owner.caller, at(30));
     await expect(update(id, {discoveredAt: '2026-12-01T08:00'}, at(4))).rejects.toThrow(/correction with a reason/);
@@ -234,15 +245,19 @@ describe('[100] CIMA incidents and regulator notification', () => {
       ['2026-12-01T15:00:00.000Z', '2026-12-01T13:00:00.000Z', 'The alert log shows the first sign at 08:00', 'Olive Owner'],
       ['2026-12-01T13:00:00.000Z', '2026-12-02T13:00:00.000Z', 'Typed the wrong day', 'Olive Owner'],
     ]);
-    // The clock runs from the earlier of the original and the correction: a correction never buys time.
-    expect(incident.deadline).toEqual(LIMIT);
+    // The clock runs from the earliest of the original and every correction: 08:00, so the limit is 4 Dec 08:00 Cayman.
+    expect(incident.clockStartAt).toEqual(new Date('2026-12-01T13:00:00Z'));
+    expect(incident.deadline).toEqual(new Date('2026-12-04T13:00:00Z'));
+    // Nor does one between the two buy the time back.
+    await correct('2026-12-01T09:30', 'Second look at the log');
+    expect((await view(id, at(30))).deadline).toEqual(new Date('2026-12-04T13:00:00Z'));
   });
 
-  it('edge: a discovery time in the future, or one that is not a time, is refused; an ISO time with its offset is taken as given', async () => {
+  it('edge: a discovery time in the future, one that does not exist, or one with an offset or no time of day is refused: only the entity’s wall clock is taken', async () => {
     await expect(record({discoveredAt: '2026-12-09T10:00'})).rejects.toThrow(/cannot be in the future/);
-    await expect(record({discoveredAt: '2026-02-30T10:00'})).rejects.toThrow(/must be a date and time/);
-    const {id} = await record({discoveredAt: '2026-12-01T15:00:00Z'});
-    expect((await view(id, at(1))).deadline).toEqual(LIMIT);
+    for (const discoveredAt of ['2026-02-30T10:00', '2026-11-31T10:00', '2026-11-31T10:00:00-05:00', '2026-12-01T15:00:00Z', '2026-12-01Z', '2026-12-01']) {
+      await expect(record({discoveredAt}), discoveredAt).rejects.toThrow(/must be a date and time/);
+    }
   });
 
   it('edge: a not-material incident never goes overdue, but one recorded as sent after the limit says so', async () => {
@@ -256,10 +271,17 @@ describe('[100] CIMA incidents and regulator notification', () => {
     expect((await view(late.id, at(74))).clock).toBe(NOTIFICATION_CLOCK.sentLate);
   });
 
-  it('edge: a closed incident cannot be changed, and an incident of another entity is not found through this one', async () => {
+  it('edge: a closed incident cannot be changed, corrected or notified on, and an incident of another entity is not found through this one', async () => {
     const {id} = await record({checks: {systemsRecovery: {status: CIMA_INCIDENT_CHECK_STATUS.done}, integrity: {status: CIMA_INCIDENT_CHECK_STATUS.done}, dataRecovery: {status: CIMA_INCIDENT_CHECK_STATUS.done}}});
+    await draftNotification(t.db, t.workspaceId, entityId, id, {}, owner.actor, owner.caller, at(2));
+    const draftOnClosed = (await view(id, at(2))).notifications[0].id;
     await closeIncident(t.db, t.workspaceId, entityId, id, owner.actor, owner.caller, at(10));
     await expect(update(id, {impact: 'Changed after closing'}, at(11))).rejects.toThrow(/closed/);
+    // Nor a correction, a draft, an approval or a send: a late notification cannot be made to read as on time.
+    await expect(correctDiscovery(t.db, t.workspaceId, entityId, id, {discoveredAt: '2026-12-01T09:30', reason: 'Earlier log line'}, owner.actor, owner.caller, at(11))).rejects.toThrow(/closed/);
+    await expect(draftNotification(t.db, t.workspaceId, entityId, id, {}, owner.actor, owner.caller, at(11))).rejects.toThrow(/closed/);
+    await expect(approveNotification(t.db, t.workspaceId, entityId, id, draftOnClosed, owner.actor, owner.caller, at(11))).rejects.toThrow(/closed/);
+    await expect(recordNotificationSent(t.db, t.workspaceId, entityId, id, draftOnClosed, {sentAt: '2026-12-01T12:00', method: NOTIFICATION_METHOD.email}, owner.actor, owner.caller, at(11))).rejects.toThrow(/closed/);
     const otherId = (await createLegalEntity(t.db, t.workspaceId, {legalName: 'Cedar Mutual Fund', licenceType: LICENCE_TYPE.mutualFund}, SYSTEM_ACTOR, null, at(1))).id;
     await expect(getIncident(t.db, t.workspaceId, id, otherId, at(11))).rejects.toThrow(/Incident not found/);
     const [row] = await t.db.select().from(cimaIncidents).where(eq(cimaIncidents.id, id));
@@ -307,5 +329,60 @@ describe('[100] CIMA incidents and regulator notification', () => {
     const oliveUserId = owner.caller.userId;
     expect(names).toEqual(Array(5).fill([REMOVED_PERSON_NAME, oliveUserId]));
     expect((await t.db.select().from(cimaIncidentChronology)).filter((row) => !row.recordedByUserId).map((row) => row.recordedBy)).toEqual([SYSTEM_ACTOR.name]);
+  });
+
+  it('edge: reclassifying not material after the limit passed with nothing sent leaves it overdue, says so, and keeps it on the Overview until closed; before the limit, nothing is due', async () => {
+    const missed = await record({materiality: CIMA_INCIDENT_MATERIALITY.material});
+    await update(missed.id, {materiality: CIMA_INCIDENT_MATERIALITY.notMaterial}, at(80));
+    const early = await record({materiality: CIMA_INCIDENT_MATERIALITY.unknown, title: 'Odd traffic'});
+    await update(early.id, {materiality: CIMA_INCIDENT_MATERIALITY.notMaterial}, at(10));
+    const list = await listIncidents(t.db, t.workspaceId, entityId, at(90));
+    const after = list.find((row) => row.id === missed.id)!;
+    expect([after.clock, clockTag(after).label]).toEqual([NOTIFICATION_CLOCK.overdue, 'Missed: reclassified as not material']);
+    expect(list.find((row) => row.id === early.id)?.clock).toBe(NOTIFICATION_CLOCK.notRequired);
+    expect(incidentsNeedingAttention(list).map((row) => row.id)).toEqual([missed.id]);
+    await update(missed.id, {checks: {systemsRecovery: {status: CIMA_INCIDENT_CHECK_STATUS.done}, integrity: {status: CIMA_INCIDENT_CHECK_STATUS.done}, dataRecovery: {status: CIMA_INCIDENT_CHECK_STATUS.done}}}, at(91));
+    await closeIncident(t.db, t.workspaceId, entityId, missed.id, owner.actor, owner.caller, at(92));
+    expect(incidentsNeedingAttention(await listIncidents(t.db, t.workspaceId, entityId, at(93)))).toEqual([]);
+  });
+
+  it('edge: only a person records a send, never before discovery; a send before the approval in the app is kept and said, with when it was recorded', async () => {
+    const {id} = await record({materiality: CIMA_INCIDENT_MATERIALITY.material});
+    await draftNotification(t.db, t.workspaceId, entityId, id, {}, owner.actor, owner.caller, at(2));
+    const [draft] = (await view(id, at(2))).notifications;
+    await approveNotification(t.db, t.workspaceId, entityId, id, draft.id, owner.actor, owner.caller, at(5));
+    const send = (sentAt: string, actor = owner.actor) => recordNotificationSent(t.db, t.workspaceId, entityId, id, draft.id, {sentAt, method: NOTIFICATION_METHOD.email}, actor, owner.caller, at(6));
+    await expect(send('2026-12-01T12:00', {name: 'API key "Script"', keyId: crypto.randomUUID()})).rejects.toThrow(/Only a person/);
+    await expect(send('2026-11-30T10:00')).rejects.toThrow(/before the incident was discovered/);
+    // Sent at 12:00 Cayman (17:00 UTC, two hours after discovery), approved in the app at 20:00 UTC.
+    await send('2026-12-01T12:00');
+    const [sent] = (await view(id, at(6))).notifications;
+    expect([sent.sentAt, sent.sentRecordedAt]).toEqual([at(2), at(6)]);
+    const line = sentLine(JSON.parse(JSON.stringify(sent)), 'America/Cayman');
+    expect(line).toContain('(recorded 1 Dec 2026, 16:00)');
+    expect(line).toContain('Sent before approval in the app');
+  });
+
+  it('edge: with no compliance owner to email, nothing is marked alerted and the incident says no one was alerted', async () => {
+    const lone = (await createLegalEntity(t.db, t.workspaceId, {legalName: 'Cedar Mutual Fund', licenceType: LICENCE_TYPE.mutualFund}, SYSTEM_ACTOR, null, at(-1))).id;
+    const caller = {userId: null, isTenantAdmin: true};
+    const {id} = await recordIncident(t.db, t.workspaceId, lone, {title: 'Laptop stolen', discoveredAt: DISCOVERED_LOCAL, materiality: CIMA_INCIDENT_MATERIALITY.material}, SYSTEM_ACTOR, caller, at(1));
+    expect(await sendIncidentAlert(t.db, t.workspaceId, id, SYSTEM_ACTOR, {email: createSinkEmail(), from: 'register@example.test'}, at(1))).toBe(0);
+    const incident = await getIncident(t.db, t.workspaceId, id, lone, at(1));
+    expect([incident.alertedAt, incident.hasNoOneToAlert]).toEqual([null, true]);
+  });
+
+  it('edge: Change details sends only what changed, keeps an application link, and accepts the owner as recorded after they have left', async () => {
+    const appId = newId();
+    await t.db.insert(apps).values({id: appId, workspaceId: t.workspaceId, name: 'Front Desk Mail', kind: APP_KIND.saas, ownerId: personId});
+    const {id} = await record({ownerPersonId: personId, affected: [{kind: CIMA_INCIDENT_AFFECTED_KIND.asset, appId}]});
+    await t.db.update(people).set({status: PERSON_STATUS.left, leftOn: '2026-12-01'}).where(eq(people.id, personId));
+    const opened = incidentForm(JSON.parse(JSON.stringify(await view(id, at(2)))));
+    const input = incidentFormToInput({...opened, response: 'Mailboxes locked'}, false, opened);
+    expect(input).toEqual({response: 'Mailboxes locked'});
+    // Even the whole form, as an older page would send it, keeps the link and the owner who left.
+    await update(id, incidentFormToInput({...opened, response: 'Mailboxes locked'}, false) as Record<string, unknown>, at(3));
+    const after = await view(id, at(3));
+    expect([after.response, after.affected[0].appId, after.owner?.id]).toEqual(['Mailboxes locked', appId, personId]);
   });
 });

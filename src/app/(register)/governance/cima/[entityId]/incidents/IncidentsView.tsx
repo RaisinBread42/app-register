@@ -12,7 +12,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {CIMA_TAB, cimaIncidentRoute} from '@/lib/constants';
 import type {CimaIncidentSummary, LegalEntity, PersonRef} from '@/lib/ui/api-client';
 import {CIMA_TAB_EMPTY} from '@/lib/ui/cima';
-import {CLOCK_TAG, MATERIALITY_LABEL, OUTER_LIMIT_COPY, SEVERITY_LABEL, clockSentence, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
+import {MATERIALITY_LABEL, OUTER_LIMIT_COPY, SEVERITY_LABEL, clockSentence, clockTag, discoveredCell, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
 import {NOT_SET} from '@/lib/ui/copy';
 import {PanelCard} from '../../../../_components/Cards';
 import {EditDialog} from '../../../../_components/EditDialog';
@@ -45,7 +45,7 @@ export function IncidentsView({entity, incidents, mayRecord, people, now, record
         <Banner
           key={incident.id}
           status="error"
-          title={`${CLOCK_TAG[incident.clock].label}: ${incident.title}`}
+          title={`${clockTag(incident).label}: ${incident.title}`}
           description={`${clockSentence(incident.clock, new Date(incident.deadline), nowDate)} Limit: ${formatInZone(incident.deadline, entity.timeZone)} (${entity.timeZone}).`}
           endContent={<Link href={cimaIncidentRoute(entity.id, incident.id)}>Open incident</Link>}
           collapsible={false}
@@ -59,10 +59,10 @@ export function IncidentsView({entity, incidents, mayRecord, people, now, record
           emptyState={<EmptyState title={CIMA_TAB_EMPTY[CIMA_TAB.incidents].title} description={CIMA_TAB_EMPTY[CIMA_TAB.incidents].description} isCompact />}
           columns={[
             {key: 'title', header: 'Incident', renderCell: (row: CimaIncidentSummary) => <Link href={cimaIncidentRoute(entity.id, row.id)}>{row.title}</Link>},
-            {key: 'discoveredAt', header: `Discovered (${entity.timeZone})`, renderCell: (row: CimaIncidentSummary) => formatInZone(row.discoveredAt, entity.timeZone)},
+            {key: 'discoveredAt', header: `Discovered (${entity.timeZone})`, renderCell: (row: CimaIncidentSummary) => discoveredCell(row, entity.timeZone)},
             {key: 'materiality', header: 'Materiality', renderCell: (row: CimaIncidentSummary) => MATERIALITY_LABEL[row.materiality]},
             {key: 'severity', header: 'Severity', renderCell: (row: CimaIncidentSummary) => SEVERITY_LABEL[row.severity]},
-            {key: 'clock', header: 'Notification', renderCell: (row: CimaIncidentSummary) => <Badge label={CLOCK_TAG[row.clock].label} variant={CLOCK_TAG[row.clock].tone} />},
+            {key: 'clock', header: 'Notification', renderCell: (row: CimaIncidentSummary) => <Badge label={clockTag(row).label} variant={clockTag(row).tone} />},
             {key: 'deadline', header: 'Outer limit', renderCell: (row: CimaIncidentSummary) => formatInZone(row.deadline, entity.timeZone)},
             {key: 'owner', header: 'Owner', renderCell: (row: CimaIncidentSummary) => row.owner?.name ?? NOT_SET},
             {key: 'closedAt', header: 'State', renderCell: (row: CimaIncidentSummary) => <Text color="secondary">{row.closedAt ? 'Closed' : 'Open'}</Text>},

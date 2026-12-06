@@ -27,8 +27,8 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
     },
     {
       entity: {id, action: ENTITY_ACTION.record},
-      afterCommit: async ({db, workspaceId}) =>
-        write?.isAlertRaised && sendIncidentAlert(db, workspaceId, write.id, {email: createEmailPort(), from: process.env[ENV.emailFrom] ?? '', appUrl: process.env[ENV.appPublicUrl] || process.env[ENV.appUrl]}),
+      afterCommit: async ({db, workspaceId, actor: alertActor}) =>
+        write?.isAlertRaised && sendIncidentAlert(db, workspaceId, write.id, alertActor, {email: createEmailPort(), from: process.env[ENV.emailFrom] ?? '', appUrl: process.env[ENV.appPublicUrl] || process.env[ENV.appUrl]}),
     },
   );
 }

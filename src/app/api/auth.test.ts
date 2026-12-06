@@ -130,6 +130,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [93] A CIMA legal entity, its compliance owner being A's Admin.
     const entity = (await api('POST', '/api/cima/entities', {legalName: 'Contoso Trust Ltd', licenceType: 'corporate_services', reportingContactIds: [person.id], complianceOwnerUserId: first.userId})).body.entity;
     const entityRole = (await api('GET', `/api/cima/entities/${entity.id}/roles`)).body.roles[0];
+    // [96] Its application linked to the entity as an asset.
+    const asset = (await api('POST', `/api/cima/entities/${entity.id}/assets`, {appId: app.id, businessFunction: 'Client onboarding'})).body.asset;
     // [100] An incident on it, with a drafted notification.
     const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
     const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
@@ -145,12 +147,10 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       admin: first.userId,
       entity: entity.id,
       entityRole: entityRole.id,
+      asset: asset.id,
       incident: incident.id,
       notification: notification.id,
     };
-    // [96] Its application linked to the entity as an asset.
-    const asset = (await api('POST', `/api/cima/entities/${entity.id}/assets`, {appId: app.id, businessFunction: 'Client onboarding'})).body.asset;
-    a = {app: app.id, person: person.id, dependency: dependency.id, hosting: hosting.id, notice: notice.id, match: notice.matches[0].id, alert: alert.id, apiKey: apiKey.id, admin: first.userId, entity: entity.id, entityRole: entityRole.id, asset: asset.id};
   });
 
   /** A real path for a route template, filled with workspace A's ids. */
@@ -170,9 +170,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{dependencyId}', a.dependency)
       .replace('{hostingId}', a.hosting)
       .replace('{roleId}', a.entityRole)
+      .replace('{assetId}', a.asset)
       .replace('{incidentId}', a.incident)
       .replace('{notificationId}', a.notification)
-      .replace('{assetId}', a.asset)
       .replace('{id}', Object.entries(ids).find(([prefix]) => template.startsWith(prefix))?.[1] ?? newId());
   }
 

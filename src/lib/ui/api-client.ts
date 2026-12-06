@@ -767,63 +767,6 @@ export type LegalEntityInput = {
   complianceOwnerUserId?: string | null;
 };
 export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
-/** [100] A CIMA incident as the list shows it (`CimaIncidentSummary` in the OpenAPI spec). Times are ISO instants. */
-export type CimaIncidentSummary = {
-  id: string;
-  entityId: string;
-  title: string;
-  discoveredAt: string;
-  correctedDiscoveredAt: string | null;
-  deadline: string;
-  severity: IncidentSeverity;
-  materiality: IncidentMateriality;
-  needsUrgentReview: boolean;
-  clock: NotificationClock;
-  owner: PersonRef | null;
-  alertedAt: string | null;
-  closedAt: string | null;
-};
-/** [100] One incident with everything recorded on it (`CimaIncident`). */
-export type CimaIncident = CimaIncidentSummary & {
-  impact: string | null;
-  response: string | null;
-  recovery: string | null;
-  findings: string | null;
-  checks: Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>;
-  affected: {id: string; kind: IncidentAffectedKind; appId: string | null; name: string}[];
-  chronology: {id: string; occurredAt: string; description: string; recordedBy: string; createdAt: string}[];
-  corrections: {id: string; field: string; fromValue: string; toValue: string; reason: string; recordedBy: string; createdAt: string}[];
-  notifications: CimaNotification[];
-  createdAt: string;
-  updatedAt: string;
-};
-export type CimaNotification = {
-  id: string;
-  kind: NotificationKind;
-  status: NotificationStatus;
-  body: string;
-  draftedBy: string;
-  approvedBy: string | null;
-  approvedAt: string | null;
-  sentAt: string | null;
-  sentMethod: NotificationMethod | null;
-  sentRecordedBy: string | null;
-  createdAt: string;
-};
-/** [100] What the incident forms send; times are wall-clock `YYYY-MM-DDTHH:mm` in the entity's time zone. */
-export type CimaIncidentInput = {
-  title?: string;
-  discoveredAt?: string;
-  severity?: IncidentSeverity;
-  materiality?: IncidentMateriality;
-  impact?: string | null;
-  ownerPersonId?: string | null;
-  response?: string | null;
-  recovery?: string | null;
-  findings?: string | null;
-  affected?: {kind: IncidentAffectedKind; name: string}[];
-  checks?: Partial<Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>>;
-};
 /** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
 export type AssetFactsInput = {
   businessFunction: string | null;
@@ -847,6 +790,67 @@ export type EntityAsset = AssetFactsInput & {
 };
 export type AssetOrphan = {app: {id: string; name: string; kind: AppKind; archivedAt: string | null}; reasons: OrphanReason[]};
 export type EntityAssetRegister = {assets: EntityAsset[]; orphans: AssetOrphan[]};
+/** [100] A CIMA incident as the list shows it (`CimaIncidentSummary` in the OpenAPI spec). Times are ISO instants. */
+export type CimaIncidentSummary = {
+  id: string;
+  entityId: string;
+  title: string;
+  discoveredAt: string;
+  correctedDiscoveredAt: string | null;
+  clockStartAt: string;
+  deadline: string;
+  severity: IncidentSeverity;
+  materiality: IncidentMateriality;
+  needsUrgentReview: boolean;
+  clock: NotificationClock;
+  owner: PersonRef | null;
+  alertedAt: string | null;
+  missedAt: string | null;
+  closedAt: string | null;
+};
+/** [100] One incident with everything recorded on it (`CimaIncident`). */
+export type CimaIncident = CimaIncidentSummary & {
+  impact: string | null;
+  response: string | null;
+  recovery: string | null;
+  findings: string | null;
+  checks: Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>;
+  affected: {id: string; kind: IncidentAffectedKind; appId: string | null; name: string}[];
+  chronology: {id: string; occurredAt: string; description: string; recordedBy: string; createdAt: string}[];
+  corrections: {id: string; field: string; fromValue: string; toValue: string; reason: string; recordedBy: string; createdAt: string}[];
+  notifications: CimaNotification[];
+  hasNoOneToAlert: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type CimaNotification = {
+  id: string;
+  kind: NotificationKind;
+  status: NotificationStatus;
+  body: string;
+  draftedBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  sentAt: string | null;
+  sentMethod: NotificationMethod | null;
+  sentRecordedBy: string | null;
+  sentRecordedAt: string | null;
+  createdAt: string;
+};
+/** [100] What the incident forms send; times are wall-clock `YYYY-MM-DDTHH:mm` in the entity's time zone. */
+export type CimaIncidentInput = {
+  title?: string;
+  discoveredAt?: string;
+  severity?: IncidentSeverity;
+  materiality?: IncidentMateriality;
+  impact?: string | null;
+  ownerPersonId?: string | null;
+  response?: string | null;
+  recovery?: string | null;
+  findings?: string | null;
+  affected?: ({kind: IncidentAffectedKind; name: string} | {kind: IncidentAffectedKind; appId: string})[];
+  checks?: Partial<Record<IncidentCheck, {status: IncidentCheckStatus; note: string | null}>>;
+};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};

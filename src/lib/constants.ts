@@ -850,6 +850,15 @@ export const AUDIT_ACTION = {
   /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
   entityRoleGranted: 'cima.role_granted',
   entityRoleRemoved: 'cima.role_removed',
+  /**
+   * [96] A legal entity's asset register changed. The subject is the entity; `to` (or `from` when removed) is the asset's
+   * id. A change's note names the facts changed, an import's note its counts; never a name, an email or a value typed.
+   */
+  entityAssetLinked: 'cima.asset_linked',
+  entityAssetChanged: 'cima.asset_changed',
+  entityAssetRemoved: 'cima.asset_removed',
+  entityAssetEvidenceAdded: 'cima.asset_evidence_added',
+  entityAssetsImported: 'cima.assets_imported',
   /** [100] A CIMA incident was recorded, changed (the note names the fields, never their values), reclassified (from/to: materiality), or closed. */
   incidentRecorded: 'cima.incident_recorded',
   incidentChanged: 'cima.incident_changed',
@@ -865,15 +874,6 @@ export const AUDIT_ACTION = {
   notificationExported: 'cima.notification_exported',
   notificationApproved: 'cima.notification_approved',
   notificationSent: 'cima.notification_sent',
-  /**
-   * [96] A legal entity's asset register changed. The subject is the entity; `to` (or `from` when removed) is the asset's
-   * id. A change's note names the facts changed, an import's note its counts; never a name, an email or a value typed.
-   */
-  entityAssetLinked: 'cima.asset_linked',
-  entityAssetChanged: 'cima.asset_changed',
-  entityAssetRemoved: 'cima.asset_removed',
-  entityAssetEvidenceAdded: 'cima.asset_evidence_added',
-  entityAssetsImported: 'cima.assets_imported',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1585,10 +1585,10 @@ export const RESOURCE_KIND = {
   /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
-  /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
-  cimaIncident: 'cima_incident',
   /** [96] A legal entity's asset: an application of the register linked to it, with its CIMA facts. */
   entityAsset: 'entity_asset',
+  /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
+  cimaIncident: 'cima_incident',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2236,6 +2236,68 @@ export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): s
   return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
 }
 
+// [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts
+/** Where an asset is in its life. Null until someone records it, and then it shows as a gap. */
+export const ASSET_LIFECYCLE = {planned: 'planned', inUse: 'in_use', retiring: 'retiring', retired: 'retired'} as const;
+export const ASSET_LIFECYCLES = Object.values(ASSET_LIFECYCLE);
+export type AssetLifecycle = (typeof ASSET_LIFECYCLES)[number];
+/** How sensitive the data an asset holds is. Null until someone records it, and then it shows as a gap. */
+export const DATA_CLASSIFICATION = {public: 'public', internal: 'internal', confidential: 'confidential', restricted: 'restricted'} as const;
+export const DATA_CLASSIFICATIONS = Object.values(DATA_CLASSIFICATION);
+export type DataClassification = (typeof DATA_CLASSIFICATIONS)[number];
+/** Longest recovery objective (RTO or RPO) that can be recorded, in hours: a year. */
+export const RECOVERY_HOURS_MAX = 8760;
+export const BUSINESS_FUNCTION_MAX_LENGTH = 200;
+export const INVENTORY_TEXT_MAX_LENGTH = 200;
+/** An inventory or evidence link. */
+export const ASSET_LINK_MAX_LENGTH = 500;
+export const EVIDENCE_LABEL_MAX_LENGTH = 200;
+/** Most evidence links one asset keeps. */
+export const ASSET_EVIDENCE_MAX = 20;
+/** What an asset still lacks. Each is shown as a gap; nothing unknown is shown as done. */
+export const ASSET_GAP = {
+  /** Its criticality is not recorded, so whether it needs recovery objectives is unknown. */
+  criticality: 'criticality',
+  /** Its owner has left People. */
+  owner: 'owner',
+  /** A critical asset without both an RTO and an RPO. */
+  recoveryObjective: 'recovery_objective',
+  /** Its lifecycle stage is not recorded. */
+  lifecycle: 'lifecycle',
+  /** Its data classification is not recorded. */
+  dataClassification: 'data_classification',
+  /** The business function it serves is not recorded. */
+  businessFunction: 'business_function',
+  /** No date of its last review is recorded. */
+  lastReview: 'last_review',
+} as const;
+export const ASSET_GAPS = Object.values(ASSET_GAP);
+export type AssetGap = (typeof ASSET_GAPS)[number];
+/** Why an item of the register is listed as an orphan on the Assets tab. */
+export const ORPHAN_REASON = {
+  noOwner: 'no_owner',
+  noEntity: 'no_entity',
+  archivedRelationship: 'archived_relationship',
+} as const;
+export const ORPHAN_REASONS = Object.values(ORPHAN_REASON);
+export type OrphanReason = (typeof ORPHAN_REASONS)[number];
+/** The asset CSV: the application columns, then these CIMA columns (all optional). */
+export const ASSET_CSV_COLUMN = {
+  businessFunction: 'business_function',
+  lifecycle: 'lifecycle',
+  dataClassification: 'data_classification',
+  rtoHours: 'rto_hours',
+  rpoHours: 'rpo_hours',
+  lastReviewedOn: 'last_reviewed_on',
+  inventorySystem: 'inventory_system',
+  inventoryRef: 'inventory_ref',
+  inventoryUrl: 'inventory_url',
+} as const;
+export const ASSET_CSV_ONLY_COLUMNS = Object.values(ASSET_CSV_COLUMN);
+export const ASSET_CSV_COLUMNS = [...APP_CSV_COLUMNS, ...ASSET_CSV_ONLY_COLUMNS];
+/** `?accept=2,5,9`: the lines of the file the person accepted; only valid rows among them are saved. */
+export const ASSET_IMPORT_ACCEPT_SEPARATOR = ',';
+
 // [100] CIMA incidents and regulator notification (spec F09; R1v2 §8, R2 §7.2.4 and §16)
 /** How serious the incident is, by the entity's own incident management framework (R1v2 8.2). Unknown until someone classifies it. */
 export const CIMA_INCIDENT_SEVERITY = {low: 'low', medium: 'medium', high: 'high', critical: 'critical', unknown: 'unknown'} as const;
@@ -2324,64 +2386,3 @@ export const TEXT_CONTENT_TYPE = 'text/plain; charset=utf-8';
 /** [100] The dialogs on one incident's page. */
 export const CIMA_INCIDENT_DIALOG = {details: 'details', checks: 'checks', chronology: 'chronology', correction: 'correction', close: 'close'} as const;
 export type CimaIncidentDialog = (typeof CIMA_INCIDENT_DIALOG)[keyof typeof CIMA_INCIDENT_DIALOG];
-// [96] CIMA asset register (spec F02, T02, S03): the register's applications linked to a legal entity, with their CIMA facts
-/** Where an asset is in its life. Null until someone records it, and then it shows as a gap. */
-export const ASSET_LIFECYCLE = {planned: 'planned', inUse: 'in_use', retiring: 'retiring', retired: 'retired'} as const;
-export const ASSET_LIFECYCLES = Object.values(ASSET_LIFECYCLE);
-export type AssetLifecycle = (typeof ASSET_LIFECYCLES)[number];
-/** How sensitive the data an asset holds is. Null until someone records it, and then it shows as a gap. */
-export const DATA_CLASSIFICATION = {public: 'public', internal: 'internal', confidential: 'confidential', restricted: 'restricted'} as const;
-export const DATA_CLASSIFICATIONS = Object.values(DATA_CLASSIFICATION);
-export type DataClassification = (typeof DATA_CLASSIFICATIONS)[number];
-/** Longest recovery objective (RTO or RPO) that can be recorded, in hours: a year. */
-export const RECOVERY_HOURS_MAX = 8760;
-export const BUSINESS_FUNCTION_MAX_LENGTH = 200;
-export const INVENTORY_TEXT_MAX_LENGTH = 200;
-/** An inventory or evidence link. */
-export const ASSET_LINK_MAX_LENGTH = 500;
-export const EVIDENCE_LABEL_MAX_LENGTH = 200;
-/** Most evidence links one asset keeps. */
-export const ASSET_EVIDENCE_MAX = 20;
-/** What an asset still lacks. Each is shown as a gap; nothing unknown is shown as done. */
-export const ASSET_GAP = {
-  /** Its criticality is not recorded, so whether it needs recovery objectives is unknown. */
-  criticality: 'criticality',
-  /** Its owner has left People. */
-  owner: 'owner',
-  /** A critical asset without both an RTO and an RPO. */
-  recoveryObjective: 'recovery_objective',
-  /** Its lifecycle stage is not recorded. */
-  lifecycle: 'lifecycle',
-  /** Its data classification is not recorded. */
-  dataClassification: 'data_classification',
-  /** The business function it serves is not recorded. */
-  businessFunction: 'business_function',
-  /** No date of its last review is recorded. */
-  lastReview: 'last_review',
-} as const;
-export const ASSET_GAPS = Object.values(ASSET_GAP);
-export type AssetGap = (typeof ASSET_GAPS)[number];
-/** Why an item of the register is listed as an orphan on the Assets tab. */
-export const ORPHAN_REASON = {
-  noOwner: 'no_owner',
-  noEntity: 'no_entity',
-  archivedRelationship: 'archived_relationship',
-} as const;
-export const ORPHAN_REASONS = Object.values(ORPHAN_REASON);
-export type OrphanReason = (typeof ORPHAN_REASONS)[number];
-/** The asset CSV: the application columns, then these CIMA columns (all optional). */
-export const ASSET_CSV_COLUMN = {
-  businessFunction: 'business_function',
-  lifecycle: 'lifecycle',
-  dataClassification: 'data_classification',
-  rtoHours: 'rto_hours',
-  rpoHours: 'rpo_hours',
-  lastReviewedOn: 'last_reviewed_on',
-  inventorySystem: 'inventory_system',
-  inventoryRef: 'inventory_ref',
-  inventoryUrl: 'inventory_url',
-} as const;
-export const ASSET_CSV_ONLY_COLUMNS = Object.values(ASSET_CSV_COLUMN);
-export const ASSET_CSV_COLUMNS = [...APP_CSV_COLUMNS, ...ASSET_CSV_ONLY_COLUMNS];
-/** `?accept=2,5,9`: the lines of the file the person accepted; only valid rows among them are saved. */
-export const ASSET_IMPORT_ACCEPT_SEPARATOR = ',';

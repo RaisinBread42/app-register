@@ -38,6 +38,8 @@ import {
   type NotificationKind,
   type NotificationMethod,
   type NotificationStatus,
+  CIMA_INCIDENT_MATERIALITY,
+  NOTIFIABLE_MATERIALITIES,
 } from '@/lib/constants';
 import {clockStart, isCheckResolved, isNotifiable, needsUrgentReview, notificationClock, notificationDeadline} from '@/lib/cima-incidents';
 import {instantFromLocal, localDateTimeIn} from '@/lib/contract-dates';
@@ -59,7 +61,7 @@ import {
 } from '@/lib/db/schema';
 import type {EmailPort} from '@/lib/email';
 import {MATERIALITY_LABEL, SEVERITY_LABEL} from '@/lib/ui/cima-incidents';
-import {actorColumns, type Actor} from './actor';
+import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller, type NamedRef} from './legal-entities';
 import {atMost, isPlainObject, optionalLine, optionalText, requiredText} from './validation';
@@ -86,6 +88,8 @@ export type NotificationView = {
   sentAt: Date | null;
   sentMethod: NotificationMethod | null;
   sentRecordedBy: string | null;
+  /** When the send was recorded in App Register (the sent time is what the person said). */
+  sentRecordedAt: Date | null;
   createdAt: Date;
 };
 
@@ -95,8 +99,11 @@ export type IncidentSummary = {
   title: string;
   /** The original discovery time: kept as first recorded. */
   discoveredAt: Date;
+  /** The earliest discovery time any correction gave. */
   correctedDiscoveredAt: Date | null;
-  /** The notification deadline: 72 hours after the earlier of the two (R1v2 8.1). */
+  /** When the clock started: the earliest of the original and every correction. */
+  clockStartAt: Date;
+  /** The notification deadline: 72 hours after the clock started (R1v2 8.1). */
   deadline: Date;
   severity: IncidentSeverity;
   materiality: IncidentMateriality;
@@ -104,6 +111,8 @@ export type IncidentSummary = {
   clock: NotificationClock;
   owner: NamedRef | null;
   alertedAt: Date | null;
+  /** Set when it was reclassified not material after the limit had passed with nothing sent: it stays overdue. */
+  missedAt: Date | null;
   closedAt: Date | null;
 };
 
@@ -117,6 +126,8 @@ export type IncidentView = IncidentSummary & {
   chronology: ChronologyView[];
   corrections: CorrectionView[];
   notifications: NotificationView[];
+  /** It should have alerted (material or potentially material), but no compliance owner holds a role to email. */
+  hasNoOneToAlert: boolean;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -158,13 +169,12 @@ function title(value: unknown): string {
 }
 
 /**
- * A time from the API: a wall-clock `YYYY-MM-DDTHH:mm` in the entity's time zone, or an ISO instant with its offset.
- * Never in the future: an incident cannot be found, or something happen, after now.
+ * A time from the API: only a wall-clock `YYYY-MM-DDTHH:mm` on the entity's clock (no offset, no Z), a real date and
+ * time. Never in the future: an incident cannot be found, or something happen, after now.
  */
 function pastInstant(value: unknown, label: string, timeZone: string, now: Date): Date {
-  const text = requiredText(value, label);
-  const instant = /(Z|[+-]\d{2}:\d{2})$/.test(text) ? new Date(text) : instantFromLocal(text, timeZone);
-  if (!instant || Number.isNaN(instant.getTime())) {
+  const instant = instantFromLocal(requiredText(value, label), timeZone);
+  if (!instant) {
     throw new ValidationError(`${label[0].toUpperCase()}${label.slice(1)} must be a date and time, such as 2026-12-01T10:00 (${timeZone})`);
   }
   if (instant > now) {
@@ -272,10 +282,10 @@ async function affectedItems(tx: AppDatabase, workspaceId: string, value: unknow
   });
 }
 
-async function replaceAffected(tx: AppDatabase, workspaceId: string, incidentId: string, items: AffectedInput[]): Promise<void> {
-  await tx.delete(cimaIncidentAffected).where(eq(cimaIncidentAffected.incidentId, incidentId));
+async function replaceAffected(tx: AppDatabase, workspaceId: string, incident: Pick<IncidentRow, 'id' | 'entityId'>, items: AffectedInput[]): Promise<void> {
+  await tx.delete(cimaIncidentAffected).where(eq(cimaIncidentAffected.incidentId, incident.id));
   if (items.length > 0) {
-    await tx.insert(cimaIncidentAffected).values(items.map((item) => ({id: newId(), workspaceId, incidentId, ...item})));
+    await tx.insert(cimaIncidentAffected).values(items.map((item) => ({id: newId(), workspaceId, incidentId: incident.id, entityId: incident.entityId, ...item})));
   }
 }
 
@@ -305,16 +315,11 @@ function checkColumns(value: unknown, row: IncidentRow | null): Partial<Incident
 }
 
 /**
- * A classification to material or potentially material raises the immediate alert, once: `alertedAt` is set and an
- * audit event recorded. Whoever sends the email does it after the change commits (`sendIncidentAlert`).
+ * Whether the change raises the immediate alert: it is now material or potentially material and no alert has gone yet.
+ * The email goes after the change commits (`sendIncidentAlert`), and only a sent email sets `alertedAt`.
  */
-async function alertIfNotifiable(tx: AppDatabase, workspaceId: string, row: Pick<IncidentRow, 'id' | 'alertedAt'>, materiality: IncidentMateriality, actor: Actor, now: Date): Promise<boolean> {
-  if (row.alertedAt || !isNotifiable(materiality)) {
-    return false;
-  }
-  await tx.update(cimaIncidents).set({alertedAt: now}).where(eq(cimaIncidents.id, row.id));
-  await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.incidentAlerted, subjectKind: AUDIT_SUBJECT.cimaIncident, subjectId: row.id, toValue: materiality}, actor, now);
-  return true;
+function isAlertDue(row: Pick<IncidentRow, 'alertedAt' | 'closedAt'>, materiality: IncidentMateriality): boolean {
+  return !row.alertedAt && !row.closedAt && isNotifiable(materiality);
 }
 
 /** A write's answer: the incident's id, and whether it raised the immediate alert. */
@@ -346,9 +351,9 @@ export async function recordIncident(db: AppDatabase, workspaceId: string, entit
     };
     const affected = input.affected === undefined ? [] : await affectedItems(tx, workspaceId, input.affected);
     const [row] = await tx.insert(cimaIncidents).values(values).returning();
-    await replaceAffected(tx, workspaceId, id, affected);
+    await replaceAffected(tx, workspaceId, row, affected);
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.incidentRecorded, subjectKind: AUDIT_SUBJECT.cimaIncident, subjectId: id, toValue: row.materiality}, actor, now);
-    return {id, isAlertRaised: await alertIfNotifiable(tx, workspaceId, row, row.materiality, actor, now)};
+    return {id, isAlertRaised: isAlertDue(row, row.materiality)};
   });
 }
 
@@ -378,14 +383,19 @@ export async function updateIncident(
     if (input.title !== undefined) changes.title = title(input.title);
     if (input.severity !== undefined) changes.severity = oneOf(input.severity, CIMA_INCIDENT_SEVERITIES, 'Severity');
     if (input.materiality !== undefined) changes.materiality = oneOf(input.materiality, CIMA_INCIDENT_MATERIALITIES, 'Materiality');
-    if (input.ownerPersonId !== undefined) changes.ownerPersonId = await ownerId(tx, workspaceId, input.ownerPersonId);
+    // The owner as already recorded is kept as it is, even if they have since left.
+    if (input.ownerPersonId !== undefined && input.ownerPersonId !== row.ownerPersonId) changes.ownerPersonId = await ownerId(tx, workspaceId, input.ownerPersonId);
     for (const field of TEXT_FIELDS) {
       if (input[field] !== undefined) changes[field] = longText(input[field], field);
     }
     if (input.checks !== undefined) Object.assign(changes, checkColumns(input.checks, row));
     const changed = (Object.keys(changes) as (keyof IncidentRow)[]).filter((key) => changes[key] !== row[key]);
+    if (changes.materiality === CIMA_INCIDENT_MATERIALITY.notMaterial && !row.missedAt && (await clockOf(tx, workspaceId, row, now)) === NOTIFICATION_CLOCK.overdue) {
+      // The limit passed with nothing sent while it counted as notifiable: reclassifying it does not erase the miss.
+      changes.missedAt = now;
+    }
     if (input.affected !== undefined) {
-      await replaceAffected(tx, workspaceId, row.id, await affectedItems(tx, workspaceId, input.affected));
+      await replaceAffected(tx, workspaceId, row, await affectedItems(tx, workspaceId, input.affected));
       changed.push('affected' as keyof IncidentRow);
     }
     if (changed.length === 0) {
@@ -399,7 +409,7 @@ export async function updateIncident(
     if (changes.materiality && changes.materiality !== row.materiality) {
       await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.incidentClassified, subjectKind: AUDIT_SUBJECT.cimaIncident, subjectId: row.id, fromValue: row.materiality, toValue: changes.materiality}, actor, now);
     }
-    return {id: row.id, isAlertRaised: await alertIfNotifiable(tx, workspaceId, row, changes.materiality ?? row.materiality, actor, now)};
+    return {id: row.id, isAlertRaised: isAlertDue(row, changes.materiality ?? row.materiality)};
   });
 }
 
@@ -413,6 +423,7 @@ export async function addChronology(db: AppDatabase, workspaceId: string, entity
       id: newId(),
       workspaceId,
       incidentId: row.id,
+      entityId: row.entityId,
       occurredAt: pastInstant(input.occurredAt, 'time', entity.timeZone, now),
       description: atMost(requiredText(input.description, 'description'), CIMA_INCIDENT_TEXT_MAX_LENGTH, 'description'),
       recordedBy: actor.name,
@@ -426,19 +437,22 @@ export async function addChronology(db: AppDatabase, workspaceId: string, entity
 
 /**
  * Corrects the discovery time (AC5): the original stays as recorded, and the correction is appended with who made it
- * and why. The clock runs from the earlier of the two, so a correction can bring the deadline forward but never later.
+ * and why. The clock runs from the earliest of the original and every correction ever made, so a correction can bring
+ * the deadline forward but never later. A closed incident takes no correction.
  */
 export async function correctDiscovery(db: AppDatabase, workspaceId: string, entityId: string, incidentId: string, input: Record<string, unknown>, actor: Actor, caller: EntityCaller, now = new Date()): Promise<IncidentWrite> {
   return db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const row = await lockedIncident(tx, workspaceId, entityId, incidentId);
+    assertOpen(row);
     const reason = atMost(requiredText(input.reason, 'reason'), CIMA_INCIDENT_REASON_MAX_LENGTH, 'reason');
     const corrected = pastInstant(input.discoveredAt, 'discovery time', entity.timeZone, now);
-    const before = row.correctedDiscoveredAt ?? row.discoveredAt;
+    const before = clockStart(row.discoveredAt, row.correctedDiscoveredAt);
     await tx.insert(cimaIncidentCorrections).values({
       id: newId(),
       workspaceId,
       incidentId: row.id,
+      entityId: row.entityId,
       field: CIMA_INCIDENT_CORRECTION_FIELD.discoveredAt,
       fromValue: before.toISOString(),
       toValue: corrected.toISOString(),
@@ -447,7 +461,9 @@ export async function correctDiscovery(db: AppDatabase, workspaceId: string, ent
       recordedByUserId: actor.userId ?? null,
       createdAt: now,
     });
-    await tx.update(cimaIncidents).set({correctedDiscoveredAt: corrected, updatedAt: now}).where(eq(cimaIncidents.id, row.id));
+    // Only the earliest correction ever made is kept on the incident: a later one never buys time back.
+    const earliest = row.correctedDiscoveredAt && row.correctedDiscoveredAt < corrected ? row.correctedDiscoveredAt : corrected;
+    await tx.update(cimaIncidents).set({correctedDiscoveredAt: earliest, updatedAt: now}).where(eq(cimaIncidents.id, row.id));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.incidentCorrected, subjectKind: AUDIT_SUBJECT.cimaIncident, subjectId: row.id, note: CIMA_INCIDENT_CORRECTION_FIELD.discoveredAt}, actor, now);
     return {id: row.id, isAlertRaised: false};
   });
@@ -513,9 +529,10 @@ export async function draftNotification(db: AppDatabase, workspaceId: string, en
   return db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const row = await lockedIncident(tx, workspaceId, entityId, incidentId);
+    assertOpen(row);
     const affected = await tx.select().from(cimaIncidentAffected).where(eq(cimaIncidentAffected.incidentId, row.id)).orderBy(asc(cimaIncidentAffected.name));
     const id = newId();
-    await tx.insert(cimaIncidentNotifications).values({id, workspaceId, incidentId: row.id, kind, body: draftBody(kind, entity, row, affected), draftedBy: actor.name, draftedByUserId: actor.userId ?? null, createdAt: now, updatedAt: now});
+    await tx.insert(cimaIncidentNotifications).values({id, workspaceId, incidentId: row.id, entityId: row.entityId, kind, body: draftBody(kind, entity, row, affected), draftedBy: actor.name, draftedByUserId: actor.userId ?? null, createdAt: now, updatedAt: now});
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.notificationDrafted, subjectKind: AUDIT_SUBJECT.incidentNotification, subjectId: id, toValue: kind}, actor, now);
     return {id: row.id, isAlertRaised: false};
   });
@@ -553,6 +570,7 @@ export async function approveNotification(
   return db.transaction(async (tx) => {
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.approve);
     const incident = await lockedIncident(tx, workspaceId, entityId, incidentId);
+    assertOpen(incident);
     const row = await lockedNotification(tx, workspaceId, incident.id, notificationId);
     if (row.status === NOTIFICATION_STATUS.draft) {
       await tx
@@ -566,8 +584,9 @@ export async function approveNotification(
 }
 
 /**
- * Records that a person sent an approved notification outside App Register (AC4): when and how. A draft cannot be
- * recorded as sent; once recorded it is not changed.
+ * A person (never an API key or an agent) records that they sent an approved notification outside App Register (AC4):
+ * when and how. A draft cannot be recorded as sent, nor a time before the clock started; a time before the approval in
+ * App Register is kept and shown as such. Once recorded it is not changed; when it was recorded is kept too.
  */
 export async function recordNotificationSent(
   db: AppDatabase,
@@ -580,9 +599,13 @@ export async function recordNotificationSent(
   caller: EntityCaller,
   now = new Date(),
 ): Promise<IncidentWrite> {
+  if (!actor.userId) {
+    throw new ForbiddenError('Only a person signed in to App Register can record a notification as sent, not an API key');
+  }
   return db.transaction(async (tx) => {
     const entity = await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
     const incident = await lockedIncident(tx, workspaceId, entityId, incidentId);
+    assertOpen(incident);
     const row = await lockedNotification(tx, workspaceId, incident.id, notificationId);
     if (row.status === NOTIFICATION_STATUS.draft) {
       throw new ValidationError('A person must approve this notification before it is recorded as sent');
@@ -591,10 +614,13 @@ export async function recordNotificationSent(
       throw new ValidationError('This notification is already recorded as sent');
     }
     const sentAt = pastInstant(input.sentAt, 'sent time', entity.timeZone, now);
+    if (sentAt < clockStart(incident.discoveredAt, incident.correctedDiscoveredAt)) {
+      throw new ValidationError('The sent time cannot be before the incident was discovered');
+    }
     const method = oneOf(input.method, NOTIFICATION_METHODS, 'Method');
     await tx
       .update(cimaIncidentNotifications)
-      .set({status: NOTIFICATION_STATUS.sent, sentAt, sentMethod: method, sentRecordedBy: actor.name, sentRecordedByUserId: actor.userId ?? null, updatedAt: now})
+      .set({status: NOTIFICATION_STATUS.sent, sentAt, sentMethod: method, sentRecordedBy: actor.name, sentRecordedByUserId: actor.userId, sentRecordedAt: now, updatedAt: now})
       .where(eq(cimaIncidentNotifications.id, row.id));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.notificationSent, subjectKind: AUDIT_SUBJECT.incidentNotification, subjectId: row.id, toValue: method}, actor, now);
     return {id: incident.id, isAlertRaised: false};
@@ -662,16 +688,24 @@ async function summaries(db: AppDatabase, workspaceId: string, rows: IncidentRow
       title: row.title,
       discoveredAt: row.discoveredAt,
       correctedDiscoveredAt: row.correctedDiscoveredAt,
+      clockStartAt: clockStart(row.discoveredAt, row.correctedDiscoveredAt),
       deadline,
       severity: row.severity,
       materiality: row.materiality,
       needsUrgentReview: needsUrgentReview(row.severity, row.materiality),
-      clock: notificationClock({materiality: row.materiality, deadline, initialSentAt: sent.get(row.id) ?? null}, now),
+      clock: notificationClock({materiality: row.materiality, deadline, initialSentAt: sent.get(row.id) ?? null, missedAt: row.missedAt}, now),
       owner: owners.find((owner) => owner.id === row.ownerPersonId) ?? null,
       alertedAt: row.alertedAt,
+      missedAt: row.missedAt,
       closedAt: row.closedAt,
     };
   });
+}
+
+/** Where one incident stands on the clock now, inside a write. */
+async function clockOf(tx: AppDatabase, workspaceId: string, row: IncidentRow, now: Date): Promise<NotificationClock> {
+  const [summary] = await summaries(tx, workspaceId, [row], now);
+  return summary.clock;
 }
 
 /** Most urgent first: by where each stands on the clock, then the nearest deadline. */
@@ -699,12 +733,13 @@ export async function getIncident(db: AppDatabase, workspaceId: string, incident
   if (!row) {
     throw new NotFoundError(INCIDENT_NOT_FOUND);
   }
-  const [[summary], affected, chronology, corrections, notifications] = await Promise.all([
+  const [[summary], affected, chronology, corrections, notifications, owners] = await Promise.all([
     summaries(db, workspaceId, [row], now),
     db.select().from(cimaIncidentAffected).where(eq(cimaIncidentAffected.incidentId, row.id)).orderBy(asc(cimaIncidentAffected.kind), asc(cimaIncidentAffected.name)),
     db.select().from(cimaIncidentChronology).where(eq(cimaIncidentChronology.incidentId, row.id)).orderBy(asc(cimaIncidentChronology.occurredAt), asc(cimaIncidentChronology.createdAt)),
     db.select().from(cimaIncidentCorrections).where(eq(cimaIncidentCorrections.incidentId, row.id)).orderBy(asc(cimaIncidentCorrections.createdAt)),
     db.select().from(cimaIncidentNotifications).where(eq(cimaIncidentNotifications.incidentId, row.id)).orderBy(asc(cimaIncidentNotifications.createdAt)),
+    complianceOwnerEmails(db, row.entityId),
   ]);
   return {
     ...summary,
@@ -718,7 +753,7 @@ export async function getIncident(db: AppDatabase, workspaceId: string, incident
     affected: affected.map(({id, kind, appId, name}) => ({id, kind, appId, name})),
     chronology: chronology.map(({id, occurredAt, description, recordedBy, createdAt}) => ({id, occurredAt, description, recordedBy, createdAt})),
     corrections: corrections.map(({id, field, fromValue, toValue, reason, recordedBy, createdAt}) => ({id, field, fromValue, toValue, reason, recordedBy, createdAt})),
-    notifications: notifications.map(({id, kind, status, body, draftedBy, approvedBy, approvedAt, sentAt, sentMethod, sentRecordedBy, createdAt}) => ({
+    notifications: notifications.map(({id, kind, status, body, draftedBy, approvedBy, approvedAt, sentAt, sentMethod, sentRecordedBy, sentRecordedAt, createdAt}) => ({
       id,
       kind,
       status,
@@ -729,47 +764,81 @@ export async function getIncident(db: AppDatabase, workspaceId: string, incident
       sentAt,
       sentMethod,
       sentRecordedBy,
+      sentRecordedAt,
       createdAt,
     })),
+    hasNoOneToAlert: isNotifiable(row.materiality) && !row.alertedAt && owners.length === 0,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
 }
 
+/** The emails of the people holding the compliance owner role on the entity who are still members of its workspace. */
+async function complianceOwnerEmails(db: AppDatabase, entityId: string): Promise<string[]> {
+  const rows = await db
+    .select({email: users.email})
+    .from(legalEntityRoles)
+    .innerJoin(memberships, and(eq(memberships.workspaceId, legalEntityRoles.workspaceId), eq(memberships.userId, legalEntityRoles.userId)))
+    .innerJoin(users, eq(users.id, legalEntityRoles.userId))
+    .where(and(eq(legalEntityRoles.entityId, entityId), eq(legalEntityRoles.role, ENTITY_ROLE.complianceOwner), isNull(legalEntityRoles.removedAt)));
+  return rows.map((row) => row.email);
+}
+
 /**
- * The immediate alert's email (C7: the existing email port, the sink until a provider is set up), sent once the change
+ * The immediate alert's email (C7: the existing email port, the sink until a provider is set up), sent after the change
  * has committed to the entity's compliance owners. It names the entity and the deadline and links to the incident;
- * it never carries the incident's own text, which may hold personal data.
+ * it never carries the incident's own text, which may hold personal data. Only once the email has gone is `alertedAt`
+ * set and the alert recorded, so a failed send is tried again on the next run (`sendDueIncidentAlerts`). With no
+ * compliance owner, nothing is sent and the incident says no one was alerted. Answers how many people were emailed.
  */
-export async function sendIncidentAlert(db: AppDatabase, workspaceId: string, incidentId: string, options: {email: EmailPort; from: string; appUrl?: string}): Promise<number> {
+export async function sendIncidentAlert(db: AppDatabase, workspaceId: string, incidentId: string, actor: Actor, options: {email: EmailPort; from: string; appUrl?: string}, now = new Date()): Promise<number> {
   const [row] = await db
     .select({incident: cimaIncidents, legalName: legalEntities.legalName, timeZone: legalEntities.timeZone})
     .from(cimaIncidents)
     .innerJoin(legalEntities, eq(legalEntities.id, cimaIncidents.entityId))
     .where(and(eq(cimaIncidents.workspaceId, workspaceId), eq(cimaIncidents.id, incidentId)));
-  if (!row) {
+  if (!row || !isAlertDue(row.incident, row.incident.materiality)) {
     return 0;
   }
-  const owners = await db
-    .select({email: users.email})
-    .from(legalEntityRoles)
-    .innerJoin(memberships, and(eq(memberships.workspaceId, legalEntityRoles.workspaceId), eq(memberships.userId, legalEntityRoles.userId)))
-    .innerJoin(users, eq(users.id, legalEntityRoles.userId))
-    .where(and(eq(legalEntityRoles.entityId, row.incident.entityId), eq(legalEntityRoles.role, ENTITY_ROLE.complianceOwner), isNull(legalEntityRoles.removedAt)));
+  const owners = await complianceOwnerEmails(db, row.incident.entityId);
   if (owners.length === 0) {
     return 0;
   }
   const deadline = notificationDeadline(row.incident.discoveredAt, row.incident.correctedDiscoveredAt);
   const link = options.appUrl ? `${options.appUrl}${cimaIncidentRoute(row.incident.entityId, row.incident.id)}` : cimaIncidentRoute(row.incident.entityId, row.incident.id);
+  const materiality = MATERIALITY_LABEL[row.incident.materiality].toLowerCase();
   await options.email.send({
     from: options.from,
-    to: owners.map((owner) => owner.email),
-    subject: `Notify CIMA now: an incident at ${row.legalName} was classified ${MATERIALITY_LABEL[row.incident.materiality].toLowerCase()}`,
+    to: owners,
+    subject: `Notify CIMA now: an incident at ${row.legalName} was classified ${materiality}`,
     text: [
-      `An incident at ${row.legalName} was classified ${MATERIALITY_LABEL[row.incident.materiality].toLowerCase()}.`,
+      `An incident at ${row.legalName} was classified ${materiality}.`,
       `CIMA expects written notification immediately. 72 hours from discovery is the outer limit, not a waiting period: ${entityTime(deadline, row.timeZone)}.`,
       `Review the draft, approve it and send it yourself: ${link}`,
     ].join('\n\n'),
   });
+  await db.transaction(async (tx) => {
+    const [marked] = await tx
+      .update(cimaIncidents)
+      .set({alertedAt: now})
+      .where(and(eq(cimaIncidents.id, row.incident.id), isNull(cimaIncidents.alertedAt)))
+      .returning({id: cimaIncidents.id});
+    if (marked) {
+      await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.incidentAlerted, subjectKind: AUDIT_SUBJECT.cimaIncident, subjectId: row.incident.id, toValue: row.incident.materiality}, actor, now);
+    }
+  });
   return owners.length;
+}
+
+/** Retries every alert still due in the workspace (a send that failed, or one never tried); a failure is left for the next run. */
+export async function sendDueIncidentAlerts(db: AppDatabase, workspaceId: string, options: {email: EmailPort; from: string; appUrl?: string}, now = new Date()): Promise<number> {
+  const due = await db
+    .select({id: cimaIncidents.id})
+    .from(cimaIncidents)
+    .where(and(eq(cimaIncidents.workspaceId, workspaceId), isNull(cimaIncidents.alertedAt), isNull(cimaIncidents.closedAt), inArray(cimaIncidents.materiality, NOTIFIABLE_MATERIALITIES)));
+  let sent = 0;
+  for (const {id} of due) {
+    sent += await sendIncidentAlert(db, workspaceId, id, SYSTEM_ACTOR, options, now).catch(() => 0);
+  }
+  return sent;
 }

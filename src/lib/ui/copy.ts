@@ -195,6 +195,11 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.entityArchived]: "archived the legal entity",
   [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
   [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
+  [AUDIT_ACTION.entityAssetLinked]: "linked an asset to",
+  [AUDIT_ACTION.entityAssetChanged]: "changed an asset of",
+  [AUDIT_ACTION.entityAssetRemoved]: "removed an asset from",
+  [AUDIT_ACTION.entityAssetEvidenceAdded]: "added evidence to an asset of",
+  [AUDIT_ACTION.entityAssetsImported]: "imported assets into",
   [AUDIT_ACTION.incidentRecorded]: "recorded an incident on",
   [AUDIT_ACTION.incidentChanged]: "changed an incident on",
   [AUDIT_ACTION.incidentClassified]: "classified an incident on",
@@ -206,11 +211,6 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.notificationExported]: "exported a CIMA notification for",
   [AUDIT_ACTION.notificationApproved]: "approved a CIMA notification for",
   [AUDIT_ACTION.notificationSent]: "recorded a CIMA notification as sent for",
-  [AUDIT_ACTION.entityAssetLinked]: "linked an asset to",
-  [AUDIT_ACTION.entityAssetChanged]: "changed an asset of",
-  [AUDIT_ACTION.entityAssetRemoved]: "removed an asset from",
-  [AUDIT_ACTION.entityAssetEvidenceAdded]: "added evidence to an asset of",
-  [AUDIT_ACTION.entityAssetsImported]: "imported assets into",
 };
 
 /** [34] What was decided at a cancellation deadline. */

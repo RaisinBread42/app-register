@@ -9,7 +9,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {CIMA_TAB, ENTITY_ACTION, MEMBER_ROLE, cimaEntityRoute, cimaIncidentRoute, mayOnEntity} from '@/lib/constants';
 import type {CimaIncidentSummary, LegalEntity} from '@/lib/ui/api-client';
 import {profileGaps} from '@/lib/ui/cima';
-import {CLOCK_TAG, clockSentence, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
+import {clockSentence, clockTag, formatInZone, incidentsNeedingAttention} from '@/lib/ui/cima-incidents';
 import {useCurrentUser} from '../../../_components/current-user';
 import {CimaEmptyTab} from './CimaEmptyTab';
 
@@ -30,7 +30,7 @@ export function EntityOverview({entity, incidents, now}: {entity: LegalEntity; i
         <Banner
           key={incident.id}
           status="error"
-          title={`${CLOCK_TAG[incident.clock].label}: regulator notification for ${incident.title}`}
+          title={`${clockTag(incident).label}: regulator notification for ${incident.title}`}
           description={`${clockSentence(incident.clock, new Date(incident.deadline), new Date(now))} Limit: ${formatInZone(incident.deadline, entity.timeZone)} (${entity.timeZone}).`}
           endContent={<Link href={cimaIncidentRoute(entity.id, incident.id)}>Open incident</Link>}
           collapsible={false}

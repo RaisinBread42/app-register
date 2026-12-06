@@ -88,6 +88,33 @@ export const CLOCK_TAG: Record<NotificationClock, {label: string; tone: 'error' 
   [NOTIFICATION_CLOCK.notRequired]: {label: 'Not material', tone: 'neutral'},
 };
 
+/** [100] An overdue incident reclassified not material after its limit passed: the miss stands, and says why it is shown. */
+export const MISSED_TAG = {label: 'Missed: reclassified as not material', tone: 'error'} as const;
+
+/** The tag for where an incident stands on the clock. */
+export function clockTag(incident: {clock: NotificationClock; missedAt: Date | string | null}): {label: string; tone: (typeof CLOCK_TAG)[NotificationClock]['tone']} {
+  return incident.missedAt && incident.clock === NOTIFICATION_CLOCK.overdue ? MISSED_TAG : CLOCK_TAG[incident.clock];
+}
+
+/** The time the clock started, marked when a correction moved it earlier than first recorded. */
+export function discoveredCell(incident: {discoveredAt: string; clockStartAt: string}, timeZone: string): string {
+  const start = formatInZone(incident.clockStartAt, timeZone);
+  return incident.clockStartAt === incident.discoveredAt ? start : `${start} (corrected)`;
+}
+
+/** Said on an incident that should have alerted its compliance owners but has none to email. */
+export const NO_ONE_ALERTED_COPY = 'No one was alerted: add a compliance owner';
+
+/** "1 Dec 2026, 14:00 · Email (recorded 2 Dec 2026, 09:00)", and whether it was sent before its approval in the app. */
+export function sentLine(row: {sentAt: string | null; sentMethod: NotificationMethod | null; sentRecordedAt: string | null; approvedAt: string | null}, timeZone: string): string {
+  if (!row.sentAt || !row.sentMethod) {
+    return '';
+  }
+  const recorded = row.sentRecordedAt ? ` (recorded ${formatInZone(row.sentRecordedAt, timeZone)})` : '';
+  const early = row.approvedAt && row.sentAt < row.approvedAt ? '. Sent before approval in the app' : '';
+  return `${formatInZone(row.sentAt, timeZone)} · ${NOTIFICATION_METHOD_LABEL[row.sentMethod]}${recorded}${early}`;
+}
+
 export const SEVERITY_OPTIONS = CIMA_INCIDENT_SEVERITIES.map((value) => ({value, label: SEVERITY_LABEL[value]}));
 export const MATERIALITY_OPTIONS = CIMA_INCIDENT_MATERIALITIES.map((value) => ({value, label: MATERIALITY_LABEL[value]}));
 export const CHECK_STATUS_OPTIONS = CIMA_INCIDENT_CHECK_STATUSES.map((value) => ({value, label: CHECK_STATUS_LABEL[value]}));
@@ -137,9 +164,9 @@ export function formatInZone(iso: string, timeZone: string): string {
 
 /**
  * [100] AC6: the incidents that override any positive summary on the Overview: overdue first, then those to notify now.
- * An overdue notification is always critical.
+ * An overdue notification is always critical, and stays here until the incident is closed.
  */
-export function incidentsNeedingAttention<T extends {clock: NotificationClock}>(incidents: T[]): T[] {
+export function incidentsNeedingAttention<T extends {clock: NotificationClock; closedAt: Date | string | null}>(incidents: T[]): T[] {
   const urgent: NotificationClock[] = [NOTIFICATION_CLOCK.overdue, NOTIFICATION_CLOCK.notifyNow];
-  return incidents.filter((incident) => urgent.includes(incident.clock)).sort((a, b) => urgent.indexOf(a.clock) - urgent.indexOf(b.clock));
+  return incidents.filter((incident) => !incident.closedAt && urgent.includes(incident.clock)).sort((a, b) => urgent.indexOf(a.clock) - urgent.indexOf(b.clock));
 }

@@ -33,18 +33,19 @@ import {
   CHECK_LABEL,
   CHECK_STATUS_LABEL,
   CHECK_STATUS_OPTIONS,
-  CLOCK_TAG,
   CONSULT_COPY,
   DEADLINE_ROWS,
   MATERIALITY_LABEL,
+  NO_ONE_ALERTED_COPY,
   NOTIFICATION_KIND_LABEL,
-  NOTIFICATION_METHOD_LABEL,
   NOTIFICATION_METHOD_OPTIONS,
   NOTIFICATION_STATUS_LABEL,
   OUTER_LIMIT_COPY,
   SEVERITY_LABEL,
   clockSentence,
+  clockTag,
   formatInZone,
+  sentLine,
   sourceRef,
 } from '@/lib/ui/cima-incidents';
 import {NOT_SET} from '@/lib/ui/copy';
@@ -79,7 +80,7 @@ const checksForm = (incident: CimaIncident): Checks =>
 export function IncidentDetailView({entity, incident, mayRecord, mayApprove, people, now, keys}: Props) {
   const zone = entity.timeZone;
   const isOpen = !incident.closedAt;
-  const tag = CLOCK_TAG[incident.clock];
+  const tag = clockTag(incident);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [details, setDetails] = useState(() => incidentForm(incident));
   const [checks, setChecks] = useState(() => checksForm(incident));
@@ -89,7 +90,7 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
   const [sent, setSent] = useState<{date: string; time: string; method: NotificationMethod}>({date: '', time: '', method: NOTIFICATION_METHOD.email});
   const save = useAction();
   const step = useAction();
-  const detailsInput = incidentFormToInput(details, false);
+  const detailsInput = incidentFormToInput(details, false, incidentForm(incident));
   const initial = incident.notifications.find((row) => row.kind === NOTIFICATION_KIND.initial && row.status !== NOTIFICATION_STATUS.sent);
   const hasSentInitial = incident.notifications.some((row) => row.kind === NOTIFICATION_KIND.initial && row.status === NOTIFICATION_STATUS.sent);
   const unresolved = CIMA_INCIDENT_CHECKS.filter((check) => !isCheckResolved(incident.checks[check].status, incident.checks[check].note));
@@ -118,12 +119,13 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
           </HStack>
           <Text>{clockSentence(incident.clock, new Date(incident.deadline), new Date(now))}</Text>
           <Text color="secondary">
-            Discovered {formatInZone(incident.correctedDiscoveredAt && incident.correctedDiscoveredAt < incident.discoveredAt ? incident.correctedDiscoveredAt : incident.discoveredAt, zone)} · outer limit {formatInZone(incident.deadline, zone)} ({zone})
+            Discovered {formatInZone(incident.clockStartAt, zone)} · outer limit {formatInZone(incident.deadline, zone)} ({zone})
           </Text>
           <Text type="supporting" color="secondary">
             {OUTER_LIMIT_COPY}
           </Text>
           {incident.needsUrgentReview && <Text weight="bold">{CONSULT_COPY}</Text>}
+          {incident.hasNoOneToAlert && <Text weight="bold">{NO_ONE_ALERTED_COPY}</Text>}
           <FormError error={step.error} />
           {nextStep && <HStack>{nextStep}</HStack>}
         </VStack>
@@ -146,7 +148,7 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
             {
               key: 'sentAt',
               header: `Sent (${zone})`,
-              renderCell: (row: CimaNotification) => (row.sentAt && row.sentMethod ? `${formatInZone(row.sentAt, zone)} · ${NOTIFICATION_METHOD_LABEL[row.sentMethod]}` : NOT_SET),
+              renderCell: (row: CimaNotification) => (row.sentAt && row.sentMethod ? sentLine(row, zone) : NOT_SET),
             },
             {
               key: 'actions',
@@ -154,10 +156,10 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
               renderCell: (row: CimaNotification) => (
                 <HStack gap={2} justify="end" wrap="wrap">
                   <Link href={cimaNotificationExportRoute(entity.id, incident.id, row.id)}>Export text</Link>
-                  {row.status === NOTIFICATION_STATUS.draft && mayApprove && row.id !== initial?.id && (
+                  {isOpen && row.status === NOTIFICATION_STATUS.draft && mayApprove && row.id !== initial?.id && (
                     <Button label="Approve" variant="secondary" size="sm" onClick={() => step.run(() => approveNotificationAction(keys.approve[row.id], entity.id, incident.id, row.id))} />
                   )}
-                  {row.status === NOTIFICATION_STATUS.approved && mayRecord && row.id !== initial?.id && <Button label="Record as sent" variant="secondary" size="sm" onClick={() => setSending(row)} />}
+                  {isOpen && row.status === NOTIFICATION_STATUS.approved && mayRecord && row.id !== initial?.id && <Button label="Record as sent" variant="secondary" size="sm" onClick={() => setSending(row)} />}
                 </HStack>
               ),
             },
@@ -238,8 +240,8 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
 
       <PanelCard
         title="Corrections"
-        subtitle={`The discovery time first recorded, ${formatInZone(incident.discoveredAt, zone)}, is kept. A correction is appended with who made it and why; the clock runs from the earlier time.`}
-        action={mayRecord && <Button label="Correct discovery time" variant="secondary" onClick={() => open(CIMA_INCIDENT_DIALOG.correction)} />}
+        subtitle={`The discovery time first recorded, ${formatInZone(incident.discoveredAt, zone)}, is kept. A correction is appended with who made it and why; the clock runs from the earliest time any of them gives.`}
+        action={mayRecord && isOpen && <Button label="Correct discovery time" variant="secondary" onClick={() => open(CIMA_INCIDENT_DIALOG.correction)} />}
         isFlush>
         <Table
           aria-label="Corrections"
@@ -263,7 +265,7 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
         isSaving={save.isPending}
         error={save.error}
         saveLabel="Save details"
-        isSaveDisabled={!detailsInput}>
+        isSaveDisabled={!detailsInput || Object.keys(detailsInput).length === 0}>
         <IncidentFields values={details} onChange={setDetails} people={people} timeZone={zone} />
       </EditDialog>
       <EditDialog
@@ -319,7 +321,7 @@ export function IncidentDetailView({entity, incident, mayRecord, mayApprove, peo
         saveLabel="Close incident"
         isSaveDisabled={unresolved.length > 0}>
         <Text color="secondary" display="block">
-          {unresolved.length > 0 ? `Still unresolved: ${unresolved.map((check) => CHECK_LABEL[check]).join(', ')}.` : 'Every recovery check is resolved. Nothing on it can be changed after, but a correction can still be appended.'}
+          {unresolved.length > 0 ? `Still unresolved: ${unresolved.map((check) => CHECK_LABEL[check]).join(', ')}.` : 'Every recovery check is resolved. Once closed, nothing on it can be changed: no correction, notification or send can be recorded after.'}
         </Text>
       </EditDialog>
       <EditDialog

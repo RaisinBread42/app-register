@@ -81,9 +81,14 @@ function zoneOffsetMs(instant: Date, timeZone: string): number {
 
 const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
+/** Half a day: far enough either side of a time to read the zone's offset before and after a clock change. */
+const HALF_DAY_MS = 43_200_000;
+
 /**
  * [100] The instant a wall-clock date and time (`YYYY-MM-DDTHH:mm`) names in a time zone: "1 Dec at 10:00 Cayman time"
- * is 15:00 UTC. A time skipped by a clock change resolves to the hour after; null for anything that is not a real time.
+ * is 15:00 UTC. Across a clock change, a time the clock skipped resolves to the hour after (02:30 on the morning New
+ * York springs forward is 03:30), and a time it repeats resolves to the earlier of the two instants. Null for anything
+ * that is not a real date and time.
  */
 export function instantFromLocal(local: string, timeZone: string): Date | null {
   const match = LOCAL_DATE_TIME.exec(local);
@@ -94,6 +99,8 @@ export function instantFromLocal(local: string, timeZone: string): Date | null {
   if (Number.isNaN(asUtc) || new Date(asUtc).toISOString().slice(0, 16) !== local) {
     return null;
   }
-  const first = asUtc - zoneOffsetMs(new Date(asUtc), timeZone);
-  return new Date(asUtc - zoneOffsetMs(new Date(first), timeZone));
+  const offsetBefore = zoneOffsetMs(new Date(asUtc - HALF_DAY_MS), timeZone);
+  const offsetAfter = zoneOffsetMs(new Date(asUtc + HALF_DAY_MS), timeZone);
+  const matching = [asUtc - offsetBefore, asUtc - offsetAfter].filter((candidate) => localDateTimeIn(new Date(candidate), timeZone) === local);
+  return new Date(matching.length > 0 ? Math.min(...matching) : asUtc - offsetBefore);
 }

@@ -119,6 +119,12 @@ import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
 import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
 import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
 import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
+import * as cimaAssetsRoute from '@/app/api/cima/entities/[id]/assets/route';
+import * as cimaAssetRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/route';
+import * as cimaAssetRemoveRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/remove/route';
+import * as cimaAssetEvidenceRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/evidence/route';
+import * as cimaAssetImportRoute from '@/app/api/cima/entities/[id]/assets/import/route';
+import * as cimaAssetImportDryRunRoute from '@/app/api/cima/entities/[id]/assets/import/dry-run/route';
 import * as cimaIncidentsRoute from '@/app/api/cima/entities/[id]/incidents/route';
 import * as cimaIncidentRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/route';
 import * as cimaIncidentChronologyRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/chronology/route';
@@ -128,12 +134,6 @@ import * as cimaIncidentNotificationsRoute from '@/app/api/cima/entities/[id]/in
 import * as cimaNotificationApproveRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/approve/route';
 import * as cimaNotificationSentRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/sent/route';
 import * as cimaNotificationExportRoute from '@/app/api/cima/entities/[id]/incidents/[incidentId]/notifications/[notificationId]/export/route';
-import * as cimaAssetsRoute from '@/app/api/cima/entities/[id]/assets/route';
-import * as cimaAssetRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/route';
-import * as cimaAssetRemoveRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/remove/route';
-import * as cimaAssetEvidenceRoute from '@/app/api/cima/entities/[id]/assets/[assetId]/evidence/route';
-import * as cimaAssetImportRoute from '@/app/api/cima/entities/[id]/assets/import/route';
-import * as cimaAssetImportDryRunRoute from '@/app/api/cima/entities/[id]/assets/import/dry-run/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -210,6 +210,13 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
   '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
   '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
+  // [96] The static import paths come before /{assetId}, as Next.js matches them.
+  '/api/cima/entities/{id}/assets': cimaAssetsRoute,
+  '/api/cima/entities/{id}/assets/import': cimaAssetImportRoute,
+  '/api/cima/entities/{id}/assets/import/dry-run': cimaAssetImportDryRunRoute,
+  '/api/cima/entities/{id}/assets/{assetId}': cimaAssetRoute,
+  '/api/cima/entities/{id}/assets/{assetId}/remove': cimaAssetRemoveRoute,
+  '/api/cima/entities/{id}/assets/{assetId}/evidence': cimaAssetEvidenceRoute,
   '/api/cima/entities/{id}/incidents': cimaIncidentsRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}': cimaIncidentRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}/chronology': cimaIncidentChronologyRoute,
@@ -219,13 +226,6 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': cimaNotificationApproveRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': cimaNotificationSentRoute,
   '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/export': cimaNotificationExportRoute,
-  // [96] The static import paths come before /{assetId}, as Next.js matches them.
-  '/api/cima/entities/{id}/assets': cimaAssetsRoute,
-  '/api/cima/entities/{id}/assets/import': cimaAssetImportRoute,
-  '/api/cima/entities/{id}/assets/import/dry-run': cimaAssetImportDryRunRoute,
-  '/api/cima/entities/{id}/assets/{assetId}': cimaAssetRoute,
-  '/api/cima/entities/{id}/assets/{assetId}/remove': cimaAssetRemoveRoute,
-  '/api/cima/entities/{id}/assets/{assetId}/evidence': cimaAssetEvidenceRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,

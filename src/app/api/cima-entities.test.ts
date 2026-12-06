@@ -56,7 +56,6 @@ const NOT_FOUND_PAGE = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const PASSWORD = 'a long enough password';
 const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
-const INCIDENTS_PATH = '/incidents';
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
 /**
@@ -76,6 +75,15 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'PATCH /api/cima/entities/{id}/assets/{assetId}': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/assets/{assetId}/remove': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/assets/{assetId}/evidence': ENTITY_ACTION.record,
+  // [100] Incidents: a contributor records them and their notifications; closing and approving a notification are approvals.
+  'POST /api/cima/entities/{id}/incidents': ENTITY_ACTION.record,
+  'PATCH /api/cima/entities/{id}/incidents/{incidentId}': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/chronology': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/corrections': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/close': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': ENTITY_ACTION.record,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
@@ -237,8 +245,7 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     const answered: string[] = [];
     const roleOf = Object.fromEntries(HOLDERS.map(([holder, role]) => [holder, role])) as Record<Holder, EntityRole>;
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
-      // [100] Incident routes let contributors record and reviewers approve: their roles are checked in cima-incidents.test.ts.
-      for (const template of CIMA_TEMPLATES.filter((route) => !route.includes(INCIDENTS_PATH))) {
+      for (const template of CIMA_TEMPLATES) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
           const key = `${method} ${template}`;
           if (!(key in REQUIRED_ACTION)) {

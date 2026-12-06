@@ -11,7 +11,10 @@ import type {CimaIncident, CimaIncidentInput, PersonRef} from '@/lib/ui/api-clie
 import {MATERIALITY_OPTIONS, SEVERITY_OPTIONS} from '@/lib/ui/cima-incidents';
 import {isoDate} from '../../../../_components/iso-date';
 
-/** [100] The incident form: what recording or changing an incident asks. Affected items are one name per line. */
+/**
+ * [100] The incident form: what recording or changing an incident asks. Affected items are one name per line; an asset
+ * linked to an application in the register keeps that link while its line is kept (`assetApps`: name → application id).
+ */
 export type IncidentForm = {
   title: string;
   date: string;
@@ -22,6 +25,7 @@ export type IncidentForm = {
   ownerPersonId: string | null;
   assets: string;
   providers: string;
+  assetApps: Record<string, string>;
   response: string;
   recovery: string;
   findings: string;
@@ -37,6 +41,7 @@ export const emptyIncidentForm = (): IncidentForm => ({
   ownerPersonId: null,
   assets: '',
   providers: '',
+  assetApps: {},
   response: '',
   recovery: '',
   findings: '',
@@ -57,6 +62,7 @@ export const incidentForm = (incident: CimaIncident): IncidentForm => ({
   ownerPersonId: incident.owner?.id ?? null,
   assets: namesOf(incident, CIMA_INCIDENT_AFFECTED_KIND.asset),
   providers: namesOf(incident, CIMA_INCIDENT_AFFECTED_KIND.provider),
+  assetApps: Object.fromEntries(incident.affected.filter((item) => item.kind === CIMA_INCIDENT_AFFECTED_KIND.asset && item.appId).map((item) => [item.name, item.appId as string])),
   response: incident.response ?? '',
   recovery: incident.recovery ?? '',
   findings: incident.findings ?? '',
@@ -68,11 +74,7 @@ const lines = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/** What the form sends, or null while the title (and for a new incident, the discovery date and time) is missing. */
-export function incidentFormToInput(form: IncidentForm, isNew = true): CimaIncidentInput | null {
-  if (!form.title.trim() || (isNew && (!form.date || !form.time))) {
-    return null;
-  }
+function inputOf(form: IncidentForm, isNew: boolean): CimaIncidentInput {
   return {
     title: form.title,
     ...(isNew ? {discoveredAt: localDateTime(form.date, form.time)} : {}),
@@ -81,11 +83,27 @@ export function incidentFormToInput(form: IncidentForm, isNew = true): CimaIncid
     impact: form.impact || null,
     ownerPersonId: form.ownerPersonId,
     affected: [
-      ...lines(form.assets).map((name) => ({kind: CIMA_INCIDENT_AFFECTED_KIND.asset, name})),
+      ...lines(form.assets).map((name) => (form.assetApps[name] ? {kind: CIMA_INCIDENT_AFFECTED_KIND.asset, appId: form.assetApps[name]} : {kind: CIMA_INCIDENT_AFFECTED_KIND.asset, name})),
       ...lines(form.providers).map((name) => ({kind: CIMA_INCIDENT_AFFECTED_KIND.provider, name})),
     ],
     ...(isNew ? {} : {response: form.response || null, recovery: form.recovery || null, findings: form.findings || null}),
   };
+}
+
+/**
+ * What the form sends, or null while the title (and for a new incident, the discovery date and time) is missing.
+ * Given the form as it was opened (`before`), only the fields that changed are sent.
+ */
+export function incidentFormToInput(form: IncidentForm, isNew = true, before?: IncidentForm): CimaIncidentInput | null {
+  if (!form.title.trim() || (isNew && (!form.date || !form.time))) {
+    return null;
+  }
+  const input = inputOf(form, isNew);
+  if (!before) {
+    return input;
+  }
+  const was = inputOf(before, isNew) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(input).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(was[key]))) as CimaIncidentInput;
 }
 
 /** A date and a time on the entity's clock, as the API takes them (`YYYY-MM-DDTHH:mm`). */

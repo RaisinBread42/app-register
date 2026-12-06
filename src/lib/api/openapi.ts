@@ -351,33 +351,6 @@ const entityProfileInput = {
   reportingContactIds: {type: 'array', items: id, maxItems: ENTITY_CONTACTS_MAX, description: 'Active people from People'},
 };
 /** [93] A route about one legal entity: anyone with a role that allows it, or a tenant admin; no role reads as an unknown id. */
-/** [100] A CIMA incident as the list shows it; the incident adds what was recorded on it. */
-const incidentSummaryProperties: Record<string, Schema> = {
-  id,
-  entityId: id,
-  title: text,
-  discoveredAt: {...timestamp, description: 'The original discovery time, kept as first recorded'},
-  correctedDiscoveredAt: {...nullable('string', {format: 'date-time'}), description: 'The latest correction; the clock runs from the earlier of the two'},
-  deadline: {...timestamp, description: '72 hours after discovery: the outer limit of R1v2 8.1, not a waiting period'},
-  severity: {type: 'string', enum: [...CIMA_INCIDENT_SEVERITIES]},
-  materiality: {type: 'string', enum: [...CIMA_INCIDENT_MATERIALITIES]},
-  needsUrgentReview: {type: 'boolean', description: 'Severity or materiality unknown: review urgently and consult CIMA (R1v2 8.2)'},
-  clock: {type: 'string', enum: [...NOTIFICATION_CLOCKS]},
-  owner: {oneOf: [personRef, {type: 'null'}], description: 'From People, by name only'},
-  alertedAt: {...nullable('string', {format: 'date-time'}), description: 'When the immediate alert fired on a material or potentially material classification'},
-  closedAt: nullable('string', {format: 'date-time'}),
-};
-
-/** [100] What recording or changing an incident takes. */
-const incidentInput: Record<string, Schema> = {
-  title: text,
-  discoveredAt: {...text, description: "A wall-clock time in the entity's time zone (2026-12-01T10:00), or an ISO time with its offset"},
-  severity: {type: 'string', enum: [...CIMA_INCIDENT_SEVERITIES]},
-  materiality: {type: 'string', enum: [...CIMA_INCIDENT_MATERIALITIES]},
-  impact: text,
-  ownerPersonId: nullable('string', {format: 'uuid'}),
-  affected: {type: 'array', items: input({kind: {type: 'string', enum: [...CIMA_INCIDENT_AFFECTED_KINDS]}, appId: id, name: text}, ['kind'])},
-  checks: input(Object.fromEntries(CIMA_INCIDENT_CHECKS.map((check) => [check, input({status: {type: 'string', enum: [...CIMA_INCIDENT_CHECK_STATUSES]}, note: text}, ['status'])]))),
 /** [96] The CIMA facts an entity records about one asset; null (or left out) is a gap. */
 const assetFactInput = {
   businessFunction: {...nullable('string'), maxLength: BUSINESS_FUNCTION_MAX_LENGTH},
@@ -389,6 +362,37 @@ const assetFactInput = {
   inventorySystem: {...nullable('string'), maxLength: INVENTORY_TEXT_MAX_LENGTH, description: 'The outside inventory that also lists the item'},
   inventoryRef: {...nullable('string'), maxLength: INVENTORY_TEXT_MAX_LENGTH, description: 'Its id in that inventory'},
   inventoryUrl: {...nullable('string'), maxLength: ASSET_LINK_MAX_LENGTH, description: 'An http(s) link to it there'},
+};
+
+/** [100] A CIMA incident as the list shows it; the incident adds what was recorded on it. */
+const incidentSummaryProperties: Record<string, Schema> = {
+  id,
+  entityId: id,
+  title: text,
+  discoveredAt: {...timestamp, description: 'The original discovery time, kept as first recorded'},
+  correctedDiscoveredAt: {...nullable('string', {format: 'date-time'}), description: 'The earliest discovery time any correction gave'},
+  clockStartAt: {...timestamp, description: 'When the clock started: the earliest of the original and every correction'},
+  deadline: {...timestamp, description: '72 hours after the clock started: the outer limit of R1v2 8.1, not a waiting period'},
+  severity: {type: 'string', enum: [...CIMA_INCIDENT_SEVERITIES]},
+  materiality: {type: 'string', enum: [...CIMA_INCIDENT_MATERIALITIES]},
+  needsUrgentReview: {type: 'boolean', description: 'Severity or materiality unknown: review urgently and consult CIMA (R1v2 8.2)'},
+  clock: {type: 'string', enum: [...NOTIFICATION_CLOCKS]},
+  owner: {oneOf: [personRef, {type: 'null'}], description: 'From People, by name only'},
+  alertedAt: {...nullable('string', {format: 'date-time'}), description: 'When the immediate alert email went to the compliance owners'},
+  missedAt: {...nullable('string', {format: 'date-time'}), description: 'When it was reclassified not material after its limit had passed with nothing sent: it stays overdue'},
+  closedAt: nullable('string', {format: 'date-time'}),
+};
+
+/** [100] What recording or changing an incident takes. */
+const incidentInput: Record<string, Schema> = {
+  title: text,
+  discoveredAt: {...text, description: "A wall-clock time in the entity's time zone (2026-12-01T10:00), with no offset"},
+  severity: {type: 'string', enum: [...CIMA_INCIDENT_SEVERITIES]},
+  materiality: {type: 'string', enum: [...CIMA_INCIDENT_MATERIALITIES]},
+  impact: text,
+  ownerPersonId: nullable('string', {format: 'uuid'}),
+  affected: {type: 'array', items: input({kind: {type: 'string', enum: [...CIMA_INCIDENT_AFFECTED_KINDS]}, appId: id, name: text}, ['kind'])},
+  checks: input(Object.fromEntries(CIMA_INCIDENT_CHECKS.map((check) => [check, input({status: {type: 'string', enum: [...CIMA_INCIDENT_CHECK_STATUSES]}, note: text}, ['status'])]))),
 };
 
 const entityErrors = {
@@ -765,6 +769,28 @@ const schemas = {
     createdAt: timestamp,
     removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped granting anything; null while active'},
   }),
+  EntityAsset: strict({
+    id,
+    ...assetFactInput,
+    app: strict({
+      id,
+      name: text,
+      kind: {type: 'string', enum: [...APP_KINDS]},
+      criticality: {...nullable('string'), description: 'From the register; null is a gap'},
+      ownerName: {...text, description: 'The owner, by name only'},
+      isOwnerActive: {type: 'boolean', description: 'False once the owner has left People: a gap'},
+      archivedAt: {...nullable('string', {format: 'date-time'}), description: 'Archived in the register; the asset stays listed for the reports that named it'},
+    }),
+    evidence: {type: 'array', items: strict({id, url: text, label: text, createdAt: timestamp})},
+    gaps: {type: 'array', items: {type: 'string', enum: [...ASSET_GAPS]}, description: 'What it still lacks; an unknown value is a gap, never a pass'},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped being the entity\'s asset; null while active'},
+  }),
+  AssetOrphan: strict({
+    app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
+    reasons: {type: 'array', items: {type: 'string', enum: [...ORPHAN_REASONS]}},
+  }),
   CimaIncidentSummary: strict(incidentSummaryProperties),
   CimaIncident: strict({
     ...incidentSummaryProperties,
@@ -793,32 +819,13 @@ const schemas = {
         sentAt: nullable('string', {format: 'date-time'}),
         sentMethod: {type: ['string', 'null'], enum: [...NOTIFICATION_METHODS, null]},
         sentRecordedBy: nullable('string'),
+        sentRecordedAt: {...nullable('string', {format: 'date-time'}), description: 'When the send was recorded in App Register'},
         createdAt: timestamp,
       }),
     },
+    hasNoOneToAlert: {type: 'boolean', description: 'Material or potentially material, not alerted, and no compliance owner to email'},
     createdAt: timestamp,
     updatedAt: timestamp,
-  EntityAsset: strict({
-    id,
-    ...assetFactInput,
-    app: strict({
-      id,
-      name: text,
-      kind: {type: 'string', enum: [...APP_KINDS]},
-      criticality: {...nullable('string'), description: 'From the register; null is a gap'},
-      ownerName: {...text, description: 'The owner, by name only'},
-      isOwnerActive: {type: 'boolean', description: 'False once the owner has left People: a gap'},
-      archivedAt: {...nullable('string', {format: 'date-time'}), description: 'Archived in the register; the asset stays listed for the reports that named it'},
-    }),
-    evidence: {type: 'array', items: strict({id, url: text, label: text, createdAt: timestamp})},
-    gaps: {type: 'array', items: {type: 'string', enum: [...ASSET_GAPS]}, description: 'What it still lacks; an unknown value is a gap, never a pass'},
-    createdAt: timestamp,
-    updatedAt: timestamp,
-    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped being the entity\'s asset; null while active'},
-  }),
-  AssetOrphan: strict({
-    app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
-    reasons: {type: 'array', items: {type: 'string', enum: [...ORPHAN_REASONS]}},
   }),
   SharedSummary: strict({
     workspaceName: text,
@@ -2069,7 +2076,8 @@ export const openApiSpec = {
         description:
           'Does nothing while sending is off (Settings › Notifications). Queues one delivery per recipient for the latest checkpoint due per deadline in its contract time zone (earlier ones still waiting are skipped; a passed deadline sends nothing), ' +
           'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
-          'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key.',
+          'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key. ' +
+          '[100] It also emails each CIMA incident alert still due to the entity\'s compliance owners; an alert is marked sent only once its email has gone.',
         responses: {
           ...dailyJob(
             strict({
@@ -2743,83 +2751,6 @@ export const openApiSpec = {
         responses: {200: json(strict({role: ref('EntityRole')}), 'Removed'), ...entityErrors},
       },
     },
-    '/api/cima/entities/{id}/incidents': {
-      get: {
-        summary: '[100] The legal entity\'s incidents, most urgent on the notification clock first: anyone with a role on it, or a tenant admin',
-        parameters: [pathId('id', 'Legal entity id')],
-        responses: {200: json(strict({incidents: {type: 'array', items: ref('CimaIncidentSummary')}}), 'Incidents'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
-      },
-      post: {
-        summary: '[100] Record an incident (a compliance owner or contributor). discoveredAt is a wall-clock time in the entity\'s time zone (2026-12-01T10:00) or an ISO time with its offset, never in the future. Severity and materiality start unknown. Material or potentially material raises the immediate alert',
-        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input(incidentInput, ['title', 'discoveredAt'])}}},
-        responses: {201: json(strict({incident: ref('CimaIncident')}), 'Recorded'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}': {
-      get: {
-        summary: '[100] One incident with its chronology, corrections and notifications',
-        parameters: [pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')],
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Incident'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
-      },
-      patch: {
-        summary: '[100] Change what is known (a compliance owner or contributor): only the fields sent change. A new classification never moves the clock; the discovery time is corrected through /corrections. A closed incident is a 400',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({...incidentInput, response: text, recovery: text, findings: text})}}},
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Changed'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/chronology': {
-      post: {
-        summary: '[100] Append a chronology line: what happened when. Never edited',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({occurredAt: text, description: text}, ['occurredAt', 'description'])}}},
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Appended'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/corrections': {
-      post: {
-        summary: '[100] Correct the discovery time with a reason: the original stays, the correction is appended with who and why, and the clock runs from the earlier of the two',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({discoveredAt: text, reason: text}, ['discoveredAt', 'reason'])}}},
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Corrected'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/close': {
-      post: {
-        summary: '[100] Close the incident (a compliance owner or independent reviewer): a 400 while a recovery check is neither done nor not applicable with a note',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Closed'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/notifications': {
-      post: {
-        summary: '[100] Draft a notification to CIMA (or a follow-up update) from the record. Nothing is sent: a person approves it, sends it outside App Register and records that',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({kind: {type: 'string', enum: [...NOTIFICATION_KINDS]}})}}},
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Drafted'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': {
-      post: {
-        summary: '[100] Approve a draft (a compliance owner or independent reviewer, signed in themselves: never an API key or an AI agent). A repeat changes nothing',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id'), idempotencyKey],
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Approved'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': {
-      post: {
-        summary: '[100] Record that a person sent the approved notification outside App Register: when and how. A draft is a 400',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id'), idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({sentAt: text, method: {type: 'string', enum: [...NOTIFICATION_METHODS]}}, ['sentAt', 'method'])}}},
-        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Recorded'), ...entityErrors},
-      },
-    },
-    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/export': {
-      get: {
-        summary: '[100] The notification as plain text, headed with whether it is a draft. An audit event; it never marks the notification sent',
-        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id')],
-        responses: {200: {description: 'Text', content: {'text/plain': {schema: {type: 'string'}}}}, 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
     '/api/cima/entities/{id}/assets': {
       get: {
         summary: "[96] The entity's asset register: applications of the register linked to it with their CIMA facts and gaps (archived ones last), and the orphans: its assets whose owner has left or that relate to an archived item, and active applications linked to no entity",
@@ -2888,6 +2819,85 @@ export const openApiSpec = {
         ],
         requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
         responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents': {
+      get: {
+        summary: '[100] The legal entity\'s incidents, most urgent on the notification clock first: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({incidents: {type: 'array', items: ref('CimaIncidentSummary')}}), 'Incidents'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[100] Record an incident (a compliance owner or contributor). discoveredAt is a wall-clock time in the entity\'s time zone (2026-12-01T10:00), with no offset, never in the future. Severity and materiality start unknown. Material or potentially material raises the immediate alert',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(incidentInput, ['title', 'discoveredAt'])}}},
+        responses: {201: json(strict({incident: ref('CimaIncident')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}': {
+      get: {
+        summary: '[100] One incident with its chronology, corrections and notifications',
+        parameters: [pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')],
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Incident'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: '[100] Change what is known (a compliance owner or contributor): only the fields sent change. A new classification never moves the clock; the discovery time is corrected through /corrections. A closed incident is a 400',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...incidentInput, response: text, recovery: text, findings: text})}}},
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/chronology': {
+      post: {
+        summary: '[100] Append a chronology line: what happened when. Never edited',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({occurredAt: text, description: text}, ['occurredAt', 'description'])}}},
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Appended'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/corrections': {
+      post: {
+        summary: '[100] Correct the discovery time with a reason: the original stays, the correction is appended with who and why, and the clock runs from the earlier of the two',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({discoveredAt: text, reason: text}, ['discoveredAt', 'reason'])}}},
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Corrected'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/close': {
+      post: {
+        summary: '[100] Close the incident (a compliance owner or independent reviewer): a 400 while a recovery check is neither done nor not applicable with a note',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Closed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/notifications': {
+      post: {
+        summary: '[100] Draft a notification to CIMA (or a follow-up update) from the record. Nothing is sent: a person approves it, sends it outside App Register and records that',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({kind: {type: 'string', enum: [...NOTIFICATION_KINDS]}})}}},
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Drafted'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/approve': {
+      post: {
+        summary: '[100] Approve a draft (a compliance owner or independent reviewer, signed in themselves: never an API key or an AI agent). A repeat changes nothing',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id'), idempotencyKey],
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent': {
+      post: {
+        summary: '[100] A person (not an API key: 403) records that they sent the approved notification outside App Register: when (no earlier than discovery) and how. A draft, or a closed incident, is a 400',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({sentAt: text, method: {type: 'string', enum: [...NOTIFICATION_METHODS]}}, ['sentAt', 'method'])}}},
+        responses: {200: json(strict({incident: ref('CimaIncident')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/export': {
+      get: {
+        summary: '[100] The notification as plain text, headed with whether it is a draft. An audit event; it never marks the notification sent',
+        parameters: [...[pathId('id', 'Legal entity id'), pathId('incidentId', 'Incident id')], pathId('notificationId', 'Notification id')],
+        responses: {200: {description: 'Text', content: {'text/plain': {schema: {type: 'string'}}}}, 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
     },
     '/api/workspaces': {

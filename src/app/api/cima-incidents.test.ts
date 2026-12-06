@@ -11,6 +11,7 @@ import {
   LICENCE_TYPE,
   MEMBER_ROLE,
   NOTIFICATION_CLOCK,
+  NOTIFICATION_KIND,
   NOTIFICATION_METHOD,
   NOTIFICATION_STATUS,
   REGULATED_STATUS,
@@ -156,7 +157,7 @@ describe('[100] CIMA incidents API and pages', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it('S02: a read-only auditor changes nothing, a contributor cannot close or approve, a reviewer cannot record, and only a person can approve a notification', async () => {
+  it('S02: a read-only auditor changes nothing, a contributor cannot close or approve, a reviewer cannot record, and only a person can approve a notification or record it sent', async () => {
     const before = await snapshot();
     const answered: string[] = [];
     const approveOrClose = (template: string) => template.endsWith('/approve') || template.endsWith('/close');
@@ -182,9 +183,12 @@ describe('[100] CIMA incidents API and pages', () => {
     expect((await callApi(fullKey, 'POST', approve)).status).toBe(403);
     const approved = await callApi(tokens.reviewer, 'POST', approve);
     expect(approved.body.incident.notifications[0]).toMatchObject({status: NOTIFICATION_STATUS.approved, approvedBy: 'Ivy Reviewer'});
-    const sent = await callApi(tokens.contributor, 'POST', pathFor('/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent'), {
-      body: {sentAt: '2026-12-02T09:00', method: NOTIFICATION_METHOD.email},
-    });
+    const sentPath = pathFor('/api/cima/entities/{id}/incidents/{incidentId}/notifications/{notificationId}/sent');
+    const sentBody = {sentAt: '2026-12-02T09:00', method: NOTIFICATION_METHOD.email};
+    // Nor can the key record it sent; a time before discovery is refused.
+    expect((await callApi(fullKey, 'POST', sentPath, {body: sentBody})).status).toBe(403);
+    expect((await callApi(tokens.contributor, 'POST', sentPath, {body: {...sentBody, sentAt: '2026-11-30T09:00'}})).status).toBe(400);
+    const sent = await callApi(tokens.contributor, 'POST', sentPath, {body: sentBody});
     expect(sent.body.incident.clock).toBe(NOTIFICATION_CLOCK.sent);
   });
 
@@ -197,5 +201,19 @@ describe('[100] CIMA incidents API and pages', () => {
     const done = {status: CIMA_INCIDENT_CHECK_STATUS.done};
     await callApi(tokens.contributor, 'PATCH', `/api/cima/entities/${entityId}/incidents/${incidentId}`, {body: {checks: {systemsRecovery: done, integrity: done, dataRecovery: done}}});
     expect((await callApi(tokens.owner, 'POST', close)).body.incident.closedAt).not.toBeNull();
+  });
+
+  it('edge: a closed incident cannot be changed through any route: a correction, a draft, an approval and a send all answer 400', async () => {
+    const base = `/api/cima/entities/${entityId}/incidents/${incidentId}`;
+    const done = {status: CIMA_INCIDENT_CHECK_STATUS.done};
+    await callApi(tokens.owner, 'PATCH', base, {body: {checks: {systemsRecovery: done, integrity: done, dataRecovery: done}}});
+    expect((await callApi(tokens.owner, 'POST', `${base}/close`)).status).toBe(200);
+    const answered = {
+      correction: (await callApi(tokens.owner, 'POST', `${base}/corrections`, {body: {discoveredAt: '2026-12-01T09:00', reason: 'Earlier sign in the log'}})).status,
+      followUp: (await callApi(tokens.owner, 'POST', `${base}/notifications`, {body: {kind: NOTIFICATION_KIND.followUp}})).status,
+      approve: (await callApi(tokens.owner, 'POST', `${base}/notifications/${notificationId}/approve`)).status,
+      sent: (await callApi(tokens.owner, 'POST', `${base}/notifications/${notificationId}/sent`, {body: {sentAt: '2026-12-01T12:00', method: NOTIFICATION_METHOD.email}})).status,
+    };
+    expect(answered).toEqual({correction: 400, followUp: 400, approve: 400, sent: 400});
   });
 });

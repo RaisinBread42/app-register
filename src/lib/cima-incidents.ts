@@ -15,15 +15,16 @@ import {
 /**
  * [100] The CIMA notification clock (spec F09, T09; R1v2 8.1 and 8.2). Pure, so the server and the pages agree.
  *
- * - The clock starts at discovery: the original time, or a correction if it is earlier, so a correction never buys time.
- *   Classifying the incident never moves it.
+ * - The clock starts at discovery: the earliest of the original time and every correction ever made, so a correction
+ *   never buys time. Classifying the incident never moves it.
  * - The outer limit is 72 hours after discovery (R1v2 8.1, the only deadline the verified sources set). It is a limit,
  *   not a waiting period: a material or potentially material incident is to be notified immediately.
- * - At the limit, an incident with no recorded submission is overdue unless someone has classified it not material.
+ * - At the limit, an incident with no recorded submission is overdue unless someone classified it not material before
+ *   the limit. Reclassifying it not material after the limit passed does not erase the miss (`missedAt`).
  *   Unknown materiality is a gap: it asks for an urgent review and a call to CIMA (R1v2 8.2), and it can go overdue.
  */
 
-/** When the clock started: the earlier of the original discovery time and its correction. */
+/** When the clock started: the earlier of the original discovery time and the earliest correction. */
 export function clockStart(discoveredAt: Date, correctedDiscoveredAt: Date | null): Date {
   return correctedDiscoveredAt && correctedDiscoveredAt < discoveredAt ? correctedDiscoveredAt : discoveredAt;
 }
@@ -44,11 +45,14 @@ export function isNotifiable(materiality: IncidentMateriality): boolean {
 
 /** Where an incident stands against the clock at `now`: `initialSentAt` is when the first notification was recorded as sent. */
 export function notificationClock(
-  {materiality, deadline, initialSentAt}: {materiality: IncidentMateriality; deadline: Date; initialSentAt: Date | null},
+  {materiality, deadline, initialSentAt, missedAt = null}: {materiality: IncidentMateriality; deadline: Date; initialSentAt: Date | null; missedAt?: Date | null},
   now: Date,
 ): NotificationClock {
   if (initialSentAt) {
     return initialSentAt > deadline ? NOTIFICATION_CLOCK.sentLate : NOTIFICATION_CLOCK.sent;
+  }
+  if (missedAt) {
+    return NOTIFICATION_CLOCK.overdue;
   }
   if (materiality === CIMA_INCIDENT_MATERIALITY.notMaterial) {
     return NOTIFICATION_CLOCK.notRequired;
