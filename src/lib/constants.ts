@@ -2815,9 +2815,17 @@ export function cimaAgreementRoute(entityId: string, agreementId: string): strin
 
 // [94] CIMA control packs, applicability, review and readiness (spec F01, §4, §6, F13; decisions C3, C4 and C9)
 /** The packs App Register can load for a legal entity. Each is versioned in `src/lib/cima/packs.ts`. */
-export const PACK_KEY = {cimaCyber2023: 'cima_cyber_2023'} as const;
+export const PACK_KEY = {
+  cimaCyber2023: 'cima_cyber_2023',
+  /** [105] F13, C3: the 7 October 2026 consultation drafts, each a preview pack only: a proposal, not in force. */
+  cimaCyberProposal2026: 'cima_cyber_2026_proposal',
+  /** [105] The VASP profile: the draft for virtual asset service providers, which supplements the one above. */
+  cimaVaspProposal2026: 'cima_vasp_2026_proposal',
+} as const;
 export const PACK_KEYS = Object.values(PACK_KEY);
 export type PackKey = (typeof PACK_KEYS)[number];
+/** [105] What every preview pack's title starts with: the draft watermark travels with the pack into every list and export. */
+export const PROPOSAL_TITLE_PREFIX = 'Proposal, not in force';
 /**
  * C4: a loaded pack version starts unreviewed; a compliance owner or an Admin reviews its source mapping, then publishes
  * it, which makes it the entity's active version and supersedes the one before. Superseded versions are kept.
@@ -2843,9 +2851,19 @@ export const CONTROL_CADENCES = Object.values(CONTROL_CADENCE);
 export type ControlCadence = (typeof CONTROL_CADENCES)[number];
 /** The basis of a cadence no clause sets. */
 export const CADENCE_POLICY = 'policy';
-/** The catalog source ids each CIMA control comes from: the Rule (R1; R1v2 is its current file) and the Statement of Guidance (R2). */
-export const CIMA_SOURCE = {rule: 'R1', guidance: 'R2'} as const;
+/**
+ * [105] AC3: the basis of a preview control's cadence. No trigger, deadline, retention or approval is mapped from a
+ * proposal until its final text and commencement are verified, so it has no cadence and sets no date.
+ */
+export const CADENCE_NOT_MAPPED = 'not_mapped';
+/**
+ * The catalog source ids each CIMA control comes from: the Rule (R1; R1v2 is its current file), the Statement of Guidance
+ * (R2) and [105] the consultation drafts (R4: R4A for all regulated entities, R4B for VASPs), which are proposals only.
+ */
+export const CIMA_SOURCE = {rule: 'R1', guidance: 'R2', proposal: 'R4'} as const;
 export type CimaSource = (typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE];
+/** [105] Every control reference of a preview pack starts with this, and no in-force one does: a proposal, not in force. */
+export const PROPOSAL_CONTROL_REF_PREFIX = `CIMA-${CIMA_SOURCE.proposal}`;
 /** AC3: a control applies, does not apply (only once its rationale is approved), or nobody has decided yet. */
 export const APPLICABILITY = {applicable: 'applicable', notApplicable: 'not_applicable', pending: 'pending'} as const;
 export const APPLICABILITIES = Object.values(APPLICABILITY);

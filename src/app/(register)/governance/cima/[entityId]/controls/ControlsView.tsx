@@ -24,13 +24,16 @@ import type {ControlPack, EntityControl, EntityControls, LegalEntity, PersonRef}
 import {
   APPLICABILITY_LABEL,
   APPLICABILITY_OPTIONS,
-  CADENCE_LABEL,
   CIMA_SOURCE_LABEL,
   CONTROL_STATUS_LABEL,
   CONTROL_STATUS_TONE,
   COVERAGE_LABEL,
+  DRAFT_WATERMARK,
+  PACK_CHANGE_LABEL,
   PACK_STATUS_LABEL,
+  cadenceLine,
   clauseLabel,
+  migrationLine,
   readinessFigure,
   readinessLine,
 } from '@/lib/ui/cima';
@@ -56,8 +59,12 @@ type Props = {
   owners: PersonRef[];
   /** The signed-in person: they never see the approve action on a rationale they decided. */
   userId: string | null;
-  keys: {load: string; review: string; publish: string; change: Record<string, string>; approve: Record<string, string>};
+  /** `proposals`: [105] a load and a review key for each preview pack. */
+  keys: {load: string; review: string; publish: string; change: Record<string, string>; approve: Record<string, string>; proposals: Record<string, {load: string; review: string}>};
 };
+
+type Available = EntityControls['available'][number];
+type ChangeRow = ControlPack['changes'][number];
 
 const ANY = 'any';
 const SOURCE_FILTERS = [{value: ANY, label: 'Any source'}, ...Object.values(CIMA_SOURCE).map((value) => ({value, label: CIMA_SOURCE_LABEL[value]}))];
@@ -82,7 +89,8 @@ function matches(control: EntityControl, query: string): boolean {
 /**
  * [94] Controls (Figma 35:5330 / 35:5090, "Control gaps"): the pack and the one thing it needs next come first, then
  * every control with its source and status, filtered and searched, each opening its source clause and its evidence.
- * Colour means state; a preview pack carries a draft watermark and is never counted.
+ * Colour means state; [105] each preview pack (the October 2026 proposals, F13) has its own panel under a draft
+ * watermark, is never counted and never published.
  */
 export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, owners, userId, keys}: Props) {
   const [query, setQuery] = useState('');
@@ -96,7 +104,8 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
   const open = view.controls.find((control) => control.id === openId) ?? null;
   const isFiltered = query !== '' || status !== ANY || source !== ANY;
   const inForce = view.controls.filter((control) => !control.isPreview);
-  const preview = view.controls.filter((control) => control.isPreview);
+  const proposals = view.available.filter((available) => available.isPreview && !available.isExcluded);
+  const active = view.packs.find((pack) => pack.status === PACK_STATUS.active);
   const table = (label: string, all: EntityControl[]) => (
     <ControlsTable label={label} controls={shown.filter((control) => all.includes(control))} isFiltered={isFiltered} onOpen={setOpenId} />
   );
@@ -104,6 +113,7 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
   return (
     <VStack gap={6}>
       <PackPanel entity={entity} view={view} mayManage={mayManage} keys={keys} />
+      {active && active.changes.length > 0 && <ChangeReport pack={active} />}
       {view.controls.length > 0 && (
         <HStack gap={3} wrap="wrap">
           <TextInput label="Search controls" isLabelHidden type="search" placeholder="Search by clause, heading or words" value={query} onChange={setQuery} />
@@ -116,14 +126,15 @@ export function ControlsView({entity, view, mayRecord, mayApprove, mayManage, ow
           {table('Controls', inForce)}
         </PanelCard>
       )}
-      {preview.length > 0 && (
-        <PanelCard title={`Draft preview: version ${preview[0].packVersion}`} subtitle={`${preview.length} proposed controls, not in force`} isFlush>
-          <VStack gap={3}>
-            <Banner status="warning" title="Draft: proposed changes, not in force" description="These controls are shown for planning only. They are left out of readiness and set no deadlines." collapsible={false} />
-            {table('Draft preview controls', preview)}
-          </VStack>
-        </PanelCard>
-      )}
+      {proposals.map((proposal) => {
+        const pack = view.packs.find((row) => row.packKey === proposal.key && row.isPreview);
+        const controls = view.controls.filter((control) => control.packId === pack?.id);
+        return (
+          <ProposalPanel key={proposal.key} entityId={entity.id} proposal={proposal} pack={pack} count={controls.length} mayManage={mayManage} keys={keys.proposals[proposal.key]}>
+            {controls.length > 0 && table(`${proposal.title}: controls`, controls)}
+          </ProposalPanel>
+        );
+      })}
       {open && (
         <ControlDrawer
           key={open.id}
@@ -178,13 +189,11 @@ function ControlsTable({label, controls, isFiltered, onOpen}: {label: string; co
 function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view' | 'mayManage' | 'keys'>) {
   const [isReviewing, setReviewing] = useState(false);
   const [isPublishing, setPublishing] = useState(false);
-  const [note, setNote] = useState('');
   const [markApplicable, setMarkApplicable] = useState(true);
   const load = useAction();
-  const review = useAction();
   const publish = useAction();
-  const [available] = view.available;
-  const latest: ControlPack | undefined = view.packs.find((pack) => pack.packKey === available?.key);
+  const available = view.available.find((pack) => !pack.isPreview);
+  const latest: ControlPack | undefined = view.packs.find((pack) => pack.packKey === available?.key && !pack.isPreview);
   const active = view.packs.find((pack) => pack.status === PACK_STATUS.active);
   const canLoad = mayManage && available && !available.isExcluded && (available.loadedVersion ?? 0) < available.version;
 
@@ -211,8 +220,8 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
   }
   const action =
     mayManage && latest.status === PACK_STATUS.unreviewed ? (
-      <Button label="Review source mapping" variant="primary" onClick={() => (review.clearError(), setReviewing(true))} />
-    ) : mayManage && latest.status === PACK_STATUS.reviewed && !latest.isPreview ? (
+      <Button label="Review source mapping" variant="primary" onClick={() => setReviewing(true)} />
+    ) : mayManage && latest.status === PACK_STATUS.reviewed ? (
       <Button label={`Publish version ${latest.version}`} variant="primary" onClick={() => (publish.clearError(), setPublishing(true))} />
     ) : (
       canLoad && <Button label={`Load version ${available.version}`} variant="secondary" isLoading={load.isPending} onClick={() => load.run(() => loadControlPackAction(keys.load, entity.id, available.key))} />
@@ -220,7 +229,6 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
   return (
     <PanelCard title={latest.title} subtitle={`Version ${latest.version} · ${PACK_STATUS_LABEL[latest.status]}`} action={action}>
       <VStack gap={3}>
-        {latest.isPreview && <Banner status="warning" title="Draft: proposed changes, not in force" description="This version is a proposal: it can be reviewed but never published or counted." collapsible={false} />}
         {latest.status === PACK_STATUS.unreviewed && (
           <Banner status="warning" title="Not active until reviewed" description="The source mapping was drafted by the AI build. A compliance owner or an Admin checks each clause's mapping, then publishes the version." collapsible={false} />
         )}
@@ -233,21 +241,7 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
           {active && active.id !== latest.id && !latest.isPreview && <MetadataListItem label="Active version">{`Version ${active.version}, until version ${latest.version} is published`}</MetadataListItem>}
         </MetadataList>
       </VStack>
-      <EditDialog
-        title="Review source mapping"
-        subtitle={`${latest.title}, version ${latest.version}`}
-        isOpen={isReviewing}
-        onClose={() => setReviewing(false)}
-        onSave={() => review.run(() => reviewControlPackAction(keys.review, entity.id, latest.id, note.trim()), () => setReviewing(false))}
-        isSaving={review.isPending}
-        error={review.error}
-        saveLabel="Mark as reviewed"
-        isSaveDisabled={note.trim() === ''}>
-        <Text color="secondary" display="block">
-          Check each control&apos;s clause, classification, feature, cadence and evidence against the source documents. Your name and today&apos;s date are kept with the version.
-        </Text>
-        <TextArea label="What you checked" value={note} onChange={setNote} isRequired />
-      </EditDialog>
+      <ReviewDialog entityId={entity.id} pack={latest} reviewKey={keys.review} isOpen={isReviewing} onClose={() => setReviewing(false)} />
       <EditDialog
         title={`Publish version ${latest.version}`}
         subtitle={latest.title}
@@ -267,6 +261,85 @@ function PackPanel({entity, view, mayManage, keys}: Pick<Props, 'entity' | 'view
           onChange={setMarkApplicable}
         />
       </EditDialog>
+    </PanelCard>
+  );
+}
+
+/** Reviews a loaded version's source mapping with a note of what was checked; the reviewer's name and the date are kept. */
+function ReviewDialog({entityId, pack, reviewKey, isOpen, onClose}: {entityId: string; pack: ControlPack; reviewKey: string; isOpen: boolean; onClose: () => void}) {
+  const [note, setNote] = useState('');
+  const review = useAction();
+  return (
+    <EditDialog
+      title="Review source mapping"
+      subtitle={`${pack.title}, version ${pack.version}`}
+      isOpen={isOpen}
+      onClose={() => (review.clearError(), onClose())}
+      onSave={() => review.run(() => reviewControlPackAction(reviewKey, entityId, pack.id, note.trim()), onClose)}
+      isSaving={review.isPending}
+      error={review.error}
+      saveLabel="Mark as reviewed"
+      isSaveDisabled={note.trim() === ''}>
+      <Text color="secondary" display="block">
+        Check each control&apos;s clause, classification, feature, cadence and evidence against the source documents. Your name and today&apos;s date are kept with the version.
+      </Text>
+      <TextArea label="What you checked" value={note} onChange={setNote} isRequired />
+    </EditDialog>
+  );
+}
+
+/** [105] T13: the active version's change report, with what publishing did to the entity's decision on each control. */
+function ChangeReport({pack}: {pack: ControlPack}) {
+  return (
+    <PanelCard title={`Change report: version ${pack.version}`} subtitle={`${pack.changeSummary ?? ''}, published ${day(pack.publishedAt)}`} isFlush>
+      <Table
+        aria-label={`Change report: version ${pack.version}`}
+        data={pack.changes}
+        idKey="controlRef"
+        columns={[
+          {key: 'controlRef', header: 'Control', width: proportional(2, {minWidth: 160}), renderCell: (row: ChangeRow) => row.controlRef},
+          {key: 'kind', header: 'Change', renderCell: (row: ChangeRow) => PACK_CHANGE_LABEL[row.change]},
+          {key: 'decision', header: 'Your decision', width: proportional(3, {minWidth: 200}), renderCell: (row: ChangeRow) => migrationLine(row)},
+        ]}
+      />
+    </PanelCard>
+  );
+}
+
+type ProposalProps = {
+  entityId: string;
+  proposal: Available;
+  pack: ControlPack | undefined;
+  count: number;
+  mayManage: boolean;
+  keys: {load: string; review: string};
+  children: React.ReactNode;
+};
+
+/**
+ * [105] A preview pack (F13): the draft watermark first, then the one step it needs next (load, then review), then its
+ * proposed controls. It is never published: a reviewed, in-force version of the final text is a new version of its own.
+ */
+function ProposalPanel({entityId, proposal, pack, count, mayManage, keys, children}: ProposalProps) {
+  const [isReviewing, setReviewing] = useState(false);
+  const load = useAction();
+  const action = !mayManage ? null : !pack ? (
+    <Button label={`Load ${proposal.title}`} variant="secondary" isLoading={load.isPending} onClick={() => load.run(() => loadControlPackAction(keys.load, entityId, proposal.key))} />
+  ) : (
+    pack.status === PACK_STATUS.unreviewed && <Button label="Review source mapping" variant="secondary" onClick={() => setReviewing(true)} />
+  );
+  return (
+    <PanelCard title={proposal.title} subtitle={pack ? `Version ${pack.version} · ${PACK_STATUS_LABEL[pack.status]} · ${count} proposed controls` : 'Not loaded'} action={action} isFlush>
+      <VStack gap={3}>
+        <VStack paddingInline={5} gap={3}>
+          <Banner status="warning" title={DRAFT_WATERMARK.title} description={DRAFT_WATERMARK.description} collapsible={false} />
+          <FormError error={load.error} />
+          {!pack && !mayManage && <Text color="secondary">Only the compliance owner or an Admin can load a proposal.</Text>}
+          {pack?.reviewedByName && <Text color="secondary">{`Source mapping reviewed by ${pack.reviewedByName} on ${day(pack.reviewedAt)}: ${pack.reviewNote ?? ''}`}</Text>}
+        </VStack>
+        {children}
+      </VStack>
+      {pack && <ReviewDialog entityId={entityId} pack={pack} reviewKey={keys.review} isOpen={isReviewing} onClose={() => setReviewing(false)} />}
     </PanelCard>
   );
 }
@@ -312,6 +385,7 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, userId, owners
             {control.isPreview && <Badge variant="warning" label="Draft preview" />}
           </HStack>
         </VStack>
+        {control.isPreview && <Banner status="warning" title={DRAFT_WATERMARK.title} description={DRAFT_WATERMARK.description} collapsible={false} />}
         <FormError error={approve.error} />
         {(mayRecord || mayApproveThis) && (
           <HStack gap={2} wrap="wrap">
@@ -321,7 +395,9 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, userId, owners
         )}
         <Divider />
         <Heading level={3}>Source clause</Heading>
-        <Text display="block">{control.clauseText}</Text>
+        <Text display="block" color={control.clauseText ? undefined : 'secondary'}>
+          {control.clauseText || 'No clause is mapped: the final text and its commencement are not verified.'}
+        </Text>
         <MetadataList>
           <MetadataListItem label="Document">
             <Link href={control.sourceUrl} target="_blank" rel="noreferrer">{`${control.docTitle}, ${control.docVersion}`}</Link>
@@ -362,7 +438,7 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, userId, owners
         <MetadataList>
           <MetadataListItem label="Evidence asked for">{control.requiredEvidence}</MetadataListItem>
           <MetadataListItem label="How it is covered">{COVERAGE_LABEL[control.coverage]}</MetadataListItem>
-          <MetadataListItem label="How often">{`${CADENCE_LABEL[control.cadence]} (${control.cadenceBasis})`}</MetadataListItem>
+          <MetadataListItem label="How often">{cadenceLine(control)}</MetadataListItem>
           <MetadataListItem label="Feature">{control.featureId}</MetadataListItem>
         </MetadataList>
         <Divider />

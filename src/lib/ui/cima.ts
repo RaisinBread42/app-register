@@ -1,5 +1,6 @@
 import {
   APPLICABILITY,
+  CADENCE_NOT_MAPPED,
   CIMA_SOURCE,
   CIMA_TAB,
   CIMA_TABS,
@@ -12,6 +13,7 @@ import {
   ENTITY_ROLES,
   LICENCE_TYPE,
   LICENCE_TYPES,
+  PACK_CHANGE,
   PACK_STATUS,
   REGULATED_STATUS,
   REGULATED_STATUSES,
@@ -23,10 +25,11 @@ import {
   type EntityRiskProfile,
   type EntityRole,
   type LicenceType,
+  type PackChange,
   type PackStatus,
   type RegulatedStatus,
 } from '@/lib/constants';
-import type {ControlReadiness, EntityControl, LegalEntity} from './api-client';
+import type {ControlPack, ControlReadiness, EntityControl, LegalEntity} from './api-client';
 
 /** [93] Words for Governance › CIMA. They describe the records kept; they never judge an entity. */
 
@@ -225,11 +228,37 @@ export const PACK_STATUS_LABEL: Record<PackStatus, string> = {
   [PACK_STATUS.superseded]: 'Superseded',
 };
 
-export const CIMA_SOURCE_LABEL: Record<(typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE], string> = {[CIMA_SOURCE.rule]: 'Rule', [CIMA_SOURCE.guidance]: 'Guidance'};
+export const CIMA_SOURCE_LABEL: Record<(typeof CIMA_SOURCE)[keyof typeof CIMA_SOURCE], string> = {[CIMA_SOURCE.rule]: 'Rule', [CIMA_SOURCE.guidance]: 'Guidance', [CIMA_SOURCE.proposal]: 'Proposal'};
 
-/** "Rule 6.5.1": the instrument and clause a control comes from. */
+/** "Rule 6.5.1" or "Proposal 18.1": the instrument and clause a control comes from; "Proposal" alone where no clause is mapped. */
 export function clauseLabel(control: Pick<EntityControl, 'sourceId' | 'clauseRef'>): string {
-  return `${control.sourceId.startsWith(CIMA_SOURCE.rule) ? CIMA_SOURCE_LABEL[CIMA_SOURCE.rule] : CIMA_SOURCE_LABEL[CIMA_SOURCE.guidance]} ${control.clauseRef}`;
+  const source = Object.values(CIMA_SOURCE).find((value) => control.sourceId.startsWith(value)) ?? CIMA_SOURCE.guidance;
+  return [CIMA_SOURCE_LABEL[source], control.clauseRef].filter(Boolean).join(' ');
+}
+
+/** [105] AC3: the draft watermark every screen showing a preview pack or one of its controls carries. */
+export const DRAFT_WATERMARK = {
+  title: 'Draft: proposal, not in force',
+  description: 'Shown for planning only. It is left out of readiness and sets no deadline. Triggers, deadlines, retention and approvals are not mapped until the final text and its commencement are verified.',
+};
+
+/** "Every year (R2 5.3)", or for a preview control that no cadence is mapped yet (AC3). */
+export function cadenceLine(control: Pick<EntityControl, 'cadence' | 'cadenceBasis'>): string {
+  return control.cadenceBasis === CADENCE_NOT_MAPPED ? 'Not mapped until the final text and its commencement are verified' : `${CADENCE_LABEL[control.cadence]} (${control.cadenceBasis})`;
+}
+
+export const PACK_CHANGE_LABEL: Record<PackChange, string> = {[PACK_CHANGE.added]: 'Added', [PACK_CHANGE.changed]: 'Changed', [PACK_CHANGE.removed]: 'Removed'};
+
+/** [105] T13: the entity's decision on a control in a version's change report, as publishing left it. */
+export function migrationLine(change: Pick<ControlPack['changes'][number], 'change' | 'applicability' | 'isApprovalCleared'>): string {
+  if (change.isApprovalCleared) {
+    return 'Not applicable: the clause changed, so its rationale must be approved again';
+  }
+  if (change.applicability === null) {
+    return change.change === PACK_CHANGE.removed ? 'No decision' : 'To decide whether it applies';
+  }
+  const decision = APPLICABILITY_LABEL[change.applicability];
+  return change.change === PACK_CHANGE.removed ? `${decision}: kept, no longer counted` : decision;
 }
 
 /** The readiness figure: a percentage, or N/A with no applicable control. It describes records kept, never the entity. */

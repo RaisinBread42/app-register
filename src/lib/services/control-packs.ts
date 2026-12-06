@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, inArray, isNull, ne} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNotNull, isNull, ne} from 'drizzle-orm';
 import {
   APPLICABILITIES,
   APPLICABILITY,
@@ -64,9 +64,16 @@ export type PackView = {
   publishedAt: Date | null;
   supersededAt: Date | null;
   changeSummary: string | null;
-  changes: {controlRef: string; change: PackChange}[];
+  changes: PackChangeView[];
   createdAt: Date;
 };
+
+/**
+ * [94] T13: one row of a version's change report. [105] With its migration: the entity's decision on the control once
+ * the version was published (null: still to decide), and whether an approved not-applicable rationale had to be
+ * approved again because the clause changed.
+ */
+export type PackChangeView = {controlRef: string; change: PackChange; applicability: Applicability | null; isApprovalCleared: boolean};
 
 export type ControlView = {
   id: string;
@@ -312,7 +319,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
       publishedAt: pack.publishedAt,
       supersededAt: pack.supersededAt,
       changeSummary: pack.changeSummary,
-      changes: changes.filter((change) => change.packId === pack.id).map(({controlRef, change}) => ({controlRef, change})),
+      changes: changes.filter((change) => change.packId === pack.id).map(({controlRef, change, applicability, isApprovalCleared}) => ({controlRef, change, applicability, isApprovalCleared})),
       createdAt: pack.createdAt,
     })),
     controls: views,
@@ -360,7 +367,8 @@ export async function loadControlPack(
   now = new Date(),
   definitions: Record<string, PackDefinition> = PACKS,
 ): Promise<PackView> {
-  const definition = typeof input.packKey === 'string' ? definitions[input.packKey] : undefined;
+  // An own key only: a name such as "constructor" is not a pack.
+  const definition = typeof input.packKey === 'string' && Object.hasOwn(definitions, input.packKey) ? definitions[input.packKey] : undefined;
   if (!definition) {
     throw new ValidationError(`packKey must be one of: ${Object.keys(definitions).join(', ')}`);
   }
@@ -467,6 +475,9 @@ export async function publishControlPack(
     const before = active ? await tx.select().from(packControls).where(eq(packControls.packId, active.id)) : [];
     const changes = active ? packDiff(before, controls) : [];
     const summary = changeSummaryText(changes, controls.length, !active);
+    const changedRefs = changes.filter((change) => change.change === PACK_CHANGE.changed).map((change) => change.controlRef);
+    // [105] T13: read before they are cleared, for the change report's migration.
+    const approvedRefs = await approvedRefsOf(tx, entityId, changedRefs);
     if (active) {
       await tx.update(controlPacks).set({status: PACK_STATUS.superseded, supersededAt: now}).where(eq(controlPacks.id, active.id));
       // [101] An assessment not yet approved goes on against the new version; its attestations are by control reference.
@@ -481,7 +492,6 @@ export async function publishControlPack(
       .where(eq(controlPacks.id, packId));
     // A clause whose text or mapping changed needs a fresh approval of any not-applicable rationale, and [101] attesting
     // again in an assessment not yet approved: its earlier attestation no longer counts.
-    const changedRefs = changes.filter((change) => change.change === PACK_CHANGE.changed).map((change) => change.controlRef);
     if (changedRefs.length > 0) {
       await tx
         .update(entityControls)
@@ -496,15 +506,48 @@ export async function publishControlPack(
         .set({needsReattest: true})
         .where(and(eq(cimaAssessmentAttestations.entityId, entityId), inArray(cimaAssessmentAttestations.assessmentId, openAssessments), inArray(cimaAssessmentAttestations.controlRef, changedRefs)));
     }
-    if (changes.length > 0) {
-      await tx.insert(packChanges).values(changes.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
-    }
     if (input.markObligationsApplicable === true) {
       await markApplicable(tx, workspaceId, entityId, controls, publisher, now);
+    }
+    if (changes.length > 0) {
+      const migration = await migrationOf(tx, entityId, changes, controls, approvedRefs);
+      await tx.insert(packChanges).values(migration.map((change) => ({id: newId(), workspaceId, entityId, packId, ...change, createdAt: now})));
     }
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.packPublished, subjectKind: AUDIT_SUBJECT.controlPack, subjectId: packId, fromValue: PACK_STATUS.reviewed, toValue: PACK_STATUS.active, note: summary}, actor, now);
   });
   return getControlPack(db, workspaceId, entityId, packId);
+}
+
+/** [105] T13: the controls among `refs` whose not-applicable rationale is approved. */
+async function approvedRefsOf(tx: AppDatabase, entityId: string, refs: string[]): Promise<Set<string>> {
+  const rows = refs.length
+    ? await tx
+        .select({controlRef: entityControls.controlRef})
+        .from(entityControls)
+        .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, refs), isNotNull(entityControls.approvedAt)))
+    : [];
+  return new Set(rows.map((row) => row.controlRef));
+}
+
+/**
+ * [105] T13: the change report's migration, read once publishing has set its decisions, so each row states the entity's
+ * decision on the control as it now is: carried over by control reference, set by this publish (marking obligations
+ * applicable), or not applicable for a clause that asks for nothing (as the Controls tab shows it); null: still to
+ * decide. `approvedRefs`: the changed clauses whose approved not-applicable rationale publishing cleared.
+ */
+async function migrationOf(tx: AppDatabase, entityId: string, changes: {controlRef: string; change: PackChange}[], controls: ControlRow[], approvedRefs: Set<string>): Promise<PackChangeView[]> {
+  const decisions = await tx
+    .select()
+    .from(entityControls)
+    .where(and(eq(entityControls.entityId, entityId), inArray(entityControls.controlRef, changes.map((change) => change.controlRef))));
+  const decided = new Map(decisions.filter((row) => row.decidedAt).map((row) => [row.controlRef, row.applicability]));
+  const noObligation = new Set(controls.filter((control) => control.coverage === CONTROL_COVERAGE.notApplicable).map((control) => control.controlRef));
+  return changes.map(({controlRef, change}) => ({
+    controlRef,
+    change,
+    applicability: decided.get(controlRef) ?? (noObligation.has(controlRef) ? APPLICABILITY.notApplicable : null),
+    isApprovalCleared: approvedRefs.has(controlRef),
+  }));
 }
 
 /**

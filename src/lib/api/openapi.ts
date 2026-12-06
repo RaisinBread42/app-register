@@ -531,6 +531,9 @@ const incidentInput: Record<string, Schema> = {
   checks: input(Object.fromEntries(CIMA_INCIDENT_CHECKS.map((check) => [check, input({status: {type: 'string', enum: [...CIMA_INCIDENT_CHECK_STATUSES]}, note: text}, ['status'])]))),
 };
 
+/** [95] The entity's controls a record links to. [105] Never a control of a preview pack: a proposal, not in force (400). */
+const CONTROL_IDS = {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX, description: "The entity's in-force controls; a control of a preview pack is a 400"};
+
 /** [95] The fields of evidence a caller sets on add or change. */
 const evidenceInput = {
   title: {type: 'string', minLength: 1, maxLength: EVIDENCE_TITLE_MAX_LENGTH},
@@ -538,7 +541,7 @@ const evidenceInput = {
   scope: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH},
   ownerUserId: {...nullable('string'), format: 'uuid'},
   classification: {type: ['string', 'null'], enum: [...DATA_CLASSIFICATIONS, null]},
-  controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
+  controlIds: CONTROL_IDS,
   assetIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
 };
 
@@ -550,7 +553,7 @@ const findingInput = {
   action: {...nullable('string'), maxLength: EVIDENCE_TEXT_MAX_LENGTH},
   ownerUserId: {...nullable('string'), format: 'uuid'},
   dueOn: nullable('string', {format: 'date'}),
-  controlIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
+  controlIds: CONTROL_IDS,
 };
 
 /** [101] An attestation, a board action and a board decision, as the assessment register answers them. */
@@ -1300,7 +1303,16 @@ const schemas = {
     publishedAt: nullable('string', {format: 'date-time'}),
     supersededAt: nullable('string', {format: 'date-time'}),
     changeSummary: {...nullable('string'), description: 'What publishing changed against the version it replaced'},
-    changes: {type: 'array', items: strict({controlRef: text, change: {type: 'string', enum: [...PACK_CHANGES]}})},
+    changes: {
+      type: 'array',
+      description: 'The change report against the version it replaced, with its migration ([105]): the decision once published and whether an approval was cleared',
+      items: strict({
+        controlRef: text,
+        change: {type: 'string', enum: [...PACK_CHANGES]},
+        applicability: {...nullable('string'), enum: [...APPLICABILITIES, null], description: "The entity's decision on the control once the version was published: carried over, set by the publish, or not applicable for a clause that asks for nothing; null: still to decide"},
+        isApprovalCleared: {type: 'boolean', description: 'The clause changed, so its approved not-applicable rationale must be approved again'},
+      }),
+    },
     createdAt: timestamp,
   }),
   EntityControl: strict({

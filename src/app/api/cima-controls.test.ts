@@ -185,10 +185,11 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     const published = await publishControlPack(t.db, workspaceA, harbour, loaded.id, {}, actor, owner, new Date(), definitions);
     expect(published.changeSummary).toBe('1 added, 1 changed, 1 removed');
     expect(published.changes).toEqual(
+      // [105] Each decision as publishing leaves it: 1.1 and 1.2 ask for nothing, so in the new version they do not apply.
       expect.arrayContaining([
-        {controlRef: 'CIMA-R2-99.1', change: PACK_CHANGE.added},
-        {controlRef: first.controlRef, change: PACK_CHANGE.changed},
-        {controlRef: second.controlRef, change: PACK_CHANGE.removed},
+        {controlRef: 'CIMA-R2-99.1', change: PACK_CHANGE.added, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
+        {controlRef: first.controlRef, change: PACK_CHANGE.changed, applicability: APPLICABILITY.notApplicable, isApprovalCleared: false},
+        {controlRef: second.controlRef, change: PACK_CHANGE.removed, applicability: null, isApprovalCleared: false},
       ]),
     );
     const view = await listEntityControls(t.db, workspaceA, harbour, definitions);
@@ -297,7 +298,7 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     const loaded = await loadControlPack(t.db, workspaceA, harbour, {packKey: PACK_KEY.cimaCyber2023}, actor, owner, new Date(), definitions);
     await reviewControlPack(t.db, workspaceA, harbour, loaded.id, {note: REVIEW_NOTE}, actor, owner);
     const published = await publishControlPack(t.db, workspaceA, harbour, loaded.id, {}, actor, owner, new Date(), definitions);
-    expect(published.changes).toEqual([{controlRef: 'CIMA-R1-6.2.1', change: PACK_CHANGE.changed}]);
+    expect(published.changes).toEqual([{controlRef: 'CIMA-R1-6.2.1', change: PACK_CHANGE.changed, applicability: APPLICABILITY.notApplicable, isApprovalCleared: true}]);
     const view = await listEntityControls(t.db, workspaceA, harbour, definitions);
     expect(view.controls.find((row) => row.controlRef === 'CIMA-R1-6.2.1')).toMatchObject({
       applicability: APPLICABILITY.notApplicable,

@@ -2658,7 +2658,11 @@ export const packControls = pgTable(
   ],
 );
 
-/** [94] T01, T13: the change report of a published version, one row per control added, changed or removed against the version it replaced. */
+/**
+ * [94] T01, T13: the change report of a published version, one row per control added, changed or removed against the
+ * version it replaced. [105] With its migration: the entity's decision on the control once the version was published
+ * (null: still to decide), and whether publishing cleared an approved not-applicable rationale.
+ */
 export const packChanges = pgTable(
   'pack_changes',
   {
@@ -2668,6 +2672,8 @@ export const packChanges = pgTable(
     packId: uuid('pack_id').notNull(),
     controlRef: text('control_ref').notNull(),
     change: text('change').$type<PackChange>().notNull(),
+    applicability: text('applicability').$type<Applicability>(),
+    isApprovalCleared: boolean('is_approval_cleared').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
@@ -2675,6 +2681,7 @@ export const packChanges = pgTable(
     foreignKey({name: 'pack_changes_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
     unique('pack_changes_pack_ref_unique').on(t.packId, t.controlRef),
     check('pack_changes_change_allowed', oneOf(t.change, PACK_CHANGES)),
+    check('pack_changes_applicability_allowed', oneOf(t.applicability, APPLICABILITIES)),
   ],
 );
 

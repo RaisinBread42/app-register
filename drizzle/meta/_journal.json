@@ -379,6 +379,13 @@
       "when": 1796548747529,
       "tag": "0053_cima_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796550060151,
+      "tag": "0054_cima_proposals",
+      "breakpoints": true
     }
   ]
 }

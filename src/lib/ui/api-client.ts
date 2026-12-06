@@ -854,7 +854,8 @@ export type ControlPack = {
   publishedAt: string | null;
   supersededAt: string | null;
   changeSummary: string | null;
-  changes: {controlRef: string; change: PackChange}[];
+  /** [105] With its migration: the decision once published (null: still to decide) and whether an approval was cleared. */
+  changes: {controlRef: string; change: PackChange; applicability: Applicability | null; isApprovalCleared: boolean}[];
   createdAt: string;
 };
 
