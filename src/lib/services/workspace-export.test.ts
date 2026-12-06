@@ -1,7 +1,17 @@
 import {count, eq} from 'drizzle-orm';
-import {beforeEach, describe, expect, it} from 'vitest';
-import {APP_KIND, AUDIT_ACTION, WORKSPACE_EXPORT_BATCH_SIZE} from '@/lib/constants';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  APP_KIND,
+  AUDIT_ACTION,
+  WORKSPACE_EXPORT_BATCH_SIZE,
+  WORKSPACE_EXPORT_FAILED_MESSAGE,
+  WORKSPACE_EXPORT_MAX_MS,
+  WORKSPACE_EXPORT_STALL_MS,
+  WORKSPACE_EXPORT_STOP,
+} from '@/lib/constants';
 import {parseCsv} from '@/lib/csv';
+import type {AppDatabase} from '@/lib/db/client';
+import {newId} from '@/lib/db/ids';
 import * as schema from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {readStoredZip} from '@/lib/zip';
@@ -50,7 +60,7 @@ describe('[55] workspace export streaming', () => {
     expect(bytes).toBeGreaterThan(0);
   }, 60_000);
 
-  it('AC2: the export is one consistent snapshot — app owner ids resolve in people.csv, and the export audit is recorded once after', async () => {
+  it('AC2: the export is one consistent snapshot — app owner ids resolve in people.csv, and the export audit is recorded once', async () => {
     const before = (await t.db.select({n: count()}).from(schema.auditEvents).where(eq(schema.auditEvents.workspaceId, t.workspaceId)))[0].n;
     const files = new Map(readStoredZip(await exportWorkspace(t.db, t.workspaceId, ACTOR)).map((entry) => [entry.name, Buffer.from(entry.content).toString('utf8')]));
     const peopleRows = parseCsv(files.get('people.csv') ?? '');
@@ -86,5 +96,84 @@ describe('[55] workspace export streaming', () => {
     const [header, ...rows] = parseCsv(files.get('app_icons.csv') ?? '');
     expect(header).toContain('workspace_id');
     expect(rows).toEqual([]);
+  }, 60_000);
+});
+
+/** Every byte a reader gets, and the error the stream ends with (null when it closes cleanly). */
+async function readToEnd(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<{bytes: Buffer; error: Error | null}> {
+  const parts: Buffer[] = [];
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) {
+        return {bytes: Buffer.concat(parts), error: null};
+      }
+      parts.push(Buffer.from(value));
+    }
+  } catch (error) {
+    return {bytes: Buffer.concat(parts), error: error as Error};
+  }
+}
+
+describe('[55] workspace export: audit first, deadlines, redacted errors (review of dea63c1)', () => {
+  let t: TestDb;
+  const exportEvents = () => t.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.action, AUDIT_ACTION.workspaceExported));
+
+  beforeEach(async () => {
+    t = await createTestDb();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('the audit event is written before the first byte: a download dropped after one chunk is still recorded', async () => {
+    const reader = exportWorkspaceStream(t.db, t.workspaceId, ACTOR).getReader();
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel();
+    expect(await exportEvents()).toHaveLength(1);
+  }, 60_000);
+
+  it('a failing audit write fails the export before any byte is sent; the reader and the log never see its message', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failingAudit = new Proxy(t.db, {
+      get(target, prop) {
+        if (prop === 'insert') {
+          return () => {
+            throw Object.assign(new Error(`Failed query: insert into audit_events params: ${ACTOR.name}`), {code: '57P01'});
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as unknown as AppDatabase;
+    const {bytes, error} = await readToEnd(exportWorkspaceStream(failingAudit, t.workspaceId, ACTOR).getReader());
+    expect(bytes.length).toBe(0);
+    expect(error?.message).toBe(WORKSPACE_EXPORT_FAILED_MESSAGE);
+    expect(await exportEvents()).toHaveLength(0);
+    expect(errors).toHaveBeenCalledWith(WORKSPACE_EXPORT_FAILED_MESSAGE, {name: 'Error', code: '57P01'});
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(ACTOR.name);
+  }, 60_000);
+
+  it('a reader that reads nothing for the stall deadline: the snapshot rolls back, the database answers others, the stream errors', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // More than the high-water mark, so the producer has to wait for the reader.
+    await t.db.insert(schema.people).values(Array.from({length: 1200}, (_, i) => ({id: newId(), workspaceId: t.workspaceId, name: `Fictional Person ${i} ${'q'.repeat(60)}`, email: `p${i}@example.test`})));
+    const reader = exportWorkspaceStream(t.db, t.workspaceId, ACTOR, new Date(), {stallMs: 50, maxMs: WORKSPACE_EXPORT_MAX_MS}).getReader();
+    await reader.read();
+    const otherRequest = t.db.select().from(schema.apps).then(() => 'answered');
+    const blocked = new Promise((resolve) => setTimeout(() => resolve('blocked'), 3000));
+    expect(await Promise.race([otherRequest, blocked])).toBe('answered');
+    const {error} = await readToEnd(reader);
+    expect(error?.message).toBe(WORKSPACE_EXPORT_FAILED_MESSAGE);
+    expect(errors).toHaveBeenCalledWith(WORKSPACE_EXPORT_FAILED_MESSAGE, {name: WORKSPACE_EXPORT_STOP.stalled, code: undefined});
+  }, 60_000);
+
+  it('an export that runs past its total time cap stops with the generic error and never completes the ZIP', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {bytes, error} = await readToEnd(exportWorkspaceStream(t.db, t.workspaceId, ACTOR, new Date(), {stallMs: WORKSPACE_EXPORT_STALL_MS, maxMs: 1}).getReader());
+    expect(error?.message).toBe(WORKSPACE_EXPORT_FAILED_MESSAGE);
+    expect(() => readStoredZip(bytes)).toThrow();
+    expect(errors).toHaveBeenCalledWith(WORKSPACE_EXPORT_FAILED_MESSAGE, {name: WORKSPACE_EXPORT_STOP.tooLong, code: undefined});
   }, 60_000);
 });

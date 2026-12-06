@@ -1962,6 +1962,25 @@ export const WORKSPACE_EXPORT_BATCH_SIZE = 1000;
 export const WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES = 64 * 1024;
 
 /**
+ * [55] A download that reads nothing for this long is stopped: its snapshot rolls back and its database connection
+ * is freed, so a stalled client cannot hold one of the pool's connections.
+ */
+export const WORKSPACE_EXPORT_STALL_MS = 60 * MS_PER_SECOND;
+
+/** [55] Longest a workspace export may run, checked between chunks; past it the snapshot rolls back. */
+export const WORKSPACE_EXPORT_MAX_MS = 15 * 60 * MS_PER_SECOND;
+
+/** [55] The only error a reader of the export stream sees: never the database's message, which can hold names. */
+export const WORKSPACE_EXPORT_FAILED_MESSAGE = 'Workspace export failed';
+
+/** [55] Why an export stopped early, as the error's name (the log keeps only the name and the database code). */
+export const WORKSPACE_EXPORT_STOP = {
+  cancelled: 'WorkspaceExportCancelled',
+  stalled: 'WorkspaceExportStalled',
+  tooLong: 'WorkspaceExportTooLong',
+} as const;
+
+/**
  * [55] Extra JS heap (`heapUsed`) the streaming export may hold while the consumer discards chunks.
  * Batches, ZIP headers and temporary strings fit under this; buffering the ZIP (or each large CSV) whole again
  * does not. Native/WASM growth from the database driver is not counted (PGlite's arrayBuffers swell when

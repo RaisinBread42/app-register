@@ -7,6 +7,10 @@ import {
   PROPOSAL_CONTROL_REF_PREFIX,
   PROPOSAL_TITLE_PREFIX,
   WORKSPACE_EXPORT_BATCH_SIZE,
+  WORKSPACE_EXPORT_FAILED_MESSAGE,
+  WORKSPACE_EXPORT_MAX_MS,
+  WORKSPACE_EXPORT_STALL_MS,
+  WORKSPACE_EXPORT_STOP,
   WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES,
 } from '@/lib/constants';
 import {csvBom, toCsvRow} from '@/lib/csv';
@@ -15,6 +19,7 @@ import {newId} from '@/lib/db/ids';
 import * as schema from '@/lib/db/schema';
 import {bufferFromZipStream, zipStoredStream, type ZipStreamEntry} from '@/lib/zip';
 import {actorColumns, type Actor} from './actor';
+import {errorCode} from './errors';
 
 /**
  * [41] Everything the workspace holds, as a ZIP of CSV files (spec §9: user-visible export): one file per table, every
@@ -26,7 +31,8 @@ import {actorColumns, type Actor} from './actor';
  * CSV export here.
  *
  * [55] Rows are read in batches inside one read-only repeatable-read transaction and written into the ZIP as they
- * come; the HTTP answer is that stream, so peak memory stays bounded as the audit trail grows.
+ * come; the HTTP answer is that stream, so peak memory stays bounded as the audit trail grows. The export's audit
+ * event is written before the snapshot opens, so its own audit_events.csv lists it.
  */
 
 /** Tables that hold this workspace's records, in the order a reader meets them. */
@@ -288,54 +294,93 @@ async function* exportEntries(db: AppDatabase, workspaceId: string, now: Date): 
   }
 }
 
+/** [55] How long an export may wait for its reader, and run in all. Tests pass small values. */
+export type ExportLimits = {stallMs: number; maxMs: number};
+
+const EXPORT_LIMITS: ExportLimits = {stallMs: WORKSPACE_EXPORT_STALL_MS, maxMs: WORKSPACE_EXPORT_MAX_MS};
+
+/** An error whose name says why the export stopped (the log keeps only the name). */
+function exportStopped(reason: string): Error {
+  return Object.assign(new Error(reason), {name: reason});
+}
+
 /**
- * [55] The whole bundle as a streaming ZIP: one read-only, repeatable-read transaction so the ids in one file always
- * find their rows in the others; chunks are enqueued as rows are read. An audit event records who exported it and when
- * after the snapshot is fully written into the stream. The producer waits when the consumer falls behind so the ZIP
- * never queues in memory whole.
+ * [55] The whole bundle as a streaming ZIP. The audit event (who exported it, and when) is committed first, so no byte
+ * leaves without it and a dropped download is still recorded; if it cannot be written, the export fails with no bytes
+ * sent. Then one read-only, repeatable-read transaction is the snapshot, so the ids in one file always find their rows
+ * in the others; chunks are enqueued as rows are read. The producer waits for the reader (`pull`) when the stream holds
+ * WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES unread; a reader that reads nothing for `stallMs`, or an export that runs
+ * past `maxMs`, rolls the snapshot back and frees its connection. A failure reaches the reader as a generic error and
+ * the log as its name and database code only: a query's message can hold personal data.
  */
-export function exportWorkspaceStream(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date()): ReadableStream<Uint8Array> {
+export function exportWorkspaceStream(db: AppDatabase, workspaceId: string, actor: Actor, now = new Date(), limits = EXPORT_LIMITS): ReadableStream<Uint8Array> {
   let cancelled = false;
+  let wakeProducer = () => {};
+
+  /** Resolves when the reader has room for more (or the download was cancelled); rejects after `stallMs` of no reading. */
+  function readerReady(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+    if (cancelled || controller.desiredSize === null || controller.desiredSize > 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(exportStopped(WORKSPACE_EXPORT_STOP.stalled)), limits.stallMs);
+      wakeProducer = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
+  async function produce(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      await db.insert(schema.auditEvents).values({
+        id: newId(),
+        workspaceId,
+        occurredAt: now,
+        ...actorColumns(actor),
+        action: AUDIT_ACTION.workspaceExported,
+        subjectKind: AUDIT_SUBJECT.workspace,
+        subjectId: workspaceId,
+      });
+      await db.transaction(
+        async (tx) => {
+          for await (const chunk of zipStoredStream(exportEntries(tx, workspaceId, now))) {
+            if (Date.now() - startedAt > limits.maxMs) {
+              throw exportStopped(WORKSPACE_EXPORT_STOP.tooLong);
+            }
+            await readerReady(controller);
+            if (cancelled) {
+              throw exportStopped(WORKSPACE_EXPORT_STOP.cancelled);
+            }
+            controller.enqueue(chunk);
+          }
+        },
+        {isolationLevel: 'repeatable read', accessMode: 'read only'},
+      );
+      controller.close();
+    } catch (error) {
+      if (cancelled) {
+        return;
+      }
+      const {name} = (error ?? {}) as {name?: string};
+      console.error(WORKSPACE_EXPORT_FAILED_MESSAGE, {name, code: errorCode(error)});
+      controller.error(new Error(WORKSPACE_EXPORT_FAILED_MESSAGE));
+    }
+  }
+
   return new ReadableStream<Uint8Array>(
     {
-      async start(controller) {
-        try {
-          await db.transaction(
-            async (tx) => {
-              for await (const chunk of zipStoredStream(exportEntries(tx, workspaceId, now))) {
-                if (cancelled) {
-                  throw new Error('Workspace export cancelled');
-                }
-                controller.enqueue(chunk);
-                // enqueue does not block; wait until the consumer has drained past the high-water mark.
-                while (controller.desiredSize !== null && controller.desiredSize <= 0) {
-                  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-                  if (cancelled) {
-                    throw new Error('Workspace export cancelled');
-                  }
-                }
-              }
-            },
-            {isolationLevel: 'repeatable read', accessMode: 'read only'},
-          );
-          await db.insert(schema.auditEvents).values({
-            id: newId(),
-            workspaceId,
-            occurredAt: now,
-            ...actorColumns(actor),
-            action: AUDIT_ACTION.workspaceExported,
-            subjectKind: AUDIT_SUBJECT.workspace,
-            subjectId: workspaceId,
-          });
-          controller.close();
-        } catch (error) {
-          if (!cancelled) {
-            controller.error(error);
-          }
-        }
+      start(controller) {
+        // Not awaited: `pull` is only called once `start` has returned.
+        void produce(controller);
+      },
+      pull() {
+        wakeProducer();
       },
       cancel() {
         cancelled = true;
+        wakeProducer();
       },
     },
     {highWaterMark: WORKSPACE_EXPORT_STREAM_HIGH_WATER_BYTES, size: (chunk) => chunk.byteLength},
