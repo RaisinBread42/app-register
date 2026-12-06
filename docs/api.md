@@ -244,7 +244,7 @@ Azure DevOps ([43]) works the same way as GitHub below, through the same tokens,
 - **Sync:**
   - `POST /api/apps/:id/repository/sync` reads it now.
   - The daily job calls `POST /api/sources/sync` first, before the health refresh.
-  - Dependencies are imported as through the import API, then checked.
+  - Dependencies are imported as through the import API, then checked. An AI agent's sync ([59]) adds and updates only, as its import does: it never removes a dependency the manifest leaves out. A person's or API key's sync, and the daily job, do.
   - A failed read keeps what was read before and stores the reason: the token refused, the repository missing or moved, a file over the limit, or an answer that does not finish within 15 seconds (a body that keeps dripping is cut off too). Redirects are not followed.
   - An archived application is never read, not even on demand.
 - **No webhooks** (D18): reads happen daily and on demand, so there is no public endpoint to secure.
