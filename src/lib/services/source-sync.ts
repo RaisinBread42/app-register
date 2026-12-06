@@ -662,14 +662,17 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
  * [155] Reads the repository's newest successful production deployment on GitHub and, unless it was recorded before, the
  * production deploy report to record from it, as the CI step would send it: build `github-deployment-<id>`, component
  * main, the deployment's commit and branch, and the direct and indirect runtime packages of the lockfile at that commit
- * (chosen as the repository read chooses it). No report when the token cannot read Deployments, there is no successful
- * production deployment, its commit has no lockfile, or GitHub's answer cannot be used this time: the read goes on. Only
- * calls: the caller records the report inside the read's transaction, once the link is known to be unchanged. The
- * deadline stops it (DeadlinePassedError).
+ * (chosen as the repository read chooses it). No report when the token cannot read Deployments, [156] GitHub's rate
+ * limit was reached, there is no successful production deployment, its commit has no lockfile, or GitHub's answer cannot
+ * be used this time: the read goes on. Only calls: the caller records the report inside the read's transaction, once the
+ * link is known to be unchanged. The deadline stops it (DeadlinePassedError).
  */
 async function readGithubDeploy(db: AppDatabase, workspaceId: string, appId: string, repo: {owner: string; name: string}, token: string, send: typeof fetch): Promise<{view: GithubDeployView; report: unknown}> {
   try {
-    const {isReadable, deployment} = await readProductionDeployment(repo.owner, repo.name, token, send);
+    const {isReadable, isRateLimited, deployment} = await readProductionDeployment(repo.owner, repo.name, token, send);
+    if (isRateLimited) {
+      return {view: {status: GITHUB_DEPLOY_READ.rateLimited, deployedAt: null, commit: null}, report: null};
+    }
     if (!deployment) {
       return {view: {status: isReadable ? GITHUB_DEPLOY_READ.none : GITHUB_DEPLOY_READ.noAccess, deployedAt: null, commit: null}, report: null};
     }

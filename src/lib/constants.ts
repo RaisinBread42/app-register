@@ -1602,6 +1602,8 @@ export const API_HEADER = {
   /** [90] The visitor's address, for rate-limiting the public share page; the UI server passes it on. */
   forwardedFor: 'x-forwarded-for',
   retryAfter: 'retry-after',
+  /** [156] How many requests GitHub's rate limit has left: 0 when it is spent. */
+  rateLimitRemaining: 'x-ratelimit-remaining',
   /** [80] Served with every stored icon; and where a redirect points. */
   contentTypeOptions: 'x-content-type-options',
   contentSecurityPolicy: 'content-security-policy',
@@ -2254,10 +2256,10 @@ export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
 export const LOCAL_VERSION_PREFIXES = ['link:', 'file:', 'portal:', 'patch:', 'workspace:'] as const;
 /**
  * [155] What a GitHub repository read found of its production deploys (GitHub deployments): the newest successful one was
- * read, its commit has no lockfile, there is none, the token cannot read Deployments, or GitHub's answer could not be
- * used this time (an error, a file over the limit): the read goes on either way.
+ * read, its commit has no lockfile, there is none, the token cannot read Deployments, [156] GitHub's rate limit was
+ * reached, or GitHub's answer could not be used this time (an error, a file over the limit): the read goes on either way.
  */
-export const GITHUB_DEPLOY_READ = {read: 'read', noLockfile: 'no_lockfile', none: 'none', noAccess: 'no_access', failed: 'failed'} as const;
+export const GITHUB_DEPLOY_READ = {read: 'read', noLockfile: 'no_lockfile', none: 'none', noAccess: 'no_access', rateLimited: 'rate_limited', failed: 'failed'} as const;
 export const GITHUB_DEPLOY_READS = Object.values(GITHUB_DEPLOY_READ);
 export type GithubDeployRead = (typeof GITHUB_DEPLOY_READS)[number];
 /** [155] The build id of a deploy report recorded from a GitHub deployment: this prefix, then the deployment's id. */

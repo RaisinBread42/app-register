@@ -1,4 +1,5 @@
 import {
+  API_HEADER,
   BRANCH_NAME_PATTERN,
   DEPLOY_ENVIRONMENT_PRODUCTION,
   DISCOVERY_MAX_REPOSITORIES,
@@ -126,12 +127,16 @@ export async function readManifestAt(owner: string, name: string, ref: string, t
 
 /** [155] A production deploy GitHub recorded: the deployment's id, its full commit, its branch (null when `ref` is none) and when it was made. */
 export type ProductionDeployment = {id: number; commit: string; branch: string | null; deployedAt: string};
-/** [155] `isReadable` false: the token cannot read Deployments (GitHub answered 403 or 404). */
-export type ProductionDeploymentRead = {isReadable: boolean; deployment: ProductionDeployment | null};
+/**
+ * [155] `isReadable` false: the token cannot read Deployments (GitHub answered 403 or 404). [156] `isRateLimited`: GitHub
+ * refused for its rate limit, not for the token's access, so nothing was read this time.
+ */
+export type ProductionDeploymentRead = {isReadable: boolean; isRateLimited: boolean; deployment: ProductionDeployment | null};
 
 const FULL_COMMIT = /^[0-9a-f]{40}$/;
 const SUCCESS_STATE = 'success';
-const NOT_READABLE: ProductionDeploymentRead = {isReadable: false, deployment: null};
+const NOT_READABLE: ProductionDeploymentRead = {isReadable: false, isRateLimited: false, deployment: null};
+const RATE_LIMITED: ProductionDeploymentRead = {isReadable: false, isRateLimited: true, deployment: null};
 
 type ListedDeployment = {id?: unknown; sha?: unknown; ref?: unknown; environment?: unknown; production_environment?: unknown; created_at?: unknown};
 
@@ -150,16 +155,31 @@ function validDeployment(listed: ListedDeployment): ProductionDeployment | null 
   return {id: id as number, commit: sha, branch, deployedAt: createdAt};
 }
 
-/** [155] A Deployments call's parsed answer, or null when the token cannot read Deployments (403, 404). */
-async function deploymentsAnswer(path: string, token: string, send: typeof fetch): Promise<unknown> {
+/** [156] GitHub refused for its rate limit (403 or 429), not for the token's access: no requests left, or it says when to retry. */
+function isRateLimited(response: Response): boolean {
+  if (response.status !== HTTP_STATUS.forbidden && response.status !== HTTP_STATUS.tooManyRequests) {
+    return false;
+  }
+  const remaining = response.headers.get(API_HEADER.rateLimitRemaining);
+  return (remaining !== null && Number(remaining) === 0) || response.headers.has(API_HEADER.retryAfter);
+}
+
+/**
+ * [155] A Deployments call's parsed answer, or why it was not read (`refused`): [156] GitHub's rate limit, or the token
+ * cannot read Deployments (403, 404).
+ */
+async function deploymentsAnswer(path: string, token: string, send: typeof fetch): Promise<{refused: ProductionDeploymentRead | null; answer: unknown}> {
   const {response, body} = await call(path, token, ACCEPT_JSON, send);
+  if (isRateLimited(response)) {
+    return {refused: RATE_LIMITED, answer: null};
+  }
   if (response.status === HTTP_STATUS.forbidden || response.status === HTTP_STATUS.notFound) {
-    return null;
+    return {refused: NOT_READABLE, answer: null};
   }
   if (!response.ok) {
     throw failure(response.status);
   }
-  return parseJson(await body()) ?? [];
+  return {refused: null, answer: parseJson(await body()) ?? []};
 }
 
 /**
@@ -173,23 +193,23 @@ export async function readProductionDeployment(owner: string, name: string, toke
   }
   const base = `${repositoryPath(owner, name)}/deployments`;
   const listed = await deploymentsAnswer(`${base}?per_page=100`, token, send);
-  if (listed === null) {
-    return NOT_READABLE;
+  if (listed.refused) {
+    return listed.refused;
   }
-  const candidates = (Array.isArray(listed) ? (listed as ListedDeployment[]) : [])
+  const candidates = (Array.isArray(listed.answer) ? (listed.answer as ListedDeployment[]) : [])
     .filter((item) => item !== null && typeof item === 'object' && isProductionDeployment(item))
     .flatMap((item) => validDeployment(item) ?? [])
     .slice(0, GITHUB_DEPLOYMENT_STATUS_READS_MAX);
   for (const deployment of candidates) {
     const statuses = await deploymentsAnswer(`${base}/${deployment.id}/statuses?per_page=1`, token, send);
-    if (statuses === null) {
-      return NOT_READABLE;
+    if (statuses.refused) {
+      return statuses.refused;
     }
-    if (Array.isArray(statuses) && (statuses[0] as {state?: unknown} | undefined)?.state === SUCCESS_STATE) {
-      return {isReadable: true, deployment};
+    if (Array.isArray(statuses.answer) && (statuses.answer[0] as {state?: unknown} | undefined)?.state === SUCCESS_STATE) {
+      return {isReadable: true, isRateLimited: false, deployment};
     }
   }
-  return {isReadable: true, deployment: null};
+  return {isReadable: true, isRateLimited: false, deployment: null};
 }
 
 /** [84] Whether a name is one a GitHub organisation could have. */
