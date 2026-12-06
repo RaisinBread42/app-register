@@ -40,7 +40,7 @@ async function withDb<T>(run: (sql: postgres.Sql) => Promise<T>): Promise<T> {
 }
 
 const rows = (page: Page) => page.locator('a[data-inbox-row]');
-/** [77] Headings read "Act now · 2"; the view switch is a segmented control (radios); wide screens show the notice in a panel. */
+/** [118] Headings read "High priority · 2"; the view switch is a segmented control (radios); wide screens show the notice in a panel. */
 const urgencyHeading = (page: Page, name: string) => page.getByRole('heading', {level: 2, name: new RegExp(`^${name} · \\d+$`)});
 const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
 const settled = (page: Page) =>
@@ -55,7 +55,7 @@ async function drawerPrimaries(page: Page): Promise<string[]> {
   }, ACCENT);
 }
 
-test('ADV70-E1 on the Handled tab a handled critical notice is not headed "Act now" in red while the header says "0 to act on now"', async ({browser}) => {
+test('ADV70-E1 on the Handled tab a handled critical notice is not headed "High priority" in red while the header says "0 high-priority notices"', async ({browser}) => {
   const {page, addApp, addNotice, setStatus} = await workspace(browser);
   const app = await addApp('Ledger Lite');
   const critical = await addNotice(app.id, 'critical', 'Licence fee doubles from January');
@@ -63,11 +63,11 @@ test('ADV70-E1 on the Handled tab a handled critical notice is not headed "Act n
   await setStatus(critical.matches[0].id, {status: 'handled', note: 'Budget approved in change 12'});
 
   await page.goto('/notices');
-  await expect(page.getByText(/^1 open · 0 to act on now · /), 'precondition: the header').toBeVisible();
+  await expect(page.getByText(/^1 open · 0 high-priority notices · /), 'precondition: the header').toBeVisible();
   await page.getByRole('radio', {name: /^Handled/}).click();
   await expect(page).toHaveURL(/status=handled/);
   await expect(rows(page).filter({hasText: 'Licence fee doubles'}), 'precondition: the handled notice is listed').toHaveCount(1);
-  const actNow = page.getByRole('heading', {level: 2, name: /^Act now/});
+  const actNow = page.getByRole('heading', {level: 2, name: /^High priority/});
   const heading = (await actNow.count()) ? {text: await actNow.first().textContent(), color: await actNow.first().evaluate((element) => getComputedStyle(element).color)} : null;
   expect(heading, 'a handled notice headed as one to act on now (brand.md: handled notices stay quiet; colour means state)').toBeNull();
   await page.context().close();
@@ -117,7 +117,7 @@ test('ADV70-E4 j and k walk across the group tables in order, and r marks a row 
   await addNotice(app.id, 'low', 'Invoice address changes');
 
   await page.goto('/notices');
-  await expect(urgencyHeading(page, 'Act now')).toBeVisible();
+  await expect(urgencyHeading(page, 'High priority')).toBeVisible();
   await expect(urgencyHeading(page, 'To look at')).toBeVisible();
   // The rows are drawn before the page is interactive; a key pressed before that does nothing. Each try starts again.
   await expect(async () => {
@@ -173,7 +173,7 @@ test('ADV70-E5 the open notice has exactly one primary in every status (new, rev
 
 test('ADV70-E6 every urgency heading is in a state colour, on the list surface, never on the page background', async ({page}) => {
   await page.goto('/notices');
-  const names = ['Act now', 'Due soon', 'To look at'];
+  const names = ['High priority', 'Due soon', 'To look at'];
   for (const name of names) {
     await expect(urgencyHeading(page, name), `seeded data shows ${name}`).toBeVisible();
   }
@@ -281,7 +281,7 @@ test('ADV70-E9 the tab counts, the header and the nav agree with the rows each v
   await page.getByRole('radio', {name: /^Open/}).click();
   await expect(page.getByRole('radio', {name: /^Open 2$/, checked: true})).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
-  await expect(page.getByText(/^2 open · 1 to act on now · /)).toBeVisible();
+  await expect(page.getByText(/^2 open · 1 high-priority notice · /)).toBeVisible();
   await expect(page.getByRole('navigation').first().getByRole('link', {name: /^Notices 2$/})).toBeVisible();
   await page.context().close();
 });

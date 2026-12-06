@@ -7,6 +7,7 @@ import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Divider} from '@astryxdesign/core/Divider';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Heading} from '@astryxdesign/core/Heading';
 import {useMediaQuery} from '@astryxdesign/core/hooks';
@@ -70,6 +71,8 @@ const URGENCY_COLOR: Record<NoticeUrgency, string> = {
 };
 const SEVERITY_OPTIONS = [{value: FILTER_ALL, label: 'Any severity'}, ...NOTICE_SEVERITIES.map((value) => ({value, label: NOTICE_SEVERITY_LABEL[value]}))];
 const CATEGORY_OPTIONS = [{value: FILTER_ALL, label: 'Any kind'}, ...NOTICE_CATEGORIES.map((value) => ({value, label: NOTICE_CATEGORY_LABEL[value]}))];
+/** [118] "3 high-priority notices": the open critical and high ones (the High priority group), as the Figma header words it. */
+const highPriorityLine = (count: number) => `${count} high-priority ${count === 1 ? 'notice' : 'notices'}`;
 const GROUP_OPTIONS = [
   {value: INBOX_GROUP.urgency, label: 'By urgency'},
   {value: INBOX_GROUP.severity, label: 'Most severe first'},
@@ -291,7 +294,7 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       href={`${ROUTES.notices}${inboxQuery({...view, notice: row.match.id})}`}
       data-inbox-row=""
       color="primary"
-      weight="semibold"
+      weight="medium"
       onClick={(event) => {
         // A modified or middle click opens the notice in a new tab, as any link does.
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
@@ -312,8 +315,10 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
           openRows > 0 ? (
             <>
               {`${openRows} open · `}
-              {/* Colour means state: the count to act on now is red only when there is something to act on. */}
-              <Text type="inherit" color="inherit" style={actNow > 0 ? {color: 'var(--color-text-error)'} : undefined}>{`${actNow} to act on now`}</Text>
+              {/* Colour means state: the high-priority count is red only when there is something to act on. */}
+              <Text type="inherit" color="inherit" style={actNow > 0 ? {color: 'var(--color-text-error)'} : undefined}>
+                {highPriorityLine(actNow)}
+              </Text>
               {` · ${checked}`}
             </>
           ) : (
@@ -369,11 +374,12 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
               <SegmentedControlItem key={value} value={value} label={segmentCount[value] === undefined ? label : `${label} ${segmentCount[value]}`} />
             ))}
           </SegmentedControl>
-          <Selector label="Application" isLabelHidden variant="ghost" size="sm" options={appOptions} value={view.app} onChange={(value) => go({app: value ?? FILTER_ALL})} />
-          <Selector label="Kind" isLabelHidden variant="ghost" size="sm" options={CATEGORY_OPTIONS} value={view.category} onChange={(value) => go({category: value as InboxView['category']})} />
-          <Selector label="Severity" isLabelHidden variant="ghost" size="sm" options={SEVERITY_OPTIONS} value={view.severity} onChange={(value) => go({severity: value as InboxView['severity']})} />
-          <Selector label="Order" isLabelHidden variant="ghost" size="sm" options={GROUP_OPTIONS} value={view.group} onChange={(value) => go({group: value as InboxView['group']})} />
+          <Selector label="Application" isLabelHidden variant="secondary" size="sm" options={appOptions} value={view.app} onChange={(value) => go({app: value ?? FILTER_ALL})} />
+          <Selector label="Kind" isLabelHidden variant="secondary" size="sm" options={CATEGORY_OPTIONS} value={view.category} onChange={(value) => go({category: value as InboxView['category']})} />
+          <Selector label="Severity" isLabelHidden variant="secondary" size="sm" options={SEVERITY_OPTIONS} value={view.severity} onChange={(value) => go({severity: value as InboxView['severity']})} />
+          <Selector label="Order" isLabelHidden variant="secondary" size="sm" options={GROUP_OPTIONS} value={view.group} onChange={(value) => go({group: value as InboxView['group']})} />
         </HStack>
+        <Divider />
         {view.status === INBOX_STATUS.handledRecently && (
           <HStack gap={2} wrap="wrap" vAlign="center">
             <Text size="sm" color="secondary">{`Showing notices handled in the last ${HANDLED_RECENTLY_DAYS} days.`}</Text>
@@ -395,8 +401,8 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
       </VStack>
       <HStack gap={5} wrap="wrap" vAlign="start">
         <VStack style={{flex: '1 1 18rem', minWidth: 0}}>
-          <Card padding={0}>
-            <VStack as="section" aria-label="Notices list" gap={0} paddingBlockEnd={2}>
+          <Card padding={0} style={{overflow: 'hidden'}}>
+            <VStack as="section" aria-label="Notices list" gap={0}>
               {groups.map((group) => (
                 <List
                   key={group.key}
@@ -404,10 +410,11 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
                   edge="bleed"
                   header={
                     group.label ? (
-                      <HStack paddingInline={4} paddingBlockStart={4} paddingBlockEnd={1}>
+                      // [118] Figma: each group opens on a muted band inside the list, never the page background.
+                      <HStack paddingInline={4} paddingBlock={2} style={{backgroundColor: 'var(--color-background-muted)'}}>
                         <Heading
                           level={2}
-                          weight="semibold"
+                          weight="medium"
                           style={{fontSize: 'var(--text-body-size)', color: view.group === INBOX_GROUP.urgency ? URGENCY_COLOR[group.key as NoticeUrgency] : 'var(--color-text-secondary)'}}>
                           {`${group.label} · ${group.rows.length}`}
                         </Heading>

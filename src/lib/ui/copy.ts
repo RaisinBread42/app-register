@@ -232,7 +232,7 @@ export const ICON_FAILURE_WORDS: Record<IconFailure, string> = {
 
 /** [70] The Notices inbox's group headings. */
 export const NOTICE_URGENCY_LABEL: Record<NoticeUrgency, string> = {
-  [NOTICE_URGENCY.actNow]: "Act now",
+  [NOTICE_URGENCY.actNow]: "High priority",
   [NOTICE_URGENCY.dueSoon]: "Due soon",
   [NOTICE_URGENCY.toLookAt]: "To look at",
   [NOTICE_URGENCY.notOpen]: "Snoozed or handled",

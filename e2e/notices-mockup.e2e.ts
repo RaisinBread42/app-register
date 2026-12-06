@@ -44,11 +44,11 @@ async function workspace(browser: Browser) {
   return {page, harbour, payroll};
 }
 
-test('AC header: "N open · M to act on now · checked …" with the count to act on in the error colour, the shortcuts as key caps, and Add a notice quiet; ? lists the shortcuts', async ({page}) => {
+test('AC header: "N open · M high-priority notices · checked …" with the high-priority count in the error colour, the shortcuts as key caps, and Add a notice quiet; ? lists the shortcuts', async ({page}) => {
   await page.goto('/notices');
   await expect(page.getByRole('heading', {level: 1, name: 'Notices'})).toBeVisible();
-  await expect(page.getByText(/^\d+ open · [1-9]\d* to act on now · (checked .+|not checked yet)$/)).toBeVisible();
-  expect(await page.getByText(/^[1-9]\d* to act on now$/).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_ERROR);
+  await expect(page.getByText(/^\d+ open · [1-9]\d* high-priority notices? · (checked .+|not checked yet)$/)).toBeVisible();
+  expect(await page.getByText(/^[1-9]\d* high-priority notices?$/).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_ERROR);
   // Astryx key caps show a letter as on the keyboard (capital) and name it for screen readers.
   await expect(page.locator('kbd:visible')).toHaveText(['J', 'K', 'R', '?']);
   await expect(page.getByText('Keys:', {exact: true})).toBeVisible();
@@ -107,7 +107,7 @@ test('AC wide: the grouped list with the first notice beside it, without changin
   const item = page.getByRole('listitem').filter({has: page.getByRole('link', {name: title, exact: true})});
   await expect(item).toHaveAttribute('aria-current', 'true');
   await expect(item).toContainText(/ · (just now|\d+ min ago|\d+ h ago|yesterday|\d+ days ago)$/);
-  await expect(page.getByRole('heading', {level: 2, name: /^Act now · \d+$/})).toBeVisible();
+  await expect(page.getByRole('heading', {level: 2, name: /^High priority · \d+$/})).toBeVisible();
   expect(await primariesIn(page, page.getByRole('main')), 'one primary on the page').toHaveLength(1);
   await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
@@ -129,7 +129,7 @@ test('AC panel: pill, kind, status and owner, the title and what it affects; Wha
   await expect(side.getByRole('link', {name: 'Harbour Bookings'})).toHaveAttribute('href', `/applications/${harbour.id}`);
 
   const buttons = await side.getByRole('button').allTextContents();
-  expect(buttons.map((text) => text.trim()).filter(Boolean), 'the actions, in the mockup order').toEqual(['Mark reviewing', 'Copy fix instructions', 'Mark handled', 'Snooze', 'Assign owner']);
+  expect(buttons.map((text) => text.trim()).filter(Boolean), 'the actions, in the Figma order: Copy fix with the next step, then the primary and the rest').toEqual(['Copy fix instructions', 'Mark reviewing', 'Assign owner', 'Snooze', 'Mark handled']);
   expect(await primariesIn(page, side)).toEqual(['Mark reviewing']);
   const top = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!.y;
   expect(await top(side.getByRole('heading', {name: 'What to do'}))).toBeLessThan(await top(side.getByRole('button', {name: 'Mark reviewing'})));
