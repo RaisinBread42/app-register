@@ -13,16 +13,19 @@ import {
   PACK_CHANGE,
   PACK_KEY,
   PACK_STATUS,
+  REMOVED_PERSON_NAME,
   type EntityRole,
 } from '@/lib/constants';
 import {CIMA_CYBER_2023, type PackDefinition} from '@/lib/cima/packs';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {auditEvents, controlPacks, packControls, workspaces} from '@/lib/db/schema';
+import {auditEvents, controlPacks, entityControls, packChanges, packControls, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
 import {listEntityControls, loadControlPack, publishControlPack, reviewControlPack} from '@/lib/services/control-packs';
+import {createPerson} from '@/lib/services/people';
+import {removePersonalData} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 
@@ -211,6 +214,29 @@ describe('[94] CIMA control packs, applicability, review and readiness', () => {
     expect(approved.body.control).toMatchObject({status: CONTROL_STATUS.notApplicable, isRationaleApproved: true, approvedByName: 'Ivy Reviewer'});
     const changedBack = await callApi(tokens.contributor, 'PATCH', url, {body: {applicability: APPLICABILITY.applicable}});
     expect(changedBack.body.control).toMatchObject({applicability: APPLICABILITY.applicable, rationale: null, approvedByName: null, status: CONTROL_STATUS.missingEvidence});
+  });
+
+  it("[41] removing a person's personal data replaces their copied name on every pack, change report and control decision, and keeps the user ids", async () => {
+    const packId = await activate();
+    const target = await control('CIMA-R1-6.2.1');
+    await callApi(tokens.contributor, 'PATCH', `${base()}/controls/${target.id}`, {body: {applicability: APPLICABILITY.notApplicable, rationale: NA_RATIONALE}});
+    await callApi(tokens.reviewer, 'POST', `${base()}/controls/${target.id}/approve`);
+    for (const [, , name, email] of HOLDERS.slice(0, 3)) {
+      const person = await createPerson(t.db, workspaceA, {name, email});
+      await removePersonalData(t.db, workspaceA, person.id, SYSTEM_ACTOR);
+    }
+
+    const removedNames = HOLDERS.slice(0, 3).map(([, , name]) => name);
+    for (const table of [controlPacks, packControls, packChanges, entityControls]) {
+      const text = JSON.stringify(await t.db.select().from(table));
+      for (const name of removedNames) {
+        expect(text).not.toContain(name);
+      }
+    }
+    const [pack] = await t.db.select().from(controlPacks).where(eq(controlPacks.id, packId));
+    expect(pack).toMatchObject({reviewedByUserId: userIds.owner, reviewedByName: REMOVED_PERSON_NAME, publishedByUserId: userIds.owner, publishedByName: REMOVED_PERSON_NAME});
+    const [decision] = await t.db.select().from(entityControls).where(eq(entityControls.controlRef, target.controlRef));
+    expect(decision).toMatchObject({decidedByUserId: userIds.contributor, decidedByName: REMOVED_PERSON_NAME, approvedByUserId: userIds.reviewer, approvedByName: REMOVED_PERSON_NAME});
   });
 
   it('AC5: only a compliance owner or an Admin reviews and publishes, signed in; the reviewer and date are kept, and no script result approves itself', async () => {

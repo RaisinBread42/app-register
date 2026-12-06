@@ -2,7 +2,7 @@ import {and, count, eq, isNull, lt, or} from 'drizzle-orm';
 import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_RETENTION_YEARS, PERSON_STATUS, REMOVED_EMAIL_DOMAIN, REMOVED_PERSON_NAME} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {alertDeliveries, alertRecipients, appAccess, apps, auditEvents, digestDeliveries, digestRecipients, people} from '@/lib/db/schema';
+import {alertDeliveries, alertRecipients, appAccess, apps, auditEvents, controlPacks, digestDeliveries, digestRecipients, entityControls, people, users} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -16,6 +16,10 @@ import {getPerson, type PersonView} from './people';
  * by id still holds together, and now reads "Removed person": history stores person ids, never names. The audit
  * trail itself is never changed; one more event says the data was removed, without naming anyone. Free text people
  * wrote (a note, a decision) is not searched.
+ *
+ * [94] CIMA control packs and control decisions copy the signed-in reviewer's, publisher's, decider's and approver's
+ * name next to their user id. When the removed person signs in with the same email, those copied names read
+ * "Removed person" too; the user ids stay, so who did what still holds together.
  *
  * Retention: audit events and score history are kept for good; alert and digest deliveries older than
  * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
@@ -59,6 +63,7 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
       .update(people)
       .set({name: REMOVED_PERSON_NAME, email: removedEmail(personId), status: PERSON_STATUS.left, leftOn: person.leftOn ?? today})
       .where(eq(people.id, personId));
+    await removeCopiedSignInName(tx, workspaceId, person.email);
     await tx.delete(alertRecipients).where(and(eq(alertRecipients.workspaceId, workspaceId), eq(alertRecipients.personId, personId)));
     await tx.delete(digestRecipients).where(and(eq(digestRecipients.workspaceId, workspaceId), eq(digestRecipients.personId, personId)));
     await tx.insert(auditEvents).values({
@@ -75,6 +80,19 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
     });
   });
   return getPerson(db, workspaceId, personId);
+}
+
+async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, email: string): Promise<void> {
+  const [user] = await tx.select({id: users.id}).from(users).where(eq(users.email, email));
+  if (!user) {
+    return;
+  }
+  const packs = eq(controlPacks.workspaceId, workspaceId);
+  const decisions = eq(entityControls.workspaceId, workspaceId);
+  await tx.update(controlPacks).set({reviewedByName: REMOVED_PERSON_NAME}).where(and(packs, eq(controlPacks.reviewedByUserId, user.id)));
+  await tx.update(controlPacks).set({publishedByName: REMOVED_PERSON_NAME}).where(and(packs, eq(controlPacks.publishedByUserId, user.id)));
+  await tx.update(entityControls).set({decidedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.decidedByUserId, user.id)));
+  await tx.update(entityControls).set({approvedByName: REMOVED_PERSON_NAME}).where(and(decisions, eq(entityControls.approvedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};
