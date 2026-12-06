@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {AZURE_DEVOPS_URL, MANIFEST_FILES} from '@/lib/constants';
+import {AZURE_DEVOPS_URL, BUN_BINARY_LOCKFILE, MANIFEST_READ_ORDER} from '@/lib/constants';
 import {isAzureRepositoryName, readAzureRepository} from './azure-devops';
 import {SourceReadError} from './source-read';
 
@@ -32,8 +32,9 @@ describe('ADV43 Azure DevOps reads (adversarial)', () => {
     for (const url of items) {
       const query = new URLSearchParams(url.split('?')[1]);
       expect(query.getAll('path')).toHaveLength(1);
-      expect(MANIFEST_FILES.map((file) => `/${file}`)).toContain(query.get('path'));
-      expect(query.getAll('$format')).toEqual(['octetStream']);
+      expect(MANIFEST_READ_ORDER.map((file) => `/${file}`)).toContain(query.get('path'));
+      // [134] A file's bytes come as a stream; whether a bun.lockb is there is asked by its metadata only.
+      expect(query.getAll('$format')).toEqual(query.get('path') === `/${BUN_BINARY_LOCKFILE}` ? [] : ['octetStream']);
       expect(query.has('recursionLevel') || query.has('scopePath')).toBe(false);
     }
     expect(azure.calls.every((url) => [REPO, `${REPO}/pushes`, `${REPO}/items`].includes(url.split('?')[0]))).toBe(true);

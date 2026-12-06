@@ -1,5 +1,5 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, MANIFEST_FILE, SYNC_SOURCE, type ChangeKind, type Lockfile, type ManifestFile} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, MANIFEST_FILE, MANIFEST_FILES, SYNC_SOURCE, type ChangeKind, type Lockfile, type ManifestFile} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
@@ -16,6 +16,8 @@ import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from 
 import {recordPackageFile} from './package-files';
 import {isPnpmLockfile, readPnpmLockfile} from './pnpm-lockfile';
 import {isYarnLockfile, readYarnLockfile} from './yarn-lockfile';
+import {BUN_BINARY_ADVICE} from '@/lib/ui/copy';
+import {isBunBinaryLockfile, isBunLockfile, readBunLockfile} from './bun-lockfile';
 import {recordDriftBeforeEdit} from './score-history';
 
 /**
@@ -50,13 +52,15 @@ const LOCKFILE_MODULES_PREFIX = 'node_modules/';
 /** `"forms-old": "npm:quill-forms@^3.9.0"` installs quill-forms under another name. */
 const ALIAS_PREFIX = 'npm:';
 /** [133] A body that starts as a lockfile-and-package.json pair does; a real package file never has these keys first. */
-const PAIR_START = /^\s*\{\s*"(?:lockfile|packageJson)"\s*:/;
+const PAIR_START = /^\s*\{\s*"(?:lockfile|packageJson|fileName)"\s*:/;
+/** [134] `fileName` tells npm-shrinkwrap.json from package-lock.json: the two are the same format. */
+const PAIR_KEYS = ['lockfile', 'packageJson', 'fileName'];
 const NOT_A_PACKAGE_FILE =
   'This is not a package.json or package-lock.json: it has no "dependencies", "devDependencies" or "optionalDependencies"';
 
 /** The direct dependencies a package file lists, each once, under its real package name. */
-export function parsePackageFile(text: string, packageJson: string | null = null): ImportedPackage[] {
-  return readPackages(text, packageJson).packages;
+export function parsePackageFile(text: string, packageJson: string | null = null, fileName: ManifestFile | null = null): ImportedPackage[] {
+  return readPackages(text, packageJson, fileName).packages;
 }
 
 /**
@@ -67,13 +71,19 @@ export function parsePackageFile(text: string, packageJson: string | null = null
  */
 export type PackageFileRead = {file: ManifestFile; packages: ImportedPackage[]; indirect: IndirectPackage[] | null; unreadImporters: string[]};
 
-export function readPackages(text: string, packageJson: string | null = null): PackageFileRead {
+export function readPackages(text: string, packageJson: string | null = null, fileName: ManifestFile | null = null): PackageFileRead {
   if (Buffer.byteLength(text) > DEPENDENCY_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
   }
   const pair = packageJson === null ? packageFilePair(text) : null;
   if (pair) {
-    return readPackages(pair.lockfile, pair.packageJson);
+    return readPackages(pair.lockfile, pair.packageJson, pair.fileName);
+  }
+  if (isBunBinaryLockfile(text)) {
+    throw new ValidationError(BUN_BINARY_ADVICE);
+  }
+  if (isBunLockfile(text)) {
+    return {file: MANIFEST_FILE.bunLockfile, ...readBunLockfile(text)};
   }
   if (isPnpmLockfile(text)) {
     return {file: MANIFEST_FILE.pnpmLockfile, ...readPnpmLockfile(text)};
@@ -101,7 +111,8 @@ export function readPackages(text: string, packageJson: string | null = null): P
   // A name in several lists counts as the last list has it: a runtime dependency wins over a dev one.
   const runtime = direct.map((item) => ({...item, isDev: packages.get(item.name.toLowerCase())!.isDev}));
   return {
-    file: isLockfile ? MANIFEST_FILE.npmLockfile : MANIFEST_FILE.packageJson,
+    // [134] npm-shrinkwrap.json is the same format as package-lock.json: only its name, when known, tells them apart.
+    file: isLockfile ? (fileName === MANIFEST_FILE.npmShrinkwrap ? MANIFEST_FILE.npmShrinkwrap : MANIFEST_FILE.npmLockfile) : MANIFEST_FILE.packageJson,
     packages: [...packages.values()],
     indirect: isLockfile ? indirectRuntimePackages(installed, runtime) : null,
     unreadImporters: [],
@@ -112,14 +123,19 @@ export function readPackages(text: string, packageJson: string | null = null): P
  * [133] A lockfile sent with its package.json, as one JSON body: `{"lockfile": "<text>", "packageJson": "<text>"}`. A
  * yarn.lock needs package.json to say which packages are direct and which are dev-only. Null for any other body.
  */
-function packageFilePair(text: string): {lockfile: string; packageJson: string} | null {
+function packageFilePair(text: string): {lockfile: string; packageJson: string | null; fileName: ManifestFile | null} | null {
   if (!PAIR_START.test(text)) {
     return null;
   }
   try {
     const body: unknown = JSON.parse(text);
-    if (isPlainObject(body) && typeof body.lockfile === 'string' && typeof body.packageJson === 'string' && Object.keys(body).length === 2) {
-      return {lockfile: body.lockfile, packageJson: body.packageJson};
+    if (!isPlainObject(body) || typeof body.lockfile !== 'string' || Object.keys(body).some((key) => !PAIR_KEYS.includes(key))) {
+      return null;
+    }
+    const packageJson = body.packageJson === undefined ? null : body.packageJson;
+    const fileName = body.fileName === undefined ? null : body.fileName;
+    if ((packageJson === null || typeof packageJson === 'string') && (fileName === null || (MANIFEST_FILES as readonly unknown[]).includes(fileName))) {
+      return {lockfile: body.lockfile, packageJson, fileName: fileName as ManifestFile | null};
     }
   } catch {
     // Not a pair: read as a package file, which says why it is refused.
@@ -150,6 +166,10 @@ export type ApplyOptions = {
   otherLockfiles?: readonly Lockfile[];
   /** [133] A repository read: its package.json, which a yarn.lock needs beside it. */
   packageJson?: string | null;
+  /** [134] A repository read: which file it read (npm-shrinkwrap.json looks like package-lock.json). */
+  fileName?: ManifestFile | null;
+  /** [134] A repository read: lockfiles it found that cannot be read (bun.lockb). */
+  binaryLockfiles?: readonly string[];
 };
 
 type DependencyRow = typeof appDependencies.$inferSelect;
@@ -218,13 +238,13 @@ export async function importDependencies(
   fileText: string,
   options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const {file, packages, indirect, unreadImporters} = readPackages(fileText, options.packageJson ?? null);
+  const {file, packages, indirect, unreadImporters} = readPackages(fileText, options.packageJson ?? null, options.fileName ?? null);
   await recordDriftBeforeEdit(db, workspaceId, appId);
   return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
     const {summary} = await applyPackages(tx, workspaceId, appId, packages, options);
     // [132] Which file it was, so the tab names it, and what it left aside.
-    await recordPackageFile(tx, workspaceId, appId, {file, otherLockfiles: options.otherLockfiles ?? [], unreadImporters}, options.changeSource?.occurredAt ?? new Date());
+    await recordPackageFile(tx, workspaceId, appId, {file, otherLockfiles: options.otherLockfiles ?? [], unreadImporters, binaryLockfiles: options.binaryLockfiles ?? []}, options.changeSource?.occurredAt ?? new Date());
     // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are. Their one
     // summary line is a fact for every import: a file someone imported, with no other source, is a package file import.
     if (indirect !== null) {
@@ -298,7 +318,7 @@ function readPackageFile(text: string): {root: Record<string, unknown>; installe
   try {
     file = JSON.parse(text);
   } catch {
-    throw new ValidationError('The file must be package.json, package-lock.json, pnpm-lock.yaml or yarn.lock (with its package.json), sent as the request body');
+    throw new ValidationError('The file must be package.json, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, bun.lock or yarn.lock (with its package.json), sent as the request body');
   }
   if (!isPlainObject(file)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);

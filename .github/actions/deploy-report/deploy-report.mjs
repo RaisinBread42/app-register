@@ -4,7 +4,8 @@
  * newer) and posts its direct runtime dependencies, with their installed versions, to App Register. [130] It also posts
  * the indirect runtime packages (every other package installed that the lockfile does not mark dev or devOptional),
  * each with the direct packages that bring it in, as a separate list App Register accepts as optional. [132] It reads
- * pnpm's pnpm-lock.yaml (format 6 or 9) and [133] yarn.lock (classic or Berry, with package.json beside it) the same way,
+ * pnpm's pnpm-lock.yaml (format 6 or 9), [133] yarn.lock (classic or Berry, with package.json beside it) and [134]
+ * bun.lock the same way, and npm-shrinkwrap.json as package-lock.json,
  * with js-yaml vendored beside it (./vendor). Plain Node, no
  * packages to install. The key is read from the environment and never printed.
  *
@@ -33,8 +34,13 @@ const PNPM_ROOT = '.';
 const PACKAGE_JSON = 'package.json';
 /** [133] yarn's lockfile: classic (yarn 1) or Berry (yarn 2+, YAML). It needs package.json beside it. */
 const YARN_LOCKFILE = 'yarn.lock';
-const LOCKFILES = [NPM_LOCKFILE, PNPM_LOCKFILE, YARN_LOCKFILE];
-const PACKAGE_MANAGER_LOCKFILE = {npm: NPM_LOCKFILE, pnpm: PNPM_LOCKFILE, yarn: YARN_LOCKFILE};
+/** [134] npm-shrinkwrap.json reads like package-lock.json and wins over it, as npm does; bun.lock is Bun's text lockfile. */
+const NPM_SHRINKWRAP = 'npm-shrinkwrap.json';
+const BUN_LOCKFILE = 'bun.lock';
+const BUN_BINARY_LOCKFILE = 'bun.lockb';
+const BUN_BINARY_ADVICE = 'bun.lockb is binary: run `bun install --save-text-lockfile` to create bun.lock';
+const LOCKFILES = [NPM_LOCKFILE, PNPM_LOCKFILE, YARN_LOCKFILE, NPM_SHRINKWRAP, BUN_LOCKFILE];
+const PACKAGE_MANAGER_LOCKFILE = {npm: NPM_LOCKFILE, pnpm: PNPM_LOCKFILE, yarn: YARN_LOCKFILE, bun: BUN_LOCKFILE};
 /** [132] App Register's longest package name and version. */
 const NAME_MAX_LENGTH = 214;
 const VERSION_MAX_LENGTH = 256;
@@ -484,6 +490,134 @@ function readBerryYarn(text) {
   return {entries, fail};
 }
 
+/**
+ * [134] The direct runtime dependencies and indirect runtime packages of a bun.lock (JSON with trailing commas), by
+ * the same rules as App Register's own reading (src/lib/services/bun-lockfile.ts), which a test holds this to.
+ */
+export function readBunLockfile(text) {
+  const withoutComments = outsideStrings(text, (t, at) => {
+    if (t.startsWith('//', at)) {
+      const end = t.indexOf('\n', at);
+      return (end === -1 ? t.length : end) - at;
+    }
+    if (t.startsWith('/*', at)) {
+      const end = t.indexOf('*/', at + 2);
+      return (end === -1 ? t.length : end + 2) - at;
+    }
+    return 0;
+  });
+  const strict = outsideStrings(withoutComments, (t, at) => (t[at] === ',' && /^\s*[}\]]/.test(t.slice(at + 1, at + 257)) ? 1 : 0));
+  let file;
+  try {
+    file = JSON.parse(strict);
+  } catch (error) {
+    throw new Error(`${BUN_LOCKFILE} could not be read: ${error.message}`);
+  }
+  const fail = (problem) => new Error(`${BUN_LOCKFILE} (format ${file?.lockfileVersion}) ${problem}`);
+  const root = isPlain(file?.workspaces) ? file.workspaces[''] : undefined;
+  if (!isPlain(root)) {
+    throw fail('has no root workspace ("")');
+  }
+  if (file.packages !== undefined && !isPlain(file.packages)) {
+    throw fail('has a packages section that is not a list of packages');
+  }
+  const packages = new Map(
+    Object.entries(file.packages ?? {}).map(([path, value]) => {
+      // A registry package keeps its info third, a git one or a tarball second; a workspace or link has none.
+      const info = !Array.isArray(value) || value.length < 2 ? undefined : typeof value[1] === 'string' ? value[2] : value[1];
+      if (!Array.isArray(value) || typeof value[0] !== 'string' || (value.length > 1 && !isPlain(info))) {
+        throw fail(`describes ${path} in a shape it cannot read`);
+      }
+      return [path, {resolution: value[0], info: info ?? {}}];
+    }),
+  );
+  const resolveBun = (name, from) => {
+    let base = from;
+    for (;;) {
+      const key = base === '' ? name : `${base}/${name}`;
+      const entry = packages.get(key);
+      if (entry) {
+        const at = entry.resolution.indexOf('@', entry.resolution.startsWith('@') ? 1 : 0);
+        const realName = at > 0 && isPackageName(entry.resolution.slice(0, at)) ? entry.resolution.slice(0, at) : name;
+        const version = at > 0 ? entry.resolution.slice(at + 1) : entry.resolution;
+        return {name: realName, version, key: LOCAL_PREFIXES.some((prefix) => version.startsWith(prefix)) ? null : key};
+      }
+      if (base === '') {
+        return {name, version: '', key: name};
+      }
+      const parts = base.split('/');
+      const lastIsScoped = parts.length >= 2 && parts[parts.length - 2].startsWith('@');
+      base = parts.slice(0, parts.length - (lastIsScoped ? 2 : 1)).join('/');
+    }
+  };
+  const direct = PNPM_SECTIONS.flatMap(({key, isDev}) => {
+    const section = root[key];
+    if (section === undefined) {
+      return [];
+    }
+    if (!isPlain(section) || Object.values(section).some((range) => typeof range !== 'string')) {
+      throw fail(`lists "${key}" in a shape it cannot read`);
+    }
+    return Object.entries(section).map(([listedAs, range]) => {
+      const found = resolveBun(listedAs, '');
+      const isLocal = LOCAL_PREFIXES.some((prefix) => range.startsWith(prefix));
+      const resolved = found.key !== null && !packages.has(found.key) && isLocal ? {name: listedAs, version: range, key: null} : found;
+      if (resolved.key !== null && !packages.has(resolved.key)) {
+        throw fail(`does not list ${listedAs}, which the root workspace asks for`);
+      }
+      return {...resolved, isDev, section: key};
+    });
+  });
+  const graph = {
+    has: (key) => packages.has(key),
+    needs: (key) => {
+      const info = packages.get(key)?.info ?? {};
+      return ['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap((need) => {
+        if (info[need] === undefined) {
+          return [];
+        }
+        if (!isPlain(info[need])) {
+          throw fail(`describes what ${key} needs in a shape it cannot read`);
+        }
+        return Object.keys(info[need]).map((name) => ({target: resolveBun(name, key), isOptional: need !== 'dependencies'}));
+      });
+    },
+    fail,
+  };
+  const unreadImporters = Object.keys(file.workspaces).filter((path) => path !== '').sort();
+  return {packages: runtimePackages(direct, BUN_LOCKFILE), indirectPackages: indirectFromGraph(direct, graph), unreadImporters};
+}
+
+/** `text` with `drop` applied outside strings: it answers how many characters to skip at a position, 0 to keep one. */
+function outsideStrings(text, drop) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '"') {
+      let end = text.length;
+      for (let j = i + 1; j < text.length; j++) {
+        if (text[j] === '\\') {
+          j++;
+        } else if (text[j] === '"') {
+          end = j + 1;
+          break;
+        }
+      }
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    const skip = drop(text, i);
+    if (skip > 0) {
+      i += skip;
+    } else {
+      out += text[i];
+      i++;
+    }
+  }
+  return out;
+}
+
 /** An npm package name, as App Register accepts one (`isNpmPackageName`), optionally scoped. */
 function isPackageName(name) {
   return /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i.test(name) && name.length <= NAME_MAX_LENGTH;
@@ -500,10 +634,17 @@ export function chooseLockfile({explicit = '', exists = existsSync, readText = (
     return explicit;
   }
   const named = packageManagerLockfile(exists(PACKAGE_JSON) ? readText(PACKAGE_JSON) : null);
-  if (named && exists(named)) {
-    return named;
+  const namedFiles = named === NPM_LOCKFILE ? [NPM_SHRINKWRAP, NPM_LOCKFILE] : named ? [named] : [];
+  const namedPresent = namedFiles.find((file) => exists(file));
+  if (namedPresent) {
+    return namedPresent;
   }
-  const present = LOCKFILES.filter((file) => exists(file));
+  const found = LOCKFILES.filter((file) => exists(file));
+  // npm reads npm-shrinkwrap.json when both npm lockfiles are there: so does the report.
+  const present = found.includes(NPM_SHRINKWRAP) ? found.filter((file) => file !== NPM_LOCKFILE) : found;
+  if (present.length === 0 && exists(BUN_BINARY_LOCKFILE)) {
+    throw new Error(BUN_BINARY_ADVICE);
+  }
   if (present.length <= 1) {
     return present[0] ?? NPM_LOCKFILE;
   }
@@ -711,7 +852,14 @@ async function main() {
   const path = chooseLockfile({explicit: process.env.DEPLOY_LOCKFILE?.trim()});
   const lockfile = readFileSync(path, 'utf8');
   const kind = basename(path);
-  const read = kind === PNPM_LOCKFILE ? readPnpmLockfile(lockfile) : kind === YARN_LOCKFILE ? readYarnLockfile(lockfile, readFileSync(join(dirname(path), PACKAGE_JSON), 'utf8')) : null;
+  const read =
+    kind === PNPM_LOCKFILE
+      ? readPnpmLockfile(lockfile)
+      : kind === YARN_LOCKFILE
+        ? readYarnLockfile(lockfile, readFileSync(join(dirname(path), PACKAGE_JSON), 'utf8'))
+        : kind === BUN_LOCKFILE
+          ? readBunLockfile(lockfile)
+          : null;
   if (read?.unreadImporters.length) {
     console.warn(`App Register: only the root project of this workspace is reported; not read: ${read.unreadImporters.join(', ')}`);
   }

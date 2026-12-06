@@ -8,9 +8,10 @@ import {appPackageFileSkips, appPackageFiles} from '@/lib/db/schema';
  * what the read left aside: other lockfiles the repository has, and the projects of a pnpm workspace that were not read.
  */
 
-export type PackageFileView = {file: ManifestFile; readAt: Date; otherLockfiles: string[]; unreadImporters: string[]};
+export type PackageFileView = {file: ManifestFile; readAt: Date; otherLockfiles: string[]; unreadImporters: string[]; binaryLockfiles: string[]};
 
-export type PackageFileRecord = {file: ManifestFile; otherLockfiles: readonly Lockfile[]; unreadImporters: readonly string[]};
+/** [134] `binaryLockfiles`: lockfiles found that cannot be read (bun.lockb), for the tab's advice. */
+export type PackageFileRecord = {file: ManifestFile; otherLockfiles: readonly Lockfile[]; unreadImporters: readonly string[]; binaryLockfiles?: readonly string[]};
 
 /** Records one read, replacing the last: the app's row is held by the caller (`lockActiveApp`). */
 export async function recordPackageFile(tx: AppDatabase, workspaceId: string, appId: string, read: PackageFileRecord, readAt: Date): Promise<void> {
@@ -22,6 +23,7 @@ export async function recordPackageFile(tx: AppDatabase, workspaceId: string, ap
   const skips = [
     ...read.otherLockfiles.map((name, position) => ({workspaceId, appId, kind: PACKAGE_FILE_SKIP.otherLockfile, name, position})),
     ...read.unreadImporters.map((name, position) => ({workspaceId, appId, kind: PACKAGE_FILE_SKIP.unreadImporter, name, position})),
+    ...(read.binaryLockfiles ?? []).map((name, position) => ({workspaceId, appId, kind: PACKAGE_FILE_SKIP.binaryLockfile, name, position})),
   ];
   if (skips.length > 0) {
     await tx.insert(appPackageFileSkips).values(skips);
@@ -48,5 +50,6 @@ export async function getPackageFile(db: AppDatabase, workspaceId: string, appId
     readAt: row.readAt,
     otherLockfiles: named(PACKAGE_FILE_SKIP.otherLockfile),
     unreadImporters: named(PACKAGE_FILE_SKIP.unreadImporter),
+    binaryLockfiles: named(PACKAGE_FILE_SKIP.binaryLockfile),
   };
 }

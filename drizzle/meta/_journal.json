@@ -435,6 +435,13 @@
       "when": 1796584398807,
       "tag": "0061_code_link",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796585095552,
+      "tag": "0062_bun_lockfile",
+      "breakpoints": true
     }
   ]
 }

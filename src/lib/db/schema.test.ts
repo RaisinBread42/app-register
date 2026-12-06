@@ -290,6 +290,7 @@ const ROLLBACK_0058 = '0058_package_files.down.sql';
 const ROLLBACK_0059 = '0059_yarn_lockfile.down.sql';
 const ROLLBACK_0060 = '0060_score_snapshot_seq.down.sql';
 const ROLLBACK_0061 = '0061_code_link.down.sql';
+const ROLLBACK_0062 = '0062_bun_lockfile.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -334,7 +335,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0061, ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0062, ROLLBACK_0061, ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -1074,6 +1075,24 @@ describe('database schema', () => {
     expect((await t.client.query<{id: string}>(`select id from apps order by id`)).rows).toEqual(appIds);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
+  });
+
+  it('[134] migration 0062 only widens the package file names (npm-shrinkwrap.json, bun.lock) and the kinds of skip (binary_lockfile), keeping every row; its rollback narrows them for new rows only', async () => {
+    const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
+    expect(await check('app_package_files_file_name_allowed')).toContain("'npm-shrinkwrap.json'");
+    expect(await check('app_package_files_file_name_allowed')).toContain("'bun.lock'");
+    expect(await check('app_package_file_skips_kind_allowed')).toContain("'binary_lockfile'");
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    await t.client.query(`insert into app_package_files (workspace_id, app_id, file_name, read_at) values ($1, $2, 'bun.lock', now())`, [t.workspaceId, appId]);
+    await t.client.query(`insert into app_package_file_skips (workspace_id, app_id, kind, name, position) values ($1, $2, 'binary_lockfile', 'bun.lockb', 0)`, [t.workspaceId, appId]);
+    await rollBackThrough(t, ROLLBACK_0062);
+    expect(await check('app_package_files_file_name_allowed')).not.toContain("'bun.lock'");
+    expect(await check('app_package_files_file_name_allowed')).toContain("'yarn.lock'");
+    expect(await check('app_package_file_skips_kind_allowed')).not.toContain("'binary_lockfile'");
+    expect((await t.client.query(`select file_name from app_package_files`)).rows).toEqual([{file_name: 'bun.lock'}]);
+    expect((await t.client.query(`select kind from app_package_file_skips`)).rows).toEqual([{kind: 'binary_lockfile'}]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    expect(await check('app_package_files_file_name_allowed')).toContain("'bun.lock'");
   });
 
   it('[133] migration 0059 only widens the package file names to take yarn.lock, keeping every row; its rollback narrows them for new rows only', async () => {

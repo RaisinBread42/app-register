@@ -1119,6 +1119,7 @@ const schemas = {
     readAt: {type: 'string', format: 'date-time'},
     otherLockfiles: {type: 'array', items: {type: 'string', enum: [...LOCKFILES]}, description: 'Other lockfiles the repository has: the one read was changed more recently'},
     unreadImporters: {type: 'array', items: text, description: 'Projects of a pnpm workspace other than the root one: not read'},
+    binaryLockfiles: {type: 'array', items: text, description: '[134] Lockfiles found that cannot be read (bun.lockb): the tab says how to make bun.lock'},
   }),
   IndirectSummary: strict({
     readAt: {...nullable('string', {format: 'date-time'}), description: 'When a lockfile (package-lock.json from npm 7 or later, or pnpm-lock.yaml) last gave them; null when none has, so they are unknown'},

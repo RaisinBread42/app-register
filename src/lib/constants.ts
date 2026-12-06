@@ -2189,16 +2189,27 @@ export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
  * versions), else package.json (decision D18). [132] Which lockfile, when there are several, follows `chooseManifest`
  * (`src/lib/lockfile-choice.ts`). No other content is read or stored.
  */
-export const MANIFEST_FILE = {npmLockfile: 'package-lock.json', pnpmLockfile: 'pnpm-lock.yaml', yarnLockfile: 'yarn.lock', packageJson: 'package.json'} as const;
+export const MANIFEST_FILE = {
+  npmLockfile: 'package-lock.json',
+  pnpmLockfile: 'pnpm-lock.yaml',
+  yarnLockfile: 'yarn.lock',
+  npmShrinkwrap: 'npm-shrinkwrap.json',
+  bunLockfile: 'bun.lock',
+  packageJson: 'package.json',
+} as const;
 export const MANIFEST_FILES = Object.values(MANIFEST_FILE);
 export type ManifestFile = (typeof MANIFEST_FILES)[number];
 /** [132] The lockfiles a repository may hold, in the order a tie between them is settled. */
-export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile, MANIFEST_FILE.yarnLockfile] as const;
+export const LOCKFILES = [MANIFEST_FILE.npmLockfile, MANIFEST_FILE.pnpmLockfile, MANIFEST_FILE.yarnLockfile, MANIFEST_FILE.npmShrinkwrap, MANIFEST_FILE.bunLockfile] as const;
+/** [134] npm reads npm-shrinkwrap.json instead of package-lock.json when both are present, so the register does too. */
+export const NPM_LOCKFILE_PREFERENCE: readonly Lockfile[] = [MANIFEST_FILE.npmShrinkwrap, MANIFEST_FILE.npmLockfile];
+/** [134] Bun's old binary lockfile: never read; the tab says how to make bun.lock instead. */
+export const BUN_BINARY_LOCKFILE = 'bun.lockb';
 export type Lockfile = (typeof LOCKFILES)[number];
 /** [133] The files a repository read asks for, in order, when package.json names no lockfile (`chooseManifest`). */
-export const MANIFEST_READ_ORDER = [MANIFEST_FILE.packageJson, ...LOCKFILES] as const;
+export const MANIFEST_READ_ORDER = [MANIFEST_FILE.packageJson, ...LOCKFILES, BUN_BINARY_LOCKFILE] as const;
 /** [132] package.json's `packageManager` field ("pnpm@9.15.0") names the tool, and so the lockfile, the project uses. */
-export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile, yarn: MANIFEST_FILE.yarnLockfile};
+export const PACKAGE_MANAGER_LOCKFILE: Record<string, Lockfile> = {npm: MANIFEST_FILE.npmLockfile, pnpm: MANIFEST_FILE.pnpmLockfile, yarn: MANIFEST_FILE.yarnLockfile, bun: MANIFEST_FILE.bunLockfile};
 /** [132] The pnpm-lock.yaml formats read: pnpm 8 writes 6.0 (6.1 by some), pnpm 9 and 10 write 9.0. */
 export const PNPM_LOCKFILE_FORMATS = ['6.0', '6.1', '9.0'] as const;
 /** [132] The importer of a pnpm workspace that is the project at the repository root; the others are not read. */
@@ -2206,7 +2217,7 @@ export const PNPM_ROOT_IMPORTER = '.';
 /** [132] Most other importers of a pnpm workspace listed as not read. */
 export const UNREAD_IMPORTERS_MAX = 50;
 /** [132] What a package file read left aside, so the Dependencies tab can say so: another lockfile, or a workspace project. */
-export const PACKAGE_FILE_SKIP = {otherLockfile: 'other_lockfile', unreadImporter: 'unread_importer'} as const;
+export const PACKAGE_FILE_SKIP = {otherLockfile: 'other_lockfile', unreadImporter: 'unread_importer', binaryLockfile: 'binary_lockfile'} as const;
 export const PACKAGE_FILE_SKIPS = Object.values(PACKAGE_FILE_SKIP);
 export type PackageFileSkip = (typeof PACKAGE_FILE_SKIPS)[number];
 /**
@@ -2575,7 +2586,7 @@ export const DEPLOY_ACTION = {
   repository: 'RaisinBread42/app-register',
   path: '.github/actions/deploy-report',
   script: 'deploy-report.mjs',
-  sha: 'f23e323f055c339f627465641fd78fe35cf37de1',
+  sha: '66851b28572c578f326711e32813beb7dc40d2e9',
 } as const;
 /** Where a file of the action is shown on GitHub (`/<repository>/blob/<sha>/<path>`). */
 export const GITHUB_WEB_URL = 'https://github.com';

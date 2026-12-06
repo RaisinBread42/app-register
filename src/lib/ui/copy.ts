@@ -442,3 +442,6 @@ export const CRITICAL_SCORE = "Critical";
 export function indirectChangeWords(count: string | null): string {
   return `${count} indirect ${Number(count) === 1 ? "package" : "packages"} changed`;
 }
+
+/** [134] Why a bun.lockb is not read, and how to make the bun.lock the register reads instead. */
+export const BUN_BINARY_ADVICE = 'bun.lockb is binary: run `bun install --save-text-lockfile` to create bun.lock';

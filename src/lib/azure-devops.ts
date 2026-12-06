@@ -10,6 +10,7 @@ import {parseJson, SourceReadError, timedGet, type ListedRepository, type Reposi
  * 3. GET …/repositories/{repo}/items?path=/{file} on the default branch: the raw text of the agreed manifest files at the
  *    repository root (MANIFEST_FILES, as `chooseManifest` asks for them), and nothing else. A file larger than the
  *    import limit is not read.
+ * [134] 3a. GET …/items?path=/bun.lockb (metadata): only whether it is there; its bytes are never read.
  * [132] 3b. GET …/repositories/{repo}/commits?searchCriteria.itemPath=/{lockfile}&$top=1 on the default branch: only when
  *    a repository has several lockfiles and package.json does not say which, the date of the last commit that changed each.
  * [84] And, for a connected project, finding its applications:
@@ -114,7 +115,19 @@ export async function readAzureRepository(organization: string, project: string,
     const date = response.status === HTTP_STATUS.ok ? (parseJson(await body()) as {value?: {committer?: {date?: unknown}}[]} | null)?.value?.[0]?.committer?.date : undefined;
     return typeof date === 'string' && !Number.isNaN(Date.parse(date)) ? Date.parse(date) : null;
   };
-  read.manifest = await chooseManifest(fetchFile, lastChanged);
+  // [134] Whether a file is there, by its metadata (a bun.lockb is binary and never read).
+  const hasFile = async (file: string) => {
+    const query = new URLSearchParams({path: `/${file}`, 'versionDescriptor.versionType': 'branch', 'versionDescriptor.version': branch, 'api-version': AZURE_DEVOPS_API_VERSION});
+    const {response} = await timedGet(`${repoUrl}/items?${query}`, headers, send, HOST_NAME);
+    if (response.status === HTTP_STATUS.notFound) {
+      return false;
+    }
+    if (response.status !== HTTP_STATUS.ok) {
+      throw failure(response.status);
+    }
+    return true;
+  };
+  read.manifest = await chooseManifest(fetchFile, lastChanged, hasFile);
   return read;
 }
 

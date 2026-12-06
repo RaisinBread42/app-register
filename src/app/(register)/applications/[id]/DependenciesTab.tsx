@@ -58,7 +58,7 @@ const ADVISORIES_SHOWN = 3;
 const PACKAGES_SHOWN = 5;
 
 const IMPORT_LABEL = 'Import package file';
-const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,.lock,application/json,application/yaml';
+const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,.lock,.lockb,application/json,application/yaml';
 
 /**
  * [77] The Dependencies tab, as the mockup shows it: how many packages, from where and how fresh, then the packages with
@@ -183,7 +183,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         emptyState={
           <EmptyState
             title="No dependencies recorded"
-            description="Import this application's package-lock.json, pnpm-lock.yaml or package.json, or add packages by hand."
+            description="Import this application's lockfile or package.json, or add packages by hand."
             isCompact
           />
         }
@@ -250,7 +250,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         saveLabel="Import">
         <FileInput
           label="Package file"
-          description="package-lock.json or pnpm-lock.yaml gives exact installed versions and the indirect packages; a yarn.lock goes with its package.json (choose both); package.json alone works too, for direct dependencies only."
+          description="A lockfile (package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml or bun.lock) gives exact installed versions and the indirect packages; a yarn.lock goes with its package.json (choose both); package.json alone works too, for direct dependencies only."
           accept={PACKAGE_FILE_TYPES}
           maxSize={DEPENDENCY_IMPORT_MAX_BYTES}
           value={files}

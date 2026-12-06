@@ -21,7 +21,7 @@ import {
 } from '@/lib/constants';
 import {codeLinkRepository, isCodeLinkRepository, repositoryPath} from '@/lib/code-link';
 import type {Advisory, AppDetail, Dependency, NotAffected, PackageFile, Repository, SourceCredential} from './api-client';
-import {ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
+import {BUN_BINARY_ADVICE, ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
 import {isCodeFixable} from './fix-instructions';
 import type {InboxRow} from './notice-inbox';
 import {checkTimes, checkTimesLine, countingAdvisories, formatDate, formatDateTime, handRecordedAdvisories, statusNote, timeAgo, worstAdvisoriesFirst} from './register-view';
@@ -266,10 +266,13 @@ export function packageFileWarnings(packageFile: PackageFile | null): PackageFil
       description: `${listed(others)} ${others.length === 1 ? 'was' : 'were'} not read. Without "packageManager" in package.json, the lockfile changed most recently is read (package-lock.json when the dates cannot be told). Set "packageManager" to choose.`,
     });
   }
+  if (packageFile.binaryLockfiles.length > 0) {
+    warnings.push({title: `${listed(packageFile.binaryLockfiles)} was not read`, description: BUN_BINARY_ADVICE});
+  }
   const importers = packageFile.unreadImporters;
   if (importers.length > 0) {
     warnings.push({
-      title: 'Only the root project of this pnpm workspace was read',
+      title: 'Only the root project of this workspace was read',
       description: `Not read: ${listed(importers)}. Link each project's repository folder to its own application to track it.`,
     });
   }
