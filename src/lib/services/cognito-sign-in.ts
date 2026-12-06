@@ -109,12 +109,13 @@ export async function signInWithCognito(
 
 /**
  * [111] For the sign-in page, each time it renders: the email and every open invitation of the person a live sign-in
- * reference names (the 403 of `signInWithCognito` gave it). Anything else is a 401: they sign in again.
+ * reference names (the 403 of `signInWithCognito` gave it), while they are still in no workspace. Anything else is a
+ * 401, also once they joined or started one: they sign in again.
  */
 export async function waitingForWorkspace(db: AppDatabase, reference: unknown, now = new Date()): Promise<{email: string; invitations: MyInvitation[]}> {
   const userId = referencedUserId(reference, now);
   const [person] = await db.select({email: users.email}).from(users).where(eq(users.id, userId));
-  if (!person) {
+  if (!person || (await startingWorkspace(db, userId))) {
     throw new UnauthorizedError(TRY_AGAIN);
   }
   return {email: person.email, invitations: await listMyInvitations(db, userId, now)};

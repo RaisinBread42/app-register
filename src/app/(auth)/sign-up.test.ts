@@ -13,6 +13,7 @@ import {
   MS_PER_SECOND,
   PLAN,
   ROUTES,
+  SESSION_COOKIE,
   SIGN_IN_ERROR,
   UI_QUERY,
   WORKSPACE_CREATE_RATE_LIMIT,
@@ -32,6 +33,7 @@ import {publicApiClient, type CognitoSignInRequest} from '@/lib/ui/api-client';
 import {finishCognitoSignIn} from '@/lib/ui/cognito-callback';
 import {readFlowCookie, startCognitoSignIn, type CognitoFlow} from '@/lib/ui/cognito-flow';
 import {keepCognitoFlow, takeCognitoFlow} from '@/lib/ui/session-cookie';
+import {signOutAction} from '../(register)/actions';
 import {joinInvitedWorkspaceAction, startOwnWorkspaceAction} from './actions';
 import {GET as cognitoCallback} from './auth/callback/route';
 import SignInPage from './sign-in/page';
@@ -128,13 +130,22 @@ afterEach(() => {
 const useCognito = () => Object.entries(COGNITO_ENV).forEach(([name, value]) => vi.stubEnv(name, value));
 const workspaceCount = async () => (await t.db.select({id: workspaces.id}).from(workspaces)).length;
 
+/** Cognito signs Quinn in for the flow this browser keeps and returns to the real callback route; answers where it sends the browser. */
+async function cognitoCallsBack(): Promise<string> {
+  const flow = readFlowCookie(jar.get(COGNITO_FLOW_COOKIE)) as CognitoFlow;
+  const callback = new Request(`${APP_URL}${ROUTES.authCallback}?${cognitoReturns(flow)}`, {headers: {[API_HEADER.forwardedFor]: '203.0.113.9'}});
+  return redirectOf(() => cognitoCallback(callback));
+}
+
 /** Quinn signs in with Cognito, in no workspace, through the real callback route; answers where it sends the browser. */
 async function signInInNoWorkspace(): Promise<string> {
   const {flow} = startCognitoSignIn(TEST_COGNITO, ROUTES.home);
   await keepCognitoFlow(flow);
-  const callback = new Request(`${APP_URL}${ROUTES.authCallback}?${cognitoReturns(flow)}`, {headers: {[API_HEADER.forwardedFor]: '203.0.113.9'}});
-  return redirectOf(() => cognitoCallback(callback));
+  return cognitoCallsBack();
 }
+
+/** The invitations the sign-in page's reference lists, asked of the API as the page asks. */
+const listedBy = (reference: string) => callApi('', 'POST', '/api/sessions/cognito/invitations', {key: null, body: {reference}});
 
 /** A person with a verified email, as Cognito sign-in makes them (fictional .test domains only). */
 async function newVerifiedPerson(name: string, email: string): Promise<string> {
@@ -282,6 +293,63 @@ describe('[111] sign-up on the sign-in page', () => {
       expect(page).toContain('Your sign-in took too long or was already used. Please sign in again.');
       expect(page).not.toMatch(/Join|Contoso|quinn@/);
     }
+  });
+
+  it("a copy from a look-alike domain reads differently too (R3-2): the inviter's domain shows in ASCII, as browsers show it, so a Greek \"ο\" for an \"o\" shows as xn--…, and one that cannot be written so shows none", async () => {
+    useCognito();
+    const avery = await newVerifiedPerson('Avery Admin', 'avery@northwind.test');
+    const northwind = await createWorkspace(t.db, avery, 'Northwind', null, new Date(), '198.51.100.130');
+    await inviteMember(t.db, northwind.id, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Avery Admin', avery), new Date(Date.now() - 600_000));
+    // Copies of the workspace's and Avery's names, sent from a Greek "ο" look-alike of the domain, then from one that is not valid.
+    for (const [index, email] of ['avery@n\u03BFrthwind.test', 'avery@xn--zz.test'].entries()) {
+      const copier = await newVerifiedPerson('Avery Admin', email);
+      const copy = await createWorkspace(t.db, copier, 'Northwind', null, new Date(), `198.51.100.${131 + index}`);
+      await inviteMember(t.db, copy.id, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Avery Admin', copier), new Date(Date.now() - 300_000 + index * MS_PER_SECOND));
+    }
+
+    await signInInNoWorkspace();
+    const page = await signInPage(NO_WORKSPACE);
+
+    expect(page.match(/Join Northwind As Member, invited by Avery Admin[^]*?(?= Join | or start your own)/g)).toEqual([
+      'Join Northwind As Member, invited by Avery Admin',
+      'Join Northwind As Member, invited by Avery Admin · xn--nrthwind-zdg.test',
+      'Join Northwind As Member, invited by Avery Admin · northwind.test',
+    ]);
+    expect(page).not.toContain('\u03BF');
+  });
+
+  it("Sign out on \"You're invited\" leaves nothing for the next person at this browser (R3-1): the reference's cookie goes with the session's, and the page names no one and lists nothing", async () => {
+    useCognito();
+    await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId));
+    await signInInNoWorkspace();
+    expect(await signInPage(NO_WORKSPACE)).toContain('Join Contoso');
+
+    expect(await redirectOf(signOutAction)).toMatch(`https://${TEST_COGNITO.domain}/logout?`);
+
+    expect(jar.has(COGNITO_SIGN_IN_REFERENCE_COOKIE)).toBe(false);
+    const page = await signInPage(NO_WORKSPACE);
+    expect(page).not.toMatch(/Join|Contoso|quinn@/);
+  });
+
+  it('once Quinn joins, the reference is done (R3-1): the callback deletes its cookie as it keeps the session, and a copy of it lists nothing any more (a 401)', async () => {
+    useCognito();
+    const invitationId = await inviteMember(t.db, contosoId, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId));
+    const fabrikam = await createWorkspace(t.db, morganId, 'Fabrikam', null, new Date(), '198.51.100.140');
+    await inviteMember(t.db, fabrikam.id, {email: QUINN.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId));
+    await signInInNoWorkspace();
+    const reference = jar.get(COGNITO_SIGN_IN_REFERENCE_COOKIE) ?? '';
+    expect((await listedBy(reference)).status).toBe(200);
+
+    // Join Contoso: a fresh Cognito sign-in carrying the invitation, back through the real callback route.
+    await redirectOf(() => joinInvitedWorkspaceAction(invitationId));
+    expect(await cognitoCallsBack()).toBe(ROUTES.home);
+
+    expect({session: jar.has(SESSION_COOKIE), reference: jar.has(COGNITO_SIGN_IN_REFERENCE_COOKIE)}).toEqual({session: true, reference: false});
+    expect((await listedBy(reference)).status).toBe(401);
+    jar.set(COGNITO_SIGN_IN_REFERENCE_COOKIE, reference);
+    const page = await signInPage(NO_WORKSPACE);
+    expect(page).toContain('Please sign in again.');
+    expect(page).not.toMatch(/Join|Fabrikam|quinn@/);
   });
 
   it('a name the API refuses (a pasted tab, a line separator, too long) is refused on the form with its reason, before going to Cognito', async () => {

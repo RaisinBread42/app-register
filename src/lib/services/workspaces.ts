@@ -1,3 +1,4 @@
+import {domainToASCII} from 'node:url';
 import {and, asc, count, desc, eq, gt, isNotNull, isNull, lte, min, sql, type SQL} from 'drizzle-orm';
 import {alias} from 'drizzle-orm/pg-core';
 import {
@@ -450,13 +451,13 @@ export async function listMyInvitations(db: AppDatabase, userId: string, now = n
   if (!areInvitationsOn()) {
     return [];
   }
-  return db
+  const rows = await db
     .select({
       id: workspaceInvitations.id,
       workspaceName: workspaces.name,
       role: workspaceInvitations.role,
       invitedBy: inviters.name,
-      inviterDomain: sql<string | null>`case when ${inviters.emailVerifiedAt} is not null then lower(split_part(${inviters.email}, '@', 2)) end`,
+      inviterDomain: sql<string | null>`case when ${inviters.emailVerifiedAt} is not null then split_part(${inviters.email}, '@', 2) end`,
     })
     .from(workspaceInvitations)
     .innerJoin(workspaces, eq(workspaces.id, workspaceInvitations.workspaceId))
@@ -464,6 +465,15 @@ export async function listMyInvitations(db: AppDatabase, userId: string, now = n
     .leftJoin(inviters, eq(inviters.id, workspaceInvitations.invitedByUserId))
     .where(and(eq(users.id, userId), isNotNull(users.emailVerifiedAt), isOpen(), gt(workspaceInvitations.createdAt, expiredBefore(now))))
     .orderBy(desc(workspaceInvitations.createdAt), desc(workspaceInvitations.id));
+  return rows.map((row) => ({...row, inviterDomain: asciiDomain(row.inviterDomain)}));
+}
+
+/**
+ * [111] A domain as browsers show it: in ASCII and lower case, so a look-alike letter (a Greek "ο" for an "o") shows as
+ * `xn--…` instead of passing for the real domain; none when it cannot be written that way.
+ */
+function asciiDomain(domain: string | null): string | null {
+  return domain ? domainToASCII(domain) || null : null;
 }
 
 /**

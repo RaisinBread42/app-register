@@ -8,6 +8,7 @@ import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {visitorAddress} from '@/lib/rate-limit';
 import {runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
+import {forgetSignInReference} from '@/lib/ui/session-cookie';
 import {
   apiClient,
   signOutApiClient,
@@ -266,6 +267,7 @@ function refreshNotices() {
 /**
  * [37] Signs out: the session ends at once and the cookie is cleared. The cookie goes even when the API
  * call fails or the session had already ended (a 401 redirects): the token was only ever in that cookie.
+ * [111] So does the sign-in page's reference to someone in no workspace yet (Sign out on "You're invited").
  */
 export async function signOutAction(): Promise<void> {
   // [82] With Cognito, sign-out always ends at Cognito's /logout, whatever the API answers: else Cognito's own session
@@ -277,6 +279,7 @@ export async function signOutAction(): Promise<void> {
     await runAction(() => signOutApiClient().signOut());
   } finally {
     (await cookies()).delete(SESSION_COOKIE);
+    await forgetSignInReference();
   }
   redirect(destination);
 }

@@ -615,7 +615,7 @@ const schemas = {
     workspaceName: text,
     role: {type: 'string', enum: [...MEMBER_ROLES]},
     invitedBy: {...nullable('string'), description: 'Who invited them, by name; null when an API key did'},
-    inviterDomain: {...nullable('string'), description: "The domain of the inviter's email, verified by Cognito (never the address); null when an API key did"},
+    inviterDomain: {...nullable('string'), description: "The domain of the inviter's email, verified by Cognito (never the address), in ASCII as browsers show it (a non-ASCII domain as xn--…); null when an API key did, or when it cannot be written in ASCII"},
   }),
   Invitation: strict({
     id,
@@ -1528,7 +1528,7 @@ export const openApiSpec = {
     },
     '/api/sessions/cognito/invitations': {
       post: {
-        summary: `[111] For the sign-in page, each time it shows someone in no workspace yet (no token needed): the reference from the no-workspace 403 of POST /api/sessions/cognito gives their email and every open invitation, newest first, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes. A missing, changed, made-up or ended reference is a 401. 404 unless AUTH_PROVIDER is cognito`,
+        summary: `[111] For the sign-in page, each time it shows someone in no workspace yet (no token needed): the reference from the no-workspace 403 of POST /api/sessions/cognito gives their email and every open invitation, newest first, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes. A missing, changed, made-up or ended reference is a 401, and so is one whose person has since joined or started a workspace. 404 unless AUTH_PROVIDER is cognito`,
         security: [],
         requestBody: {required: true, content: {'application/json': {schema: input({reference: text}, ['reference'])}}},
         responses: {

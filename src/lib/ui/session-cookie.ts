@@ -55,3 +55,8 @@ export async function keepSignInReference(reference: string): Promise<void> {
 export async function signInReference(): Promise<string | null> {
   return (await cookies()).get(COGNITO_SIGN_IN_REFERENCE_COOKIE)?.value ?? null;
 }
+
+/** [111] The reference goes on sign-out and once a sign-in gives a session, so the next person here sees no one's. */
+export async function forgetSignInReference(): Promise<void> {
+  (await cookies()).delete({name: COGNITO_SIGN_IN_REFERENCE_COOKIE, path: ROUTES.signIn});
+}
