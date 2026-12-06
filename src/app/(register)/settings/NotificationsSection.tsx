@@ -39,6 +39,7 @@ const RECORDED_ONLY = {label: 'Recorded only', variant: 'neutral'} as const;
 const RETRYABLE: DeliveryStatus[] = [DELIVERY_STATUS.failed, DELIVERY_STATUS.interrupted];
 const column = (share: number) => proportional(share, {minWidth: 96});
 const HISTORY_PANEL_ID = 'delivery-history-panel';
+const HISTORY_TAB_LABEL: Record<DeliveryHistoryTab, string> = {[DELIVERY_HISTORY_TAB.reminders]: 'Reminder deliveries', [DELIVERY_HISTORY_TAB.digests]: 'Weekly digests'};
 /** Below this width the reminders and the digest stack instead of sitting side by side. */
 const SETTINGS_CARD_MIN_WIDTH = 360;
 
@@ -165,11 +166,12 @@ export function NotificationsSection({
         <VStack gap={0}>
           <VStack paddingInline={5}>
             <TabList value={historyTab} onChange={(value) => setHistoryTab(value as DeliveryHistoryTab)} role="tablist" hasDivider>
-              <Tab value={DELIVERY_HISTORY_TAB.reminders} label="Reminder deliveries" panelId={HISTORY_PANEL_ID} />
-              <Tab value={DELIVERY_HISTORY_TAB.digests} label="Weekly digests" panelId={HISTORY_PANEL_ID} />
+              {Object.values(DELIVERY_HISTORY_TAB).map((tab) => (
+                <Tab key={tab} value={tab} label={HISTORY_TAB_LABEL[tab]} panelId={HISTORY_PANEL_ID} />
+              ))}
             </TabList>
           </VStack>
-          <VStack gap={0} role="tabpanel" id={HISTORY_PANEL_ID} aria-label={historyTab === DELIVERY_HISTORY_TAB.reminders ? 'Reminder deliveries' : 'Weekly digests'}>
+          <VStack gap={0} role="tabpanel" id={HISTORY_PANEL_ID} aria-label={HISTORY_TAB_LABEL[historyTab]}>
             {historyTab === DELIVERY_HISTORY_TAB.digests ? (
               digestHistory
             ) : (
@@ -180,7 +182,7 @@ export function NotificationsSection({
                   </VStack>
                 )}
                 <Table
-                  aria-label="Reminder deliveries"
+                  aria-label={HISTORY_TAB_LABEL[DELIVERY_HISTORY_TAB.reminders]}
                   data={deliveries}
                   idKey="id"
                   emptyState={<EmptyState title="Nothing sent yet" description="Deliveries appear here once sending is on and a reminder falls due." isCompact />}

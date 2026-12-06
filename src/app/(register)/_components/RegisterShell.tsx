@@ -16,6 +16,8 @@ import {SettingsNav} from './SettingsNav';
 
 type SvgIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
+const SETTINGS_LABEL = 'Settings';
+
 const isUnder = (pathname: string, route: string) =>
   route === ROUTES.home ? pathname === route : pathname === route || pathname.startsWith(`${route}/`);
 
@@ -84,11 +86,11 @@ export function RegisterShell({
           <SideNavSection title="Admin" isHeaderHidden>
             {/* [121] On a Settings page its sections open under Settings, and the open section is the one marked. */}
             {isUnder(pathname, ROUTES.settings) ? (
-              <SideNavItem label="Settings" href={ROUTES.settings} icon={SettingsIcon}>
+              <SideNavItem label={SETTINGS_LABEL} href={ROUTES.settings} icon={SettingsIcon}>
                 <SettingsNav role={user.role} />
               </SideNavItem>
             ) : (
-              item('Settings', ROUTES.settings, SettingsIcon)
+              item(SETTINGS_LABEL, ROUTES.settings, SettingsIcon)
             )}
           </SideNavSection>
         </SideNav>

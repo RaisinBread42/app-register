@@ -49,6 +49,15 @@ Built from Figma 04 (30:2696 dark, 30:2833 light) and 05 (30:2970 dark, 30:3133 
 - **Tabs** in one card: "Dependencies · 1 at risk" (the at-risk count in the label), "Hosting · 1", Licences, Relationships, People with access, Activity. The Dependencies tab is flush: its meta line and actions, the packages table, the source footnote, then the Source repository panel.
 - **Edit application:** the page title "Edit {name}" with one line on what changing a date does; the form in a card (Identity and ownership, Licence and dates, Runtime; "Save changes" is the one primary, then Cancel); beside it (below it on phones) "On this page": a link to each section, then "Before changing contract dates" (the notice deadline is not the renewal date; work it out on the Licences tab; a new deadline reschedules its reminders).
 
+## Settings, in detail
+
+Built to Figma 32:4668 / 32:5231 (Sources), 30:3850 / 30:3964 (People) and 32:4785 / 32:5348 (Notifications) in [121].
+
+- **Frame:** on a Settings page, its sections open under Settings in the side nav, in three groups: Monitoring (Sources and syncing, Health scoring, Notifications), People & access (People, Users, API keys, AI agents) and Administration (Workspace, Data, Sharing). Only the sections the person may open show ([37]); the open one is marked (a person's own page marks People). The page title is the section's name, with one line on what it holds; the breadcrumb is "Settings / <section>". There are no tabs.
+- **People:** with leavers to hand over, the first leaver's "Open checklist" is the one primary and "+ Add person" is secondary; with none, "+ Add person" is the primary.
+- **Notifications:** the "Email is not connected yet" warning first, then Deadline reminders (Recipients, then Sending with its On/Off state) beside Weekly digest (its settings, then Digest sending), then one Delivery history card with two tabs, Reminder deliveries and Weekly digests. The one primary is the reminders' next step: "Run dry run" until a dry run was made, then "Turn sending on"; none once sending is on. Every save and every digest button is secondary.
+- **Sources and syncing:** the layout of [88] (a failing source first with its fix, connected sources, sync on deploy, connect a source), with the public sources as one flat card ("Public sources", the counts, search and status filter above the table), the Figma "Source health" card.
+
 ## Figma frames
 
 The look of every screen is in the Figma file `RcXNz6ovdKsPabDUqUkXk1`, section "Recommended redesign" (30:2437); ignore the "Current ·" frames. Figma wins for the look; this page and [redesign-handoff.md](redesign-handoff.md) win for intent and scope. [115] built the theme (light and dark) and the shell; each screen body is restyled to its frame from [116] on. Where a screen has only one mode in Figma, the other follows from the theme.
@@ -67,12 +76,12 @@ The look of every screen is in the Figma file `RcXNz6ovdKsPabDUqUkXk1`, section 
 | 10 | Connect an AI agent | `/connect` | [30:3696](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3696) | [30:3716](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3716) |
 | 11 | Plans | `/pricing` | [30:3736](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3736) | [30:3775](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3775) |
 | 12 | Create a workspace | `/workspaces/new` | [30:3814](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3814) | [30:3832](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3832) |
-| 13 | Settings › Sources | `/settings?section=sources` | [32:4668](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4668) | — |
+| 13 | Settings › Sources and syncing | `/settings?section=sources` | [32:4668](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4668) | [32:5231](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-5231) |
 | 14 | Settings › People | `/settings?section=people` | [30:3850](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3850) | [30:3964](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3964) |
 | 15 | Settings › API keys | `/settings?section=api-keys` | [30:4078](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4078) | [30:4125](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4125) |
 | 16 | Settings › AI agents | `/settings?section=ai-agents` | [30:4172](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4172) | [30:4231](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4231) |
 | 17 | Settings › Scoring | `/settings?section=scoring` | [30:4290](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4290) | [30:4481](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4481) |
-| 18 | Settings › Notifications | `/settings?section=notifications` | [32:4785](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4785) | — |
+| 18 | Settings › Notifications | `/settings?section=notifications` | [32:4785](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4785) | [32:5348](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-5348) |
 | 19 | Settings › Users | `/settings?section=users` | [30:4672](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4672) | [30:4742](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4742) |
 | 20 | Settings › Data | `/settings?section=data` | [30:4812](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4812) | [30:4882](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4882) |
 | 21 | Settings › Workspace | `/settings?section=workspace` | [30:4952](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4952) | [30:5049](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5049) |
@@ -87,7 +96,7 @@ Reusable parts:
 | Part | Dark | Light |
 | --- | --- | --- |
 | Shell: side nav and top bar ([115], built) | [32:4382](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4382) (on Overview) | [30:2598](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2598) (on Applications) |
-| Settings navigation | [34:4855](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-4855) | [34:5079](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-5079) |
+| Settings navigation ([121], built: in the side nav under Settings) | [34:4855](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-4855) | [34:5079](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-5079) |
 | Governance tabs (both modes in one range) | [51:5445](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=51-5445) to [51:5513](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=51-5513) | same range |
 | Priority row (Overview queue) | [32:4377](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4377) | [32:4940](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4940) |
 | Flat inventory row (Applications) | [40:5181](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=40-5181) | [40:5362](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=40-5362) |
