@@ -50,7 +50,7 @@ fi
 
 echo "$(field .message) Detected as $(field .detectedAs); signatures version $(field .signatures.version) from $(field .signatures.date). $timing"
 if holds '.signatures.isStale == true'; then
-  echo "::warning::The signatures ClamAV loaded at start-up (version $(field .signatures.version)) are from $(field .signatures.date), more than ${stale_days} days old. They come with the clamav image, fixed at its import date: check the clamav container's log for \"Database correctly reloaded\" (freshclam's update loaded), or import the image again."
+  echo "::warning::The signatures ClamAV loaded at start-up (version $(field .signatures.version)) are from $(field .signatures.date), more than ${stale_days} days old. They come with the clamav image, fixed at its upstream build (copied once into the registry): check the clamav container's log for \"Database correctly reloaded\" (freshclam's update loaded; run the UAT ClamAV log workflow), or import the image again."
 fi
 if holds ".scanMs > $budget_ms"; then
   echo "::warning::The scan took $(field .scanMs) ms, over its ${budget_ms} ms budget."
