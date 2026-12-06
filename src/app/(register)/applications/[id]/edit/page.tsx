@@ -6,11 +6,11 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {NOTICE_ALERT_OFFSET_DAYS, ROUTES, appRoute} from '@/lib/constants';
 import {apiClient} from '@/lib/ui/api-client';
-import {appToForm} from '@/lib/ui/forms';
+import {APP_FORM_SECTIONS, appToForm} from '@/lib/ui/forms';
 import {PanelCard} from '../../../_components/Cards';
 import {PageFrame} from '../../../_components/PageFrame';
 import {PageHeader} from '../../../_components/PageHeader';
-import {APP_FORM_SECTIONS, AppForm} from '../../AppForm';
+import {AppForm} from '../../AppForm';
 import {ownerOptions} from '../../people-options';
 import {loadApp} from '../load-app';
 

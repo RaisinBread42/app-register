@@ -17,7 +17,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
 import {APP_FORM_SECTION, NOTICE_ALERT_OFFSET_DAYS, appRoute, type AppFormSection} from '@/lib/constants';
 import {CRITICALITY_OPTIONS, ENVIRONMENT_OPTIONS, KIND_OPTIONS} from '@/lib/ui/copy';
-import type {AppFormValues} from '@/lib/ui/forms';
+import {APP_FORM_SECTIONS, type AppFormValues} from '@/lib/ui/forms';
 import {updateAppAction} from '../actions';
 import {FormError} from '../_components/FormError';
 import {useAction} from '../_components/use-action';
@@ -25,12 +25,6 @@ import {isoDate} from '../_components/iso-date';
 
 export type PersonOption = {value: string; label: string; description?: string};
 
-/** [119] The form's sections in order: each heading's anchor and title, which "On this page" lists beside the form. */
-export const APP_FORM_SECTIONS: readonly {id: AppFormSection; title: string}[] = [
-  {id: APP_FORM_SECTION.identity, title: 'Identity and ownership'},
-  {id: APP_FORM_SECTION.licence, title: 'Licence and dates'},
-  {id: APP_FORM_SECTION.runtime, title: 'Runtime'},
-];
 const SECTION_TITLE = Object.fromEntries(APP_FORM_SECTIONS.map(({id, title}) => [id, title])) as Record<AppFormSection, string>;
 
 function SectionHeading({id}: {id: AppFormSection}) {

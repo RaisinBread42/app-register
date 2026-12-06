@@ -331,9 +331,12 @@ function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: 
                 </>
               )}
             </Heading>
-            <Text type="supporting" color="secondary">
-              Read the finding and its source before choosing an action.
-            </Text>
+            {rows !== null && rows.length > 0 && (
+              // Only when there is something to read: a calm, archived or unloaded hero has nothing to act on.
+              <Text type="supporting" color="secondary">
+                Read the finding and its source before choosing an action.
+              </Text>
+            )}
           </VStack>
           {rows !== null && hasFixable && (
             <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
