@@ -172,7 +172,7 @@ test('ADV70-E5 the open notice has exactly one primary in every status (new, rev
   await page.context().close();
 });
 
-test('ADV70-E6 every urgency heading is in a state colour, on the list surface, never on the page background', async ({page}) => {
+test('ADV70-E6 every urgency heading is in a state colour, on the list surface, never on the page background or the muted fill', async ({page}) => {
   await page.goto('/notices');
   const names = ['High priority', 'Due soon', 'To look at'];
   for (const name of names) {
@@ -187,21 +187,25 @@ test('ADV70-E6 every urgency heading is in a state colour, on the list surface, 
       probe.remove();
       return color;
     };
+    // A see-through background, as this browser reports it, so the walk skips it without a colour written here.
+    const clear = resolve('transparent');
     const behind = (element: Element | null): string => {
       for (let at = element; at; at = at.parentElement) {
         const color = getComputedStyle(at).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+        if (color !== clear) return color;
       }
       return 'none';
     };
     const pageBackground = resolve('var(--color-background-body)');
+    const mutedFill = resolve('var(--color-background-muted)');
     const headings = [...document.querySelectorAll('h2')].filter((heading) => labels.some((label) => heading.textContent?.startsWith(label)));
-    return {pageBackground, headings: headings.map((heading) => ({text: heading.textContent, color: getComputedStyle(heading).color, behind: behind(heading)}))};
+    return {pageBackground, mutedFill, headings: headings.map((heading) => ({text: heading.textContent, color: getComputedStyle(heading).color, behind: behind(heading)}))};
   }, names);
   expect(found.headings).toHaveLength(3);
   for (const heading of found.headings) {
     expect(STATE_TEXT, `${heading.text}: a state colour`).toContain(heading.color);
     expect(heading.behind, `${heading.text}: not the page background`).not.toBe(found.pageBackground);
+    expect(heading.behind, `${heading.text}: not the muted fill (brand.md: on the list's own surface)`).not.toBe(found.mutedFill);
   }
 });
 
