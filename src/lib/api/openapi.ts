@@ -58,6 +58,7 @@ import {
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
   CHECK_READ_STATUSES,
+  CHECK_NOTICES_STATUSES,
   STORED_VERSIONS_ORIGINS,
   RELATIONSHIP_TARGETS,
   RELATIONSHIP_VERIFICATIONS,
@@ -853,6 +854,7 @@ const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
   unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
+  invalidVersion: {...count, description: '[131] A version that is not exact (a range or a tag): the registry answered, but advisories cannot be checked'},
   advisories: {...count, description: 'Advisories now known across the checked dependencies'},
 };
 
@@ -1828,7 +1830,7 @@ const schemas = {
   CheckNowRead: strict({
     status: {type: 'string', enum: [...CHECK_READ_STATUSES], description: 'read: a package file was read; failed: the read failed or found none (the last good read is named); not_linked: no repository'},
     provider: nullable('string', {enum: [...SOURCE_PROVIDERS, null]}),
-    repository: {...nullable('string'), description: 'The repository linked when the check began: owner/name on GitHub, organization/project/name on Azure DevOps'},
+    repository: {...nullable('string'), description: 'The repository the read found linked (if the read could not start, the one linked when the check began): owner/name on GitHub, organization/project/name on Azure DevOps'},
     branch: {...nullable('string'), description: 'The branch read (the default branch), on a read that worked'},
     file: {...nullable('string', {enum: [...MANIFEST_FILES, null]}), description: 'The file read; on a failed read, the file of the last good read'},
     error: {...nullable('string'), description: 'Why the read failed (the token, the file, the code host or Check now running out of time, the link changing during the check)'},
@@ -1838,8 +1840,15 @@ const schemas = {
   CheckNowChange: strict({kind: {type: 'string', enum: [...PACKAGE_CHANGE_KINDS]}, name: text, from: nullable('string'), to: nullable('string')}),
   CheckNow: strict({
     refresh: ref('DependencyRefresh'),
-    notChecked: {...count, description: `Packages not checked: Check now starts no work after ${CHECK_NOW_DEADLINE_MS / 1000} s. They keep what they had and go first next time`},
-    isNoticesUpdated: {type: 'boolean', description: 'False when the notices could not be updated: `resolved` and `stillOpen` may then be out of date, and the result is incomplete'},
+    notChecked: {
+      ...count,
+      description: `Packages whose current version this check did not answer: Check now starts no work after ${CHECK_NOW_DEADLINE_MS / 1000} s, and an answer is dropped when another write moves the package on meanwhile. They keep what they had and go first next time`,
+    },
+    notices: {
+      type: 'string',
+      enum: [...CHECK_NOTICES_STATUSES],
+      description: 'updated: the notices were updated; failed: they could not be; not_checked: Check now ran out of time before the check. Unless updated, `resolved` and `stillOpen` may be out of date and the result is incomplete',
+    },
     read: ref('CheckNowRead'),
     changes: {
       type: 'array',
@@ -1860,17 +1869,17 @@ const schemas = {
     },
     resolved: {
       type: 'array',
-      description: 'The notice matches on this app that this check closed, each with the package (component) it was about',
+      description: 'The notice matches on this app that this check closed, each with the package (component) it was about: on a package whose current version this check answered, or one this read removed',
       items: strict({...checkNowNotice, component: {...text, description: 'The package (or other component) the notice was about'}}),
     },
     stillOpen: {
       type: 'array',
-      description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories, or record why they do not apply. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.unavailable` and `notChecked` are 0 and `isNoticesUpdated` is true',
+      description: 'Each package with a notice still open for this app (new or reviewing, or a snooze whose date has come): upgrade it past those advisories, or record why they do not apply. Empty: none open, which is nothing to do only when the read worked (or no repository is linked), `refresh.notFound`, `refresh.unavailable`, `refresh.invalidVersion` and `notChecked` are 0 and `notices` is updated',
       items: strict({name: text, currentVersion: text, notices: {type: 'array', items: ref('CheckNowNotice')}}),
     },
     storedVersions: {
       type: 'array',
-      description: 'When the versions checked are not this read\'s (no read, a failed read, or deploys say what runs): where they came from, by the change log\'s latest fact for each package, how many, and the latest of their changes. `unknown`: no fact gives the version (entered by hand or from a file sent to the import API), so `at` is null. They may be out of date',
+      description: 'The versions checked that this read did not give (all of them with no read or a failed read; with deploys saying what runs, those the file differs on): where they came from, by the latest change-log fact for each package from a repository read or a production deploy report, how many, and the latest of their changes. `unknown`: no fact gives the version (entered by hand or from a file sent to the import API), so `at` is null. They may be out of date',
       items: strict({origin: {type: 'string', enum: [...STORED_VERSIONS_ORIGINS]}, packages: count, at: nullable('string', {format: 'date-time'})}),
     },
   }),

@@ -2140,6 +2140,13 @@ export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'no
 export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);
 export type CheckReadStatus = (typeof CHECK_READ_STATUSES)[number];
 /**
+ * [131] What came of Check now's notice update: done, failed (the sync logged an error), or not started because Check
+ * now ran out of time before the check. Only `updated` makes what is resolved and still open current.
+ */
+export const CHECK_NOTICES = {updated: 'updated', failed: 'failed', notChecked: 'not_checked'} as const;
+export const CHECK_NOTICES_STATUSES = Object.values(CHECK_NOTICES);
+export type CheckNoticesStatus = (typeof CHECK_NOTICES_STATUSES)[number];
+/**
  * [131] Where an app's stored package versions came from, by the change log's latest fact for each package: a production
  * deploy report or a repository read. `unknown`: no fact gives the version (entered by hand, or from a file sent to the
  * import API, neither of which is recorded as a fact, or set before facts were kept), so neither who nor when is known.

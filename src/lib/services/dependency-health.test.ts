@@ -50,7 +50,7 @@ describe('dependency monitoring', () => {
     const {fetch} = fakeRegistry(REGISTRY);
 
     const summary = await refreshDependencyHealth(t.db, t.workspaceId, appId, {sources: createPackageSources(fetch)});
-    expect(summary).toEqual({checked: 3, notFound: 1, unavailable: 0, advisories: 2});
+    expect(summary).toEqual({checked: 3, notFound: 1, unavailable: 0, invalidVersion: 0, advisories: 2});
 
     const dependencies = await byName();
     expect(dependencies['quill-forms']).toMatchObject({
@@ -81,7 +81,7 @@ describe('dependency monitoring', () => {
     const {fetch} = fakeRegistry(REGISTRY);
 
     const summary = await refreshWorkspaceDependencyHealth(t.db, t.workspaceId, createPackageSources(fetch));
-    expect(summary).toEqual({apps: 2, checked: 2, notFound: 0, unavailable: 0, advisories: 2, notRead: 0});
+    expect(summary).toEqual({apps: 2, checked: 2, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 2, notRead: 0});
     expect((await byName(billing))['tally-ui'].latestVersion).toBe('2.4.9');
     expect((await byName(retired))['tally-ui'].checkedAt).toBeNull();
   });
@@ -133,7 +133,7 @@ describe('dependency monitoring', () => {
     const dependencies = await byName();
     expect(first.filter((name) => dependencies[name].checkedAt === null || dependencies[name].checkError !== null), 'the answered slice is written').toEqual([]);
     expect(second.filter((name) => dependencies[name].checkedAt !== null || dependencies[name].checkError !== DEPENDENCY_CHECK_ERROR.unavailable), 'the cut slice keeps only npm').toEqual([]);
-    expect(summary).toEqual({checked: DEPENDENCY_CHECK_SLICE + 50, notFound: 0, unavailable: 50, advisories: 0});
+    expect(summary).toEqual({checked: DEPENDENCY_CHECK_SLICE + 50, notFound: 0, unavailable: 50, invalidVersion: 0, advisories: 0});
   });
 
   it('when a source does not answer, the dependency is marked unavailable and keeps what the last check found', async () => {

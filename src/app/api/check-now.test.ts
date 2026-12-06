@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_KIND, CHANGE_KIND, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
@@ -9,6 +9,7 @@ import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApiKey} from '@/lib/services/api-keys';
 import {checkNow as checkNowService} from '@/lib/services/check-now';
 import {checkDeployedVersions, receiveDeployReport} from '@/lib/services/deploy-reports';
+import {importDependencies} from '@/lib/services/dependency-import';
 import {fakeRegistry, type FakeAdvisory, type FakeRegistry} from '@/lib/services/test/fake-registry';
 import type {DependencyCheck} from '@/lib/ui/api-client';
 import {checkResultView} from '@/lib/ui/dependency-check';
@@ -43,8 +44,8 @@ const lockfile = (versions: Record<string, string>) =>
 /** What the fake GitHub holds: one file at the root, or GitHub refusing the token. */
 type Repo = {lock?: string; packageJson?: string; status?: number};
 
-/** `duringRead`: something else that happens while GitHub is being read (another writer, the clock running on). */
-function fakeOutside(repo: Repo, registryOverrides: Partial<FakeRegistry> = {}, duringRead?: (url: string) => Promise<void>) {
+/** `meanwhile`: something else that happens as GitHub, npm or OSV is called (another writer, the clock running on). */
+function fakeOutside(repo: Repo, registryOverrides: Partial<FakeRegistry> = {}, meanwhile?: (url: string) => Promise<void>) {
   const registry = fakeRegistry({
     latest: {'left-pad': '1.3.0', 'quill-forms': '5.0.2', react: '19.2.0'},
     advisories: {'left-pad@1.1.0': [LEFT_PAD_ADVISORY], 'quill-forms@3.9.0': [QUILL_ADVISORY]},
@@ -54,7 +55,7 @@ function fakeOutside(repo: Repo, registryOverrides: Partial<FakeRegistry> = {}, 
   const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
-    if (url.startsWith(GITHUB_API_URL) && duringRead) await duringRead(url);
+    if (meanwhile) await meanwhile(url);
     if (url.startsWith(GITHUB_API_URL) && repo.status) return Response.json({message: 'Bad credentials'}, {status: repo.status});
     if (url === REPO) return Response.json({default_branch: 'main', pushed_at: '2026-12-05T10:00:00Z', archived: false});
     if (url === `${REPO}/contents/package-lock.json?ref=main` && repo.lock) return new Response(repo.lock);
@@ -101,8 +102,8 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     return appId;
   };
   /** The fix landed in the repository: the next read finds these files. */
-  const repositoryNowHas = (next: Repo) => {
-    const outside = fakeOutside(next);
+  const repositoryNowHas = (next: Repo, registry: Partial<FakeRegistry> = {}) => {
+    const outside = fakeOutside(next, registry);
     vi.stubGlobal('fetch', outside.send);
     return outside;
   };
@@ -148,7 +149,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     ]);
     expect(body.resolved).toEqual([expect.objectContaining({component: 'left-pad', externalId: LEFT_PAD_ADVISORY.id, severity: 'high'})]);
     expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
-    expect(body).toMatchObject({notChecked: 0, isNoticesUpdated: true, notApplied: [], productionDeploy: null, storedVersions: []});
+    expect(body).toMatchObject({notChecked: 0, notices: CHECK_NOTICES.updated, notApplied: [], productionDeploy: null, storedVersions: []});
   }, 60_000);
 
   it('AC4: with no repository linked, it checks the stored versions and says where each came from by its latest recorded change, and when', async () => {
@@ -266,7 +267,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
 
     const {body} = await checkNow(appId);
 
-    expect(body).toMatchObject({isNoticesUpdated: false, stillOpen: [], refresh: {advisories: 1}});
+    expect(body).toMatchObject({notices: CHECK_NOTICES.failed, stillOpen: [], refresh: {advisories: 1}});
     const view = checkResultView(body);
     expect(view).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
     expect(view.sections.find((section) => section.heading === 'Not known')?.lines.join(' ')).toMatch(/notices could not be updated/);
@@ -275,8 +276,8 @@ describe('[131] Check now reads the repository, then says what was resolved and 
   it('only what this read changed is its change: a deploy report that lands during the read is not counted, nor what it resolved', async () => {
     const appId = await linkedApp();
     let isDeployed = false;
-    const outside = fakeOutside({lock: lockfile({'left-pad': '1.1.0', 'quill-forms': '3.9.0'})}, {}, async () => {
-      if (!isDeployed) {
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.1.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
+      if (url.startsWith(GITHUB_API_URL) && !isDeployed) {
         isDeployed = true;
         const packages = [
           {ecosystem: 'npm', name: 'left-pad', version: '1.1.0'},
@@ -296,11 +297,13 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect(answer.resolved.map((notice) => notice.component)).not.toContain('quill-forms');
   }, 60_000);
 
-  it('while production deploys say what runs, the read changes no version and the answer names the deploy and what the read found', async () => {
+  it('while production deploys say what runs, the read changes no version; the answer names the deploy, the other versions it found (not packages the file lacks), and where the versions it did not give came from', async () => {
     const appId = await linkedApp();
     const packages = [
       {ecosystem: 'npm', name: 'left-pad', version: '1.1.0'},
       {ecosystem: 'npm', name: 'quill-forms', version: '5.0.2'},
+      // Another deploy component's package: the repository's file does not list it, and that is no removal.
+      {ecosystem: 'npm', name: 'react', version: '19.2.0'},
     ];
     await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: 'build-9', commit: 'abc1234', packages});
     repositoryNowHas({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '5.0.2'})});
@@ -309,7 +312,11 @@ describe('[131] Check now reads the repository, then says what was resolved and 
 
     expect(body).toMatchObject({read: {status: CHECK_READ_STATUS.read}, changes: [], productionDeploy: {buildId: 'build-9'}});
     expect(body.notApplied).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
-    expect(body.storedVersions.map((stored: {origin: string}) => stored.origin)).toEqual([STORED_VERSIONS_ORIGIN.deployReport, STORED_VERSIONS_ORIGIN.repository]);
+    // quill-forms 5.0.2 is what the read gave; react 19.2.0 came from the deploy, left-pad 1.1.0 from the first read.
+    expect(body.storedVersions).toEqual([
+      {origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 1, at: expect.any(String)},
+      {origin: STORED_VERSIONS_ORIGIN.repository, packages: 1, at: expect.any(String)},
+    ]);
     expect(checkResultView(body).sections[0].lines[1]).toMatch(/^Versions come from production deploys \(latest build build-9, .+\)\. The repository read found these differences, which will show once deployed:$/);
   }, 60_000);
 
@@ -340,9 +347,64 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
 
     expect(answer.changes).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
-    expect(answer).toMatchObject({notChecked: 2, isNoticesUpdated: false, refresh: {checked: 0}});
+    expect(answer).toMatchObject({notChecked: 2, notices: CHECK_NOTICES.notChecked, refresh: {checked: 0}});
     expect(outside.urls.filter((url) => !url.startsWith(GITHUB_API_URL))).toEqual([]);
-    expect(checkResultView(answer).sections.find((section) => section.heading === 'Not known')?.lines[0]).toBe('2 packages not checked: Check now ran out of time. Check now again to check them.');
+    expect(checkResultView(answer).sections.find((section) => section.heading === 'Not known')?.lines).toEqual([
+      '2 packages not checked: Check now ran out of time, or the version changed while it checked. Check now again to check them.',
+      'The notices were not checked: Check now ran out of time before the check, so what was resolved and what is still open may be out of date.',
+    ]);
+  }, 60_000);
+
+  it.each([
+    ['a package npm does not know', lockfile({'left-pad': '1.3.0', 'flatmap-streamx': '0.1.1'}), {notFound: 1}],
+    ['a version that is not exact', JSON.stringify({lockfileVersion: 3, packages: {'': {dependencies: {'left-pad': 'latest'}}}}), {invalidVersion: 1}],
+  ])('OSV is never asked about %s, so its advisories are not known and the answer is never green "nothing to do"', async (_, lock, counts) => {
+    // Unpublished from npm for malware: OSV knows an advisory for that exact version, but is never asked.
+    repositoryNowHas({lock}, {advisories: {'flatmap-streamx@0.1.1': [{id: 'MAL-2026-0001', severity: 'CRITICAL', summary: 'malicious code'}]}});
+    const appId = await linkedApp();
+
+    const {body} = await checkNow(appId);
+
+    expect(body).toMatchObject({read: {status: CHECK_READ_STATUS.read}, refresh: counts, notChecked: 0, stillOpen: []});
+    expect(checkResultView(asJson(body))).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+  }, 60_000);
+
+  it('another environment\'s deploy report changes nothing, so it neither dates nor attributes a stored version', async () => {
+    const deployed = await newApp('Harbour Bookings');
+    const deployedAt = new Date('2026-12-01T09:00:00Z');
+    await receiveDeployReport(t.db, t.workspaceId, deployed, {buildId: 'build-1', commit: 'abc1234', packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.1.0'}]}, {now: deployedAt});
+    // Staging runs a newer build; production, and the register, stay on 1.1.0.
+    const staging = {buildId: 'build-2', environment: APP_ENVIRONMENT.staging, commit: 'def5678', packages: [{ecosystem: 'npm', name: 'left-pad', version: '1.3.0'}]};
+    await receiveDeployReport(t.db, t.workspaceId, deployed, staging, {now: new Date('2026-12-02T09:00:00Z')});
+    const byHand = await newApp('Contoso Rota');
+    await receiveDeployReport(t.db, t.workspaceId, byHand, {...staging, packages: [{ecosystem: 'npm', name: 'quill-forms', version: '5.0.2'}]});
+    expect((await api('POST', `/api/apps/${byHand}/dependencies`, {name: 'quill-forms', currentVersion: '5.0.2'})).status).toBe(201);
+
+    expect((await checkNow(deployed)).body.storedVersions).toEqual([{origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 1, at: deployedAt.toISOString()}]);
+    expect((await checkNow(byHand)).body.storedVersions).toEqual([{origin: STORED_VERSIONS_ORIGIN.unknown, packages: 1, at: null}]);
+  }, 60_000);
+
+  it('an answer dropped because another write moved the package on during the check counts as not checked, and what that write closed is not this check\'s Resolved', async () => {
+    const appId = await linkedApp();
+    let isMoved = false;
+    // While OSV is being asked, another writer (the nightly read, a file import) moves both packages on.
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.1.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
+      if (url.includes('querybatch') && !isMoved) {
+        isMoved = true;
+        await importDependencies(t.db, t.workspaceId, appId, lockfile({'left-pad': '1.3.0', 'quill-forms': '5.0.2'}));
+      }
+    });
+    vi.stubGlobal('fetch', outside.send);
+
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+
+    const rows = await t.db.select({name: appDependencies.name, version: appDependencies.currentVersion, checkedAt: appDependencies.checkedAt}).from(appDependencies).where(eq(appDependencies.appId, appId));
+    expect(rows.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      {name: 'left-pad', version: '1.3.0', checkedAt: null},
+      {name: 'quill-forms', version: '5.0.2', checkedAt: null},
+    ]);
+    expect(answer).toMatchObject({changes: [], notChecked: 2, resolved: []});
+    expect(checkResultView(answer)).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
   }, 60_000);
 
   it('security: another workspace cannot check, read or learn about this app, and a key limited to dependencies is refused', async () => {

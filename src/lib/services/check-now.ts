@@ -1,5 +1,7 @@
-import {and, desc, eq, inArray, isNull, sql} from 'drizzle-orm';
+import {and, desc, eq, inArray, isNull, or, sql} from 'drizzle-orm';
 import {
+  CHANGE_KIND,
+  CHECK_NOTICES,
   CHECK_NOW_DEADLINE_MS,
   CHECK_READ_STATUS,
   DEPLOY_ENVIRONMENT_PRODUCTION,
@@ -8,6 +10,8 @@ import {
   STORED_VERSIONS_ORIGIN,
   STORED_VERSIONS_ORIGINS,
   SYNC_SOURCE,
+  SYNC_SOURCE_OF_PROVIDER,
+  type CheckNoticesStatus,
   type CheckReadStatus,
   type ManifestFile,
   type NoticeSeverity,
@@ -38,7 +42,7 @@ import {getRepository, syncRepositoryReporting, type RepositoryView, type SyncRe
 export type CheckRead = {
   status: CheckReadStatus;
   provider: SourceProvider | null;
-  /** The repository linked when the check began. */
+  /** The repository the read found linked (if the read could not start, the one linked when the check began). */
   repository: string | null;
   branch: string | null;
   file: ManifestFile | null;
@@ -65,10 +69,13 @@ export type ProductionDeploy = {buildId: string; receivedAt: Date};
 
 export type CheckNowResult = {
   refresh: RefreshSummary;
-  /** Packages not checked: Check now ran out of time before them. They keep what they had and go first next time. */
+  /**
+   * Packages whose current version this check did not answer: it ran out of time before them, or another write moved
+   * them on while it asked. They keep what they had and go first next time.
+   */
   notChecked: number;
-  /** False when the notices could not be updated: what was resolved and what is still open may then be out of date. */
-  isNoticesUpdated: boolean;
+  /** Whether the notices were updated; when not, what is resolved and still open may be out of date. */
+  notices: CheckNoticesStatus;
   read: CheckRead;
   /** What this read changed. */
   changes: PackageChange[];
@@ -78,14 +85,16 @@ export type CheckNowResult = {
   productionDeploy: ProductionDeploy | null;
   resolved: ResolvedNotice[];
   stillOpen: OpenPackage[];
-  /** Filled when the versions checked are not this read's (no read, a failed read, or deploys say what runs). */
+  /** Where the versions checked that this read did not give came from (all of them with no read or a failed read). */
   storedVersions: StoredVersions[];
 };
 
 const NOT_LINKED: CheckRead = {status: CHECK_READ_STATUS.notLinked, provider: null, repository: null, branch: null, file: null, error: null, lastGoodReadAt: null};
 const LINK_CHANGED_DURING_CHECK = 'The repository link changed during the check, so nothing it read was written';
 const READ_OUT_OF_TIME = 'Check now ran out of time before the repository could be read, so nothing was written';
-const NO_CHECK: RefreshSummary = {checked: 0, notFound: 0, unavailable: 0, advisories: 0};
+const NO_CHECK: RefreshSummary = {checked: 0, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 0};
+/** The change log's sources of a repository read's package facts. */
+const REPOSITORY_SOURCES = Object.values(SYNC_SOURCE_OF_PROVIDER);
 
 export async function checkNow(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch): Promise<CheckNowResult> {
   const deadline = new Date(Date.now() + CHECK_NOW_DEADLINE_MS);
@@ -93,32 +102,43 @@ export async function checkNow(db: AppDatabase, workspaceId: string, appId: stri
   const {read, sync} = await readRepository(db, workspaceId, appId, sendBefore(deadline, send));
   const check = await checkBefore(db, workspaceId, appId, deadline);
   const packages = await packagesOf(db, workspaceId, appId);
-  const isDeploysTruth = sync?.isDeploysTruth ?? false;
+  const answered = new Set(check.answered.map(({name, version}) => packageKey(name, version)));
+  const fromRead = new Set((sync?.packages ?? []).map(({name, currentVersion}) => packageKey(name, currentVersion)));
+  const current = new Map(packages.map((row) => [row.name.toLowerCase(), packageKey(row.name, row.currentVersion)]));
+  const removedByRead = new Set((sync?.changes ?? []).filter((change) => change.kind === CHANGE_KIND.packageRemoved).map((change) => change.name.toLowerCase()));
+  // A match this check closed: on a package whose current version it answered, or one this read removed.
+  const isThisChecks = ({component}: ResolvedMatch) => {
+    const key = current.get(component.toLowerCase());
+    return key === undefined ? removedByRead.has(component.toLowerCase()) : answered.has(key);
+  };
   return {
     refresh: check.summary,
-    notChecked: check.leftOut,
-    isNoticesUpdated: check.resolved !== null,
+    notChecked: packages.filter((row) => !answered.has(packageKey(row.name, row.currentVersion))).length,
+    notices: check.notices,
     read,
     changes: byName(sync?.changes ?? []),
     notApplied: byName(sync?.notApplied ?? []),
-    productionDeploy: isDeploysTruth ? await latestProductionDeploy(db, workspaceId, appId) : null,
-    resolved: await resolvedNotices(db, workspaceId, check.resolved ?? []),
+    productionDeploy: sync?.isDeploysTruth ? await latestProductionDeploy(db, workspaceId, appId) : null,
+    resolved: await resolvedNotices(db, workspaceId, check.resolved.filter(isThisChecks)),
     stillOpen: await stillOpen(db, workspaceId, appId, packages),
-    storedVersions: read.status === CHECK_READ_STATUS.read && !isDeploysTruth ? [] : await storedVersions(db, workspaceId, appId, packages),
+    storedVersions: await storedVersions(db, workspaceId, appId, packages.filter((row) => !fromRead.has(packageKey(row.name, row.currentVersion)))),
   };
 }
+
+const packageKey = (name: string, version: string) => `${name.toLowerCase()}@${version}`;
 
 const byName = (changes: PackageChange[]) => [...changes].sort((a, b) => a.name.localeCompare(b.name));
 
 const repositoryName = (repository: RepositoryView) => [repository.owner, repository.project, repository.name].filter(Boolean).join('/');
 
-/** A read that did not bring a package file, named by the repository linked when the check began and its last good read. */
-function failedRead(before: RepositoryView, error: string | null): CheckRead {
-  return {status: CHECK_READ_STATUS.failed, provider: before.provider, repository: repositoryName(before), branch: null, file: before.manifestFile, error, lastGoodReadAt: before.syncedAt};
+/** A read that did not bring a package file, named by the repository it found linked (or the one linked when the check began) and its last good read. */
+function failedRead(repository: RepositoryView, error: string | null): CheckRead {
+  return {status: CHECK_READ_STATUS.failed, provider: repository.provider, repository: repositoryName(repository), branch: null, file: repository.manifestFile, error, lastGoodReadAt: repository.syncedAt};
 }
 
 /** Reads the linked repository now (`send` stops at the deadline); a read that brought no package file counts as failed. */
 async function readRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch): Promise<{read: CheckRead; sync: SyncReport | null}> {
+  // Only to know whether one is linked, and to name it if the read cannot start; the read names the row it read.
   const before = await getRepository(db, workspaceId, appId);
   if (!before) {
     return {read: NOT_LINKED, sync: null};
@@ -138,24 +158,28 @@ async function readRepository(db: AppDatabase, workspaceId: string, appId: strin
     throw error;
   }
   if (sync.isLinkChanged) {
-    return {read: failedRead(before, LINK_CHANGED_DURING_CHECK), sync: null};
+    return {read: failedRead(sync.repository, LINK_CHANGED_DURING_CHECK), sync: null};
   }
   if (!sync.isOk || sync.manifestFile === null) {
-    return {read: failedRead(before, sync.error), sync: null};
+    return {read: failedRead(sync.repository, sync.error), sync: null};
   }
+  const {provider} = sync.repository;
   return {
-    read: {status: CHECK_READ_STATUS.read, provider: before.provider, repository: repositoryName(before), branch: sync.branch, file: sync.manifestFile, error: null, lastGoodReadAt: readAt},
+    read: {status: CHECK_READ_STATUS.read, provider, repository: repositoryName(sync.repository), branch: sync.branch, file: sync.manifestFile, error: null, lastGoodReadAt: readAt},
     sync,
   };
 }
 
-/** The package check with the time left; none starts once the deadline has passed, and every package then counts as not checked. */
-async function checkBefore(db: AppDatabase, workspaceId: string, appId: string, deadline: Date): Promise<{summary: RefreshSummary; resolved: ResolvedMatch[] | null; leftOut: number}> {
+type PackageCheck = {summary: RefreshSummary; resolved: ResolvedMatch[]; answered: {name: string; version: string}[]; notices: CheckNoticesStatus};
+
+/** The package check with the time left; none starts once the deadline has passed, so no package and no notice is checked. */
+async function checkBefore(db: AppDatabase, workspaceId: string, appId: string, deadline: Date): Promise<PackageCheck> {
   const budgetMs = timeLeft(deadline) ?? 0;
   if (budgetMs === 0) {
-    return {summary: NO_CHECK, resolved: null, leftOut: (await packagesOf(db, workspaceId, appId)).length};
+    return {summary: NO_CHECK, resolved: [], answered: [], notices: CHECK_NOTICES.notChecked};
   }
-  return checkDependenciesNow(db, workspaceId, appId, budgetMs);
+  const check = await checkDependenciesNow(db, workspaceId, appId, budgetMs);
+  return {...check, resolved: check.resolved ?? [], notices: check.resolved === null ? CHECK_NOTICES.failed : CHECK_NOTICES.updated};
 }
 
 type StoredPackage = {name: string; currentVersion: string};
@@ -218,16 +242,25 @@ async function stillOpen(db: AppDatabase, workspaceId: string, appId: string, pa
 }
 
 /**
- * Where the stored versions came from, by the change log's latest fact for each package: a production deploy report or
- * a repository read, and when. A version that no fact gives (entered by hand, from a file sent to the import API, or set
- * before facts were kept) is `unknown`, with no date: the register does not record who set it or when.
+ * Where the stored versions came from, by the change log's latest fact for each package that changed what the app has:
+ * a production deploy report or a repository read, and when (another environment's report changes nothing, so its facts
+ * do not count). A version that no fact gives (entered by hand, from a file sent to the import API, or set before facts
+ * were kept) is `unknown`, with no date: the register does not record who set it or when.
  */
 async function storedVersions(db: AppDatabase, workspaceId: string, appId: string, packages: StoredPackage[]): Promise<StoredVersions[]> {
   const subject = sql`lower(${changeLogEntries.subject})`;
   const facts = await db
     .selectDistinctOn([subject], {subject: changeLogEntries.subject, source: changeLogEntries.source, toValue: changeLogEntries.toValue, occurredAt: changeLogEntries.occurredAt})
     .from(changeLogEntries)
-    .where(and(eq(changeLogEntries.workspaceId, workspaceId), eq(changeLogEntries.appId, appId), inArray(changeLogEntries.kind, [...PACKAGE_CHANGE_KINDS])))
+    .leftJoin(deployReports, and(eq(deployReports.id, changeLogEntries.deployReportId), eq(deployReports.workspaceId, changeLogEntries.workspaceId)))
+    .where(
+      and(
+        eq(changeLogEntries.workspaceId, workspaceId),
+        eq(changeLogEntries.appId, appId),
+        inArray(changeLogEntries.kind, [...PACKAGE_CHANGE_KINDS]),
+        or(inArray(changeLogEntries.source, REPOSITORY_SOURCES), eq(deployReports.environment, DEPLOY_ENVIRONMENT_PRODUCTION)),
+      ),
+    )
     .orderBy(subject, desc(changeLogEntries.occurredAt), desc(changeLogEntries.createdAt));
   const latest = new Map(facts.map((fact) => [fact.subject.toLowerCase(), fact]));
   const groups = new Map<StoredVersionsOrigin, StoredVersions>();

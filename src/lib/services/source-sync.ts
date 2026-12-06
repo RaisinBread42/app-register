@@ -9,7 +9,7 @@ import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRe
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {lockActiveApp} from './app-scope';
-import {comparePackages, importDependencies, parsePackageFile, type PackageChange} from './dependency-import';
+import {comparePackages, importDependencies, parsePackageFile, type ImportedPackage, type PackageChange} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
@@ -51,13 +51,22 @@ export type RepositoryView = {
 };
 export type SyncResult = {appId: string; isOk: boolean; manifestFile: ManifestFile | null; error: string | null};
 /**
- * [131] What one read did, for Check now's answer: the branch read, the packages this read changed, and while production
- * deploys say what runs (`isDeploysTruth`: it then only adds packages), the versions it found that differ and left as they
- * were. `isLinkChanged`: the link changed while the code host was being read, so nothing was written.
+ * [131] What one read did, for Check now's answer: the repository as linked when it began, the branch read, the packages
+ * the file lists, the packages this read changed, and while production deploys say what runs (`isDeploysTruth`: it then
+ * only adds packages), the versions it found that differ and left as they were. `isLinkChanged`: the link changed while
+ * the code host was being read, so nothing was written.
  */
-export type SyncReport = SyncResult & {branch: string | null; changes: PackageChange[]; notApplied: PackageChange[]; isDeploysTruth: boolean; isLinkChanged: boolean};
+export type SyncReport = SyncResult & {
+  repository: RepositoryView;
+  branch: string | null;
+  packages: ImportedPackage[];
+  changes: PackageChange[];
+  notApplied: PackageChange[];
+  isDeploysTruth: boolean;
+  isLinkChanged: boolean;
+};
 
-const NOTHING_APPLIED = {branch: null, changes: [], notApplied: [], isDeploysTruth: false, isLinkChanged: false};
+const NOTHING_APPLIED = {branch: null, packages: [], changes: [], notApplied: [], isDeploysTruth: false, isLinkChanged: false};
 
 const HINT_LENGTH = 4;
 const TOKEN_MIN_LENGTH = 20;
@@ -320,7 +329,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
   }
   const fail = async (message: string): Promise<SyncReport> => {
     await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
-    return {appId, isOk: false, manifestFile: null, error: message, ...NOTHING_APPLIED};
+    return {appId, isOk: false, manifestFile: null, error: message, repository: toView(row.repo), ...NOTHING_APPLIED};
   };
   if (row.credential.revokedAt) {
     return fail('The token for this repository was revoked: link it with another token');
@@ -335,7 +344,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
     const read = await readLinked(row.repo, token, send);
     const message = read.manifest ? null : read.isArchived ? ARCHIVED_REPOSITORY : NO_MANIFEST;
     // The link may have changed while the code host was being read: then this read belongs to nothing, and nothing is written.
-    let applied: Pick<SyncReport, 'changes' | 'notApplied' | 'isDeploysTruth'> = NOTHING_APPLIED;
+    let applied: Pick<SyncReport, 'packages' | 'changes' | 'notApplied' | 'isDeploysTruth'> = NOTHING_APPLIED;
     const isStillLinked = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(appRepositories).where(eq(appRepositories.id, row.repo.id)).for('update');
       const isSame =
@@ -355,9 +364,11 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
         await lockActiveApp(tx, workspaceId, appId);
         const packages = parsePackageFile(read.manifest.text);
         const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
+        // Only another version is a difference to show: a package the file lacks may be another deploy component's.
         applied = {
+          packages,
           changes: await comparePackages(tx, workspaceId, appId, packages, {isNewPackagesOnly}),
-          notApplied: isNewPackagesOnly ? (await comparePackages(tx, workspaceId, appId, packages)).filter((change) => change.kind !== CHANGE_KIND.packageAdded) : [],
+          notApplied: isNewPackagesOnly ? (await comparePackages(tx, workspaceId, appId, packages)).filter((change) => change.kind === CHANGE_KIND.packageChanged) : [],
           isDeploysTruth: isNewPackagesOnly,
         };
         await importDependencies(tx, workspaceId, appId, read.manifest.text, {
@@ -378,9 +389,9 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
       return true;
     });
     if (!isStillLinked) {
-      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED, ...NOTHING_APPLIED, isLinkChanged: true};
+      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED, repository: toView(row.repo), ...NOTHING_APPLIED, isLinkChanged: true};
     }
-    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, ...applied, branch: read.defaultBranch, isLinkChanged: false};
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, repository: toView(row.repo), ...applied, branch: read.defaultBranch, isLinkChanged: false};
   } catch (error: unknown) {
     // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
     if (error instanceof DeadlinePassedError) {

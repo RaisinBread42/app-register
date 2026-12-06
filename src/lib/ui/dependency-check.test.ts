@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {CHANGE_KIND, CHECK_READ_STATUS, SOURCE_PROVIDER, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {CHANGE_KIND, CHECK_NOTICES, CHECK_READ_STATUS, SOURCE_PROVIDER, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import type {DependencyCheck} from './api-client';
 import {checkResultView} from './dependency-check';
 
@@ -16,9 +16,9 @@ const READ: DependencyCheck['read'] = {
 };
 
 const check = (overrides: Partial<DependencyCheck> = {}): DependencyCheck => ({
-  refresh: {checked: 2, notFound: 0, unavailable: 0, advisories: 1},
+  refresh: {checked: 2, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 1},
   notChecked: 0,
-  isNoticesUpdated: true,
+  notices: CHECK_NOTICES.updated,
   read: READ,
   changes: [],
   notApplied: [],
@@ -62,9 +62,12 @@ describe('[131] the Check now result', () => {
   });
 
   it.each([
-    ['a package a source did not answer for', {refresh: {checked: 2, notFound: 0, unavailable: 1, advisories: 0}}, '1 package could not be checked: a source did not answer in time. Their last reading is kept.'],
-    ['packages the check ran out of time for', {notChecked: 3}, '3 packages not checked: Check now ran out of time. Check now again to check them.'],
-    ['notices that could not be updated', {isNoticesUpdated: false}, 'The notices could not be updated, so this result is incomplete: what was resolved and what is still open may be out of date.'],
+    ['a package a source did not answer for', {refresh: {checked: 2, notFound: 0, unavailable: 1, invalidVersion: 0, advisories: 0}}, '1 package could not be checked: a source did not answer in time. Their last reading is kept.'],
+    ['a package npm does not know, so OSV was never asked', {refresh: {checked: 2, notFound: 2, unavailable: 0, invalidVersion: 0, advisories: 0}}, '2 packages not on the public npm registry, so OSV was not asked about them: advisories are not known.'],
+    ['a version that is not exact, so OSV cannot be asked', {refresh: {checked: 2, notFound: 0, unavailable: 0, invalidVersion: 1, advisories: 0}}, '1 package with a version that is not exact, so OSV cannot be asked about it: import package-lock.json for exact versions.'],
+    ['packages this check did not answer', {notChecked: 3}, '3 packages not checked: Check now ran out of time, or the version changed while it checked. Check now again to check them.'],
+    ['notices that could not be updated', {notices: CHECK_NOTICES.failed}, 'The notices could not be updated, so this result is incomplete: what was resolved and what is still open may be out of date.'],
+    ['notices the deadline left no time to check', {notices: CHECK_NOTICES.notChecked}, 'The notices were not checked: Check now ran out of time before the check, so what was resolved and what is still open may be out of date.'],
   ])('"Nothing to do" only when the answer is complete: with %s it says what is not known instead', (_, overrides, notKnown) => {
     const view = checkResultView(check(overrides));
 
@@ -128,6 +131,7 @@ describe('[131] the Check now result', () => {
       'package-lock.json from GitHub repository octo-org/portal, branch main',
       'Versions come from production deploys (latest build build-9, 4 Dec 2026). The repository read found these differences, which will show once deployed:',
       'left-pad 1.1.0 → 1.3.0',
+      'The versions checked that this read did not give:',
       '2 packages from production deploy reports (latest 4 Dec 2026)',
     ]);
   });

@@ -78,6 +78,7 @@ import {
   type OnDuplicate,
   type OnboardingStep,
   type SourceProvider,
+  type CheckNoticesStatus,
   type CheckReadStatus,
   type StoredVersionsOrigin,
   type AzureResourceKind,
@@ -331,7 +332,7 @@ export type Dependency = DependencyFields & {
 };
 
 export type DependencyImport = {added: number; updated: number; unchanged: number; removed: number};
-export type DependencyRefresh = {checked: number; notFound: number; unavailable: number; advisories: number};
+export type DependencyRefresh = {checked: number; notFound: number; unavailable: number; invalidVersion: number; advisories: number};
 
 /** [131] A notice as Check now names it. */
 export type CheckNowNotice = {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity};
@@ -350,7 +351,7 @@ export type DependencyCheck = {
     lastGoodReadAt: string | null;
   };
   notChecked: number;
-  isNoticesUpdated: boolean;
+  notices: CheckNoticesStatus;
   changes: CheckNowChange[];
   notApplied: CheckNowChange[];
   productionDeploy: {buildId: string; receivedAt: string} | null;

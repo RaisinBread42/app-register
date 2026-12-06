@@ -61,6 +61,8 @@ export type RefreshSummary = {
   notFound: number;
   /** A source gave no usable answer ([110] or none before the check ran out of time); the previous result was kept. */
   unavailable: number;
+  /** [131] A version that is not exact: the registry answered, but OSV cannot be asked about a range. */
+  invalidVersion: number;
   /** Advisories now known across the checked dependencies. */
   advisories: number;
 };
@@ -218,9 +220,10 @@ export const dependencyLastTried = sql`case when ${appDependencies.checkedAt} is
 
 /**
  * What one app's check did, what the sources answered, the notice matches it closed ([131] null when the notice sync
- * failed), and [110] how many packages it ran out of time for.
+ * failed), and [110] how many packages it ran out of time for. [131] `answered`: the name and version of each package
+ * whose answer it stored (an answer is dropped when another write moved the package on meanwhile).
  */
-type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[] | null; leftOut: number};
+type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[] | null; leftOut: number; answered: {name: string; version: string}[]};
 
 /** Checks one app's dependencies and stores the answers; what the run learnt about each source is left to the caller to record. */
 async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId: string, options: RefreshOptions): Promise<AppCheck> {
@@ -238,13 +241,14 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
   const {results, outcomes, leftOut} = await checkInSlices(db, workspaceId, rows, options.sources ?? createPackageSources(), outOfTime);
   const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, new Date());
-  return {summary: summarize(results), outcomes, resolved, leftOut};
+  return {summary: summarize(results), outcomes, resolved, leftOut, answered: results.map(({name, version}) => ({name, version}))};
 }
 
 /**
  * [110] Checks the rows a slice at a time (DEPENDENCY_CHECK_SLICE), npm then OSV, and stores each slice's answers before
  * the next starts, so a check cut short keeps every slice it finished. No slice starts once `outOfTime` has aborted; the
- * rows not reached count in `leftOut`, and go first next time (they are the least recently tried).
+ * rows not reached count in `leftOut`, and go first next time (they are the least recently tried). [131] `results` are
+ * the answers it stored: one dropped because the row moved on meanwhile checked nothing the app now has.
  */
 async function checkInSlices(
   db: AppDatabase,
@@ -253,7 +257,7 @@ async function checkInSlices(
   sources: PackageSources,
   outOfTime?: AbortSignal,
 ): Promise<{results: CheckResult[]; outcomes: SourceOutcome[]; leftOut: number}> {
-  const done = {results: [] as CheckResult[], outcomes: [] as SourceOutcome[], leftOut: 0};
+  const done = {asked: [] as CheckResult[], results: [] as CheckResult[], outcomes: [] as SourceOutcome[], leftOut: 0};
   for (let start = 0; start < rows.length; start += DEPENDENCY_CHECK_SLICE) {
     if (outOfTime?.aborted) {
       done.leftOut += rows.length - start;
@@ -262,21 +266,23 @@ async function checkInSlices(
     const slice = await checkPackages(rows.slice(start, start + DEPENDENCY_CHECK_SLICE), sources, outOfTime);
     const now = new Date();
     for (const result of slice.results) {
-      await db.transaction((tx) => storeResult(tx, workspaceId, result, now));
+      if (await db.transaction((tx) => storeResult(tx, workspaceId, result, now))) {
+        done.results.push(result);
+      }
     }
-    done.results.push(...slice.results);
+    done.asked.push(...slice.results);
     done.outcomes.push(...slice.outcomes);
     done.leftOut += slice.leftOut;
   }
-  return {...done, outcomes: [...registryOutcome(done.results), ...done.outcomes]};
+  return {results: done.results, outcomes: [...registryOutcome(done.asked), ...done.outcomes], leftOut: done.leftOut};
 }
 
 /**
  * Stores one answer, but only while the row still has the name and version that
  * were checked. The row stays locked until the advisories are replaced, so a
- * rename cannot slip in between and keep them.
+ * rename cannot slip in between and keep them. [131] Answers whether it stored.
  */
-async function storeResult(tx: AppDatabase, workspaceId: string, result: CheckResult, now: Date): Promise<void> {
+async function storeResult(tx: AppDatabase, workspaceId: string, result: CheckResult, now: Date): Promise<boolean> {
   const stillSame = await tx
     .update(appDependencies)
     .set(toStore(result, now))
@@ -291,6 +297,7 @@ async function storeResult(tx: AppDatabase, workspaceId: string, result: CheckRe
   if (stillSame.length > 0 && result.advisories !== null) {
     await replaceAdvisories(tx, {id: result.id, workspaceId}, ADVISORY_SOURCE.osv, result.advisories);
   }
+  return stillSame.length > 0;
 }
 
 /**
@@ -345,7 +352,7 @@ export async function refreshWorkspaceDependencyHealth(
     .where(activeAppsIn(workspaceId))
     .groupBy(apps.id)
     .orderBy(sql`${stalest} asc`, asc(apps.createdAt), asc(apps.id));
-  const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, advisories: 0, notRead: 0};
+  const total = {apps: 0, checked: 0, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 0, notRead: 0};
   const outcomes: SourceOutcome[] = [];
   for (const [index, app] of withDependencies.entries()) {
     const budgetMs = timeLeft(deadline);
@@ -361,6 +368,7 @@ export async function refreshWorkspaceDependencyHealth(
       total.checked += summary.checked;
       total.notFound += summary.notFound;
       total.unavailable += summary.unavailable;
+      total.invalidVersion += summary.invalidVersion;
       total.advisories += summary.advisories;
       total.notRead += checked.leftOut > 0 ? 1 : 0;
     }
@@ -487,6 +495,7 @@ function summarize(results: CheckResult[]): RefreshSummary {
     checked: results.length,
     notFound: count(DEPENDENCY_CHECK_ERROR.notFound),
     unavailable: count(DEPENDENCY_CHECK_ERROR.unavailable),
+    invalidVersion: count(DEPENDENCY_CHECK_ERROR.invalidVersion),
     advisories: results.reduce((total, result) => total + (result.advisories?.length ?? 0), 0),
   };
 }
