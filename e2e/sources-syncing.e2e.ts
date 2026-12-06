@@ -15,8 +15,8 @@ const SECRET = 'Fict~ional.Secret_e2e88-0123456789WXYZ';
 const NEW_SECRET = 'Fict~ional.Secret_e2e88-9876543210ABCD';
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
-/** The primary buttons and links a person can see: the brand allows one per screen. */
-const primaryActions = (page: Page) => page.locator('[data-variant="primary"]:visible');
+/** The primary buttons and links a person can see in the page's content: the brand allows one per screen ([115] the shell is not counted). */
+const primaryActions = (page: Page) => page.locator('main, [role="main"]').first().locator('[data-variant="primary"]:visible');
 
 test('[88] a failing source leads Sources and syncing with its fix; each source shows its status, next run and what it feeds; the deploy steps and MCP address copy', async ({page, baseURL}) => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);

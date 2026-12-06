@@ -31,7 +31,7 @@ const source = (fields: Partial<ConnectedSource> & Pick<ConnectedSource, 'id' | 
 });
 const failing = {status: SOURCE_SYNC_STATUS.failing, lastFailedAt: '2026-12-05T05:18:00.000Z', error: 'Fictional failure: fix it', appsNotUpdated: 1};
 
-const TOKEN: SourceCredential = {id: 'cred-github', provider: SOURCE_PROVIDER.github, label: 'Portal token', hint: 'WXYZ', isRevoked: false, repositories: 1, createdAt: NOW, updatedAt: NOW};
+const TOKEN: SourceCredential = {id: 'cred-github', provider: SOURCE_PROVIDER.github, label: 'Portal token', hint: 'WXYZ', isRevoked: false, repositories: 1, organization: null, project: null, createdAt: NOW, updatedAt: NOW};
 const AZURE: AzureConnection = {
   tenantId: TENANT,
   clientId: CLIENT,

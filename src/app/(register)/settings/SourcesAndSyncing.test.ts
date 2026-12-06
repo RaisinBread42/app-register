@@ -32,7 +32,7 @@ const source = (fields: Partial<ConnectedSource> & Pick<ConnectedSource, 'id' | 
   ...fields,
 });
 
-const DEVOPS_TOKEN: SourceCredential = {id: 'cred-devops', provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso code read', hint: 'WXYZ', isRevoked: false, repositories: 4, createdAt: NOW, updatedAt: NOW};
+const DEVOPS_TOKEN: SourceCredential = {id: 'cred-devops', provider: SOURCE_PROVIDER.azureDevOps, label: 'Contoso code read', hint: 'WXYZ', isRevoked: false, repositories: 4, organization: null, project: null, createdAt: NOW, updatedAt: NOW};
 const AZURE: AzureConnection = {
   tenantId: '11111111-2222-4333-8444-555555555555',
   clientId: '99999999-8888-4777-8666-555555555555',
