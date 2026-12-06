@@ -123,9 +123,10 @@ times again and commit `scripts/test-durations.json`:
   out across the six e2e shards; a shard with none of them skips its setup and passes. A PR that changes how the e2e
   suite runs (a support file in `e2e/`, `playwright.config.ts`, the dependencies, `pr-checks.yml`,
   `scripts/e2e-scope.sh` or `scripts/test-shards.mjs`) still runs all of it. `scripts/e2e-scope.sh` decides.
-- **The whole suite** runs on main after every batch of merges, with the batch gate: start "PR checks" by hand on main
-  (`gh api -X POST repos/RaisinBread42/app-register/actions/workflows/pr-checks.yml/dispatches -f ref=main`). Any
-  failure is fixed before the next merge.
+- **The whole suite** runs in CI on every push to main (each merge, with the unit tests and checks), next to the
+  deploy; nothing waits for it. Each
+  batch gate also checks the latest of those runs, and any failure is fixed before the next merge. ("PR checks" can
+  also be started by hand on main, but this repo's agent integration may not start workflows, hence the push trigger.)
 - **Why:** each e2e shard spends about 1.5 min on setup (npm ci, browser, build), so a PR that touches no journey
   paid about 4 min of runner time per shard for journeys it did not change. Unit tests still run in full on every PR.
 - **Risk accepted:** a change that breaks a journey it did not touch reaches main and UAT, and shows up only in the

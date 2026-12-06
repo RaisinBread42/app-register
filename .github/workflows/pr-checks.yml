@@ -1,11 +1,13 @@
 # Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 6 shards, e2e in 6 shards)
 # so the whole run stays within the 4-minute CI budget (CLAUDE.md; docs/quality/build-speed.md).
-# [126] A PR runs only the e2e files it adds or changes (all of them when the e2e setup changes); the whole e2e suite
-# runs when this workflow is started by hand on main, after each batch of merges (docs/quality/build-speed.md).
+# [126] A PR runs only the e2e files it adds or changes (all of them when the e2e setup changes); every push to main
+# (each merge) runs the whole e2e suite, checked with each batch gate (docs/quality/build-speed.md).
 name: PR checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
