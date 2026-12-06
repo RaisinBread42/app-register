@@ -80,7 +80,7 @@ describe('review regressions: dependency import and monitoring', () => {
 
       await refresh(osvAnswering({aliases: ['CVE-2026-0001', 'x'.repeat(5000), 9], summary: 'y'.repeat(5000), database_specific: {severity: 'bogus'}}));
       expect((await byName())['quill-forms'].advisories).toEqual([
-        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(300), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000'},
+        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(300), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', notAffected: null},
       ]);
     });
 
@@ -89,7 +89,7 @@ describe('review regressions: dependency import and monitoring', () => {
       const summary = `${'y'.repeat(298)}\u0000\u{1F600}`;
       await refresh(osvAnswering({aliases: ['CVE-2026-0001', 'CVE-2026-0001', 'CVE-\u0000'], summary}));
       expect((await byName())['quill-forms'].advisories).toEqual([
-        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(298), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000'},
+        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(298), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', notAffected: null},
       ]);
     });
 

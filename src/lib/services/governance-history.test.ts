@@ -138,7 +138,8 @@ describe('governance history', () => {
     const opened = entries.find((entry) => entry.change === HISTORY_CHANGE.opened)?.event;
     expect(opened).toMatchObject({noticeSource: expect.any(String), toValue: 'critical', actor: 'System'});
     expect(opened?.note).toMatch(/portal-lib/);
-    expect(entries.find((entry) => entry.change === HISTORY_CHANGE.resolved)?.event.note).toBe(opened?.note);
+    // [129] The automatic resolution says why it closed: the next check no longer lists the version in use.
+    expect(entries.find((entry) => entry.change === HISTORY_CHANGE.resolved)?.event.note).toBe('Portal now uses portal-lib 1.0.0, which OSV does not list as affected');
     expect(entries.find((entry) => entry.change === HISTORY_CHANGE.handled)?.event.note).toBe('Upgraded in PR #12');
   });
 

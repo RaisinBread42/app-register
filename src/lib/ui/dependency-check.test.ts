@@ -49,7 +49,7 @@ describe('[131] the Check now result', () => {
     expect(lines(view, 'What was read')).toEqual(['package-lock.json from GitHub repository octo-org/portal, branch main']);
     expect(lines(view, 'What changed')).toEqual(['left-pad 1.1.0 → 1.3.0']);
     expect(lines(view, 'Resolved')).toEqual(['left-pad: GHSA-lp00-0001-0001']);
-    expect(lines(view, 'Still open')).toEqual(['quill-forms 3.9.0: GHSA-qf00-0002-0002. Upgrade to a version without it, or record why it does not apply.']);
+    expect(lines(view, 'Still open')).toEqual(['quill-forms 3.9.0: GHSA-qf00-0002-0002. Upgrade to a version without it, mark it Not affected if your version is fixed outside the registry, or record why the risk is accepted.']);
   });
 
   it('says plainly that there is nothing to do, in green, when a read worked, the answer is complete and nothing is open', () => {

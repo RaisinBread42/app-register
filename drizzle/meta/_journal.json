@@ -393,6 +393,13 @@
       "when": 1796558698530,
       "tag": "0055_demo_entities",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796564700273,
+      "tag": "0056_not_affected",
+      "breakpoints": true
     }
   ]
 }

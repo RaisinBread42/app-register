@@ -132,6 +132,21 @@ times again and commit `scripts/test-durations.json`:
 - **Risk accepted:** a change that breaks a journey it did not touch reaches main and UAT, and shows up only in the
   next whole-suite run on main.
 
+## The real-scan check on deploy ([139], 6 Dec 2026)
+
+- **What it adds:** one step after the smoke test, "Prove a real ClamAV scan" (`scripts/uat-scanner-check.sh`). It makes
+  one call to `GET /api/health/scanner`, which sends clamd two commands: VERSION, then INSTREAM of 68 bytes. The check
+  times two parts apart, and the step logs both: "Waited N s for the scanner to start; the scan took M s".
+- **The scan** (AC5's budget: under 15 s). The step warns above 15 s.
+  - Measured before merge, against fakes on 127.0.0.1 (this machine cannot reach UAT's clamd): a few milliseconds.
+  - On UAT: to be measured on the first UAT deploy.
+- **The wait for clamd to start** (no budget of its own).
+  - A deploy of a new commit starts a new replica, and clamd opens its port only after loading its signatures. So the
+    check usually waits for clamd first, for up to 90 s. A re-run on the same commit can reuse the running replica,
+    where clamd is already up and the wait is near 0.
+  - That wait is part of the deploy's time, not the scan's.
+  - On UAT: to be measured on the first UAT deploy.
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry

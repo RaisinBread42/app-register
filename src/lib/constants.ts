@@ -495,6 +495,9 @@ export const API_SUB_ROUTE = {
   acknowledge: 'acknowledge',
   /** `POST /api/apps/:id/dependencies/import` */
   import: 'import',
+  /** [129] `POST /api/apps/:id/dependencies/:dependencyId/not-affected` (and `/withdraw`). */
+  notAffected: 'not-affected',
+  withdraw: 'withdraw',
   /** [91] `POST /api/stack-checks/:token/application` */
   application: 'application',
   /** `POST /api/apps/:id/contract` and `POST /api/apps/:id/contract/decision` ([34]) */
@@ -1094,6 +1097,12 @@ export const AUDIT_ACTION = {
   reportSnapshotGenerated: 'cima.report_snapshot_generated',
   reportSnapshotApproved: 'cima.report_snapshot_approved',
   reportExported: 'cima.report_exported',
+  /**
+   * [129] A person marked an advisory Not affected on one package version, or withdrew that record (subject: the app;
+   * from or to: the advisory id; the note names the package and version, and the reason by its field name only).
+   */
+  notAffectedMarked: 'dependency.not_affected_marked',
+  notAffectedWithdrawn: 'dependency.not_affected_withdrawn',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1554,6 +1563,7 @@ export const API_QUERY = {
 /** Postgres error codes the services translate into user errors. */
 export const PG_ERROR_CODE = {
   uniqueViolation: '23505',
+  checkViolation: '23514',
 } as const;
 
 /** HTTP headers the API reads. */
@@ -2195,6 +2205,11 @@ export const DEPENDENCY_CHECK_SLICE = 200;
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
 export const ADVISORY_MAX_ALIASES = 20;
+/** [129] A Not affected record's reason, trimmed: at least this long (a real explanation) and at most this long. */
+export const NOT_AFFECTED_REASON_MIN_LENGTH = 10;
+export const NOT_AFFECTED_REASON_MAX_LENGTH = 1000;
+/** [129] How a sync's closing note starts when a Not affected record closed the match; who marked it is added when read. */
+export const NOT_AFFECTED_CLOSING_NOTE = 'marked Not affected';
 
 // [77] Application detail
 /** What a package's Status cell says on the Dependencies tab, worst first. */
@@ -3148,6 +3163,38 @@ export const EVIDENCE_RATE_WINDOW_MS = 10 * 60_000;
 export const CLAMAV_CHUNK_BYTES = 64 * BYTES_PER_KB;
 export const CLAMAV_TIMEOUT_MS = 30_000;
 export const CLAMAV_REPLY_MAX_BYTES = 1024;
+/** [139] The error code Node gives a TCP connection nothing listens for: clamd is down, or still loading its signatures. */
+export const CONNECTION_REFUSED = 'ECONNREFUSED';
+/** [139] The scanner check's public path (no sign-in): the Deploy UAT workflow calls it after every rollout. */
+export const SCANNER_CHECK_PATH = '/api/health/scanner';
+/**
+ * [139] What the scanner check found. Only `detected` passes: clamd answered, has signatures and found the EICAR test
+ * string. `unreachable` also covers an answer that is not clamd's.
+ */
+export const SCANNER_CHECK_STATUS = {
+  detected: 'detected',
+  notDetected: 'not_detected',
+  noSignatures: 'no_signatures',
+  unreachable: 'unreachable',
+  timeout: 'timeout',
+} as const;
+export const SCANNER_CHECK_STATUSES = Object.values(SCANNER_CHECK_STATUS);
+export type ScannerCheckStatus = (typeof SCANNER_CHECK_STATUSES)[number];
+/** [139] At most this many real checks in each window, for the whole server; any other call gets the last result at once. */
+export const SCANNER_CHECK_RATE_LIMIT = 1;
+export const SCANNER_CHECK_RATE_WINDOW_MS = 60_000;
+/** [139] A call made while a check runs is told to ask again after this many seconds (Retry-After). */
+export const SCANNER_CHECK_RUNNING_RETRY_SECONDS = 5;
+/** [139] Each clamd command of the check (VERSION, then INSTREAM of 68 bytes) must answer within this. */
+export const SCANNER_CHECK_TIMEOUT_MS = 10_000;
+/**
+ * [139] While clamd refuses the connection (it opens its port only once its signatures are loaded, about a minute
+ * after the replica starts), the check connects again every SCANNER_CHECK_RETRY_MS, for at most this long.
+ */
+export const SCANNER_CHECK_STARTUP_WAIT_MS = 90_000;
+export const SCANNER_CHECK_RETRY_MS = 1000;
+/** [139] Signatures older than this many days are reported as stale: a warning in the deploy log, not a failure. */
+export const SCANNER_SIGNATURES_STALE_DAYS = 3;
 /** Most files one scan request scans; the rest wait for the next one. */
 export const EVIDENCE_SCAN_BATCH = 20;
 /**

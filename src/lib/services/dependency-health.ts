@@ -26,7 +26,7 @@ import {timeLeft} from '@/lib/source-read';
 import {appDependencies, apps, type AppDependencyRow} from '@/lib/db/schema';
 import type {Advisory} from './advisories';
 import {activeAppsIn, assertActiveApp} from './app-scope';
-import {replaceAdvisories, type KnownAdvisories} from './dependency-advisories';
+import {affectingAdvisories, foundAdvisoryIds, loadDependencies, replaceAdvisories, type DependencyRecord, type KnownAdvisories} from './dependency-advisories';
 import {NotFoundError} from './errors';
 import type {Deduction, Finding} from './health';
 import {syncAppNoticesSafely, type ResolvedMatch} from './notices';
@@ -63,7 +63,7 @@ export type RefreshSummary = {
   unavailable: number;
   /** [131] A version that is not exact: the registry answered, but OSV cannot be asked about a range. */
   invalidVersion: number;
-  /** Advisories now known across the checked dependencies. */
+  /** Advisories now known across the checked dependencies that count: [129] none a Not affected mark applies to. */
   advisories: number;
 };
 
@@ -80,11 +80,13 @@ const URGENT_SEVERITIES: readonly AdvisorySeverity[] = [ADVISORY_SEVERITY.critic
 
 /**
  * Every advisory known for a dependency: what monitoring found, plus ids recorded
- * by hand that monitoring did not find (severity unknown).
+ * by hand that monitoring did not find (severity unknown). [129] A found advisory a
+ * person marked Not affected for the version in use is left out, and so is an id
+ * recorded by hand for it.
  */
 export function knownAdvisories(dependency: DependencyFacts): Pick<Advisory, 'id' | 'severity' | 'summary'>[] {
-  const monitored = dependency.advisories;
-  const found = new Set(monitored.flatMap((advisory) => [advisory.id, ...advisory.aliases]).map((id) => id.toUpperCase()));
+  const monitored = affectingAdvisories(dependency);
+  const found = foundAdvisoryIds(dependency);
   const byHand = dependency.vulnerabilities
     .filter((id) => !found.has(id.toUpperCase()))
     .map((id) => ({id, severity: ADVISORY_SEVERITY.unknown, summary: 'Recorded by hand'}));
@@ -241,7 +243,8 @@ async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId:
   const outOfTime = options.budgetMs === undefined ? undefined : AbortSignal.timeout(options.budgetMs);
   const {results, outcomes, leftOut} = await checkInSlices(db, workspaceId, rows, options.sources ?? createPackageSources(), outOfTime);
   const resolved = await syncAppNoticesSafely(db, workspaceId, appId, options.scoreCause === undefined ? SCORE_CAUSE.dependencyCheck : options.scoreCause, new Date());
-  return {summary: summarize(results), outcomes, resolved, leftOut, answered: results.map(({name, version}) => ({name, version}))};
+  const stored = results.length > 0 ? await loadDependencies(db, and(eq(appDependencies.workspaceId, workspaceId), inArray(appDependencies.id, results.map((result) => result.id)))) : [];
+  return {summary: summarize(results, stored), outcomes, resolved, leftOut, answered: results.map(({name, version}) => ({name, version}))};
 }
 
 /**
@@ -489,13 +492,25 @@ async function checkRegistry(row: AppDependencyRow, sources: PackageSources, out
   }
 }
 
-function summarize(results: CheckResult[]): RefreshSummary {
+function summarize(results: CheckResult[], stored: DependencyRecord[]): RefreshSummary {
   const count = (error: DependencyCheckError) => results.filter((result) => result.checkError === error).length;
   return {
     checked: results.length,
     notFound: count(DEPENDENCY_CHECK_ERROR.notFound),
     unavailable: count(DEPENDENCY_CHECK_ERROR.unavailable),
     invalidVersion: count(DEPENDENCY_CHECK_ERROR.invalidVersion),
-    advisories: results.reduce((total, result) => total + (result.advisories?.length ?? 0), 0),
+    advisories: results.reduce((total, result) => total + countingFound(result, stored), 0),
   };
+}
+
+/**
+ * [129] How many advisories the check found on one package still count: those a Not affected mark applies to are left
+ * out, as they are from its status, score and notices. An answer not stored (the package changed meanwhile) counts whole.
+ */
+function countingFound(result: CheckResult, stored: DependencyRecord[]): number {
+  if (result.advisories === null) {
+    return 0;
+  }
+  const row = stored.find((dependency) => dependency.id === result.id);
+  return row && row.name === result.name && row.currentVersion === result.version ? affectingAdvisories(row).length : result.advisories.length;
 }

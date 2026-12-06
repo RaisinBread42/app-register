@@ -45,7 +45,7 @@ test('[131] Check now on a linked app shows what was read, Resolved and Still op
   await expect(result).toContainText('Resolved');
   await expect(result).toContainText('left-pad: CVE-2026-1311');
   await expect(result).toContainText('Still open');
-  await expect(result).toContainText('quill-forms 3.9.0: CVE-2026-1312. Upgrade to a version without it, or record why it does not apply.');
+  await expect(result).toContainText('quill-forms 3.9.0: CVE-2026-1312. Upgrade to a version without it, mark it Not affected if your version is fixed outside the registry, or record why the risk is accepted.');
   await expectNoAxeViolations(page);
   await page.context().close();
 });

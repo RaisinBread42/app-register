@@ -175,6 +175,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.relationshipRemoved]: "removed a relationship of",
   [AUDIT_ACTION.accessAdded]: "recorded access to",
   [AUDIT_ACTION.accessRemoved]: "marked access removed on",
+  [AUDIT_ACTION.notAffectedMarked]: 'marked',
+  [AUDIT_ACTION.notAffectedWithdrawn]: 'withdrew the Not affected mark on',
   [AUDIT_ACTION.alertAcknowledged]: "acknowledged a deadline reminder for",
   [AUDIT_ACTION.alertRetried]: "retried a deadline reminder for",
   [AUDIT_ACTION.alertsDryRun]: "ran the deadline reminder dry run for",

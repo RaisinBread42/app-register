@@ -6,8 +6,9 @@ import {redirect} from 'next/navigation';
 import {API_HEADER, PERSON_STATUS, ROUTES, SESSION_COOKIE, type ProposalDecision, type AgentDecision, type SourceProvider, type ContractDecision, type EntityRole, type PackKey, type MemberRole, type OnDuplicate, type ScoringVersion} from '@/lib/constants';
 import {cognitoSettingsOrLog, isCognitoSignIn} from '@/lib/auth-provider';
 import {visitorAddress} from '@/lib/rate-limit';
-import {runAction, type ActionResult} from '@/lib/ui/action-result';
+import {ACTION_MESSAGE, runAction, type ActionResult} from '@/lib/ui/action-result';
 import {cognitoSignOutUrl} from '@/lib/ui/cognito-flow';
+import {REMOVAL_CHECK_FAILED} from '@/lib/ui/personal-data';
 import {forgetSignInReference} from '@/lib/ui/session-cookie';
 import {
   apiClient,
@@ -157,6 +158,20 @@ export async function importDependenciesAction(
   });
   refreshApps();
   return {...result, summary};
+}
+
+/** [129] Marks an advisory Not affected on one package's version in use. */
+export async function markNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markNotAffected(idempotencyKey, appId, dependencyId, {advisoryId, reason}));
+  refreshApps();
+  return result;
+}
+
+/** [129] Withdraws the Not affected record that applies to an advisory. */
+export async function withdrawNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawNotAffected(idempotencyKey, appId, dependencyId, advisoryId));
+  refreshApps();
+  return result;
 }
 
 /** [131] Check now: what it read, changed, resolved and left open comes back for the tab to show. */
@@ -532,6 +547,21 @@ export async function dryRunDigestAction(): Promise<DigestDryRunResult> {
     dryRun = await apiClient().dryRunDigest();
   });
   return {...result, dryRun};
+}
+
+export type RemovalPreviewResult = ActionResult & {approvedReportSnapshots?: number};
+
+/** [140] Before an Admin confirms a removal: how many approved CIMA inspection report snapshots name the person and keep the name. */
+export async function removalPreviewAction(id: string): Promise<RemovalPreviewResult> {
+  let approvedReportSnapshots: number | undefined;
+  const result = await runAction(async () => {
+    approvedReportSnapshots = (await apiClient().removalPreview(id)).approvedReportSnapshots;
+  });
+  // The check failed, not a save: say so.
+  if (!result.ok && result.error === ACTION_MESSAGE.unexpected) {
+    return {ok: false, error: REMOVAL_CHECK_FAILED};
+  }
+  return {...result, approvedReportSnapshots};
 }
 
 /** [41] Replaces a person's name and email; they then read "Removed person" everywhere. */

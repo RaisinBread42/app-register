@@ -84,12 +84,15 @@ function resolvedLines({resolved}: DependencyCheck): string[] {
   return capped([...byPackage].map(([component, names]) => `${component}: ${names.join(', ')}`));
 }
 
-/** What to do about one package still at risk: the register knows no fixed version, so upgrade past its advisories or record why they do not apply. */
+/**
+ * What to do about one package still at risk, as the notice inbox says it: the register knows no fixed version, so upgrade past
+ * its advisories, mark them Not affected ([129]) if the version is fixed outside the registry, or record why the risk is accepted.
+ */
 function stillOpenLines({stillOpen}: DependencyCheck): string[] {
   return capped(
     stillOpen.map(({name, currentVersion, notices}) => {
       const names = notices.map(noticeName).join(', ');
-      return `${name} ${currentVersion}: ${names}. Upgrade to a version without ${itOrThem(notices.length)}, or record why ${notices.length === 1 ? 'it does' : 'they do'} not apply.`;
+      return `${name} ${currentVersion}: ${names}. Upgrade to a version without ${itOrThem(notices.length)}, mark ${notices.length === 1 ? 'it' : 'each'} Not affected if your version is fixed outside the registry, or record why the risk is accepted.`;
     }),
   );
 }

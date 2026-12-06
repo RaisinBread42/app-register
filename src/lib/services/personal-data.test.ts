@@ -73,7 +73,7 @@ describe('[41] export, personal data and retention', () => {
     await updateApp(t.db, t.workspaceId, portal.id, {backupOwnerId: casey.id}, TODAY, ACTOR);
     const eventsBefore = (await t.db.select({n: count()}).from(schema.auditEvents))[0].n;
 
-    const removed = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
+    const {person: removed} = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     expect({name: removed.name, email: removed.email, status: removed.status}).toEqual({name: REMOVED_PERSON_NAME, email: `removed-${blake.id}@removed.invalid`, status: 'left'});
     expect((await t.db.select({n: count()}).from(schema.auditEvents))[0].n).toBe(eventsBefore + 1);
     const events = await listAuditEvents(t.db, t.workspaceId, {appId: portal.id});
@@ -93,7 +93,7 @@ describe('[41] export, personal data and retention', () => {
     await expect(removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).rejects.toThrow(/own or back up 1 active application/);
     expect((await getPerson(t.db, t.workspaceId, avery.id)).name).toBe('Avery Owner');
     await archiveApp(t.db, t.workspaceId, portal.id);
-    expect((await removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).name).toBe(REMOVED_PERSON_NAME);
+    expect((await removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).person.name).toBe(REMOVED_PERSON_NAME);
   }, 60_000);
 
   it('AC3: retention removes only alert and digest deliveries older than two years; audit events stay', async () => {

@@ -33,7 +33,7 @@ const STEPS = [
   'Move to a version without these advisories, or one that is still supported. Check each advisory\'s fixed versions rather than assuming the registry\'s "latest" is safe: it can be older than the version in use.',
   'Run the build and the tests.',
   'Open a pull request that changes nothing unrelated.',
-  'If it cannot be fixed, write down why, so the user can record the accepted risk in App Register.',
+  'If it cannot be fixed, write down why, so the user can record the accepted risk in App Register. If the version in use already has the fix (a build from outside the registry), say how you checked, so the user can mark the advisory Not affected there.',
 ];
 
 /** Each line of outside text behind ">", so it reads as a quotation and never as part of the instructions. */
