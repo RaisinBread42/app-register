@@ -69,6 +69,11 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.legalEntities,
   schema.legalEntityContacts,
   schema.legalEntityRoles,
+  // [97] CIMA providers, the apps linked to them, outsourcing arrangements and their countries.
+  schema.cimaProviders,
+  schema.cimaProviderApps,
+  schema.cimaArrangements,
+  schema.cimaArrangementLocations,
 ];
 
 /** Columns that are secrets: never exported. */

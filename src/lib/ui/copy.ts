@@ -192,6 +192,12 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.entityArchived]: "archived the legal entity",
   [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
   [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
+  [AUDIT_ACTION.providerAdded]: 'added the provider',
+  [AUDIT_ACTION.providerChanged]: 'changed the provider',
+  [AUDIT_ACTION.providerAppLinked]: 'linked an application to the provider',
+  [AUDIT_ACTION.arrangementAdded]: 'added an arrangement with',
+  [AUDIT_ACTION.arrangementChanged]: 'changed an arrangement with',
+  [AUDIT_ACTION.arrangementTerminated]: 'terminated an arrangement with',
 };
 
 /** [34] What was decided at a cancellation deadline. */

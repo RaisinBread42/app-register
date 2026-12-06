@@ -1,0 +1,338 @@
+import {eq} from 'drizzle-orm';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import CimaProvidersPage from '@/app/(register)/governance/cima/[entityId]/providers/page';
+import {
+  APP_KIND,
+  ARRANGEMENT_GAP,
+  ARRANGEMENT_STATUS,
+  AUDIT_ACTION,
+  DUE_DILIGENCE_STATUS,
+  ENTITY_ROLE,
+  ENV,
+  LICENCE_TYPE,
+  MATERIALITY,
+  MEMBER_ROLE,
+  PERSON_STATUS,
+  PROVIDER_CSV_COLUMNS,
+  PROVIDER_SUGGESTION_SOURCE,
+} from '@/lib/constants';
+import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
+import {parseCsv} from '@/lib/csv';
+import {newId} from '@/lib/db/ids';
+import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, workspaces} from '@/lib/db/schema';
+import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createPerson, updatePerson} from '@/lib/services/people';
+import {removePersonalData} from '@/lib/services/personal-data';
+import {signIn} from '@/lib/services/sessions';
+import {addUser, createFirstAdmin} from '@/lib/services/users';
+
+let t: TestDb;
+
+vi.mock('@/lib/db/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/db/client')>()),
+  getDb: () => t.db,
+}));
+vi.mock('next/cache', () => ({revalidatePath: vi.fn()}));
+let cookieToken = '';
+vi.mock('next/headers', () => ({cookies: async () => ({get: () => ({value: cookieToken}), set: vi.fn(), delete: vi.fn()})}));
+
+/** [97] CIMA providers and outsourcing arrangements through the routes (PGlite), answers checked against the OpenAPI spec. Fictional names and example.test addresses only. */
+
+const SETUP = 'the-old-shared-ui-password';
+const PASSWORD = 'a long enough password';
+const NOT_FOUND_PAGE = 'NEXT_HTTP_ERROR_FALLBACK;404';
+const PROVIDER_TEMPLATES = Object.keys(ROUTES).filter((template) => template.includes('/providers') || template.includes('/arrangements'));
+const methodsOf = (template: string) => (['GET', 'POST', 'PATCH', 'DELETE'] as const).filter((method) => typeof ROUTES[template][method] === 'function');
+
+describe('[97] CIMA providers and outsourcing arrangements API', () => {
+  let tokens: Record<'admin' | 'contributor' | 'reviewer' | 'auditor' | 'noRole' | 'otherAdmin', string>;
+  let workspaceA: string;
+  let entity: string;
+  let ownerId: string;
+  let crm: string;
+  let payroll: string;
+
+  const base = () => `/api/cima/entities/${entity}`;
+  const as = (who: keyof typeof tokens, method: string, url: string, body?: unknown) => callApi(tokens[who], method, url, {body});
+  const addProvider = async (body: Record<string, unknown>) => {
+    const call = await as('contributor', 'POST', `${base()}/providers`, body);
+    expect(call.status, JSON.stringify(call.body)).toBe(201);
+    return call.body.provider;
+  };
+  const addArrangement = async (providerId: string, body: Record<string, unknown>) => {
+    const call = await as('contributor', 'POST', `${base()}/providers/${providerId}/arrangements`, body);
+    expect(call.status, JSON.stringify(call.body)).toBe(201);
+    return call.body.arrangement;
+  };
+  const register = async () => (await as('auditor', 'GET', `${base()}/providers`)).body;
+
+  beforeEach(async () => {
+    t = await createTestDb();
+    let adminId: string;
+    ({workspaceId: workspaceA, userId: adminId} = await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP));
+    const member = (name: string, email: string) => addUser(t.db, workspaceA, {name, email, password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+    const ids = {
+      contributor: await member('Casey Contributor', 'casey@example.test'),
+      reviewer: await member('Ivy Reviewer', 'ivy@example.test'),
+      auditor: await member('Ada Auditor', 'ada@example.test'),
+    };
+    await member('Noah Member', 'noah@example.test');
+    const workspaceB = newId();
+    await t.db.insert(workspaces).values({id: workspaceB, name: 'Fabrikam', slug: 'fabrikam'});
+    await addUser(t.db, workspaceB, {name: 'Blake Admin', email: 'blake@example.test', password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
+    const token = async (email: string) => (await signIn(t.db, {email, password: PASSWORD})).token;
+    tokens = {
+      admin: await token('morgan@example.test'),
+      contributor: await token('casey@example.test'),
+      reviewer: await token('ivy@example.test'),
+      auditor: await token('ada@example.test'),
+      noRole: await token('noah@example.test'),
+      otherAdmin: await token('blake@example.test'),
+    };
+    ownerId = (await createPerson(t.db, workspaceA, {name: 'Priya Natarajan', email: 'priya@example.test'})).id;
+    entity = (await callApi(tokens.admin, 'POST', '/api/cima/entities', {body: {legalName: 'Harbour Trust Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: adminId}})).body.entity.id;
+    for (const [who, role] of [['contributor', ENTITY_ROLE.contributor], ['reviewer', ENTITY_ROLE.independentReviewer], ['auditor', ENTITY_ROLE.readOnlyAuditor]] as const) {
+      expect((await callApi(tokens.admin, 'POST', `${base()}/roles`, {body: {userId: ids[who], role}})).status).toBe(201);
+    }
+    // Two apps from the register that both name Northwind Cloud: one as its supplier, one as its hosting provider.
+    crm = (await callApi(tokens.admin, 'POST', '/api/apps', {body: {name: 'Harbour CRM', kind: APP_KIND.saas, ownerId, vendor: 'Northwind Cloud Ltd'}})).body.app.id;
+    payroll = (await callApi(tokens.admin, 'POST', '/api/apps', {body: {name: 'Payroll Portal', kind: APP_KIND.inHouse, ownerId}})).body.app.id;
+    expect((await callApi(tokens.admin, 'POST', `/api/apps/${payroll}/hosting`, {body: {provider: 'northwind cloud ltd', service: 'VM'}})).status).toBe(201);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('AC1: a provider records its legal name, services, linked apps and affiliates; an arrangement records materiality with rationale, criticality, owner, countries, subcontractors, dates, due diligence, exit and recovery, and non-IT outsourcing with cyber exposure; every change is in its history', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd', services: 'Hosting and backups', isAffiliate: false, appIds: [crm]});
+    const affiliate = await addProvider({legalName: 'Harbour Group Services Ltd', services: 'Payroll processing', isAffiliate: true});
+    const fields = {
+      service: 'Cloud hosting of the client portal',
+      materiality: MATERIALITY.material,
+      materialityRationale: 'Client data and a critical service',
+      criticality: 'critical',
+      ownerId,
+      serviceCountries: ['us', 'KY', 'US'],
+      dataLocations: ['IE'],
+      subcontractors: 'Contoso Data Centres',
+      startOn: '2026-01-01',
+      endOn: '2028-12-31',
+      status: ARRANGEMENT_STATUS.active,
+      dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete,
+      dueDiligenceOn: '2025-11-20',
+      nextReviewOn: '2027-11-20',
+      exitPlan: 'Move to the standby region within 30 days',
+      recoveryCommitments: 'RTO 4 hours, RPO 1 hour',
+      contractUrl: 'https://contracts.example.test/northwind',
+    };
+    const arrangement = await addArrangement(provider.id, fields);
+    const {ownerId: owner, ...recorded} = fields;
+    expect(arrangement).toMatchObject({...recorded, owner: {id: owner, name: 'Priya Natarajan'}, serviceCountries: ['KY', 'US'], gaps: []});
+    const nonIt = await addArrangement(affiliate.id, {service: 'Payroll bureau', isNonIt: true, hasCyberExposure: true});
+    expect(nonIt).toMatchObject({isNonIt: true, hasCyberExposure: true, materiality: null});
+
+    expect((await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {criticality: 'high', ownerId: null})).status).toBe(200);
+    expect((await as('contributor', 'PATCH', `${base()}/providers/${provider.id}`, {services: 'Hosting, backups and email'})).status).toBe(200);
+    const detail = (await as('auditor', 'GET', `${base()}/providers/${provider.id}`)).body.provider;
+    expect(detail).toMatchObject({legalName: 'Northwind Cloud Ltd', isAffiliate: false, apps: [{id: crm, name: 'Harbour CRM'}]});
+    expect(detail.history.map((event: {action: string; note: string | null}) => [event.action, event.note])).toEqual([
+      [AUDIT_ACTION.providerChanged, 'services'],
+      [AUDIT_ACTION.arrangementChanged, 'criticality, ownerId'],
+      [AUDIT_ACTION.arrangementAdded, null],
+      [AUDIT_ACTION.providerAppLinked, null],
+      [AUDIT_ACTION.providerAdded, null],
+    ]);
+    // The history names fields, never values: no owner's name or email in any audit event.
+    expect(JSON.stringify(await t.db.select().from(auditEvents))).not.toMatch(/Priya|priya@example\.test/);
+    // Kept out of the register's activity, which every member reads.
+    expect(JSON.stringify((await as('noRole', 'GET', '/api/audit-events')).body)).not.toContain(provider.id);
+  });
+
+  it('T03: two apps sharing a provider appear in one provider record and in the concentration report', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd', appIds: [crm]});
+    expect((await as('contributor', 'POST', `${base()}/providers/${provider.id}/apps`, {appIds: [payroll, crm]})).body.provider.apps.map((app: {name: string}) => app.name)).toEqual(['Harbour CRM', 'Payroll Portal']);
+    // A second record for the same outside party, however it is written, is refused.
+    expect((await as('contributor', 'POST', `${base()}/providers`, {legalName: 'NORTHWIND CLOUD LTD'})).status).toBe(400);
+    await addArrangement(provider.id, {service: 'Hosting', serviceCountries: ['US']});
+    const {providers, concentration} = await register();
+    expect(providers).toHaveLength(1);
+    expect(concentration.byProvider).toEqual([{provider: {id: provider.id, name: 'Northwind Cloud Ltd'}, arrangements: 1, material: 0, unknownMateriality: 1, apps: 2}]);
+  });
+
+  it('T03: a material arrangement missing a contract or due diligence shows a gap, and unknown materiality is a gap, not "not material"', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const unknown = await addArrangement(provider.id, {service: 'Backups'});
+    expect(unknown.gaps).toEqual([ARRANGEMENT_GAP.materialityUnknown]);
+    const material = await addArrangement(provider.id, {service: 'Hosting', materiality: MATERIALITY.material, materialityRationale: 'Critical service', dueDiligenceStatus: DUE_DILIGENCE_STATUS.inProgress});
+    expect(material.gaps).toEqual([ARRANGEMENT_GAP.contractMissing, ARRANGEMENT_GAP.dueDiligenceMissing]);
+    const filled = await as('contributor', 'PATCH', `${base()}/arrangements/${material.id}`, {contractUrl: 'https://contracts.example.test/hosting', dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete});
+    expect(filled.body.arrangement.gaps).toEqual([]);
+    const notMaterial = await addArrangement(provider.id, {service: 'Office plants', materiality: MATERIALITY.notMaterial});
+    expect(notMaterial.gaps).toEqual([ARRANGEMENT_GAP.rationaleMissing]);
+  });
+
+  it('T03: termination keeps the arrangement and its history and asks for exit and data-return evidence', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const arrangement = await addArrangement(provider.id, {service: 'Hosting', materiality: MATERIALITY.material, materialityRationale: 'Client data'});
+    const terminated = await as('contributor', 'POST', `${base()}/arrangements/${arrangement.id}/terminate`, {terminatedOn: '2026-11-30'});
+    expect(terminated.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, terminatedOn: '2026-11-30', gaps: [ARRANGEMENT_GAP.exitEvidenceMissing, ARRANGEMENT_GAP.dataReturnEvidenceMissing]});
+    // Terminating again changes nothing; reopening is refused; the evidence can still be recorded.
+    expect((await as('contributor', 'POST', `${base()}/arrangements/${arrangement.id}/terminate`, {terminatedOn: '2026-12-01'})).body.arrangement.terminatedOn).toBe('2026-11-30');
+    expect((await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {status: ARRANGEMENT_STATUS.active})).status).toBe(400);
+    const evidenced = await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {exitEvidence: 'Exit checklist signed 2026-12-02', dataReturnEvidence: 'Deletion certificate DC-1182'});
+    expect(evidenced.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, gaps: []});
+    const history = (await as('auditor', 'GET', `${base()}/providers/${provider.id}`)).body.provider.history.map((event: {action: string}) => event.action);
+    expect(history).toEqual([AUDIT_ACTION.arrangementChanged, AUDIT_ACTION.arrangementTerminated, AUDIT_ACTION.arrangementAdded, AUDIT_ACTION.providerAdded]);
+    expect(await t.db.select({id: cimaArrangements.id}).from(cimaArrangements)).toEqual([{id: arrangement.id}]);
+  });
+
+  it('T03, S03: the export holds every active arrangement, flags unknown materiality, and keeps formulas from running', async () => {
+    const provider = await addProvider({legalName: '=HYPERLINK("http://evil.example.test")', appIds: [crm]});
+    await addArrangement(provider.id, {service: 'Hosting', materiality: MATERIALITY.material, materialityRationale: 'Client data', ownerId});
+    await addArrangement(provider.id, {service: 'Backups'});
+    await addArrangement(provider.id, {service: 'Planned email', status: ARRANGEMENT_STATUS.proposed});
+    const ended = await addArrangement(provider.id, {service: 'Old archive'});
+    await as('contributor', 'POST', `${base()}/arrangements/${ended.id}/terminate`, {});
+    const csv = await as('auditor', 'GET', `${base()}/providers/export`);
+    expect(csv.status).toBe(200);
+    const [header, ...rows] = parseCsv(csv.body);
+    expect(header).toEqual([...PROVIDER_CSV_COLUMNS]);
+    const column = (name: (typeof PROVIDER_CSV_COLUMNS)[number]) => rows.map((row) => row[PROVIDER_CSV_COLUMNS.indexOf(name)]);
+    expect(column('service')).toEqual(['Backups', 'Hosting']);
+    expect(column('materiality')).toEqual(['unknown', MATERIALITY.material]);
+    expect(column('gaps')).toEqual([ARRANGEMENT_GAP.materialityUnknown, `${ARRANGEMENT_GAP.contractMissing} ${ARRANGEMENT_GAP.dueDiligenceMissing}`]);
+    expect(column('provider')[0].startsWith("'=")).toBe(true);
+    expect(column('accountable_owner')).toEqual(['', 'Priya Natarajan']);
+    expect(csv.body).not.toContain('priya@example.test');
+  });
+
+  it('AC3: the concentration view groups open arrangements by provider and by jurisdiction', async () => {
+    const northwind = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const tailspin = await addProvider({legalName: 'Tailspin Payroll Ltd'});
+    await addArrangement(northwind.id, {service: 'Hosting', materiality: MATERIALITY.material, serviceCountries: ['US'], dataLocations: ['IE']});
+    await addArrangement(northwind.id, {service: 'Backups', dataLocations: ['IE']});
+    await addArrangement(tailspin.id, {service: 'Payroll', serviceCountries: ['KY'], dataLocations: ['KY']});
+    const ended = await addArrangement(tailspin.id, {service: 'Old payroll', serviceCountries: ['GB']});
+    await as('contributor', 'POST', `${base()}/arrangements/${ended.id}/terminate`, {});
+    const {concentration} = await register();
+    expect(concentration.byProvider.map((row: {provider: {name: string}; arrangements: number; material: number}) => [row.provider.name, row.arrangements, row.material])).toEqual([
+      ['Northwind Cloud Ltd', 2, 1],
+      ['Tailspin Payroll Ltd', 1, 0],
+    ]);
+    expect(concentration.byJurisdiction.map((row: {countryCode: string; providers: {name: string}[]; arrangements: number}) => [row.countryCode, row.providers.map((p) => p.name), row.arrangements])).toEqual([
+      ['IE', ['Northwind Cloud Ltd'], 2],
+      ['KY', ['Tailspin Payroll Ltd'], 1],
+      ['US', ['Northwind Cloud Ltd'], 1],
+    ]);
+  });
+
+  it('AC4: the register’s suppliers and hosting providers are offered as suggestions; nothing is overwritten and each link is a person’s confirmation', async () => {
+    const before = await register();
+    expect(before.suggestions).toEqual([
+      {name: 'Northwind Cloud Ltd', sources: [PROVIDER_SUGGESTION_SOURCE.vendor, PROVIDER_SUGGESTION_SOURCE.hosting], providerId: null, apps: [{id: crm, name: 'Harbour CRM'}, {id: payroll, name: 'Payroll Portal'}]},
+    ]);
+    expect(await t.db.select().from(cimaProviderApps)).toEqual([]);
+    // Confirming one app makes the provider; the other is still offered for it, now with its id.
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd', appIds: [crm]});
+    expect((await register()).suggestions).toEqual([{name: 'Northwind Cloud Ltd', sources: [PROVIDER_SUGGESTION_SOURCE.vendor, PROVIDER_SUGGESTION_SOURCE.hosting], providerId: provider.id, apps: [{id: payroll, name: 'Payroll Portal'}]}]);
+    await as('contributor', 'POST', `${base()}/providers/${provider.id}/apps`, {appIds: [payroll]});
+    expect((await register()).suggestions).toEqual([]);
+    // The register's own text is untouched.
+    expect((await t.db.select({vendor: apps.vendor}).from(apps).where(eq(apps.id, crm)))[0].vendor).toBe('Northwind Cloud Ltd');
+    expect((await t.db.select({provider: appHosting.provider}).from(appHosting))[0].provider).toBe('northwind cloud ltd');
+  });
+
+  it("S01: workspace B's Admin and a member without a role reach nothing of the entity's providers on any route, even with real ids", async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd', appIds: [crm]});
+    const arrangement = await addArrangement(provider.id, {service: 'Hosting'});
+    const pathFor = (template: string) => template.replace('{id}', entity).replace('{providerId}', provider.id).replace('{arrangementId}', arrangement.id);
+    const snapshot = async () => [await t.db.select().from(cimaProviders), await t.db.select().from(cimaArrangements), await t.db.select().from(cimaProviderApps)];
+    const before = await snapshot();
+    const answered: string[] = [];
+    for (const who of ['otherAdmin', 'noRole'] as const) {
+      for (const template of PROVIDER_TEMPLATES) {
+        for (const method of methodsOf(template)) {
+          const call = await as(who, method, pathFor(template), method === 'GET' ? undefined : {legalName: 'Guessed Ltd', service: 'Guessed', appIds: [crm]});
+          const text = JSON.stringify(call.body ?? '');
+          if (call.status !== 404 || text.includes('Northwind') || text.includes(provider.id)) answered.push(`${who} ${method} ${template} → ${call.status}`);
+        }
+      }
+    }
+    expect(answered).toEqual([]);
+    expect(await snapshot()).toEqual(before);
+    // A provider of one entity cannot be reached through another entity's path, even by a tenant admin.
+    const cedar = (await callApi(tokens.admin, 'POST', '/api/cima/entities', {body: {legalName: 'Cedar Mutual Fund', licenceType: LICENCE_TYPE.mutualFund}})).body.entity.id;
+    expect((await callApi(tokens.admin, 'GET', `/api/cima/entities/${cedar}/providers/${provider.id}`)).status).toBe(404);
+    expect((await callApi(tokens.admin, 'PATCH', `/api/cima/entities/${cedar}/arrangements/${arrangement.id}`, {body: {service: 'Moved'}})).status).toBe(404);
+    expect((await callApi(tokens.admin, 'GET', `/api/cima/entities/${cedar}/providers`)).body.providers).toEqual([]);
+  });
+
+  it('S02: a read-only auditor and an independent reviewer read the register but are refused every change; a contributor records', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const arrangement = await addArrangement(provider.id, {service: 'Hosting'});
+    const pathFor = (template: string) => template.replace('{id}', entity).replace('{providerId}', provider.id).replace('{arrangementId}', arrangement.id);
+    const answered: string[] = [];
+    for (const who of ['auditor', 'reviewer'] as const) {
+      for (const template of PROVIDER_TEMPLATES) {
+        for (const method of methodsOf(template)) {
+          const call = await as(who, method, pathFor(template), method === 'GET' ? undefined : {service: 'Changed', appIds: [crm]});
+          if ((method === 'GET') !== (call.status === 200) || (method !== 'GET' && call.status !== 403)) answered.push(`${who} ${method} ${template} → ${call.status}`);
+        }
+      }
+    }
+    expect(answered).toEqual([]);
+    expect((await t.db.select({service: cimaArrangements.service}).from(cimaArrangements))[0].service).toBe('Hosting');
+  });
+
+  it('an archived entity keeps its providers readable and refuses every change', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    await callApi(tokens.admin, 'POST', `${base()}/archive`);
+    expect((await as('contributor', 'POST', `${base()}/providers/${provider.id}/arrangements`, {service: 'Hosting'})).status).toBe(400);
+    expect((await as('admin', 'PATCH', `${base()}/providers/${provider.id}`, {services: 'Changed'})).status).toBe(400);
+    expect((await register()).providers).toHaveLength(1);
+  });
+
+  it('an arrangement refuses an end before its start, a country that is not a code, and an owner who is not an active person; an owner who has since left is kept when sent back', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const url = `${base()}/providers/${provider.id}/arrangements`;
+    expect((await as('contributor', 'POST', url, {service: 'Hosting', startOn: '2026-06-01', endOn: '2026-05-31'})).status).toBe(400);
+    expect((await as('contributor', 'POST', url, {service: 'Hosting', dataLocations: ['Cayman']})).status).toBe(400);
+    expect((await as('contributor', 'POST', url, {service: 'Hosting', ownerId: newId()})).status).toBe(400);
+    const arrangement = await addArrangement(provider.id, {service: 'Hosting', ownerId, startOn: '2026-06-01', endOn: '2026-06-01'});
+    await updatePerson(t.db, workspaceA, ownerId, {status: PERSON_STATUS.left, leftOn: '2026-11-30'});
+    const kept = await as('contributor', 'PATCH', `${base()}/arrangements/${arrangement.id}`, {ownerId, exitPlan: 'Standby region'});
+    expect(kept.body.arrangement).toMatchObject({owner: {id: ownerId}, exitPlan: 'Standby region'});
+    expect((await as('contributor', 'POST', url, {service: 'Email', ownerId})).status).toBe(400);
+  });
+
+  it("personal data: an accountable owner is named only by name, and once their personal data is removed no arrangement, export or history holds it", async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const leaverId = (await createPerson(t.db, workspaceA, {name: 'Dana Whitfield', email: 'dana@example.test'})).id;
+    await addArrangement(provider.id, {service: 'Hosting', ownerId: leaverId});
+    await removePersonalData(t.db, workspaceA, leaverId, SYSTEM_ACTOR);
+    const detail = JSON.stringify((await as('auditor', 'GET', `${base()}/providers/${provider.id}`)).body);
+    const csv = (await as('auditor', 'GET', `${base()}/providers/export`)).body as string;
+    for (const text of [detail, csv, JSON.stringify(await t.db.select().from(auditEvents))]) {
+      expect(text).not.toMatch(/Dana|dana@example\.test/);
+    }
+    expect(detail).toContain(leaverId);
+  });
+
+  it('the Providers tab shows the register to someone with a role and is the 404 page to anyone else', async () => {
+    await addProvider({legalName: 'Northwind Cloud Ltd', appIds: [crm]});
+    vi.stubEnv(ENV.appUrl, 'http://register.test');
+    vi.stubGlobal('fetch', fetchFromRoutes);
+    const params = Promise.resolve({entityId: entity});
+    cookieToken = tokens.auditor;
+    const page = await CimaProvidersPage({params});
+    expect(page.props.register.providers.map((provider: {legalName: string}) => provider.legalName)).toEqual(['Northwind Cloud Ltd']);
+    expect(page.props.mayRecord).toBe(false);
+    cookieToken = tokens.contributor;
+    expect((await CimaProvidersPage({params})).props.mayRecord).toBe(true);
+    cookieToken = tokens.noRole;
+    await expect(CimaProvidersPage({params})).rejects.toThrow(NOT_FOUND_PAGE);
+  });
+});

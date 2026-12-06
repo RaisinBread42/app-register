@@ -12,6 +12,7 @@ import {
   AUDIT_ACTION,
   BEARER_PREFIX,
   ENTITY_ACTION,
+  ENTITY_ACTIONS,
   ENV,
   ENTITY_ROLE,
   ENTITY_ROLES,
@@ -57,6 +58,10 @@ const CIMA_PREFIX = '/api/cima/';
 const CIMA_TEMPLATES = Object.keys(ROUTES).filter((template) => template.startsWith(CIMA_PREFIX));
 const WRITES = ['POST', 'PATCH', 'DELETE'] as const;
 const methodsOf = (template: string) => (['GET', ...WRITES] as const).filter((method) => typeof ROUTES[template][method] === 'function');
+/** [97] A route whose writes `role` may make: it declares an entity action other than read that the role allows. */
+const routeSource = (template: string) => readFileSync(path.join(process.cwd(), 'src/app', template.replace(/\{(\w+)\}/g, '[$1]'), 'route.ts'), 'utf8');
+const mayWriteOn = (role: EntityRole, template: string) =>
+  ENTITY_ACTIONS.some((action) => action !== ENTITY_ACTION.read && routeSource(template).includes(`ENTITY_ACTION.${action}`) && mayOnEntity(action, role, false));
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';
 const HOLDERS: [Holder, EntityRole, string][] = [
@@ -216,7 +221,8 @@ describe('[93] CIMA legal entities and entity roles API', () => {
     const before = await snapshot();
     const answered: string[] = [];
     for (const holder of ['auditor', 'contributor', 'reviewer'] as const) {
-      for (const template of CIMA_TEMPLATES) {
+      // A route the holder's role may write on ([97] a contributor records providers) is tested in its own file.
+      for (const template of CIMA_TEMPLATES.filter((route) => !mayWriteOn(HOLDERS.find(([name]) => name === holder)![1], route))) {
         for (const method of methodsOf(template).filter((name) => name !== 'GET')) {
           const call = await callApi(tokens[holder], method, pathFor(template), {body: bodyFor(method, template)});
           if (call.status !== 403) answered.push(`${holder} ${method} ${template} → ${call.status}`);

@@ -510,6 +510,15 @@ export const API_SUB_ROUTE = {
   initials: 'initials',
   /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
   roles: 'roles',
+  /**
+   * [97] `/api/cima/entities/:id/providers` (and `/export`, `/:providerId`, `/:providerId/apps`, `/:providerId/arrangements`),
+   * and `/api/cima/entities/:id/arrangements/:arrangementId` (and `/terminate`).
+   */
+  providers: 'providers',
+  providerApps: 'apps',
+  arrangements: 'arrangements',
+  terminate: 'terminate',
+  export: 'export',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -833,6 +842,14 @@ export const AUDIT_ACTION = {
   /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
   entityRoleGranted: 'cima.role_granted',
   entityRoleRemoved: 'cima.role_removed',
+  /** [97] A provider was added or changed (the note names the fields, never their values), or apps were linked to it (to: the app id, one event each). */
+  providerAdded: 'cima.provider_added',
+  providerChanged: 'cima.provider_changed',
+  providerAppLinked: 'cima.provider_app_linked',
+  /** [97] An outsourcing arrangement was added, changed (the note names the fields) or terminated (to: the termination date). */
+  arrangementAdded: 'cima.arrangement_added',
+  arrangementChanged: 'cima.arrangement_changed',
+  arrangementTerminated: 'cima.arrangement_terminated',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -851,6 +868,9 @@ export const AUDIT_SUBJECT = {
   /** [93] A CIMA legal entity, and someone's role on one. */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [97] A CIMA provider, and one outsourcing arrangement with it. */
+  cimaProvider: 'cima_provider',
+  cimaArrangement: 'cima_arrangement',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1539,6 +1559,9 @@ export const RESOURCE_KIND = {
   /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
   legalEntity: 'legal_entity',
   entityRole: 'entity_role',
+  /** [97] A CIMA provider (added, changed or apps linked), and an outsourcing arrangement (added, changed or terminated). */
+  cimaProvider: 'cima_provider',
+  cimaArrangement: 'cima_arrangement',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2162,7 +2185,13 @@ export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTen
  * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
  * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
  */
-export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
+  AUDIT_SUBJECT.legalEntity,
+  AUDIT_SUBJECT.entityRole,
+  // [97]
+  AUDIT_SUBJECT.cimaProvider,
+  AUDIT_SUBJECT.cimaArrangement,
+];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
 export const CIMA_TAB = {
@@ -2184,4 +2213,88 @@ export type CimaTab = (typeof CIMA_TABS)[number];
 export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): string {
   const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
   return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
+}
+
+// [97] CIMA providers and outsourcing arrangements (spec F03; R1 §6.5, R2 outsourcing guidance)
+export const PROVIDER_NAME_MAX_LENGTH = 200;
+/** Free text on a provider or an arrangement: its services, exit plan, recovery commitments, evidence notes. */
+export const PROVIDER_TEXT_MAX_LENGTH = 2000;
+export const PROVIDER_URL_MAX_LENGTH = 500;
+/** Most apps linked to a provider in one request, and most countries an arrangement names for each kind. */
+export const PROVIDER_APPS_MAX = 100;
+export const ARRANGEMENT_COUNTRIES_MAX = 30;
+/** The materiality decision. Null is unknown: never read as not material (F03). */
+export const MATERIALITY = {material: 'material', notMaterial: 'not_material'} as const;
+export const MATERIALITIES = Object.values(MATERIALITY);
+export type Materiality = (typeof MATERIALITIES)[number];
+/** How critical the arrangement is to the entity. Null until someone records it. */
+export const ARRANGEMENT_CRITICALITY = {critical: 'critical', high: 'high', medium: 'medium', low: 'low'} as const;
+export const ARRANGEMENT_CRITICALITIES = Object.values(ARRANGEMENT_CRITICALITY);
+export type ArrangementCriticality = (typeof ARRANGEMENT_CRITICALITIES)[number];
+/** Where an arrangement stands. Terminated is set only by terminating it, which keeps it and its history. */
+export const ARRANGEMENT_STATUS = {proposed: 'proposed', active: 'active', terminated: 'terminated'} as const;
+export const ARRANGEMENT_STATUSES = Object.values(ARRANGEMENT_STATUS);
+export type ArrangementStatus = (typeof ARRANGEMENT_STATUSES)[number];
+/** The statuses a person sets by changing an arrangement; terminated has its own route. */
+export const ARRANGEMENT_OPEN_STATUSES: readonly ArrangementStatus[] = [ARRANGEMENT_STATUS.proposed, ARRANGEMENT_STATUS.active];
+/** Due diligence on the provider for this arrangement. Null is unknown, and a gap on a material arrangement. */
+export const DUE_DILIGENCE_STATUS = {notStarted: 'not_started', inProgress: 'in_progress', complete: 'complete'} as const;
+export const DUE_DILIGENCE_STATUSES = Object.values(DUE_DILIGENCE_STATUS);
+export type DueDiligenceStatus = (typeof DUE_DILIGENCE_STATUSES)[number];
+/** A country an arrangement names: where the service is run from, or where its data is held. */
+export const LOCATION_KIND = {service: 'service', data: 'data'} as const;
+export const LOCATION_KINDS = Object.values(LOCATION_KIND);
+export type LocationKind = (typeof LOCATION_KINDS)[number];
+/** An ISO 3166-1 alpha-2 country code, upper case. */
+export const COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/;
+/** What an arrangement is missing. Each shows as a gap, never as a pass. */
+export const ARRANGEMENT_GAP = {
+  materialityUnknown: 'materiality_unknown',
+  rationaleMissing: 'rationale_missing',
+  contractMissing: 'contract_missing',
+  dueDiligenceMissing: 'due_diligence_missing',
+  exitEvidenceMissing: 'exit_evidence_missing',
+  dataReturnEvidenceMissing: 'data_return_evidence_missing',
+} as const;
+export const ARRANGEMENT_GAPS = Object.values(ARRANGEMENT_GAP);
+export type ArrangementGap = (typeof ARRANGEMENT_GAPS)[number];
+/** Where a suggested provider name comes from in the register (AC4): an app's supplier, or its hosting provider. */
+export const PROVIDER_SUGGESTION_SOURCE = {vendor: 'vendor', hosting: 'hosting'} as const;
+export const PROVIDER_SUGGESTION_SOURCES = Object.values(PROVIDER_SUGGESTION_SOURCE);
+export type ProviderSuggestionSource = (typeof PROVIDER_SUGGESTION_SOURCES)[number];
+/** The register export's columns, in order. */
+export const PROVIDER_CSV_COLUMNS = [
+  'provider',
+  'affiliate',
+  'service',
+  'non_it',
+  'cyber_exposure',
+  'materiality',
+  'materiality_rationale',
+  'criticality',
+  'accountable_owner',
+  'service_countries',
+  'data_locations',
+  'subcontractors',
+  'start_on',
+  'end_on',
+  'status',
+  'due_diligence',
+  'due_diligence_on',
+  'next_review_on',
+  'exit_plan',
+  'recovery_commitments',
+  'contract_url',
+  'linked_apps',
+  'gaps',
+] as const;
+/** How the export writes an unknown value: named, so it is never read as a no. */
+export const CSV_UNKNOWN = 'unknown';
+/** [97] `/governance/cima/:id/providers/:providerId`: one provider's page. */
+export function cimaProviderRoute(entityId: string, providerId: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.providers)}/${encodeURIComponent(providerId)}`;
+}
+/** [97] `/governance/cima/:id/providers/export`: the outsourcing register as a CSV file. */
+export function cimaProvidersExportRoute(entityId: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.providers)}/${API_SUB_ROUTE.export}`;
 }
