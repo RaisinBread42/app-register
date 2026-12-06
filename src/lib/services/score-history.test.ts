@@ -129,11 +129,10 @@ describe('score history', () => {
     expect(history[2].reason).toBe('Dependency check: new: Critical advisory in left-pad 1.0.0 (−10)');
     expect(history[3].reason).toBe('Hosting edited: gone: Critical advisory in left-pad 1.0.0 (+10)');
 
-    // latestSnapshot must also use seq: the next write compares against 100, not the row with the later created_at (90).
-    await advisories([flaw]);
-    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dailyCheck, LATER)).toBe(true);
-    const again = await scoreHistory(t.db, t.workspaceId, appId);
-    expect(again.map((row) => row.score)).toEqual([null, 100, 90, 100, 90]);
-    expect(again.at(-1)?.reason).toBe('Daily check: new: Critical advisory in left-pad 1.0.0 (−10)');
+    // latestSnapshot must also use seq. Give the 90 the newest created_at of all, so created_at order would compare
+    // against it and store the unchanged 100 again; seq compares against the 100 written last, so nothing is stored.
+    await t.db.update(scoreSnapshots).set({createdAt: new Date('2099-01-01T00:00:00Z')}).where(eq(scoreSnapshots.id, rows[2].id));
+    expect(await recordScoreChange(t.db, t.workspaceId, appId, SCORE_CAUSE.dailyCheck, LATER)).toBe(false);
+    expect((await scoreHistory(t.db, t.workspaceId, appId)).map((row) => row.score)).toEqual([null, 100, 90, 100]);
   });
 });

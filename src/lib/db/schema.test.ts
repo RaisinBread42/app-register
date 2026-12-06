@@ -1715,38 +1715,57 @@ describe('database schema', () => {
     expect(await resourceKinds()).toContain("'source_credential'");
   });
 
-  it('[54] migration 0060 adds score_snapshots.seq filled from current order; its rollback drops only seq', async () => {
+  it('[54] migration 0060 numbers existing score snapshots by created_at, then computed_at, changing no other column, and new ones above them; its rollback drops only seq and keeps every snapshot', async () => {
     const columns = async () =>
       (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'score_snapshots'`)).rows.map((row) => row.column_name);
+    const insertSnapshot = (id: string, appId: string, score: number, computedAt: string, createdAt: string) =>
+      t.client.query(
+        `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
+         values ($1, $2, $3, $4, 'ok', 1, 1, 'v1', 'dependency_edit', $5, $6)`,
+        [id, t.workspaceId, appId, score, computedAt, createdAt],
+      );
+    const otherColumns = async () =>
+      (
+        await t.client.query(
+          `select id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at from score_snapshots order by id`,
+        )
+      ).rows;
+    const count = async () => (await t.client.query<{n: number}>(`select count(*)::int as n from score_snapshots`)).rows[0].n;
+    const {appId} = await seedWorkspace(t, t.workspaceId);
+    const keptId = newId();
+    await insertSnapshot(keptId, appId, 80, '2026-11-28T07:00:00Z', '2026-11-28T07:00:00Z');
+    const countBefore = await count();
     expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
+
     await rollBackThrough(t, ROLLBACK_0060);
     expect(await columns()).not.toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
-    // Two snapshots with created_at inverted vs write intent: backfill must follow created_at, computed_at, id.
-    const {appId} = await seedWorkspace(t, t.workspaceId);
+    expect(await count()).toBe(countBefore);
+    // Safe to run twice: nothing it drops is still needed by a later line.
+    await t.client.exec(rollbackSql(ROLLBACK_0060));
+    expect(await count()).toBe(countBefore);
+
+    // Written in this order, but the second has the earlier created_at: the backfill follows created_at.
     const firstId = newId();
     const secondId = newId();
-    await t.client.query(
-      `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
-       values ($1, $2, $3, 100, 'ok', 1, 1, 'v1', 'dependency_edit', '2026-11-28T10:00:00Z', '2026-11-28T09:00:00Z')`,
-      [firstId, t.workspaceId, appId],
-    );
-    await t.client.query(
-      `insert into score_snapshots (id, workspace_id, app_id, score, status, coverage_checked, coverage_total, scoring_version, cause, computed_at, created_at)
-       values ($1, $2, $3, 90, 'attention', 1, 1, 'v1', 'dependency_check', '2026-11-28T11:00:00Z', '2026-11-28T08:00:00Z')`,
-      [secondId, t.workspaceId, appId],
-    );
+    await insertSnapshot(firstId, appId, 100, '2026-11-28T10:00:00Z', '2026-11-28T09:00:00Z');
+    await insertSnapshot(secondId, appId, 90, '2026-11-28T11:00:00Z', '2026-11-28T08:00:00Z');
+    // Two written in one transaction share created_at: computed_at breaks the tie, ahead of id.
+    const [lowId, highId] = [newId(), newId()].sort();
+    await insertSnapshot(lowId, appId, 70, '2026-11-28T12:30:00Z', '2026-11-28T12:00:00Z');
+    await insertSnapshot(highId, appId, 60, '2026-11-28T12:10:00Z', '2026-11-28T12:00:00Z');
+    const before = await otherColumns();
+
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
-    const ordered = await t.client.query<{id: string; seq: number; score: number}>(
-      `select id, seq, score from score_snapshots where app_id = $1 order by seq`,
-      [appId],
-    );
-    // Earlier created_at (secondId / 90) gets the lower seq — the previous order, left as-is.
-    expect(ordered.rows.map((row) => [row.id, row.score])).toEqual([
-      [secondId, 90],
-      [firstId, 100],
-    ]);
-    expect(ordered.rows[0].seq).toBeLessThan(ordered.rows[1].seq);
+    expect(await otherColumns()).toEqual(before);
+    const ordered = await t.client.query<{id: string; seq: number}>(`select id, seq from score_snapshots where app_id = $1 order by seq`, [appId]);
+    expect(ordered.rows.map((row) => row.id)).toEqual([keptId, secondId, firstId, highId, lowId]);
+    const backfilled = (await t.client.query<{seq: number}>(`select max(seq)::int as seq from score_snapshots`)).rows[0].seq;
+
+    const newerId = newId();
+    await insertSnapshot(newerId, appId, 50, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+    const newer = await t.client.query<{seq: number}>(`select seq::int from score_snapshots where id = $1`, [newerId]);
+    expect(newer.rows[0].seq).toBeGreaterThan(backfilled);
   });
 
   it('migration 0025 adds the relationships table, its audit actions and its idempotency resource; its rollback drops only that table and keeps the events', async () => {

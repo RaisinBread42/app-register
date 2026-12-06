@@ -1,4 +1,4 @@
-import {and, asc, eq} from 'drizzle-orm';
+import {and, asc, eq, sql} from 'drizzle-orm';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {ADVISORY_SEVERITY, ADVISORY_SOURCE, APP_KIND, AUDIT_ACTION, SCORE_CAUSE} from '@/lib/constants';
 import {createDb, type AppDatabase} from '@/lib/db/client';
@@ -11,8 +11,9 @@ import {recordScoreChange, scoreHistory} from './score-history';
 import {ensureDefaultWorkspace} from './workspaces';
 
 /**
- * [54] Real Postgres: two follow-ups on one app at once, with a data change between them.
- * History order and reasons must match what each compared against under the lock (not created_at).
+ * [54] Real Postgres: two follow-ups on one app at once, with a data change between them, where the one that began
+ * first writes last (so created_at runs against write order). History order and reasons must match what each compared
+ * against under the lock (seq), not created_at.
  * Runs with TEST_POSTGRES_URL (CI "Concurrency suites on real Postgres"). Fictional data only.
  */
 const url = process.env.TEST_POSTGRES_URL;
@@ -39,22 +40,15 @@ describe.skipIf(!url)('ADV54 score snapshot order under concurrent follow-ups (r
     await recordScoreChange(db, workspaceId, app.id, SCORE_CAUSE.dependencyCheck);
 
     await replaceAdvisories(db, {id: dependency.id, workspaceId}, ADVISORY_SOURCE.osv, [flaw]);
-    const snapshotsBefore = (await db.select({id: scoreSnapshots.id}).from(scoreSnapshots).where(eq(scoreSnapshots.appId, app.id))).length;
-    // First follow-up stores 100 → 90; the second waits for that write, clears the advisory, then stores 90 → 100.
-    await Promise.all([
-      recordScoreChange(db, workspaceId, app.id, SCORE_CAUSE.dependencyCheck),
-      (async () => {
-        for (let i = 0; i < 400; i++) {
-          const n = (await db.select({id: scoreSnapshots.id}).from(scoreSnapshots).where(eq(scoreSnapshots.appId, app.id))).length;
-          if (n > snapshotsBefore) {
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        await replaceAdvisories(db, {id: dependency.id, workspaceId}, ADVISORY_SOURCE.osv, []);
-        await recordScoreChange(db, workspaceId, app.id, SCORE_CAUSE.hostingEdit);
-      })(),
-    ]);
+    // The race: a follow-up whose transaction began first gets the lock last. It begins now (its created_at is now),
+    // a second follow-up begins later on another connection, takes the lock and stores 100 → 90; the advisory is then
+    // cleared, and only then does the first take the lock, compare against that 90 and store 90 → 100.
+    await db.transaction(async (beganFirst) => {
+      await beganFirst.execute(sql`select 1`);
+      await recordScoreChange(db, workspaceId, app.id, SCORE_CAUSE.dependencyCheck);
+      await replaceAdvisories(db, {id: dependency.id, workspaceId}, ADVISORY_SOURCE.osv, []);
+      await recordScoreChange(beganFirst, workspaceId, app.id, SCORE_CAUSE.hostingEdit);
+    });
 
     const history = await scoreHistory(db, workspaceId, app.id);
     const scores = history.map((row) => row.score);
@@ -76,7 +70,11 @@ describe.skipIf(!url)('ADV54 score snapshot order under concurrent follow-ups (r
       .from(scoreSnapshots)
       .where(eq(scoreSnapshots.appId, app.id))
       .orderBy(asc(scoreSnapshots.seq));
-    expect(rows.map((row) => row.score).slice(-2)).toEqual([90, 100]);
-    expect(rows.at(-2)!.seq).toBeLessThan(rows.at(-1)!.seq);
+    const [written, writtenAfter] = rows.slice(-2);
+    // created_at really came out inverted: the 100 written last has the earlier created_at.
+    expect(writtenAfter.createdAt.getTime()).toBeLessThan(written.createdAt.getTime());
+    // seq is the write order.
+    expect([written.score, writtenAfter.score]).toEqual([90, 100]);
+    expect(written.seq).toBeLessThan(writtenAfter.seq);
   }, 120_000);
 });
