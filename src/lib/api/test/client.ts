@@ -126,6 +126,14 @@ import * as cimaProviderAppsRoute from '@/app/api/cima/entities/[id]/providers/[
 import * as cimaProviderArrangementsRoute from '@/app/api/cima/entities/[id]/providers/[providerId]/arrangements/route';
 import * as cimaArrangementRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/route';
 import * as cimaArrangementTerminateRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/terminate/route';
+import * as cimaDueDiligenceRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/due-diligence/route';
+import * as cimaDueDiligenceReviewRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/due-diligence/review/route';
+import * as cimaExceptionsRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/exceptions/route';
+import * as cimaExceptionApproveRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/exceptions/[exceptionId]/approve/route';
+import * as cimaRisksRoute from '@/app/api/cima/entities/[id]/risks/route';
+import * as cimaRiskRoute from '@/app/api/cima/entities/[id]/risks/[riskId]/route';
+import * as cimaRiskApproveRoute from '@/app/api/cima/entities/[id]/risks/[riskId]/approve/route';
+import * as cimaRiskPolicyRoute from '@/app/api/cima/entities/[id]/risk-policy/route';
 import * as cimaAgreementsRoute from '@/app/api/cima/entities/[id]/agreements/route';
 import * as cimaAgreementRoute from '@/app/api/cima/entities/[id]/agreements/[agreementId]/route';
 import * as cimaAgreementVersionsRoute from '@/app/api/cima/entities/[id]/agreements/[agreementId]/versions/route';
@@ -254,6 +262,15 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/providers/{providerId}/arrangements': cimaProviderArrangementsRoute,
   '/api/cima/entities/{id}/arrangements/{arrangementId}': cimaArrangementRoute,
   '/api/cima/entities/{id}/arrangements/{arrangementId}/terminate': cimaArrangementTerminateRoute,
+  // [99] Due diligence and its exceptions, the risk register and the risk policy.
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence': cimaDueDiligenceRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': cimaDueDiligenceReviewRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': cimaExceptionsRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': cimaExceptionApproveRoute,
+  '/api/cima/entities/{id}/risks': cimaRisksRoute,
+  '/api/cima/entities/{id}/risks/{riskId}': cimaRiskRoute,
+  '/api/cima/entities/{id}/risks/{riskId}/approve': cimaRiskApproveRoute,
+  '/api/cima/entities/{id}/risk-policy': cimaRiskPolicyRoute,
   // [98] Contract agreements, their versions, clauses and obligations, and the entity's contract reminders.
   '/api/cima/entities/{id}/agreements': cimaAgreementsRoute,
   '/api/cima/entities/{id}/agreements/{agreementId}': cimaAgreementRoute,

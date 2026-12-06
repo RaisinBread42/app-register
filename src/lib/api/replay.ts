@@ -19,6 +19,7 @@ import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
 import {getArrangement, getProvider} from '@/lib/services/cima-providers';
+import {getRiskById, riskPolicyOf} from '@/lib/services/cima-risks';
 import {contractReminders, getAgreement} from '@/lib/services/cima-contracts';
 import {getControlPackById, getEntityControlById} from '@/lib/services/control-packs';
 import {getEntityAsset} from '@/lib/services/entity-assets';
@@ -82,6 +83,10 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {provider: await getProvider(db, workspaceId, resource.id)};
     case RESOURCE_KIND.cimaArrangement:
       return {arrangement: await getArrangement(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaRisk:
+      return {risk: await getRiskById(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaRiskPolicy:
+      return {policy: await riskPolicyOf(db, workspaceId, resource.id)};
     case RESOURCE_KIND.cimaAgreement:
       return {agreement: await getAgreement(db, workspaceId, resource.id)};
     case RESOURCE_KIND.contractReminders:

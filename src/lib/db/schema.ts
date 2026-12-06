@@ -40,6 +40,22 @@ import {
   type NotificationStatus,
 } from '../constants';
 import {
+  DUE_DILIGENCE_AREAS,
+  DUE_DILIGENCE_RESULTS,
+  DUE_DILIGENCE_RESULTS_WITH_NOTE,
+  EXCEPTION_COVERED_GAPS,
+  RISK_RATING_MAX,
+  RISK_RATING_MIN,
+  RISK_SCORE_MAX,
+  RISK_TREATMENTS,
+  REVIEW_MONTHS_MAX,
+  REVIEW_MONTHS_MIN,
+  type ArrangementGap,
+  type DueDiligenceArea,
+  type DueDiligenceResult,
+  type RiskTreatment,
+} from '../constants';
+import {
   ACCESS_SOURCES,
   ADVISORY_SEVERITIES,
   ADVISORY_SOURCES,
@@ -2924,5 +2940,195 @@ export const findingRetests = pgTable(
     foreignKey({name: 'finding_retests_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
     check('finding_retests_result_allowed', oneOf(t.result, RETEST_RESULTS)),
     index('finding_retests_finding_idx').on(t.findingId),
+  ],
+);
+
+/** CHECK (column is null or between min and max). */
+function between(column: AnyPgColumn, min: number, max: number): SQL {
+  return sql`${column} between ${sql.raw(String(min))} and ${sql.raw(String(max))}`;
+}
+
+/**
+ * [99] A legal entity's risk policy (spec F05; R1 §6.1, R2 §6.5): the risk tolerance its governing body approved, with
+ * when and the decision that approved it, and how often due diligence is reassessed (a product policy, annual by
+ * default, shorter for high-risk providers). One row per entity, written only once someone sets it.
+ */
+export const cimaRiskPolicies = pgTable(
+  'cima_risk_policies',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    /** A score on the likelihood × impact scale; null: no tolerance approved yet, a gap. */
+    tolerance: integer('tolerance'),
+    toleranceApprovedOn: date('tolerance_approved_on', {mode: 'string'}),
+    /** The governing body's decision that approved it, such as its minutes. */
+    toleranceApproval: text('tolerance_approval'),
+    reviewMonths: integer('review_months').notNull().default(12),
+    /** Null: the same as `review_months`. */
+    highRiskReviewMonths: integer('high_risk_review_months'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_risk_policies_entity_unique').on(t.entityId),
+    foreignKey({name: 'cima_risk_policies_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('cima_risk_policies_tolerance_range', between(t.tolerance, RISK_RATING_MIN, RISK_SCORE_MAX)),
+    check('cima_risk_policies_tolerance_approved', sql`(${t.tolerance} is null) = (${t.toleranceApprovedOn} is null) and (${t.tolerance} is null) = (${t.toleranceApproval} is null)`),
+    check('cima_risk_policies_review_months_range', between(t.reviewMonths, REVIEW_MONTHS_MIN, REVIEW_MONTHS_MAX)),
+    check('cima_risk_policies_high_risk_months_shorter', sql`${t.highRiskReviewMonths} between ${sql.raw(String(REVIEW_MONTHS_MIN))} and ${t.reviewMonths}`),
+  ],
+);
+
+/**
+ * [99] One risk in a legal entity's risk register (spec F05; R2 §7.2.2): inherent and residual likelihood and impact
+ * (1–5, null: not assessed, a gap), rationale, controls, treatment, accountable owner (from People), review date, and
+ * the approval of its assessment by a person other than those who changed it (`cima_risk_assessors`). A change to the
+ * assessment, its owner or its review date clears the approval. Kept, never deleted; later features pin to it by
+ * (id, entity_id, workspace_id).
+ */
+export const cimaRisks = pgTable(
+  'cima_risks',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    title: text('title').notNull(),
+    inherentLikelihood: integer('inherent_likelihood'),
+    inherentImpact: integer('inherent_impact'),
+    residualLikelihood: integer('residual_likelihood'),
+    residualImpact: integer('residual_impact'),
+    rationale: text('rationale'),
+    controls: text('controls'),
+    treatment: text('treatment').$type<RiskTreatment>(),
+    ownerId: uuid('owner_id'),
+    reviewOn: date('review_on', {mode: 'string'}),
+    /** Who last changed the assessment, when a person did: they cannot approve it. */
+    assessedByUserId: uuid('assessed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    /** The review date the last approval covered: once it has passed, the review is overdue until someone approves again. */
+    approvedReviewOn: date('approved_review_on', {mode: 'string'}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_risks_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_risks_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    // Removing a person (demo data) leaves the risk with no owner, shown as a gap. The migration's SQL nulls owner_id
+    // only (ON DELETE SET NULL ("owner_id")), never workspace_id; Drizzle cannot express the column list.
+    foreignKey({name: 'cima_risks_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('set null'),
+    check('cima_risks_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('cima_risks_inherent_likelihood_range', between(t.inherentLikelihood, RISK_RATING_MIN, RISK_RATING_MAX)),
+    check('cima_risks_inherent_impact_range', between(t.inherentImpact, RISK_RATING_MIN, RISK_RATING_MAX)),
+    check('cima_risks_residual_likelihood_range', between(t.residualLikelihood, RISK_RATING_MIN, RISK_RATING_MAX)),
+    check('cima_risks_residual_impact_range', between(t.residualImpact, RISK_RATING_MIN, RISK_RATING_MAX)),
+    check('cima_risks_treatment_allowed', oneOf(t.treatment, RISK_TREATMENTS)),
+    check('cima_risks_approval_complete', sql`(${t.approvedAt} is null) = (${t.approvedByName} is null)`),
+    index('cima_risks_entity_idx').on(t.entityId),
+    index('cima_risks_owner_idx').on(t.ownerId),
+  ],
+);
+
+/**
+ * [99] A person who changed a risk's assessment, its owner or its review date since its last approval: none of them may
+ * approve it (four eyes). One row per person; the rows are cleared when someone else approves the risk.
+ */
+export const cimaRiskAssessors = pgTable(
+  'cima_risk_assessors',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    riskId: uuid('risk_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_risk_assessors_risk_fk', columns: [t.riskId, t.entityId, t.workspaceId], foreignColumns: [cimaRisks.id, cimaRisks.entityId, cimaRisks.workspaceId]}).onDelete('cascade'),
+    unique('cima_risk_assessors_risk_user_unique').on(t.riskId, t.userId),
+  ],
+);
+
+/**
+ * [99] What due diligence found for one area of an outsourcing arrangement (spec F05; R2 §13.3): one row per area,
+ * changed in place, each change kept in the history. An area with no row is unknown. The arrangement's own due
+ * diligence status, date and next review are written only from these and the review: one source of truth.
+ */
+export const cimaDueDiligenceChecks = pgTable(
+  'cima_due_diligence_checks',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    arrangementId: uuid('arrangement_id').notNull(),
+    area: text('area').$type<DueDiligenceArea>().notNull(),
+    result: text('result').$type<DueDiligenceResult>().notNull(),
+    notes: text('notes'),
+    checkedOn: date('checked_on', {mode: 'string'}).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_due_diligence_checks_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_due_diligence_checks_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    unique('cima_due_diligence_checks_arrangement_area_unique').on(t.arrangementId, t.area),
+    check('cima_due_diligence_checks_area_allowed', oneOf(t.area, DUE_DILIGENCE_AREAS)),
+    check('cima_due_diligence_checks_result_allowed', oneOf(t.result, DUE_DILIGENCE_RESULTS)),
+    check('cima_due_diligence_checks_note_when_needed', sql`${t.result} not in (${sql.raw(DUE_DILIGENCE_RESULTS_WITH_NOTE.map((result) => `'${result}'`).join(', '))}) or btrim(coalesce(${t.notes}, '')) <> ''`),
+  ],
+);
+
+/**
+ * [99] A documented exception to the due diligence review of an arrangement (spec F05): why, until when, who asked and
+ * the other person who approved it. It covers only the gaps open when it was approved (`cima_exception_gaps`), only
+ * while approved and unexpired, and never erases them: once expired the gap is open again. It ends when the review is
+ * marked done. Kept, never deleted.
+ */
+export const cimaDueDiligenceExceptions = pgTable(
+  'cima_due_diligence_exceptions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    arrangementId: uuid('arrangement_id').notNull(),
+    reason: text('reason').notNull(),
+    expiresOn: date('expires_on', {mode: 'string'}).notNull(),
+    requestedByUserId: uuid('requested_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    requestedByName: text('requested_by_name').notNull(),
+    requestedAt: timestamp('requested_at', {withTimezone: true}).notNull(),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedByName: text('approved_by_name'),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    /** When the review was marked done: the exception covers nothing from then on. */
+    endedAt: timestamp('ended_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_due_diligence_exceptions_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_due_diligence_exceptions_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    check('cima_due_diligence_exceptions_reason_not_blank', sql`btrim(${t.reason}) <> ''`),
+    check('cima_due_diligence_exceptions_approval_complete', sql`(${t.approvedAt} is null) = (${t.approvedByName} is null)`),
+    index('cima_due_diligence_exceptions_arrangement_idx').on(t.arrangementId),
+  ],
+);
+
+/** [99] A gap an exception was approved to cover, one row each, written when it is approved. A gap opened later is not covered. */
+export const cimaExceptionGaps = pgTable(
+  'cima_exception_gaps',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    exceptionId: uuid('exception_id').notNull(),
+    gap: text('gap').$type<ArrangementGap>().notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_exception_gaps_exception_fk', columns: [t.exceptionId, t.entityId, t.workspaceId], foreignColumns: [cimaDueDiligenceExceptions.id, cimaDueDiligenceExceptions.entityId, cimaDueDiligenceExceptions.workspaceId]}).onDelete('cascade'),
+    unique('cima_exception_gaps_exception_gap_unique').on(t.exceptionId, t.gap),
+    check('cima_exception_gaps_gap_allowed', oneOf(t.gap, EXCEPTION_COVERED_GAPS)),
   ],
 );
