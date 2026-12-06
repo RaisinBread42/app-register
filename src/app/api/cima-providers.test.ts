@@ -230,6 +230,23 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(notMaterial.gaps).toEqual([ARRANGEMENT_GAP.rationaleMissing]);
   });
 
+  it('T03, [98]: an agreement recorded on Contracts that covers a material arrangement is its contract, so "No contract" clears; one it does not cover keeps the gap, and taking it off the agreement brings the gap back', async () => {
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const hosting = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', contractUrl: null});
+    const backups = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Backups', contractUrl: null});
+    const gapsOf = async (arrangementId: string) => (await register()).providers[0].arrangements.find((row: {id: string}) => row.id === arrangementId).gaps;
+    const noContract = [ARRANGEMENT_GAP.contractMissing, ARRANGEMENT_GAP.dueDiligenceMissing];
+    expect(await gapsOf(hosting.id)).toEqual(noContract);
+
+    const added = await as('contributor', 'POST', `${base()}/agreements`, {providerId: provider.id, title: 'Northwind master services agreement', arrangementIds: [hosting.id]});
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    expect(await gapsOf(hosting.id)).toEqual([ARRANGEMENT_GAP.dueDiligenceMissing]);
+    expect(await gapsOf(backups.id)).toEqual(noContract);
+
+    expect((await as('contributor', 'PATCH', `${base()}/agreements/${added.body.agreement.id}`, {arrangementIds: []})).status).toBe(200);
+    expect(await gapsOf(hosting.id)).toEqual(noContract);
+  });
+
   it('T03: termination keeps the arrangement and its history and asks for exit and data-return evidence', async () => {
     const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
     const arrangement = await addArrangement(provider.id, {...COMPLETE_MATERIAL, service: 'Hosting', startOn: '2026-01-01'});

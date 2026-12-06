@@ -44,38 +44,45 @@ The CIMA handoff's S07 sets two product targets (not regulatory thresholds) for 
 - It refuses a database that is not on this machine.
 - In a workspace of its own, it records the volume through the same services the routes use. Each application is an asset of one legal entity; each provider relies on two applications and has one arrangement (every fifth material); each evidence record is a link with one control and one asset.
 - Each list the CIMA screens load is timed 30 times after 2 warm-up runs, as the service call plus turning its answer into JSON. The network and drawing the page are not included.
-- No CIMA list is paginated, so each list is measured in full: stricter than the spec's "paginated list".
+- No CIMA list is paginated, so each list is measured in full: stricter than the spec's "paginated list". Every list meets its target in full, so none needed paging.
 - The report job is: generate a snapshot of the nine reports, approve it (the nine PDFs are drawn and stored), and build its inspection bundle.
 
 ### Results
 
-Three runs on 6 December 2026, on the [107] branch, in the cloud development container: Node 22.23.5, PostgreSQL 16.15 on the same machine, 4 × Intel Xeon @ 2.30 GHz, 16 GiB memory. The third ran after [105] (the preview packs) merged. It is a shared virtual machine, so expect some spread between runs. Recording the volume took 106 s, 119 s and 121 s.
+Two runs on 6 December 2026, on the [107] branch after the fixes below, in the cloud development container: Node 22.23.5, PostgreSQL 16.15 on the same machine, 4 × Intel Xeon @ 2.30 GHz, 16 GiB memory. It is a shared virtual machine, so expect some spread between runs. Recording the volume took 131 s and 132 s.
 
 | List | p50 | p95 | max | Target: p95 under 2,000 ms |
 | --- | --- | --- | --- | --- |
-| Applications list (1,000 apps) | 40 / 42 / 42 ms | 52 / 62 / 63 ms | 58 / 64 / 66 ms | Met |
-| CIMA Assets register (1,000 assets) | 27 / 41 / 32 ms | 36 / 43 / 45 ms | 59 / 46 / 46 ms | Met |
-| CIMA Providers register (500 providers) | 32 / 38 / 33 ms | 49 / 55 / 48 ms | 55 / 56 / 50 ms | Met |
-| CIMA Evidence vault (10,000 records) | 4,814 / 4,985 / 5,120 ms | **5,871 / 6,078 / 6,413 ms** | 6,090 / 6,584 / 7,374 ms | **Missed** |
-| CIMA Controls (118 controls, 10,000 evidence links) | 40 / 41 / 44 ms | 54 / 55 / 60 ms | 68 / 56 / 69 ms | Met |
-| CIMA Reports tab (nine report summaries) | 5,465 / 5,585 / 5,594 ms | **6,487 / 6,810 / 6,597 ms** | 6,958 / 7,732 / 6,624 ms | **Missed** |
+| Applications list (1,000 apps) | 42 / 45 ms | 64 / 68 ms | 77 / 81 ms | Met |
+| CIMA Assets register (1,000 assets) | 26 / 30 ms | 40 / 41 ms | 41 / 50 ms | Met |
+| CIMA Providers register (500 providers) | 45 / 37 ms | 52 / 56 ms | 52 / 57 ms | Met |
+| CIMA Evidence vault (10,000 records) | 458 / 455 ms | 574 / 528 ms | 597 / 546 ms | Met |
+| CIMA Controls (118 controls, 10,000 evidence links) | 47 / 52 ms | 54 / 63 ms | 70 / 72 ms | Met |
+| CIMA Reports tab (nine report summaries) | 124 / 137 ms | 150 / 174 ms | 158 / 178 ms | Met |
 
-| Report job | Result | Target: within 60,000 ms |
+| Report job step | Time | Target: within 60,000 ms |
 | --- | --- | --- |
-| Generate the snapshot | **Fails** in every run, after 6,759 ms (second run) and 6,031 ms (third), with Postgres's `MAX_PARAMETERS_EXCEEDED`, so approval and the bundle never run | **Missed** |
+| Generate the snapshot (nine reports, frozen CSVs) | 1,792 / 1,649 ms | |
+| Approve it (nine PDFs drawn and stored) | 16,538 / 16,520 ms | |
+| Build its inspection bundle (ZIP) | 224 / 255 ms | |
+| Total | 18,554 / 18,425 ms | Met |
 
-Two targets are missed, and the targets stay as they are.
+Every target is met, and the targets are as the spec set them.
 
-### Why
+### Before the fixes
 
-1. **The evidence vault (and everything built on it).** `evidenceViews` in `src/lib/services/cima-evidence.ts` loads every evidence record of the entity with its versions, control links, asset links and retention measures. That part is quick. It then matches them up by scanning the whole list of versions, links and measures once per record (`versions.filter(...)` and the like inside `items.map`). With 10,000 records that is about 400 million comparisons, which is where the 5 to 6 seconds go. Each of those four queries also sends all 10,000 record ids back as parameters.
-2. **The Reports tab** builds all nine reports in full only to count their rows and gaps (`reportSummaries` calls `currentReports`). The reports read the evidence vault through `listEvidence`, so they inherit cause 1.
-3. **The report job fails outright.** `generateSnapshot` (`src/lib/services/cima-report-snapshots.ts`) records the evidence versions the snapshot cites in one multi-row insert of 7 columns each. 10,000 citations need 70,000 parameters, over the 65,534 a single Postgres statement can take. Any snapshot that cites more than 9,362 evidence versions fails the same way, and nothing is half-written (it runs in one transaction). The failure is observable (an error answer, and an error line in the log with the Postgres code) and retryable (generate again), but at this volume a retry fails the same way.
+Three earlier runs the same day, in the same container (the third after [105] merged), missed two list targets, and the report job failed. The other four lists met their target, with p95 between 36 and 63 ms.
 
-### What would fix it (not done in [107])
+| Measure | p95 in each run | Target |
+| --- | --- | --- |
+| CIMA Evidence vault (10,000 records) | 5,871 / 6,078 / 6,413 ms | Missed |
+| CIMA Reports tab (nine report summaries) | 6,487 / 6,810 / 6,597 ms | Missed |
+| Report job | Failed at generate in every run, with Postgres's `MAX_PARAMETERS_EXCEEDED`, so approval and the bundle never ran | Missed |
 
-- Match versions, links and measures to their record through a map keyed by record id, built once: linear instead of quadratic.
-- Insert the snapshot's citations in batches, as the restore check reads in batches.
-- Give the Reports tab counts that do not build every report in full, and page the evidence vault.
+### What was wrong, and the fixes
 
-Once those are in, run `scripts/cima-perf.ts` again and replace these results.
+1. **The evidence vault was quadratic.** `evidenceViews` (`src/lib/services/cima-evidence.ts`) loads every evidence record of the entity with its versions, control links, asset links and retention measures. That part is quick. It then matched them to their record by scanning every list once per record (`versions.filter(...)` and the like inside `items.map`): about 400 million comparisons at 10,000 records. **Fix:** each list is grouped by record id once (`Map.groupBy`, which keeps the query's order), and each record looks up its own rows. That is linear, and the vault's answer is the same, so its tests are unchanged.
+2. **The Reports tab built all nine reports in full just to count them**, including the evidence vault and every CSV. **Fix:** `reportCounts` (`src/lib/services/cima-reports.ts`) builds each report's rows without the evidence vault and without a CSV, then counts the rows and the rows with gaps. It uses the same row builders as the reports, and no count or gap depends on evidence, so the counts cannot drift from the CSVs; a unit test compares every count with its report's CSV. Previews, downloads and snapshots still build the full report.
+3. **The report job failed outright.** `generateSnapshot` (`src/lib/services/cima-report-snapshots.ts`) recorded the evidence versions a snapshot cites in one multi-row insert of 7 columns each. 10,000 citations need 70,000 parameters, over the 65,534 one Postgres statement can take, so any snapshot citing more than 9,362 versions failed. **Fix:** the citations are inserted `REPORT_CITATION_BATCH` (1,000) at a time, inside the snapshot's transaction, so a snapshot is still written whole or not at all. A unit test lowers the batch to 2, checks that several inserts give one complete snapshot, and that a failure in a later batch leaves no snapshot and no citation.
+
+Approving the snapshot is now most of the report job: drawing and storing the nine PDFs takes about 16.5 s of the 18.5 s.

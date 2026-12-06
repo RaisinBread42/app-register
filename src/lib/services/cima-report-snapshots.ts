@@ -10,7 +10,7 @@ import {
   ENTITY_ACTION,
   PDF_CONTENT_TYPE,
   REPORT_BUNDLE_ATTACHMENTS_MAX_BYTES,
-  REPORT_COLUMN,
+  REPORT_CITATION_BATCH,
   REPORT_DOWNLOAD_LINK_MS,
   REPORT_EXPORT_RATE_LIMIT,
   REPORT_FILE_PART,
@@ -35,7 +35,7 @@ import {ATTACHMENTS_CITED, ATTACHMENTS_CURRENT, REPORT_DEFINITION, reportFileNam
 import type {GovernanceReport} from '@/lib/ui/governance-report';
 import {actorColumns, type Actor} from './actor';
 import {assertWithinRate, bundleEvidenceFiles, evidenceVersionFiles, NO_BUNDLED_EVIDENCE, type CitedVersion} from './cima-evidence';
-import {csvRows, currentReports, inspectionBundle, packOf, redactRows, reportDocument, reportPdf, rowsCsv, sourceClauses, type ReportCover, type ReportRows} from './cima-reports';
+import {csvRows, currentReports, inspectionBundle, packOf, redactRows, reportCounts, reportDocument, reportPdf, rowsCsv, sourceClauses, type ReportCover, type ReportRows} from './cima-reports';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
 import {isPlainObject} from './validation';
@@ -219,15 +219,8 @@ export async function listSnapshots(db: AppDatabase, workspaceId: string, entity
 
 /** AC1: the nine reports of the current state, with how many records and gaps each holds. */
 export async function reportSummaries(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<{asOf: string; reports: ReportSummary[]}> {
-  const {cover, tables} = await currentReports(db, workspaceId, entityId, now);
-  return {
-    asOf: cover.asOf,
-    reports: CIMA_REPORT_KINDS.map((kind) => {
-      const [header, ...records] = tables[kind];
-      const gapsAt = header.indexOf(REPORT_COLUMN.gaps);
-      return {kind, title: REPORT_DEFINITION[kind].title, rowCount: records.length, gapCount: records.filter((record) => record[gapsAt] !== '').length};
-    }),
-  };
+  const {asOf, counts} = await reportCounts(db, workspaceId, entityId, now);
+  return {asOf, reports: CIMA_REPORT_KINDS.map((kind) => ({kind, title: REPORT_DEFINITION[kind].title, ...counts[kind]}))};
 }
 
 /**
@@ -279,8 +272,10 @@ export async function generateSnapshot(db: AppDatabase, workspaceId: string, ent
       return {id: newId(), workspaceId, entityId, snapshotId: id, reportKind: kind, rowCount: tables[kind].length - 1, csv, csvSha256: sha256Hex(csv), pdf: null, pdfSha256: null, createdAt: now};
     });
     await tx.insert(cimaReportSnapshotFiles).values(files);
-    if (citedVersions.length > 0) {
-      await tx.insert(cimaReportSnapshotEvidence).values(citedVersions.map((cited) => ({id: newId(), workspaceId, entityId, snapshotId: id, evidenceVersionId: cited.id, isUsable: cited.isUsable, createdAt: now})));
+    // S07: in batches, within this transaction, so a snapshot citing thousands of versions stays one atomic write.
+    for (let start = 0; start < citedVersions.length; start += REPORT_CITATION_BATCH) {
+      const batch = citedVersions.slice(start, start + REPORT_CITATION_BATCH);
+      await tx.insert(cimaReportSnapshotEvidence).values(batch.map((cited) => ({id: newId(), workspaceId, entityId, snapshotId: id, evidenceVersionId: cited.id, isUsable: cited.isUsable, createdAt: now})));
     }
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.reportSnapshotGenerated, subjectKind: AUDIT_SUBJECT.reportSnapshot, subjectId: id, toValue: cover.asOf}, actor, now);
     return view(row, files);

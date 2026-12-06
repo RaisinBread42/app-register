@@ -3549,6 +3549,11 @@ export const REPORT_FILE_PART = {bundle: 'inspection-bundle', current: 'current'
 /** [106] The advisory lock that orders generating a snapshot and removing a person's data in one workspace. */
 export const REPORT_SNAPSHOT_LOCK = 'cima_report_snapshots';
 /**
+ * [107] S07: how many cited evidence versions one insert of a snapshot writes. Each row takes 7 parameters, and one
+ * Postgres statement takes at most 65,534, so a snapshot citing more is written in several inserts in its transaction.
+ */
+export const REPORT_CITATION_BATCH = 1_000;
+/**
  * [107] S05: what a restore check finds wrong with a restored copy. A stored file whose bytes no longer hash to the
  * SHA-256 recorded with it (an evidence version, or a report snapshot's frozen CSV or PDF), or a snapshot that cites an
  * evidence version the copy no longer holds.

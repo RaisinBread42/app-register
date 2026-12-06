@@ -520,12 +520,9 @@ export async function sourceClauses(db: AppDatabase, workspaceId: string, packId
   return rows.map((row) => `${clauseLabel(row)} ${row.clauseHeading} (${row.controlRef})`);
 }
 
-/** T12: all nine reports of the entity as its records stand now, with the cover they share. */
-export async function currentReports(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<CurrentReports> {
-  const entity = await getLegalEntity(db, workspaceId, entityId, null);
-  const [{evidence}, pack, asOf] = await Promise.all([listEvidence(db, workspaceId, entityId, now), activePack(db, workspaceId, entityId), entityToday(db, workspaceId, entityId, now)]);
-  const vault: Vault = {items: new Map(evidence.map((item) => [item.id, item])), cited: new Set()};
-  const rows: Record<CimaReportKind, Row[]> = {
+/** Each report's records, as its rows; the vault gives their evidence (which no record count or gap depends on). */
+async function reportRows(db: AppDatabase, workspaceId: string, entityId: string, timeZone: string, vault: Vault, now: Date): Promise<Record<CimaReportKind, Row[]>> {
+  return {
     [CIMA_REPORT_KIND.providers]: await providerRows(db, workspaceId, entityId),
     [CIMA_REPORT_KIND.assets]: await assetRows(db, workspaceId, entityId, vault),
     [CIMA_REPORT_KIND.risks]: await riskRows(db, workspaceId, entityId),
@@ -534,8 +531,30 @@ export async function currentReports(db: AppDatabase, workspaceId: string, entit
     [CIMA_REPORT_KIND.board]: await boardRows(db, workspaceId, entityId, vault, now),
     [CIMA_REPORT_KIND.findings]: await findingRows(db, workspaceId, entityId, vault, now),
     [CIMA_REPORT_KIND.continuity]: await continuityRows(db, workspaceId, entityId, vault, now),
-    [CIMA_REPORT_KIND.incidents]: await incidentRows(db, workspaceId, entityId, entity.timeZone, now),
+    [CIMA_REPORT_KIND.incidents]: await incidentRows(db, workspaceId, entityId, timeZone, now),
   };
+}
+
+export type ReportCount = {rowCount: number; gapCount: number};
+
+/**
+ * AC1, S07: how many records and gaps each report holds now, counted from the registers the reports read, without
+ * reading the evidence vault or making any CSV. The counts are the reports' own: the same records, the same gaps.
+ */
+export async function reportCounts(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<{asOf: string; counts: Record<CimaReportKind, ReportCount>}> {
+  const entity = await getLegalEntity(db, workspaceId, entityId, null);
+  const asOf = await entityToday(db, workspaceId, entityId, now);
+  const rows = await reportRows(db, workspaceId, entityId, entity.timeZone, {items: new Map(), cited: new Set()}, now);
+  const counts = Object.fromEntries(CIMA_REPORT_KINDS.map((kind) => [kind, {rowCount: rows[kind].length, gapCount: rows[kind].filter((row) => row.gaps.length > 0).length}]));
+  return {asOf, counts: counts as Record<CimaReportKind, ReportCount>};
+}
+
+/** T12: all nine reports of the entity as its records stand now, with the cover they share. */
+export async function currentReports(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<CurrentReports> {
+  const entity = await getLegalEntity(db, workspaceId, entityId, null);
+  const [{evidence}, pack, asOf] = await Promise.all([listEvidence(db, workspaceId, entityId, now), activePack(db, workspaceId, entityId), entityToday(db, workspaceId, entityId, now)]);
+  const vault: Vault = {items: new Map(evidence.map((item) => [item.id, item])), cited: new Set()};
+  const rows = await reportRows(db, workspaceId, entityId, entity.timeZone, vault, now);
   const tables = Object.fromEntries(CIMA_REPORT_KINDS.map((kind) => [kind, table(kind, rows[kind])])) as Record<CimaReportKind, ReportRows>;
   return {
     cover: {

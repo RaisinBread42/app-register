@@ -9,14 +9,16 @@ App Register keeps an entity's own records for the CIMA cybersecurity Rule and S
 | What | Command | Result |
 | --- | --- | --- |
 | Unit tests this issue touches or depends on (21 files: the seed, demo load and removal, legal entities, providers, restore check, migration fixture, traceability, personal data and the copy guard, schema, API spec, shell, [105] proposals and controls) | `npx vitest run <files> --maxWorkers=2` | 20 files passed, 1 skipped (`onboarding.pg.adversarial.test.ts` needs a Postgres URL); 215 tests passed, 3 skipped |
+| Unit tests after the review fixes (every CIMA API and service test file, the CIMA seed, traceability, personal data and the copy guard: 20 files) | `npx vitest run <files> --maxWorkers=2` | 20 files passed; 285 tests passed |
 | Type check | `npm run typecheck` | Passes |
 | Lint | `npm run lint` | 0 errors; 6 warnings, all in files this issue does not touch |
 | Magic strings | `bash scripts/magic-strings.sh` | 2 findings, both fine: a JavaScript `typeof` result in `scripts/cima-perf.ts` and a JSON Schema type in `openapi.ts` |
 | E2E: CI shard 2 (every CIMA file, the journey and the [105] proposals) and the Governance tabs, after a fresh build | `bash scripts/e2e.sh <files>` on a throwaway Postgres 16.15 | 19 passed in 3.9 minutes; the journey took 34 s. `cima-evidence.e2e.ts` ran with main's fix that loads the pack by its full name (#253) |
+| E2E: the journey after the review fixes, after a fresh build | `bash scripts/e2e.sh e2e/cima-journey.e2e.ts` on a throwaway Postgres 16.15 | Passed in 35 s, including the new check that "No contract" clears once the contract is recorded |
 | E2E: CI shard 6 and the journey, before [105] merged | `bash scripts/e2e.sh <files>` | 69 passed |
 | S05 drill | `pg_dump`, `pg_restore`, `scripts/cima-restore-check.ts` on both | Passed: no problems, the same fingerprint, every row compared the same (below) |
 | S04 drill | migrate to `0040`, add a fixture, migrate to `0054`, compare | Passed: every pre-CIMA row kept with its id (below) |
-| S07 | `npx tsx scripts/cima-perf.ts` | 4 of the 6 lists met their target; the evidence vault and the Reports tab missed it, and the report job fails. Numbers and causes in [performance.md](../../quality/performance.md) |
+| S07 | `npx tsx scripts/cima-perf.ts` | After the fixes, two runs: every list met its target (the slowest, the evidence vault, at 574 and 528 ms p95) and the report job took 18.6 s and 18.4 s. Three earlier runs missed; numbers, causes and fixes in [performance.md](../../quality/performance.md) |
 
 The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue was built in a batch, CI is the check, and the full gate runs on main after the batch.
 
@@ -34,7 +36,7 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 | S04 migration on existing data | covered | `src/lib/db/cima-migration-fixture.test.ts`, and the Postgres drill below |
 | S05 restore | covered | `src/lib/services/cima-restore-check.test.ts`, `scripts/cima-restore-check.ts`, and the Postgres drill below |
 | S06 concurrency | covered | Calendar API tests |
-| S07 performance | covered, on demand | `scripts/cima-perf.ts`; numbers in [performance.md](../../quality/performance.md) |
+| S07 performance | covered, on demand | `scripts/cima-perf.ts`; numbers in [performance.md](../../quality/performance.md). `src/app/api/cima-reports.test.ts` checks that a snapshot citing more versions than one insert holds is written in batches in one transaction, and that the Reports tab's counts match each report's CSV |
 
 ## The journey (AC2)
 
@@ -42,7 +44,7 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 1. An Admin adds an independent reviewer's account and the legal entity, and gives the reviewer their role.
 2. The CIMA pack is loaded, its source mapping reviewed, and version 1 published. The Overview shows 0% and the controls still to decide.
 3. Two applications are imported from a CSV. The critical one without recovery objectives shows as a gap.
-4. A provider the portal relies on gets a material arrangement, which shows "No contract, Due diligence not complete". A contract covering it is added, and its notice deadline comes first on Contracts.
+4. A provider the portal relies on gets a material arrangement, which shows "No contract, Due diligence not complete". A contract covering it is added, and its notice deadline comes first on Contracts. Back on Providers, "No contract" has cleared and due diligence is still a gap.
 5. A risk is scored 4 × 5 = 20. With no approved tolerance, that is a gap.
 6. Evidence is added as a link and as a synthetic file. The file waits for its malware scan.
 7. The reviewer signs in, has no "Add evidence", and reviews the link.
@@ -70,9 +72,8 @@ Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed aft
 ## Coverage gaps
 
 - **The preview packs cite only three draft clauses.** [105] quotes draft 18.1 and VASP draft 4.2 and 16.1, the clauses the sources hold word for word. Its other eight controls are candidate workflows with no clause, cadence or date, so [traceability-proposals.csv](traceability-proposals.csv) maps them to T13 only, as `pending`.
-- **No CIMA list is paginated.** Only Governance history is (50 a page). S07 therefore measured each list in full, which is stricter than the spec's "paginated list".
+- **No CIMA list is paginated.** Only Governance history is (50 a page). S07 therefore measured each list in full, which is stricter than the spec's "paginated list", and every list met its target, so none was paginated.
 - **S07 measures the server side:** the service call and turning its answer into JSON. It does not include the network or drawing the page. The page budgets of [47] (`e2e/zzzzzz-performance.e2e.ts`) cover drawing for the main pages, on the small demo data.
-- **A contract recorded on Contracts does not clear "No contract" on Providers.** The providers register reads the arrangement's own contract link ([97]); an agreement covering the arrangement ([98]) does not count. The gap stays visible, so nothing is hidden, but it is a false gap. Left for a follow-up; the journey does not assert either way.
 - **Re-applying the CIMA migrations after a full rollback of a used module is refused** (see [migration-notes.md](migration-notes.md)). The documented recovery is the backup restore, which is tested.
 - **The journey runs in Chromium only**, as every e2e file does.
 

@@ -500,11 +500,16 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
     itemIds.length ? db.select({evidenceId: evidenceMeasures.evidenceId, measure: evidenceMeasures.measure}).from(evidenceMeasures).where(and(eq(evidenceMeasures.workspaceId, workspaceId), inArray(evidenceMeasures.evidenceId, itemIds))) : [],
   ]);
   const monthsOf = new Map(retention.map((row) => [row.measure, row.retentionMonths]));
+  // S07: each record's rows are looked up by its id, grouped once (in query order), not scanned for per record.
+  const versionsBy = Map.groupBy(versions, (row) => row.evidenceId);
+  const controlsBy = Map.groupBy(controls, (row) => row.evidenceId);
+  const assetsBy = Map.groupBy(assets, (row) => row.evidenceId);
+  const measuresBy = Map.groupBy(measureRows, (row) => row.evidenceId);
   const evidence = items.map(({item, ownerName, ownerIsMember}) => {
-    const own = versions.filter((row) => row.evidenceId === item.id).map((row) => versionView(row, today));
+    const own = (versionsBy.get(item.id) ?? []).map((row) => versionView(row, today));
     const [current] = own;
-    const controlRefs = controls.filter((row) => row.evidenceId === item.id).map((row) => row.controlRef).sort();
-    const measures = measureRows.filter((row) => row.evidenceId === item.id).map((row) => row.measure).sort();
+    const controlRefs = (controlsBy.get(item.id) ?? []).map((row) => row.controlRef).sort();
+    const measures = (measuresBy.get(item.id) ?? []).map((row) => row.measure).sort();
     const unset = measures.filter((measure) => monthsOf.get(measure) == null);
     const longest = Math.max(0, ...measures.map((measure) => monthsOf.get(measure) ?? 0));
     const lastExpiry = own.map((version) => version.expiresOn).sort().at(-1)!;
@@ -525,7 +530,7 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
       current,
       versions: own,
       controlRefs,
-      assets: assets.filter((row) => row.evidenceId === item.id).map(({id, name}) => ({id, name})),
+      assets: (assetsBy.get(item.id) ?? []).map(({id, name}) => ({id, name})),
       retention: {measures, unset, keptUntil: measures.length > 0 && unset.length === 0 ? addMonthsIso(lastExpiry, longest) : null},
       gaps: gapsOf(item, owner, current),
       createdAt: item.createdAt,

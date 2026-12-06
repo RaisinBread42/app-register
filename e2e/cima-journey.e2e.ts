@@ -191,9 +191,11 @@ test('the CIMA inspection journey: onboard, import apps, link a provider and a c
   await dialog.getByRole('button', {name: 'Add agreement', exact: true}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('heading', {level: 2, name: 'Next notice deadline: 1 Nov 2027, Stratus master services agreement'})).toBeVisible();
-  // Back on the providers, the arrangement's due diligence is still a gap.
+  // Back on the providers, the agreement is the arrangement's contract: "No contract" clears; due diligence is still a gap.
   await tabLink(page, 'Providers').click();
-  await expect(page.getByText('Due diligence not complete').first()).toBeVisible();
+  const arrangementRow = page.getByRole('table', {name: 'Outsourcing arrangements'}).getByRole('row').filter({hasText: SERVICE});
+  await expect(arrangementRow).toContainText('Due diligence not complete');
+  await expect(arrangementRow).not.toContainText('No contract');
   await expectNoClaim(page);
 
   // T05: a risk scored 4 × 5; with no approved tolerance, that stays a gap.

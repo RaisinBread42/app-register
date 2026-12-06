@@ -18,4 +18,4 @@ S03,,95 96 97,src/app/api/cima-assets.test.ts src/app/api/cima-evidence.test.ts 
 S04,,107,src/lib/db/cima-migration-fixture.test.ts src/lib/db/schema.test.ts,,,covered,
 S05,,107,src/lib/services/cima-restore-check.test.ts,,scripts/cima-restore-check.ts,covered,
 S06,,102,src/app/api/cima-calendar.test.ts,,,covered,
-S07,,107,,,scripts/cima-perf.ts,covered,"A product target, measured on demand (not in every CI run): docs/quality/performance.md has the environment and the numbers."
+S07,,107,src/app/api/cima-reports.test.ts,,scripts/cima-perf.ts,covered,"A product target, measured on demand (not in every CI run): docs/quality/performance.md has the environment and the numbers. The unit tests cover a snapshot written in batches and the Reports tab's counts."
