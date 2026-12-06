@@ -44,6 +44,7 @@ import * as sessionsRoute from '@/app/api/sessions/route';
 import * as currentSession from '@/app/api/sessions/current/route';
 import * as currentPassword from '@/app/api/sessions/current/password/route';
 import * as cognitoSessions from '@/app/api/sessions/cognito/route';
+import * as cognitoSignInInvitations from '@/app/api/sessions/cognito/invitations/route';
 import * as setupRoute from '@/app/api/setup/route';
 import * as stackChecksRoute from '@/app/api/stack-checks/route';
 import * as stackCheckRoute from '@/app/api/stack-checks/[token]/route';
@@ -101,6 +102,8 @@ import * as agentRequest from '@/app/api/agent-connections/requests/[code]/route
 import * as agentRequestDecision from '@/app/api/agent-connections/requests/[code]/decision/route';
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
+import * as invitationsRoute from '@/app/api/invitations/route';
+import * as invitationAcceptRoute from '@/app/api/invitations/[id]/accept/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
 import * as mcpRoute from '@/app/api/mcp/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
@@ -191,6 +194,8 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
+  '/api/invitations': invitationsRoute,
+  '/api/invitations/{id}/accept': invitationAcceptRoute,
   '/api/retention/apply': retentionRoute,
   '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
   '/api/settings/source-credentials': sourceCredentialsRoute,
@@ -232,6 +237,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,
   '/api/sessions/cognito': cognitoSessions,
+  '/api/sessions/cognito/invitations': cognitoSignInInvitations,
   '/api/setup': setupRoute,
   '/api/stack-checks': stackChecksRoute,
   '/api/stack-checks/{token}': stackCheckRoute,
