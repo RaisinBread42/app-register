@@ -29,7 +29,7 @@ test('ADV71-E1 AC3: Northwind Portal has one primary button on the page on its H
   const shown: Record<string, string[]> = {};
   for (const tab of ['hosting', 'licence', 'relationships']) {
     await page.goto(`/applications/${id}?tab=${tab}`);
-    await expect(page.getByRole('heading', {level: 2, name: 'Needs attention'})).toBeVisible();
+    await expect(page.getByRole('heading', {level: 2, name: 'Open notices'})).toBeVisible();
     // [77] No Overview tab: the tab asked for is open, not the first one (Dependencies).
     await expect(page.getByRole('tab', {selected: true})).not.toHaveText(/^Dependencies/);
     shown[tab] = await primaries(page);
@@ -56,7 +56,7 @@ test('ADV71-E2 an archived application\'s hero does not point to the Notices inb
 
   await page.goto(`/applications/${app.id}`);
   await expect(page.getByText('Archived', {exact: true})).toBeVisible();
-  const hero = await page.getByRole('heading', {level: 2, name: 'Needs attention'}).locator('xpath=ancestor::*[.//*[normalize-space()="Critical 0"]][1]').innerText();
+  const hero = await page.getByRole('heading', {level: 2, name: 'Open notices'}).locator('xpath=ancestor::*[.//*[normalize-space()="Critical 0"]][1]').innerText();
   expect(hero, 'the inbox hides archived apps, so do not point there (ADV-E13)').not.toContain('are in the Notices inbox');
   await page.context().close();
 });
