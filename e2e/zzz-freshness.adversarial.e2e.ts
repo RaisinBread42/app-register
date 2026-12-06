@@ -8,6 +8,7 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
 import {E2E} from './e2e-config';
+import {THEME} from './theme-colours';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
 type Health = {score: number | null; status: string; staleSince: string | null; hasFailedCheck: boolean};
@@ -78,7 +79,7 @@ test('ADV31-E2 a critical app (score 58, red before the outage) keeps a red scor
   const northwind = await listRow(page, 'Northwind Portal');
   // [77] A score reads in its state's colour (the mockup's "48 Critical"), no longer in a pill: still the error red.
   const score = page.locator('tbody tr').filter({hasText: 'Northwind Portal'}).first().getByText('58', {exact: true});
-  expect(await score.evaluate((element) => getComputedStyle(element).color), 'the score stays red').toBe('rgb(180, 42, 62)');
+  expect(await score.evaluate((element) => getComputedStyle(element).color), 'the score stays red').toBe(THEME.textError);
   expect(northwind.text).toMatch(/stale since/i);
 });
 
