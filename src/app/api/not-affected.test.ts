@@ -11,8 +11,10 @@ import {listNotices} from '@/lib/services/notices';
 import {signIn} from '@/lib/services/sessions';
 import {fakeRegistry} from '@/lib/services/test/fake-registry';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
-import type {Dependency} from '@/lib/ui/api-client';
-import {latestNote, packageState} from '@/lib/ui/app-detail';
+import {removePersonalData} from '@/lib/services/personal-data';
+import {activitySummary} from '@/lib/ui/activity';
+import type {AuditEvent, Dependency} from '@/lib/ui/api-client';
+import {latestNote, notAffectedNotes, packageState} from '@/lib/ui/app-detail';
 
 let t: TestDb;
 
@@ -48,7 +50,10 @@ describe('[129] marking an advisory Not affected on one package version', () => 
 
   beforeEach(async () => {
     t = await createTestDb();
-    registry = {latest: {xlsx: '0.18.5'}, advisories: {'xlsx@0.20.3': XLSX_ADVISORIES, 'xlsx@0.20.4': XLSX_ADVISORIES}};
+    registry = {
+      latest: {xlsx: '0.18.5', '@vendor/xlsx': '0.20.3'},
+      advisories: {'xlsx@0.20.3': XLSX_ADVISORIES, 'xlsx@0.20.4': XLSX_ADVISORIES, '@vendor/xlsx@0.20.3': XLSX_ADVISORIES},
+    };
     vi.stubGlobal('fetch', fakeRegistry(registry).fetch);
     workspaceId = (await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP)).workspaceId;
     await addUser(t.db, workspaceId, {name: 'Riley Member', email: 'riley@example.test', password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
@@ -84,7 +89,7 @@ describe('[129] marking an advisory Not affected on one package version', () => 
     expect((await mark(PROTOTYPE, 'x'.repeat(1001))).status).toBe(400);
     const marked = await mark(PROTOTYPE, `  ${REASON}  `);
     expect(marked.status).toBe(201);
-    expect(advisory(marked.body.dependency, PROTOTYPE).notAffected).toMatchObject({advisoryId: PROTOTYPE, version: '0.20.3', reason: REASON, decidedBy: 'Morgan Admin', isApplying: true});
+    expect(advisory(marked.body.dependency, PROTOTYPE).notAffected).toMatchObject({advisoryId: PROTOTYPE, packageName: 'xlsx', version: '0.20.3', reason: REASON, decidedBy: 'Morgan Admin', isApplying: true});
     expect(advisory(marked.body.dependency, REDOS).notAffected).toBeNull();
   }, 60_000);
 
@@ -138,8 +143,8 @@ describe('[129] marking an advisory Not affected on one package version', () => 
       .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.appId, reports)));
     const marked = events.find((event) => event.action === AUDIT_ACTION.notAffectedMarked)!;
     const withdrawn = events.find((event) => event.action === AUDIT_ACTION.notAffectedWithdrawn)!;
-    expect(marked).toMatchObject({actor: 'Morgan Admin', toValue: PROTOTYPE, note: 'Not affected on xlsx 0.20.3 (reason recorded)'});
-    expect(withdrawn).toMatchObject({actor: 'Riley Member', fromValue: PROTOTYPE, note: 'Not affected withdrawn on xlsx 0.20.3'});
+    expect(marked).toMatchObject({actor: 'Morgan Admin', toValue: PROTOTYPE, note: 'xlsx 0.20.3 (reason recorded)'});
+    expect(withdrawn).toMatchObject({actor: 'Riley Member', fromValue: PROTOTYPE, note: 'xlsx 0.20.3'});
     expect(marked.actorUserId).not.toBeNull();
     expect(JSON.stringify(events)).not.toContain('cdn.sheetjs.com');
   }, 60_000);
@@ -205,7 +210,7 @@ describe('[129] marking an advisory Not affected on one package version', () => 
     return events.find((event) => event.action === AUDIT_ACTION.noticeResolved && event.noticeTitle === title)?.note;
   };
 
-  it('AC10: a match closed by a Not affected mark says who marked it and when, the person named when read, never the reason', async () => {
+  it('AC10: a match closed by a Not affected mark says who marked it and when, named from the mark (never copied into the note), never the reason', async () => {
     await mark(PROTOTYPE);
     const note = await closingNote(PROTOTYPE);
     expect(note).toBe(`marked Not affected by Morgan Admin on ${new Date().toISOString().slice(0, 10)}`);
@@ -224,6 +229,66 @@ describe('[129] marking an advisory Not affected on one package version', () => 
   it('AC10: a match closed because the package was removed says the app no longer uses it', async () => {
     expect((await callApi(tokens.admin, 'DELETE', `/api/apps/${reports}/dependencies/${(await xlsx()).id}`)).status).toBe(204);
     expect(await closingNote(PROTOTYPE)).toBe('Contoso Reports no longer uses xlsx');
+  }, 60_000);
+
+  it('AC6: the Activity line names who, the advisory, the package and version, and the app, never "a notice"', async () => {
+    await mark(PROTOTYPE);
+    await withdraw(PROTOTYPE, tokens.member);
+    const {events} = (await callApi(tokens.admin, 'GET', `/api/audit-events?appId=${reports}`)).body as {events: AuditEvent[]};
+    const lines = events.filter((event) => event.action === AUDIT_ACTION.notAffectedMarked || event.action === AUDIT_ACTION.notAffectedWithdrawn).map(activitySummary);
+    expect(lines).toEqual(
+      expect.arrayContaining([
+        `Morgan Admin marked ${PROTOTYPE} Not affected on xlsx 0.20.3 (reason recorded) in Contoso Reports`,
+        `Riley Member withdrew the Not affected mark on ${PROTOTYPE} for xlsx 0.20.3 in Contoso Reports`,
+      ]),
+    );
+    expect(lines.join(' ')).not.toContain('a notice');
+  }, 60_000);
+
+  it('rule: the reason is counted in whole characters, as the database counts them: an emoji is one', async () => {
+    // "Fixed " and two emoji: 8 characters (10 UTF-16 units), too short. 600 emoji: 600 characters (1200 units), allowed.
+    const short = await mark(PROTOTYPE, 'Fixed 👍👍');
+    expect(short.status).toBe(400);
+    expect(short.body.error).toMatch(/10 to 1000 characters/);
+    expect((await mark(PROTOTYPE, '🔒'.repeat(1001))).status).toBe(400);
+    expect((await mark(PROTOTYPE, '🔒'.repeat(600))).status).toBe(201);
+  }, 60_000);
+
+  it('rule: a reason the database refuses is a 400 with the same words, never a 500', async () => {
+    await t.client.query('alter table dependency_not_affected drop constraint dependency_not_affected_reason_length');
+    await t.client.query('alter table dependency_not_affected add constraint dependency_not_affected_reason_length check (char_length(reason) between 10 and 20)');
+    const refused = await mark(PROTOTYPE);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/10 to 1000 characters/);
+  }, 60_000);
+
+  it('rule: a mark covers that package only: renaming the package lapses it, and the advisory counts again', async () => {
+    await mark(PROTOTYPE);
+    const dependency = await xlsx();
+    expect((await callApi(tokens.admin, 'PATCH', `/api/apps/${reports}/dependencies/${dependency.id}`, {body: {name: '@vendor/xlsx'}})).status).toBe(200);
+    const renamed = (await callApi(tokens.admin, 'GET', `/api/apps/${reports}/dependencies`)).body.dependencies[0] as Dependency;
+    expect(renamed).toMatchObject({name: '@vendor/xlsx', currentVersion: '0.20.3'});
+    expect(advisory(renamed, PROTOTYPE).notAffected).toMatchObject({packageName: 'xlsx', version: '0.20.3', isApplying: false});
+    expect(notAffectedNotes(renamed).map((note) => note.text)).toEqual([`${PROTOTYPE}: marked Not affected on xlsx 0.20.3, lapsed: package changed`]);
+    expect(await openNoticeIds()).toEqual(expect.arrayContaining([PROTOTYPE, REDOS]));
+    expect(await advisoryPoints()).toBe(2);
+  }, 60_000);
+
+  it('rule: once the marker\'s personal data is removed, the mark and the note of the notice it closed say "Removed person", never their name', async () => {
+    await mark(PROTOTYPE);
+    const person = (await callApi(tokens.admin, 'POST', '/api/people', {body: {name: 'Morgan Admin', email: 'morgan@example.test'}})).body.person;
+    await removePersonalData(t.db, workspaceId, person.id, SYSTEM_ACTOR);
+    const record = advisory(await xlsx(), PROTOTYPE).notAffected!;
+    expect(record).toMatchObject({decidedBy: 'Removed person', isApplying: true});
+    expect(notAffectedNotes(await xlsx())[0].text).not.toContain('Morgan');
+    expect(await closingNote(PROTOTYPE)).toBe(`marked Not affected by Removed person on ${new Date().toISOString().slice(0, 10)}`);
+  }, 60_000);
+
+  it('rule: a refresh counts only the advisories that count: one marked Not affected is left out', async () => {
+    await mark(PROTOTYPE);
+    const refreshed = await callApi(tokens.admin, 'POST', `/api/apps/${reports}/dependencies/refresh`);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.refresh).toEqual({checked: 1, notFound: 0, unavailable: 0, advisories: 1});
   }, 60_000);
 
   it('security: the reason is never written to the logs', async () => {

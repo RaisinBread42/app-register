@@ -314,7 +314,7 @@ type DependencyFields = {
 };
 
 /** [129] A person's record that the advisory does not affect one version of the package; `isApplying` false once the version changed. */
-export type NotAffected = {id: string; advisoryId: string; version: string; reason: string; decidedBy: string | null; decidedByUserId: string | null; decidedAt: string; isApplying: boolean};
+export type NotAffected = {id: string; advisoryId: string; packageName: string; version: string; reason: string; decidedBy: string; decidedByUserId: string | null; decidedAt: string; isApplying: boolean};
 
 export type Advisory = {id: string; aliases: string[]; severity: AdvisorySeverity; summary: string; url: string; notAffected?: NotAffected | null};
 

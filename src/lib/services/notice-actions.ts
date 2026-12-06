@@ -10,14 +10,13 @@ import {
   MATCH_STATUS,
   MATCH_STATUSES,
   NOT_AFFECTED_CLOSING_NOTE,
-  REMOVED_PERSON_NAME,
   type AuditAction,
   type AuditSubject,
   type MatchStatus,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appNoticeMatches, apps, auditEvents, notices, people, users, type AppNoticeMatchRow} from '@/lib/db/schema';
+import {appNoticeMatches, apps, auditEvents, dependencyNotAffected, notices, people, type AppNoticeMatchRow} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
@@ -347,19 +346,25 @@ function personNamed(personId: AnyPgColumn, personWorkspaceId: AnyPgColumn, valu
   return and(inArray(auditEvents.action, PERSON_ACTIONS), eq(personWorkspaceId, auditEvents.workspaceId), eq(sql`${personId}::text`, value));
 }
 
-/** [129] Who marked an advisory Not affected, for a match a sync closed because of it: their user id is the event's from value. */
-const decider = alias(users, 'decider');
+/**
+ * [129] The Not affected mark that closed a match, for its closing note: the event's from value is the mark's id. The mark
+ * copies who made it, and personal-data removal ([41]) replaces that copy, so the note never names a removed person.
+ */
+const closingMark = alias(dependencyNotAffected, 'closing_mark');
 
 /** Audit events with the names a history line needs: the app, the notice and its source, and the people an owner change or assignment names. */
 export function selectAuditEvents(db: AppDatabase) {
   return db
-    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name, deciderName: decider.name})
+    .select({event: auditEvents, appName: apps.name, noticeTitle: notices.title, noticeSource: notices.sourceName, fromName: fromPerson.name, toName: toPerson.name, deciderName: closingMark.decidedByName})
     .from(auditEvents)
     .leftJoin(apps, and(eq(apps.id, auditEvents.appId), eq(apps.workspaceId, auditEvents.workspaceId)))
     .leftJoin(notices, and(eq(notices.id, auditEvents.noticeId), eq(notices.workspaceId, auditEvents.workspaceId)))
     .leftJoin(fromPerson, personNamed(fromPerson.id, fromPerson.workspaceId, auditEvents.fromValue))
     .leftJoin(toPerson, personNamed(toPerson.id, toPerson.workspaceId, auditEvents.toValue))
-    .leftJoin(decider, and(eq(auditEvents.action, AUDIT_ACTION.noticeResolved), eq(sql`${decider.id}::text`, auditEvents.fromValue)))
+    .leftJoin(
+      closingMark,
+      and(eq(auditEvents.action, AUDIT_ACTION.noticeResolved), eq(closingMark.workspaceId, auditEvents.workspaceId), eq(sql`${closingMark.id}::text`, auditEvents.fromValue)),
+    )
     .$dynamic();
 }
 
@@ -374,13 +379,13 @@ type AuditEventRow = {
 };
 
 /**
- * [129] A closing note that names who marked the advisory Not affected gets their name as it reads now, never copied into
- * the note, so personal-data removal ([41]) holds: "marked Not affected by Morgan Admin on 2026-12-06".
+ * [129] A closing note that names who marked the advisory Not affected gets the name the mark holds now, never copied into
+ * the note, so personal-data removal ([41]) holds: "marked Not affected by Morgan Admin on 2026-12-06", then "by Removed
+ * person". A mark removed with its package leaves "marked Not affected on 2026-12-06".
  */
 function noteOf(event: AuditEventRow['event'], deciderName: string | null): string | null {
   const {note} = event;
-  const isMarked = event.action === AUDIT_ACTION.noticeResolved && event.fromValue !== null;
-  return isMarked && note ? note.replace(NOT_AFFECTED_CLOSING_NOTE, `${NOT_AFFECTED_CLOSING_NOTE} by ${deciderName ?? REMOVED_PERSON_NAME}`) : note;
+  return deciderName && note ? note.replace(NOT_AFFECTED_CLOSING_NOTE, `${NOT_AFFECTED_CLOSING_NOTE} by ${deciderName}`) : note;
 }
 
 export function toAuditEventView({event, appName, noticeTitle, noticeSource, fromName, toName, deciderName}: AuditEventRow): AuditEventView {

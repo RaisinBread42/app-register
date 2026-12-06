@@ -1070,7 +1070,7 @@ describe('database schema', () => {
     await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Marina Shore', 'marina@example.test')`, [personId, workspaceId]);
     await t.client.query(`insert into apps (id, workspace_id, name, kind, owner_id) values ($1, $2, 'Contoso Reports', 'in_house', $3)`, [appId, workspaceId, personId]);
     await t.client.query(`insert into app_dependencies (id, workspace_id, app_id, name, current_version) values ($1, $2, $3, 'xlsx', '0.20.3')`, [dependencyId, workspaceId, appId]);
-    const mark = `insert into dependency_not_affected (id, workspace_id, app_id, dependency_id, advisory_id, version, reason, decided_at) values ($1, $2, $3, $4, 'GHSA-4r6h-8v6p-xvw6', '0.20.3', $5, now())`;
+    const mark = `insert into dependency_not_affected (id, workspace_id, app_id, dependency_id, advisory_id, package_name, version, reason, decided_by_name, decided_at) values ($1, $2, $3, $4, 'GHSA-4r6h-8v6p-xvw6', 'xlsx', '0.20.3', $5, 'Marina Shore', now())`;
     await t.client.query(mark, [firstId, workspaceId, appId, dependencyId, 'Installed from the vendor CDN build, which carries the fix.']);
     await expect(t.client.query(mark, [newId(), workspaceId, appId, dependencyId, 'Installed from the vendor CDN build again.'])).rejects.toThrow(/dependency_not_affected_active_unique/);
     await expect(t.client.query(mark, [newId(), workspaceId, appId, dependencyId, 'Too short'])).rejects.toThrow(/dependency_not_affected_reason_length/);

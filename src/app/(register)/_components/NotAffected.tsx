@@ -8,6 +8,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {NOT_AFFECTED_REASON_MAX_LENGTH, NOT_AFFECTED_REASON_MIN_LENGTH} from '@/lib/constants';
 import type {Advisory, Dependency} from '@/lib/ui/api-client';
+import {reasonLength} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL} from '@/lib/ui/copy';
 import {markNotAffectedAction, withdrawNotAffectedAction} from '../actions';
 import {EditDialog} from './EditDialog';
@@ -30,6 +31,8 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
   const [key, setKey] = useState('');
   const mark = useAction();
   const what = advisories.length === 1 ? advisories[0].id : 'an advisory';
+  const characters = reasonLength(reason);
+  const isTooLong = characters > NOT_AFFECTED_REASON_MAX_LENGTH;
 
   function open() {
     mark.clearError();
@@ -57,7 +60,7 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
         isSaving={mark.isPending}
         error={mark.error}
         saveLabel="Mark not affected"
-        isSaveDisabled={!advisoryId || reason.trim().length < NOT_AFFECTED_REASON_MIN_LENGTH}>
+        isSaveDisabled={!advisoryId || characters < NOT_AFFECTED_REASON_MIN_LENGTH || isTooLong}>
         {advisories.length > 1 ? (
           <Selector label="Advisory" options={advisories.map((advisory) => ({value: advisory.id, label: advisoryLabel(advisory)}))} value={advisoryId} onChange={(value) => setAdvisoryId(value ?? '')} isRequired />
         ) : (
@@ -68,7 +71,7 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
           description={`What you checked, e.g. a build that already has the fix. ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters.`}
           value={reason}
           onChange={setReason}
-          maxLength={NOT_AFFECTED_REASON_MAX_LENGTH}
+          status={isTooLong ? {type: 'error', message: `${characters} characters: shorten it to ${NOT_AFFECTED_REASON_MAX_LENGTH}`} : undefined}
           isRequired
         />
       </EditDialog>

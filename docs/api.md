@@ -122,6 +122,8 @@ How it works: the key is claimed inside the same database transaction as the wri
 | PATCH / DELETE | `/api/apps/:id/dependencies/:dependencyId` | Update (then checked again) / remove |
 | POST | `/api/apps/:id/dependencies/import` | Body is a `package.json` or `package-lock.json`; imports the direct dependencies, then checks them |
 | POST | `/api/apps/:id/dependencies/refresh` | Check this app's dependencies now (no Idempotency-Key) |
+| POST | `/api/apps/:id/dependencies/:dependencyId/not-affected` | [129] `{advisoryId, reason}` → `201 {dependency}`: a signed-in person marks an advisory monitoring found Not affected on the package name and version in use (an API key or AI agent gets `403`). The reason is 10 to 1000 whole characters (an emoji is one); writes `dependency.not_affected_marked` |
+| POST | `/api/apps/:id/dependencies/:dependencyId/not-affected/withdraw` | [129] `{advisoryId}` → `200 {dependency}`: withdraws the mark in force, and the advisory counts again; writes `dependency.not_affected_withdrawn` |
 | GET / POST | `/api/apps/:id/hosting` | List / add (one row per provider + service + region); a new row is checked straight away |
 | PATCH / DELETE | `/api/apps/:id/hosting/:hostingId` | Update (then checked again) / remove |
 | POST | `/api/apps/:id/hosting/refresh` | Check this app's hosting now → `{ hosting: Hosting[] }` (no Idempotency-Key) |
@@ -398,6 +400,7 @@ Two free sources, no account or key:
 
 - A check runs after an import, after a dependency is added or edited by hand, and on the refresh endpoints. It runs after the write has committed, never inside its transaction; if a source is down the write still succeeds.
 - The check that follows a write holds up its response for at most 15 seconds. What it has not reached by then stays unchecked (status `na`) until the next refresh. It does not run again when a request is replayed for an `Idempotency-Key`. The refresh endpoints themselves have no overall limit.
+- A refresh answers with counts: `checked`, `notFound` and `unavailable` are numbers of dependencies; `advisories` is the advisories now known across the checked dependencies that count, so one a Not affected mark applies to ([129]) is left out, as it is from status, score and notices.
 - Each dependency stores `latestVersion`, `advisories`, `checkedAt` and `checkError`. One package failing never fails the refresh: `not_found` (not on the public registry: private, misspelt, or not an npm package), `unavailable` (a source gave no usable answer; the previous result is kept), `invalid_version` (the tracked version is a range or tag, so advisories cannot be checked).
 - `checkedAt` is set only when the registry and OSV have both answered for the dependency's current name and version. It is `null` for a dependency not checked yet, one whose first check failed, one the registry does not know, and one whose version is a range. A later failed check keeps the earlier `checkedAt` and results, and adds `checkError: "unavailable"`.
 - Changing a dependency's name or version (by `PATCH` or by an import) clears its advisories, `checkedAt` and `checkError`; a rename also clears `latestVersion`, unless the same request sends a new one. A check that was in flight for the old name or version is discarded.

@@ -1559,6 +1559,7 @@ export const API_QUERY = {
 /** Postgres error codes the services translate into user errors. */
 export const PG_ERROR_CODE = {
   uniqueViolation: '23505',
+  checkViolation: '23514',
 } as const;
 
 /** HTTP headers the API reads. */

@@ -6,7 +6,7 @@ import {appDependencies, dependencyNotAffected} from '@/lib/db/schema';
 import type {Actor} from './actor';
 import {lockActiveApp} from './app-scope';
 import {findAdvisory, isNotAffected, loadDependencies, type DependencyRecord, type FoundAdvisory} from './dependency-advisories';
-import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
+import {isCheckViolation, isUniqueViolation, NotFoundError, ValidationError} from './errors';
 import {recordAppEvent} from './notice-actions';
 import {requiredText} from './validation';
 
@@ -22,6 +22,7 @@ export type NotAffectedInput = {advisoryId?: unknown; reason?: unknown};
 
 const NOT_ON_PACKAGE = 'That advisory is not on this package';
 const REASON_FIELD = 'reason';
+const REASON_LENGTH = `The reason must be ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters: say why this version is not affected`;
 
 /** Marks the advisory Not affected for the version in use now, with the person's reason. */
 export async function markNotAffected(
@@ -48,9 +49,11 @@ export async function markNotAffected(
         appId: dependency.appId,
         dependencyId: dependency.id,
         advisoryId: advisory.id,
+        packageName: dependency.name,
         version: dependency.currentVersion,
         reason,
         decidedByUserId: userId,
+        decidedByName: actor.name,
         decidedAt: new Date(),
       });
       await recordAppEvent(tx, workspaceId, dependency.appId, {
@@ -58,12 +61,15 @@ export async function markNotAffected(
         actor,
         fromValue: null,
         toValue: advisory.id,
-        note: `Not affected on ${dependency.name} ${dependency.currentVersion} (${REASON_FIELD} recorded)`,
+        note: `${dependency.name} ${dependency.currentVersion} (${REASON_FIELD} recorded)`,
       });
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new ValidationError('That advisory is already marked Not affected on this version');
+    }
+    if (isCheckViolation(error)) {
+      throw new ValidationError(REASON_LENGTH);
     }
     throw error;
   }
@@ -96,16 +102,20 @@ export async function withdrawNotAffected(
       actor,
       fromValue: advisory.id,
       toValue: null,
-      note: `Not affected withdrawn on ${dependency.name} ${dependency.currentVersion}`,
+      note: `${dependency.name} ${dependency.currentVersion}`,
     });
   });
 }
 
-/** The reason, trimmed: required, and long enough to say why. */
+/**
+ * The reason, trimmed: required, and long enough to say why. Counted in whole characters (an emoji is one), as the
+ * database's check counts them, never in UTF-16 units.
+ */
 export function notAffectedReason(value: unknown): string {
   const reason = requiredText(value, REASON_FIELD);
-  if (reason.length < NOT_AFFECTED_REASON_MIN_LENGTH || reason.length > NOT_AFFECTED_REASON_MAX_LENGTH) {
-    throw new ValidationError(`The reason must be ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters: say why this version is not affected`);
+  const characters = [...reason].length;
+  if (characters < NOT_AFFECTED_REASON_MIN_LENGTH || characters > NOT_AFFECTED_REASON_MAX_LENGTH) {
+    throw new ValidationError(REASON_LENGTH);
   }
   return reason;
 }

@@ -11,7 +11,6 @@ import {
   NOTICE_CATEGORY,
   OPEN_MATCH_STATUSES,
   PACKAGE_STATE,
-  REMOVED_PERSON_NAME,
   SOURCE_PROVIDER,
   type HealthStatus,
   type PackageState,
@@ -197,19 +196,26 @@ export function markableAdvisories(dependency: Pick<Dependency, 'advisories'>): 
   return worstAdvisoriesFirst(countingAdvisories(dependency));
 }
 
+/** [129] A Not affected reason's length as the server counts it: trimmed, in whole characters (an emoji is one). */
+export function reasonLength(reason: string): number {
+  return [...reason.trim()].length;
+}
+
 export type NotAffectedNote = {advisory: Advisory; record: NotAffected; text: string};
 
 /**
- * [129] Each Not affected record on a package, as its Status cell reads it: one in force gives the advisory, the reason,
- * who and when; one recorded for another version has lapsed, and the advisory counts again.
+ * [129] Each Not affected record on a package, as its Status cell reads it: one in force gives the advisory, who and when,
+ * then the reason (so a clamped line never hides who and when); one recorded for another version or another package name
+ * has lapsed, and the advisory counts again.
  */
-export function notAffectedNotes(dependency: Pick<Dependency, 'advisories'>): NotAffectedNote[] {
+export function notAffectedNotes(dependency: Pick<Dependency, 'name' | 'advisories'>): NotAffectedNote[] {
   return dependency.advisories.flatMap((advisory) => {
     const record = advisory.notAffected;
     if (!record) return [];
+    const changed = record.packageName === dependency.name ? 'version changed' : 'package changed';
     const text = record.isApplying
-      ? `${advisory.id}: ${record.reason} (${record.decidedBy ?? REMOVED_PERSON_NAME}, ${formatDate(record.decidedAt)})`
-      : `${advisory.id}: marked Not affected on ${record.version}, lapsed: version changed`;
+      ? `${advisory.id}: ${record.decidedBy}, ${formatDate(record.decidedAt)}: ${record.reason}`
+      : `${advisory.id}: marked Not affected on ${record.packageName} ${record.version}, lapsed: ${changed}`;
     return [{advisory, record, text}];
   });
 }

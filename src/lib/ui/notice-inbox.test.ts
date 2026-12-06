@@ -181,7 +181,7 @@ describe('notice inbox', () => {
       'Upgrade left-pad on Alpha to a version without GHSA-1, mark it Not affected if your version is fixed outside the registry, or record why the risk is accepted.',
     );
     // Already marked, recorded by hand (not found), on another package, or not an advisory: nothing to offer.
-    const marked = {...found, notAffected: {id: 'n1', advisoryId: found.id, version: '1.0.0', reason: 'Patched build from the vendor.', decidedBy: 'Morgan Admin', decidedByUserId: 'u1', decidedAt: '2026-11-28T09:00:00Z', isApplying: true}};
+    const marked = {...found, notAffected: {id: 'n1', advisoryId: found.id, packageName: 'left-pad', version: '1.0.0', reason: 'Patched build from the vendor.', decidedBy: 'Morgan Admin', decidedByUserId: 'u1', decidedAt: '2026-11-28T09:00:00Z', isApplying: true}};
     expect(notAffectedChoice(row, [{...leftPad, advisories: [marked]}])).toBeNull();
     expect(notAffectedChoice(row, [{...leftPad, advisories: []}])).toBeNull();
     expect(notAffectedChoice(row, [{...leftPad, name: 'right-pad'}])).toBeNull();

@@ -977,10 +977,11 @@ export const dependencyAdvisoryAliases = pgTable(
 );
 
 /**
- * [129] A person's record that one advisory monitoring found does not affect one version of a package: why, who (a user
- * reference, the name read when shown) and when. It applies while it is not withdrawn and the package's version in use
- * is still `version`; while it applies the advisory counts nowhere (status, score, notices). A version change lapses it;
- * withdrawing it keeps the row as history.
+ * [129] A person's record that one advisory monitoring found does not affect one version of a package: why, who and when.
+ * Who is the signed-in user's id, with their name copied beside it as the CIMA records do ([94]), so personal-data removal
+ * ([41]) can make it read "Removed person". It applies while it is not withdrawn and the package in use is still
+ * `packageName` at `version`; while it applies the advisory counts nowhere (status, score, notices). A rename or a version
+ * change lapses it; withdrawing it keeps the row as history.
  */
 export const dependencyNotAffected = pgTable(
   'dependency_not_affected',
@@ -991,10 +992,12 @@ export const dependencyNotAffected = pgTable(
     dependencyId: uuid('dependency_id').notNull(),
     /** The advisory's id as monitoring found it, such as GHSA-xxxx-xxxx-xxxx. */
     advisoryId: text('advisory_id').notNull(),
-    /** The package version in use when it was recorded. */
+    /** The package's name and version in use when it was recorded: it covers that package at that version only. */
+    packageName: text('package_name').notNull(),
     version: text('version').notNull(),
     reason: text('reason').notNull(),
     decidedByUserId: uuid('decided_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    decidedByName: text('decided_by_name').notNull(),
     decidedAt: timestamp('decided_at', {withTimezone: true}).notNull(),
     withdrawnByUserId: uuid('withdrawn_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     withdrawnAt: timestamp('withdrawn_at', {withTimezone: true}),
@@ -1012,8 +1015,8 @@ export const dependencyNotAffected = pgTable(
       columns: [t.dependencyId, t.workspaceId],
       foreignColumns: [appDependencies.id, appDependencies.workspaceId],
     }).onDelete('cascade'),
-    // One record in force per advisory and version; also serves "a dependency's records in force".
-    uniqueIndex('dependency_not_affected_active_unique').on(t.dependencyId, t.advisoryId, t.version).where(sql`${t.withdrawnAt} is null`),
+    // One record in force per advisory, package name and version; also serves "a dependency's records in force".
+    uniqueIndex('dependency_not_affected_active_unique').on(t.dependencyId, t.advisoryId, t.packageName, t.version).where(sql`${t.withdrawnAt} is null`),
     check(
       'dependency_not_affected_reason_length',
       sql`char_length(${t.reason}) between ${sql.raw(String(NOT_AFFECTED_REASON_MIN_LENGTH))} and ${sql.raw(String(NOT_AFFECTED_REASON_MAX_LENGTH))}`,

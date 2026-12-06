@@ -847,7 +847,7 @@ const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
   unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
-  advisories: {...count, description: 'Advisories now known across the checked dependencies'},
+  advisories: {...count, description: 'Advisories now known across the checked dependencies that count: one a Not affected mark applies to is left out'},
 };
 
 const hostingFields = {
@@ -1016,14 +1016,16 @@ const schemas = {
   NotAffected: strict({
     id,
     advisoryId: {...text, description: 'The advisory id as monitoring found it'},
+    packageName: {...text, description: 'The package name in use when it was recorded'},
     version: {...text, description: 'The package version in use when it was recorded'},
     reason: text,
-    decidedBy: {...nullable('string'), description: "Who recorded it, named as their account reads now; null once that account is gone"},
+    decidedBy: {...text, description: 'Who recorded it, as named then; "Removed person" once their personal data is removed'},
     decidedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Their user id; null once that account is gone'},
     decidedAt: timestamp,
     isApplying: {
       type: 'boolean',
-      description: 'true while the version in use is still `version`: the advisory then counts nowhere (status, score, notices). false once the version changed (lapsed): it counts again if it still applies',
+      description:
+        'true while the package in use is still `packageName` at `version`: the advisory then counts nowhere (status, score, notices). false once the name or version changed (lapsed): it counts again if it still applies',
     },
   }),
   Deduction: strict({

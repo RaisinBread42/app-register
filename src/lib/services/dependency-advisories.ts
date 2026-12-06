@@ -2,7 +2,7 @@ import {and, asc, desc, eq, isNull, type SQL} from 'drizzle-orm';
 import {ADVISORY_SEVERITY, ADVISORY_SOURCE, type AdvisorySource} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, dependencyAdvisories, dependencyAdvisoryAliases, dependencyNotAffected, users, type AppDependencyRow} from '@/lib/db/schema';
+import {appDependencies, dependencyAdvisories, dependencyAdvisoryAliases, dependencyNotAffected, type AppDependencyRow} from '@/lib/db/schema';
 import {advisoryUrl, type Advisory} from './advisories';
 
 /**
@@ -11,16 +11,17 @@ import {advisoryUrl, type Advisory} from './advisories';
  */
 
 /**
- * [129] A person's record that an advisory does not affect one version of the package: why, who (named when read, so
- * personal-data removal holds) and when. It applies while the package's version in use is still `version`; after a
- * version change it has lapsed, and applies again only if that version comes back.
+ * [129] A person's record that an advisory does not affect one version of the package: why, who (their name as recorded,
+ * which personal-data removal replaces) and when. It applies while the package in use is still `packageName` at
+ * `version`; after a rename or a version change it has lapsed, and applies again only if that name and version come back.
  */
 export type NotAffectedRecord = {
   id: string;
   advisoryId: string;
+  packageName: string;
   version: string;
   reason: string;
-  decidedBy: string | null;
+  decidedBy: string;
   decidedByUserId: string | null;
   decidedAt: Date;
   isApplying: boolean;
@@ -52,7 +53,7 @@ export async function loadDependencies(db: AppDatabase, where: SQL | undefined):
   return rows.map((row) => {
     const {vulnerabilities, advisories} = known.get(row.id) ?? {vulnerabilities: [], advisories: []};
     const onRow = records.get(row.id) ?? [];
-    return {...row, vulnerabilities, advisories: advisories.map((advisory) => ({...advisory, notAffected: recordOn(advisory, onRow, row.currentVersion)}))};
+    return {...row, vulnerabilities, advisories: advisories.map((advisory) => ({...advisory, notAffected: recordOn(advisory, onRow, row)}))};
   });
 }
 
@@ -80,27 +81,28 @@ export function findAdvisory(dependency: KnownAdvisories, id: string): FoundAdvi
 type StoredRecord = Omit<NotAffectedRecord, 'isApplying'>;
 type StoredAdvisories = {vulnerabilities: string[]; advisories: Advisory[]};
 
-/** [129] The record on one advisory: the one for the version in use, else the latest lapsed one; null when there is none. */
-function recordOn(advisory: Advisory, records: StoredRecord[], currentVersion: string): NotAffectedRecord | null {
+/** [129] The record on one advisory: the one for the package and version in use, else the latest lapsed one; null when there is none. */
+function recordOn(advisory: Advisory, records: StoredRecord[], inUse: Pick<AppDependencyRow, 'name' | 'currentVersion'>): NotAffectedRecord | null {
   const ids = new Set([advisory.id, ...advisory.aliases].map((id) => id.toUpperCase()));
   const onAdvisory = records.filter((record) => ids.has(record.advisoryId.toUpperCase()));
-  const record = onAdvisory.find((candidate) => candidate.version === currentVersion) ?? onAdvisory[0];
-  return record ? {...record, isApplying: record.version === currentVersion} : null;
+  const applies = (record: StoredRecord) => record.packageName === inUse.name && record.version === inUse.currentVersion;
+  const record = onAdvisory.find(applies) ?? onAdvisory[0];
+  return record ? {...record, isApplying: applies(record)} : null;
 }
 
 /** [129] The Not affected records not withdrawn on the dependencies matching `where`, by dependency id, latest first. */
 async function notAffectedByDependency(db: AppDatabase, where: SQL | undefined): Promise<Map<string, StoredRecord[]>> {
   const rows = await db
-    .select({record: dependencyNotAffected, decidedBy: users.name})
+    .select({record: dependencyNotAffected})
     .from(dependencyNotAffected)
     .innerJoin(appDependencies, eq(appDependencies.id, dependencyNotAffected.dependencyId))
-    .leftJoin(users, eq(users.id, dependencyNotAffected.decidedByUserId))
     .where(and(where, isNull(dependencyNotAffected.withdrawnAt)))
     .orderBy(desc(dependencyNotAffected.decidedAt), desc(dependencyNotAffected.id));
   const byDependency = new Map<string, StoredRecord[]>();
-  for (const {record, decidedBy} of rows) {
-    const {id, advisoryId, version, reason, decidedByUserId, decidedAt} = record;
-    byDependency.set(record.dependencyId, [...(byDependency.get(record.dependencyId) ?? []), {id, advisoryId, version, reason, decidedBy, decidedByUserId, decidedAt}]);
+  for (const {record} of rows) {
+    const {id, advisoryId, packageName, version, reason, decidedByName, decidedByUserId, decidedAt} = record;
+    const stored = {id, advisoryId, packageName, version, reason, decidedBy: decidedByName, decidedByUserId, decidedAt};
+    byDependency.set(record.dependencyId, [...(byDependency.get(record.dependencyId) ?? []), stored]);
   }
   return byDependency;
 }

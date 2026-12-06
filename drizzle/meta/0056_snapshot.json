@@ -1,5 +1,5 @@
 {
-  "id": "83cdfa2b-d680-4b70-a2ee-28c78917a783",
+  "id": "6d234228-ff30-434a-828a-1f1ab60ba85f",
   "prevId": "2e8708fa-1c94-43cb-b555-ca0e9766079e",
   "version": "7",
   "dialect": "postgresql",
@@ -10505,6 +10505,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "package_name": {
+          "name": "package_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "version": {
           "name": "version",
           "type": "text",
@@ -10522,6 +10528,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "decided_by_name": {
+          "name": "decided_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         },
         "decided_at": {
           "name": "decided_at",
@@ -10561,6 +10573,12 @@
             },
             {
               "expression": "advisory_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "package_name",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

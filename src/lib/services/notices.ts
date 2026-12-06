@@ -410,7 +410,7 @@ export async function syncAppNotices(
       const notice = closed.find((candidate) => candidate.id === row.noticeId);
       // [129] Why it closed, not why it opened; a notice other than a package's keeps its reason as before.
       const why = notice ? closingReason(app.name, row.component, notice, dependencies) : null;
-      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.decidedByUserId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
+      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.notAffectedId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
     await markResolvedUpstream(tx, workspaceId, [...new Set(resolved.map((row) => row.noticeId))], now);
@@ -420,31 +420,31 @@ export async function syncAppNotices(
 
 /**
  * [129] Why a sync closed an app's match on a package's advisory, for its history: the package is gone, a person marked the
- * advisory Not affected for the version in use (who did it is a user id, `decidedByUserId`, named when the history is
- * read; the reason's words are never copied), or the version in use is one the source does not list. Null for any other
- * notice, which keeps the reason it matched on.
+ * advisory Not affected for the version in use (the mark is named by its id, `notAffectedId`, and who made it is read
+ * from the mark when the history is read, so personal-data removal holds; the reason's words are never copied), or the
+ * version in use is one the source does not list. Null for any other notice, which keeps the reason it matched on.
  */
 function closingReason(
   appName: string,
   component: string,
   notice: {category: string; source: string; sourceName: string; externalId: string | null},
   dependencies: DependencyRecord[],
-): {note: string; decidedByUserId: string | null} | null {
+): {note: string; notAffectedId: string | null} | null {
   if (notice.category !== NOTICE_CATEGORY.security) {
     return null;
   }
   const dependency = dependencies.find((row) => row.name.toLowerCase() === component.toLowerCase());
   if (!dependency) {
-    return {note: `${appName} no longer uses ${component}`, decidedByUserId: null};
+    return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
   }
   const record = notice.externalId ? findAdvisory(dependency, notice.externalId)?.notAffected : null;
   if (record?.isApplying) {
-    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${record.decidedAt.toISOString().slice(0, 10)}`, decidedByUserId: record.decidedByUserId};
+    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${record.decidedAt.toISOString().slice(0, 10)}`, notAffectedId: record.id};
   }
   if (notice.source === NOTICE_SOURCE.manual) {
-    return {note: `${appName}'s ${component} ${dependency.currentVersion} no longer lists ${notice.externalId}`, decidedByUserId: null};
+    return {note: `${appName}'s ${component} ${dependency.currentVersion} no longer lists ${notice.externalId}`, notAffectedId: null};
   }
-  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, which ${notice.sourceName} does not list as affected`, decidedByUserId: null};
+  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, which ${notice.sourceName} does not list as affected`, notAffectedId: null};
 }
 
 /**

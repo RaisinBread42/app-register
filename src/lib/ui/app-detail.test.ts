@@ -12,7 +12,7 @@ import {
   type MatchStatus,
   type NoticeCategory,
 } from '@/lib/constants';
-import type {AppDetail, Dependency, Repository} from './api-client';
+import type {AppDetail, Dependency, NotAffected, Repository} from './api-client';
 import {
   attentionMeta,
   checkedAgo,
@@ -22,9 +22,11 @@ import {
   environmentsLine,
   firstToFix,
   isPackageAtRisk,
+  notAffectedNotes,
   packageFixRows,
   packageState,
   packagesLine,
+  reasonLength,
   repositoryLabel,
   riskiestPackagesFirst,
   runsOn,
@@ -140,5 +142,37 @@ describe('[77] the Dependencies tab', () => {
     const repository = {manifestFile: 'package-lock.json', syncedAt: TWO_DAYS_AGO} as Repository;
     expect(packagesLine([xlsx, next, react], repository, NOW)).toBe('3 packages from package-lock.json · read 2 days ago · checked 4 min ago');
     expect(packagesLine([dependency('react', {checkedAt: null})], null, NOW)).toBe('1 package · not checked yet');
+  });
+});
+
+describe('[129] a Not affected mark on the Dependencies tab', () => {
+  const mark = (extra: Partial<NotAffected> = {}): NotAffected => ({
+    id: 'n1',
+    advisoryId: 'GHSA-4r6h',
+    packageName: 'xlsx',
+    version: '0.20.3',
+    reason: 'SheetJS ships the fix from its own site.',
+    decidedBy: 'Morgan Admin',
+    decidedByUserId: 'u1',
+    decidedAt: '2026-12-06T09:00:00Z',
+    isApplying: true,
+    ...extra,
+  });
+  const marked = (record: NotAffected, extra: Partial<Dependency> = {}) =>
+    dependency('xlsx', {currentVersion: '0.20.3', advisories: [{...advisory('GHSA-4r6h', ADVISORY_SEVERITY.high), notAffected: record}], ...extra});
+
+  it('the Status cell names who and when before the reason, so a clamped line never hides them', () => {
+    const long = 'x'.repeat(1000);
+    expect(notAffectedNotes(marked(mark({reason: long}))).map((note) => note.text)).toEqual([`GHSA-4r6h: Morgan Admin, 6 Dec 2026: ${long}`]);
+  });
+
+  it('a lapsed mark says whether the version or the package changed', () => {
+    expect(notAffectedNotes(marked(mark({isApplying: false}), {currentVersion: '0.20.4'}))[0].text).toBe('GHSA-4r6h: marked Not affected on xlsx 0.20.3, lapsed: version changed');
+    expect(notAffectedNotes(marked(mark({isApplying: false}), {name: '@vendor/xlsx'}))[0].text).toBe('GHSA-4r6h: marked Not affected on xlsx 0.20.3, lapsed: package changed');
+  });
+
+  it('the dialog counts the reason in whole characters, trimmed, as the server does', () => {
+    expect(reasonLength('  Fixed 👍👍  ')).toBe(8);
+    expect(reasonLength('🔒'.repeat(1000))).toBe(1000);
   });
 });
