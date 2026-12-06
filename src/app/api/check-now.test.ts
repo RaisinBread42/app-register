@@ -1,13 +1,17 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_KIND, CHANGE_KIND, CHECK_READ_STATUS, GITHUB_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_KIND, CHANGE_KIND, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApiKey} from '@/lib/services/api-keys';
-import {fakeRegistry, type FakeAdvisory} from '@/lib/services/test/fake-registry';
+import {checkNow as checkNowService} from '@/lib/services/check-now';
+import {checkDeployedVersions, receiveDeployReport} from '@/lib/services/deploy-reports';
+import {fakeRegistry, type FakeAdvisory, type FakeRegistry} from '@/lib/services/test/fake-registry';
+import type {DependencyCheck} from '@/lib/ui/api-client';
+import {checkResultView} from '@/lib/ui/dependency-check';
 
 let t: TestDb;
 
@@ -39,15 +43,18 @@ const lockfile = (versions: Record<string, string>) =>
 /** What the fake GitHub holds: one file at the root, or GitHub refusing the token. */
 type Repo = {lock?: string; packageJson?: string; status?: number};
 
-function fakeOutside(repo: Repo) {
+/** `duringRead`: something else that happens while GitHub is being read (another writer, the clock running on). */
+function fakeOutside(repo: Repo, registryOverrides: Partial<FakeRegistry> = {}, duringRead?: (url: string) => Promise<void>) {
   const registry = fakeRegistry({
     latest: {'left-pad': '1.3.0', 'quill-forms': '5.0.2', react: '19.2.0'},
     advisories: {'left-pad@1.1.0': [LEFT_PAD_ADVISORY], 'quill-forms@3.9.0': [QUILL_ADVISORY]},
+    ...registryOverrides,
   });
   const urls: string[] = [];
-  const send = vi.fn(async (input: string | URL, init?: RequestInit) => {
+  const send = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
+    if (url.startsWith(GITHUB_API_URL) && duringRead) await duringRead(url);
     if (url.startsWith(GITHUB_API_URL) && repo.status) return Response.json({message: 'Bad credentials'}, {status: repo.status});
     if (url === REPO) return Response.json({default_branch: 'main', pushed_at: '2026-12-05T10:00:00Z', archived: false});
     if (url === `${REPO}/contents/package-lock.json?ref=main` && repo.lock) return new Response(repo.lock);
@@ -57,6 +64,9 @@ function fakeOutside(repo: Repo) {
   });
   return {send, urls};
 }
+
+/** The answer as the tab receives it (dates as strings). */
+const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as DependencyCheck;
 
 describe('[131] Check now reads the repository, then says what was resolved and what is left', () => {
   let key: string;
@@ -76,6 +86,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   const newApp = async (name: string) => {
@@ -137,13 +148,19 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     ]);
     expect(body.resolved).toEqual([expect.objectContaining({component: 'left-pad', externalId: LEFT_PAD_ADVISORY.id, severity: 'high'})]);
     expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
-    expect(body.storedVersions).toEqual([]);
+    expect(body).toMatchObject({notChecked: 0, isNoticesUpdated: true, notApplied: [], productionDeploy: null, storedVersions: []});
   }, 60_000);
 
-  it('AC4: with no repository linked, it checks the stored versions and says where they came from and when', async () => {
+  it('AC4: with no repository linked, it checks the stored versions and says where each came from by its latest recorded change, and when', async () => {
     const appId = await newApp('Harbour Bookings');
-    await api('POST', `/api/apps/${appId}/dependencies/import`, lockfile({'left-pad': '1.1.0'}));
-    await api('POST', `/api/apps/${appId}/dependencies`, {name: 'quill-forms', currentVersion: '3.9.0'});
+    const deployedAt = new Date('2026-09-01T09:00:00Z');
+    const deployed = [
+      {ecosystem: 'npm', name: 'left-pad', version: '1.1.0'},
+      {ecosystem: 'npm', name: 'react', version: '19.2.0'},
+    ];
+    await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: 'build-1', commit: 'abc1234', packages: deployed}, {now: deployedAt});
+    // Later a file sent to the import API moves left-pad and adds quill-forms: neither is recorded as a fact.
+    await api('POST', `/api/apps/${appId}/dependencies/import`, lockfile({'left-pad': '1.3.0', 'quill-forms': '3.9.0', react: '19.2.0'}));
     const outside = repositoryNowHas({});
 
     const {body} = await checkNow(appId);
@@ -152,10 +169,10 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect(body.read).toMatchObject({status: CHECK_READ_STATUS.notLinked, repository: null});
     expect(body.changes).toEqual([]);
     expect(body.storedVersions).toEqual([
-      {origin: STORED_VERSIONS_ORIGIN.import, packages: 1, at: expect.any(String)},
-      {origin: STORED_VERSIONS_ORIGIN.manual, packages: 1, at: expect.any(String)},
+      {origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 1, at: deployedAt.toISOString()},
+      {origin: STORED_VERSIONS_ORIGIN.unknown, packages: 2, at: null},
     ]);
-    expect(body.stillOpen.map((open: {name: string}) => open.name)).toEqual(['left-pad', 'quill-forms']);
+    expect(body.stillOpen.map((open: {name: string}) => open.name)).toEqual(['quill-forms']);
   }, 60_000);
 
   it('AC5: when the read fails it says why, checks the last good read versions and names that read date, never as current', async () => {
@@ -169,7 +186,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect(body.read.error).toMatch(/token/i);
     expect(body.changes).toEqual([]);
     expect(outside.urls.some((url) => url.startsWith('https://registry.npmjs.org/left-pad'))).toBe(true);
-    expect(body.storedVersions).toEqual([{origin: STORED_VERSIONS_ORIGIN.import, packages: 2, at: expect.any(String)}]);
+    expect(body.storedVersions).toEqual([{origin: STORED_VERSIONS_ORIGIN.repository, packages: 2, at: before.syncedAt!.toISOString()}]);
     expect(body.stillOpen).toHaveLength(2);
   }, 60_000);
 
@@ -225,6 +242,107 @@ describe('[131] Check now reads the repository, then says what was resolved and 
 
     expect(body.resolved).toEqual([expect.objectContaining({component: 'react', externalId: 'CVE-2026-0131'})]);
     expect(body.stillOpen).toEqual([]);
+  }, 60_000);
+
+  it('a snooze whose date has come counts as still open, as the notice inbox reads it; one still in force does not', async () => {
+    const appId = await linkedApp();
+    await t.client.query(`update app_notice_matches set status = 'snoozed', snoozed_until = current_date - 1 where app_id = $1 and component = 'quill-forms'`, [appId]);
+    await t.client.query(`update app_notice_matches set status = 'snoozed', snoozed_until = current_date + 1 where app_id = $1 and component = 'left-pad'`, [appId]);
+
+    const {body} = await checkNow(appId);
+
+    expect(body.stillOpen.map((open: {name: string}) => open.name)).toEqual(['quill-forms']);
+  }, 60_000);
+
+  it('when the notices cannot be updated, the answer says so and never says there is nothing to do', async () => {
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0'})});
+    const appId = await linkedApp();
+    await t.client.exec(`
+      create function notices_down() returns trigger language plpgsql as $$ begin raise exception 'notices down'; end $$;
+      create trigger notices_down before insert on app_notice_matches for each row execute function notices_down();
+    `);
+    repositoryNowHas({lock: lockfile({'left-pad': '1.1.0'})});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const {body} = await checkNow(appId);
+
+    expect(body).toMatchObject({isNoticesUpdated: false, stillOpen: [], refresh: {advisories: 1}});
+    const view = checkResultView(body);
+    expect(view).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+    expect(view.sections.find((section) => section.heading === 'Not known')?.lines.join(' ')).toMatch(/notices could not be updated/);
+  }, 60_000);
+
+  it('only what this read changed is its change: a deploy report that lands during the read is not counted, nor what it resolved', async () => {
+    const appId = await linkedApp();
+    let isDeployed = false;
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.1.0', 'quill-forms': '3.9.0'})}, {}, async () => {
+      if (!isDeployed) {
+        isDeployed = true;
+        const packages = [
+          {ecosystem: 'npm', name: 'left-pad', version: '1.1.0'},
+          {ecosystem: 'npm', name: 'quill-forms', version: '5.0.2'},
+        ];
+        // As the deploy report route does: the report, then its own check of what it deployed.
+        const {report} = await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: 'build-77', commit: 'def5678', packages});
+        await checkDeployedVersions(t.db, t.workspaceId, report.id);
+      }
+    });
+    vi.stubGlobal('fetch', outside.send);
+
+    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+
+    expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.read, file: 'package-lock.json'});
+    expect(answer.changes).toEqual([]);
+    expect(answer.resolved.map((notice) => notice.component)).not.toContain('quill-forms');
+  }, 60_000);
+
+  it('while production deploys say what runs, the read changes no version and the answer names the deploy and what the read found', async () => {
+    const appId = await linkedApp();
+    const packages = [
+      {ecosystem: 'npm', name: 'left-pad', version: '1.1.0'},
+      {ecosystem: 'npm', name: 'quill-forms', version: '5.0.2'},
+    ];
+    await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: 'build-9', commit: 'abc1234', packages});
+    repositoryNowHas({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '5.0.2'})});
+
+    const {body} = await checkNow(appId);
+
+    expect(body).toMatchObject({read: {status: CHECK_READ_STATUS.read}, changes: [], productionDeploy: {buildId: 'build-9'}});
+    expect(body.notApplied).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
+    expect(body.storedVersions.map((stored: {origin: string}) => stored.origin)).toEqual([STORED_VERSIONS_ORIGIN.deployReport, STORED_VERSIONS_ORIGIN.repository]);
+    expect(checkResultView(body).sections[0].lines[1]).toMatch(/^Versions come from production deploys \(latest build build-9, .+\)\. The repository read found these differences, which will show once deployed:$/);
+  }, 60_000);
+
+  it('a repository unlinked while it is being read keeps its name in the answer, which says the link changed during the check', async () => {
+    const appId = await linkedApp();
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0'})}, {}, async () => {
+      await t.db.delete(appRepositories).where(eq(appRepositories.appId, appId));
+    });
+    vi.stubGlobal('fetch', outside.send);
+
+    const answer = await checkNowService(t.db, t.workspaceId, appId, outside.send);
+
+    expect(answer.read).toMatchObject({status: CHECK_READ_STATUS.failed, provider: 'github', repository: 'octo-org/portal'});
+    expect(answer.read.error).toMatch(/link changed during the check/);
+    expect(answer.changes).toEqual([]);
+  }, 60_000);
+
+  it('a read that uses up the time still answers: what it changed is reported, and the packages it left no time to check are counted', async () => {
+    const appId = await linkedApp();
+    const realNow = Date.now.bind(Date);
+    const outside = fakeOutside({lock: lockfile({'left-pad': '1.3.0', 'quill-forms': '3.9.0'})}, {}, async (url) => {
+      if (url.includes('/contents/')) {
+        vi.spyOn(Date, 'now').mockImplementation(() => realNow() + CHECK_NOW_DEADLINE_MS + 1);
+      }
+    });
+    vi.stubGlobal('fetch', outside.send);
+
+    const answer = asJson(await checkNowService(t.db, t.workspaceId, appId, outside.send));
+
+    expect(answer.changes).toEqual([{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}]);
+    expect(answer).toMatchObject({notChecked: 2, isNoticesUpdated: false, refresh: {checked: 0}});
+    expect(outside.urls.filter((url) => !url.startsWith(GITHUB_API_URL))).toEqual([]);
+    expect(checkResultView(answer).sections.find((section) => section.heading === 'Not known')?.lines[0]).toBe('2 packages not checked: Check now ran out of time. Check now again to check them.');
   }, 60_000);
 
   it('security: another workspace cannot check, read or learn about this app, and a key limited to dependencies is refused', async () => {

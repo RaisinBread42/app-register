@@ -1,15 +1,16 @@
 import {CHANGE_KIND, CHECK_READ_STATUS, STORED_VERSIONS_ORIGIN, SYNC_SOURCE_LABEL, SYNC_SOURCE_OF_PROVIDER, type StoredVersionsOrigin} from '@/lib/constants';
-import type {DependencyCheck} from './api-client';
+import type {CheckNowChange, DependencyCheck} from './api-client';
 import {formatDate} from './register-view';
 
 /**
  * [131] What the Dependencies tab says after Check now, from that request's own answer: what was read, what changed,
- * what it resolved and what is still open, or that there is nothing to do. Display only; the API worked it out.
+ * what it resolved and what is still open, what it could not find out, or that there is nothing to do. Display only;
+ * the API worked it out.
  */
 
 export type CheckSection = {heading: string; lines: string[]};
 
-/** The banner's colour: green only when a package file was read, every package was checked and nothing is open. */
+/** The banner's colour: green only when a package file was read, the answer is complete and nothing is open. */
 const CHECK_TONE = {clear: 'success', attention: 'warning'} as const;
 
 export type CheckResultView = {
@@ -26,45 +27,48 @@ export const CHECK_LINES_SHOWN = 8;
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 const STORED_ORIGIN_LABEL: Record<StoredVersionsOrigin, (packages: number) => string> = {
-  [STORED_VERSIONS_ORIGIN.deployReport]: (packages) => `${plural(packages, 'package')} from deploy reports`,
-  [STORED_VERSIONS_ORIGIN.import]: (packages) => `${plural(packages, 'package')} imported from a package file or an earlier repository read`,
-  [STORED_VERSIONS_ORIGIN.manual]: (packages) => `${plural(packages, 'package')} entered by hand`,
-};
-
-const STORED_ORIGIN_WHEN: Record<StoredVersionsOrigin, string> = {
-  [STORED_VERSIONS_ORIGIN.deployReport]: 'latest report',
-  [STORED_VERSIONS_ORIGIN.import]: 'newest added',
-  [STORED_VERSIONS_ORIGIN.manual]: 'newest added',
+  [STORED_VERSIONS_ORIGIN.deployReport]: (packages) => `${plural(packages, 'package')} from production deploy reports`,
+  [STORED_VERSIONS_ORIGIN.repository]: (packages) => `${plural(packages, 'package')} from repository reads`,
+  [STORED_VERSIONS_ORIGIN.unknown]: (packages) => `${plural(packages, 'package')} entered by hand or imported from a file: the register does not record which, or when`,
 };
 
 function capped(lines: string[]): string[] {
   return lines.length > CHECK_LINES_SHOWN ? [...lines.slice(0, CHECK_LINES_SHOWN), `and ${lines.length - CHECK_LINES_SHOWN} more`] : lines;
 }
 
-function whatWasRead({read, storedVersions}: DependencyCheck): string[] {
+function storedLines({storedVersions}: DependencyCheck): string[] {
+  return storedVersions.map(({origin, packages, at}) => `${STORED_ORIGIN_LABEL[origin](packages)}${at ? ` (latest ${formatDate(at)})` : ''}`);
+}
+
+const changeLine = (change: CheckNowChange) =>
+  change.kind === CHANGE_KIND.packageAdded ? `${change.name} ${change.to} added` : change.kind === CHANGE_KIND.packageRemoved ? `${change.name} ${change.from} removed` : `${change.name} ${change.from} → ${change.to}`;
+
+/** While production deploys say what runs, the read only added packages: say so, and what it found that shows once deployed. */
+function deployLines({productionDeploy, notApplied}: DependencyCheck): string[] {
+  if (!productionDeploy) {
+    return [];
+  }
+  const source = `Versions come from production deploys (latest build ${productionDeploy.buildId}, ${formatDate(productionDeploy.receivedAt)}).`;
+  return notApplied.length > 0
+    ? [`${source} The repository read found these differences, which will show once deployed:`, ...capped(notApplied.map(changeLine))]
+    : [`${source} The repository read found no other versions.`];
+}
+
+function whatWasRead(check: DependencyCheck): string[] {
+  const {read} = check;
   const host = read.provider ? SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[read.provider]] : '';
-  const stored = storedVersions.map(({origin, packages, at}) => `${STORED_ORIGIN_LABEL[origin](packages)}${at ? ` (${STORED_ORIGIN_WHEN[origin]} ${formatDate(at)})` : ''}`);
   if (read.status === CHECK_READ_STATUS.read) {
-    return [`${read.file} from ${host} repository ${read.repository}${read.branch ? `, branch ${read.branch}` : ''}`];
+    return [`${read.file} from ${host} repository ${read.repository}${read.branch ? `, branch ${read.branch}` : ''}`, ...deployLines(check), ...storedLines(check)];
   }
   if (read.status === CHECK_READ_STATUS.failed) {
-    const lastGood = read.lastGoodReadAt
-      ? `Checked the versions of the last good read instead, on ${formatDate(read.lastGoodReadAt)}${read.file ? ` (${read.file})` : ''}: they may be out of date.`
-      : 'No read has worked yet: checked the versions stored, which may be out of date.';
-    return [`The read of ${host} repository ${read.repository} failed: ${read.error ?? 'no reason given'}`, lastGood, ...(read.lastGoodReadAt ? [] : stored)];
+    const lastGood = read.lastGoodReadAt ? `The last good read was on ${formatDate(read.lastGoodReadAt)}${read.file ? ` (${read.file})` : ''}.` : 'No read has worked yet.';
+    return [`The read of ${host} repository ${read.repository} failed: ${read.error ?? 'no reason given'}`, `${lastGood} Checked the versions stored instead, which may be out of date:`, ...storedLines(check)];
   }
-  return ['No repository is linked: checked the versions stored, which may be out of date.', ...stored];
+  return ['No repository is linked: checked the versions stored, which may be out of date.', ...storedLines(check)];
 }
 
 function whatChanged({changes}: DependencyCheck): string[] {
-  if (changes.length === 0) {
-    return ['No package changes'];
-  }
-  return capped(
-    changes.map((change) =>
-      change.kind === CHANGE_KIND.packageAdded ? `${change.name} ${change.to} added` : change.kind === CHANGE_KIND.packageRemoved ? `${change.name} ${change.from} removed` : `${change.name} ${change.from} → ${change.to}`,
-    ),
-  );
+  return changes.length === 0 ? ['No package changes'] : capped(changes.map(changeLine));
 }
 
 const noticeName = (notice: {externalId: string | null; title: string}) => notice.externalId ?? notice.title;
@@ -87,29 +91,45 @@ function stillOpenLines({stillOpen}: DependencyCheck): string[] {
   );
 }
 
-function checkNote({refresh}: DependencyCheck): string[] {
-  return refresh.unavailable > 0 ? [`${plural(refresh.unavailable, 'package')} could not be checked: a source did not answer in time. Their last reading is kept.`] : [];
+/** What this check could not find out; empty when its answer is complete. */
+function notKnownLines({refresh, notChecked, isNoticesUpdated}: DependencyCheck): string[] {
+  return [
+    ...(refresh.unavailable > 0 ? [`${plural(refresh.unavailable, 'package')} could not be checked: a source did not answer in time. Their last reading is kept.`] : []),
+    ...(notChecked > 0 ? [`${plural(notChecked, 'package')} not checked: Check now ran out of time. Check now again to check them.`] : []),
+    ...(isNoticesUpdated ? [] : ['The notices could not be updated, so this result is incomplete: what was resolved and what is still open may be out of date.']),
+  ];
 }
 
+function titleOf(check: DependencyCheck, open: number, isComplete: boolean): string {
+  if (check.read.status === CHECK_READ_STATUS.failed) {
+    return 'Checked, but the repository could not be read';
+  }
+  const checked = check.read.status === CHECK_READ_STATUS.read ? 'Checked' : 'Checked the versions stored';
+  return open > 0 ? `${checked}: ${plural(open, 'package')} still at risk` : isComplete ? `${checked}: nothing to do` : `${checked}, but the result is incomplete`;
+}
+
+/**
+ * "Nothing to do" only when nothing is open and the answer is complete: the read worked or no repository is linked (and
+ * the first section says so), every package was checked, and the notices were updated. Otherwise it says what is not known.
+ */
 export function checkResultView(check: DependencyCheck): CheckResultView {
-  const isRead = check.read.status === CHECK_READ_STATUS.read;
   const open = check.stillOpen.length;
-  const title = !isRead
-    ? check.read.status === CHECK_READ_STATUS.failed
-      ? 'Checked, but the repository could not be read'
-      : 'Checked the versions stored'
-    : open > 0
-      ? `Checked: ${plural(open, 'package')} still at risk`
-      : 'Checked: nothing to do';
+  const notKnown = notKnownLines(check);
+  const isComplete = check.read.status !== CHECK_READ_STATUS.failed && notKnown.length === 0;
   const sections: CheckSection[] = [
-    {heading: 'What was read', lines: [...whatWasRead(check), ...checkNote(check)]},
+    {heading: 'What was read', lines: whatWasRead(check)},
     {heading: 'What changed', lines: whatChanged(check)},
     {heading: 'Resolved', lines: check.resolved.length > 0 ? resolvedLines(check) : ['No notice closed this time']},
-    open > 0 ? {heading: 'Still open', lines: stillOpenLines(check)} : {heading: 'Nothing to do', lines: ['No package has an open notice.']},
+    open > 0
+      ? {heading: 'Still open', lines: stillOpenLines(check)}
+      : isComplete
+        ? {heading: 'Nothing to do', lines: ['No package has an open notice.']}
+        : {heading: 'Still open', lines: ['No open notice found, but this result is incomplete.']},
+    ...(notKnown.length > 0 ? [{heading: 'Not known', lines: notKnown}] : []),
   ];
   return {
-    status: isRead && open === 0 && check.refresh.unavailable === 0 ? CHECK_TONE.clear : CHECK_TONE.attention,
-    title,
+    status: check.read.status === CHECK_READ_STATUS.read && isComplete && open === 0 ? CHECK_TONE.clear : CHECK_TONE.attention,
+    title: titleOf(check, open, isComplete),
     sections,
     isOfferingSources: check.read.status === CHECK_READ_STATUS.notLinked,
   };

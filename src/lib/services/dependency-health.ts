@@ -216,8 +216,11 @@ export async function refreshDependencyHealth(
  */
 export const dependencyLastTried = sql`case when ${appDependencies.checkedAt} is null and ${appDependencies.checkError} is null then null else ${appDependencies.updatedAt} end`;
 
-/** What one app's check did, what the sources answered, the notice matches it closed, and [110] how many packages it ran out of time for. */
-type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[]; leftOut: number};
+/**
+ * What one app's check did, what the sources answered, the notice matches it closed ([131] null when the notice sync
+ * failed), and [110] how many packages it ran out of time for.
+ */
+type AppCheck = {summary: RefreshSummary; outcomes: SourceOutcome[]; resolved: ResolvedMatch[] | null; leftOut: number};
 
 /** Checks one app's dependencies and stores the answers; what the run learnt about each source is left to the caller to record. */
 async function checkAppDependencies(db: AppDatabase, workspaceId: string, appId: string, options: RefreshOptions): Promise<AppCheck> {
@@ -306,7 +309,17 @@ export function checkAfterWrite(db: AppDatabase, workspaceId: string, appId: str
 export async function checkAfterDeploy(db: AppDatabase, workspaceId: string, appId: string): Promise<ResolvedMatch[]> {
   const {outcomes, resolved} = await checkAppDependencies(db, workspaceId, appId, {budgetMs: MONITORING_FOLLOW_UP_BUDGET_MS, scoreCause: SCORE_CAUSE.dependencyEdit});
   await recordSourceOutcomes(db, workspaceId, outcomes, new Date());
-  return resolved;
+  return resolved ?? [];
+}
+
+/**
+ * [131] Check now's check, within the time it has left: as `refreshDependencyHealth`, answering the notice matches it
+ * closed (null when the notices could not be updated) and how many packages it ran out of time for.
+ */
+export async function checkDependenciesNow(db: AppDatabase, workspaceId: string, appId: string, budgetMs: number): Promise<Omit<AppCheck, 'outcomes'>> {
+  const {outcomes, ...check} = await checkAppDependencies(db, workspaceId, appId, {budgetMs});
+  await recordSourceOutcomes(db, workspaceId, outcomes, new Date());
+  return check;
 }
 
 /**

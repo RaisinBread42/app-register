@@ -281,7 +281,9 @@ The type of application:
    ${origin}/api/apps/<appId>/dependencies/refresh\` (no body) reads its linked repository first, then answers \`read\` (what
    was read, or why the read failed), \`changes\`, \`resolved\` (notices it closed), \`stillOpen\` (each package still at risk:
    tell your user to upgrade it past those advisories, or record why they do not apply) and \`storedVersions\` (where
-   the versions came from when no repository was read).
+   the versions came from when they are not this read's). Say "nothing to do" only when \`stillOpen\` is empty and the
+   answer is complete: \`read.status\` is not \`failed\`, \`notChecked\` and \`refresh.unavailable\` are 0, and
+   \`isNoticesUpdated\` is true.
 6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
    missing, then ask whether there is another application to add.
 

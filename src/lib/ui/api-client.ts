@@ -335,6 +335,7 @@ export type DependencyRefresh = {checked: number; notFound: number; unavailable:
 
 /** [131] A notice as Check now names it. */
 export type CheckNowNotice = {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity};
+export type CheckNowChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
 
 /** [131] What Check now read, changed, resolved and left open: the answer to that one request. */
 export type DependencyCheck = {
@@ -348,7 +349,11 @@ export type DependencyCheck = {
     error: string | null;
     lastGoodReadAt: string | null;
   };
-  changes: {kind: ChangeKind; name: string; from: string | null; to: string | null}[];
+  notChecked: number;
+  isNoticesUpdated: boolean;
+  changes: CheckNowChange[];
+  notApplied: CheckNowChange[];
+  productionDeploy: {buildId: string; receivedAt: string} | null;
   resolved: (CheckNowNotice & {component: string})[];
   stillOpen: {name: string; currentVersion: string; notices: CheckNowNotice[]}[];
   storedVersions: {origin: StoredVersionsOrigin; packages: number; at: string | null}[];

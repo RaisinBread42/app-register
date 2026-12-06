@@ -40,6 +40,7 @@ test('[131] Check now on a linked app shows what was read, Resolved and Still op
   const result = page.getByRole('status', {name: 'Check result'});
   await expect(result).toContainText('Checked, but the repository could not be read', {timeout: 60_000});
   await expect(result).toContainText('The read of GitHub repository harbour-digital/harbour-bookings failed');
+  await expect(result).toContainText('2 packages entered by hand or imported from a file: the register does not record which, or when');
   await expect(result).toContainText('No package changes');
   await expect(result).toContainText('Resolved');
   await expect(result).toContainText('left-pad: CVE-2026-1311');

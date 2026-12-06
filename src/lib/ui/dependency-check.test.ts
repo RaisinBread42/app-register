@@ -17,15 +17,23 @@ const READ: DependencyCheck['read'] = {
 
 const check = (overrides: Partial<DependencyCheck> = {}): DependencyCheck => ({
   refresh: {checked: 2, notFound: 0, unavailable: 0, advisories: 1},
+  notChecked: 0,
+  isNoticesUpdated: true,
   read: READ,
   changes: [],
+  notApplied: [],
+  productionDeploy: null,
   resolved: [],
   stillOpen: [],
   storedVersions: [],
   ...overrides,
 });
 
+const NOT_LINKED: DependencyCheck['read'] = {...READ, status: CHECK_READ_STATUS.notLinked, provider: null, repository: null, branch: null, file: null, lastGoodReadAt: null};
+const FAILED: DependencyCheck['read'] = {...READ, status: CHECK_READ_STATUS.failed, branch: null, error: 'GitHub refused the token', lastGoodReadAt: '2026-12-03T09:00:00Z'};
+
 const lines = (view: ReturnType<typeof checkResultView>, heading: string) => view.sections.find((section) => section.heading === heading)?.lines;
+const headings = (view: ReturnType<typeof checkResultView>) => view.sections.map((section) => section.heading);
 
 describe('[131] the Check now result', () => {
   it('names what was read and changed, what it resolved by package, and for each package still open what to do', () => {
@@ -44,46 +52,83 @@ describe('[131] the Check now result', () => {
     expect(lines(view, 'Still open')).toEqual(['quill-forms 3.9.0: GHSA-qf00-0002-0002. Upgrade to a version without it, or record why it does not apply.']);
   });
 
-  it('says plainly that there is nothing to do, in green, when a read worked and nothing is open', () => {
+  it('says plainly that there is nothing to do, in green, when a read worked, the answer is complete and nothing is open', () => {
     const view = checkResultView(check());
 
     expect(view).toMatchObject({status: 'success', title: 'Checked: nothing to do'});
     expect(lines(view, 'What changed')).toEqual(['No package changes']);
     expect(lines(view, 'Nothing to do')).toEqual(['No package has an open notice.']);
+    expect(headings(view)).not.toContain('Not known');
   });
 
-  it('with no repository, says the versions may be out of date, where they came from and when, and offers Link a repository and Import package file', () => {
+  it.each([
+    ['a package a source did not answer for', {refresh: {checked: 2, notFound: 0, unavailable: 1, advisories: 0}}, '1 package could not be checked: a source did not answer in time. Their last reading is kept.'],
+    ['packages the check ran out of time for', {notChecked: 3}, '3 packages not checked: Check now ran out of time. Check now again to check them.'],
+    ['notices that could not be updated', {isNoticesUpdated: false}, 'The notices could not be updated, so this result is incomplete: what was resolved and what is still open may be out of date.'],
+  ])('"Nothing to do" only when the answer is complete: with %s it says what is not known instead', (_, overrides, notKnown) => {
+    const view = checkResultView(check(overrides));
+
+    expect(view).toMatchObject({status: 'warning', title: 'Checked, but the result is incomplete'});
+    expect(headings(view)).not.toContain('Nothing to do');
+    expect(lines(view, 'Still open')).toEqual(['No open notice found, but this result is incomplete.']);
+    expect(lines(view, 'Not known')).toEqual([notKnown]);
+  });
+
+  it('with no repository, says the versions may be out of date and where each came from and when (unknown when not recorded), offers the sources, and is never green', () => {
     const view = checkResultView(
       check({
-        read: {...READ, status: CHECK_READ_STATUS.notLinked, provider: null, repository: null, branch: null, file: null, lastGoodReadAt: null},
+        read: NOT_LINKED,
         storedVersions: [
           {origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 12, at: '2026-12-02T08:00:00Z'},
-          {origin: STORED_VERSIONS_ORIGIN.manual, packages: 1, at: '2026-10-01T08:00:00Z'},
+          {origin: STORED_VERSIONS_ORIGIN.unknown, packages: 1, at: null},
         ],
       }),
     );
 
-    expect(view).toMatchObject({status: 'warning', isOfferingSources: true});
+    expect(view).toMatchObject({status: 'warning', title: 'Checked the versions stored: nothing to do', isOfferingSources: true});
     expect(lines(view, 'What was read')).toEqual([
       'No repository is linked: checked the versions stored, which may be out of date.',
-      '12 packages from deploy reports (latest report 2 Dec 2026)',
-      '1 package entered by hand (newest added 1 Oct 2026)',
+      '12 packages from production deploy reports (latest 2 Dec 2026)',
+      '1 package entered by hand or imported from a file: the register does not record which, or when',
     ]);
+    expect(lines(view, 'Nothing to do')).toEqual(['No package has an open notice.']);
   });
 
-  it('a failed read says why and checks the last good read, by its date; a source that did not answer in time is said too', () => {
+  it('a failed read says why, names its last good read by date, says where the versions checked came from, and never says nothing to do', () => {
     const view = checkResultView(
       check({
-        read: {...READ, status: CHECK_READ_STATUS.failed, branch: null, error: 'GitHub did not answer in time', lastGoodReadAt: '2026-12-03T09:00:00Z'},
-        refresh: {checked: 2, notFound: 0, unavailable: 2, advisories: 0},
+        read: FAILED,
+        storedVersions: [
+          {origin: STORED_VERSIONS_ORIGIN.repository, packages: 2, at: '2026-12-03T09:00:00Z'},
+          {origin: STORED_VERSIONS_ORIGIN.unknown, packages: 1, at: null},
+        ],
       }),
     );
 
     expect(view).toMatchObject({status: 'warning', title: 'Checked, but the repository could not be read'});
     expect(lines(view, 'What was read')).toEqual([
-      'The read of GitHub repository octo-org/portal failed: GitHub did not answer in time',
-      'Checked the versions of the last good read instead, on 3 Dec 2026 (package-lock.json): they may be out of date.',
-      '2 packages could not be checked: a source did not answer in time. Their last reading is kept.',
+      'The read of GitHub repository octo-org/portal failed: GitHub refused the token',
+      'The last good read was on 3 Dec 2026 (package-lock.json). Checked the versions stored instead, which may be out of date:',
+      '2 packages from repository reads (latest 3 Dec 2026)',
+      '1 package entered by hand or imported from a file: the register does not record which, or when',
+    ]);
+    expect(headings(view)).not.toContain('Nothing to do');
+  });
+
+  it('while production deploys say what runs, it names the latest build and the differences the read found, which show once deployed', () => {
+    const view = checkResultView(
+      check({
+        productionDeploy: {buildId: 'build-9', receivedAt: '2026-12-04T08:00:00Z'},
+        notApplied: [{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}],
+        storedVersions: [{origin: STORED_VERSIONS_ORIGIN.deployReport, packages: 2, at: '2026-12-04T08:00:00Z'}],
+      }),
+    );
+
+    expect(lines(view, 'What was read')).toEqual([
+      'package-lock.json from GitHub repository octo-org/portal, branch main',
+      'Versions come from production deploys (latest build build-9, 4 Dec 2026). The repository read found these differences, which will show once deployed:',
+      'left-pad 1.1.0 → 1.3.0',
+      '2 packages from production deploy reports (latest 4 Dec 2026)',
     ]);
   });
 });

@@ -108,6 +108,14 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
     );
   }
 
+  /** [131] A new check clears what earlier ones said, so the banner is only ever this check's answer or its error. */
+  function checkNow() {
+    setChecked(null);
+    setImported(null);
+    remove.clearError();
+    refresh.run(() => checkDependenciesAction(app.id), (result) => setChecked(result.check ?? null));
+  }
+
   function askToRemove(dependency: Dependency) {
     confirm.show({
       title: `Remove ${dependency.name}?`,
@@ -134,7 +142,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
                 size="sm"
                 variant="ghost"
                 isLoading={refresh.isPending}
-                onClick={() => refresh.run(() => checkDependenciesAction(app.id), (result) => setChecked(result.check ?? null))}
+                onClick={checkNow}
               />
             )}
             <Button label="Add dependency" size="sm" variant="ghost" onClick={() => open(null)} />
@@ -155,7 +163,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
               onDismiss={() => setImported(null)}
             />
           )}
-          <FormError error={remove.error ?? refresh.error} />
+          <FormError error={refresh.error ?? remove.error} />
         </VStack>
       )}
       <Table

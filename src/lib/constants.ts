@@ -2135,10 +2135,19 @@ export type ManifestFile = (typeof MANIFEST_FILES)[number];
 export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'not_linked'} as const;
 export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);
 export type CheckReadStatus = (typeof CHECK_READ_STATUSES)[number];
-/** [131] Where an app's stored package versions came from, when no repository read them: a deploy report, an import, or by hand. */
-export const STORED_VERSIONS_ORIGIN = {deployReport: 'deploy_report', import: 'import', manual: 'manual'} as const;
+/**
+ * [131] Where an app's stored package versions came from, by the change log's latest fact for each package: a production
+ * deploy report or a repository read. `unknown`: no fact gives the version (entered by hand, or from a file sent to the
+ * import API, neither of which is recorded as a fact, or set before facts were kept), so neither who nor when is known.
+ */
+export const STORED_VERSIONS_ORIGIN = {deployReport: 'deploy_report', repository: 'repository', unknown: 'unknown'} as const;
 export const STORED_VERSIONS_ORIGINS = Object.values(STORED_VERSIONS_ORIGIN);
 export type StoredVersionsOrigin = (typeof STORED_VERSIONS_ORIGINS)[number];
+/**
+ * [131] How long Check now keeps starting work: the repository read, then the package checks with the time left. Well
+ * inside the 240 s a request may take, so the writes after the last read and the answer always fit.
+ */
+export const CHECK_NOW_DEADLINE_MS = 120_000;
 /** [131] The Dependencies tab's repository panel, which Check now's "Link a repository" scrolls to. */
 export const REPOSITORY_PANEL_ANCHOR = 'source-repository';
 /** [42] Labels and owner or repository names are short. */
@@ -2220,6 +2229,8 @@ export const CHANGE_KIND = {
 } as const;
 export const CHANGE_KINDS = Object.values(CHANGE_KIND);
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
+/** [131] The change log's facts about a package (what Check now dates the stored versions by). */
+export const PACKAGE_CHANGE_KINDS: readonly ChangeKind[] = [CHANGE_KIND.packageAdded, CHANGE_KIND.packageChanged, CHANGE_KIND.packageRemoved];
 /** What a proposal asks a person to decide. Judgements are never applied without one. */
 export const PROPOSAL_KIND = {
   thirdPartyService: 'third_party_service',
