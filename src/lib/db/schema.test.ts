@@ -248,6 +248,8 @@ const TABLES_0058 = ['app_package_file_skips', 'app_package_files'];
 const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
+/** [54] Score snapshots' write order under the app lock. */
+const SCORE_SNAPSHOT_COLUMNS_0060 = ['seq'];
 
 /**
  * Rollback files, newest first: the order they must run in. The migrator only
@@ -286,6 +288,7 @@ const ROLLBACK_0056 = '0056_not_affected.down.sql';
 const ROLLBACK_0057 = '0057_indirect_packages.down.sql';
 const ROLLBACK_0058 = '0058_package_files.down.sql';
 const ROLLBACK_0059 = '0059_yarn_lockfile.down.sql';
+const ROLLBACK_0060 = '0060_score_snapshot_seq.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -330,7 +333,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0060, ROLLBACK_0059, ROLLBACK_0058, ROLLBACK_0057, ROLLBACK_0056, ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -1712,20 +1715,14 @@ describe('database schema', () => {
     expect(await resourceKinds()).toContain("'source_credential'");
   });
 
-  it('migration 0034 adds score_snapshots.seq filled from current order; its rollback drops only seq', async () => {
+  it('[54] migration 0060 adds score_snapshots.seq filled from current order; its rollback drops only seq', async () => {
     const columns = async () =>
       (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'score_snapshots'`)).rows.map((row) => row.column_name);
-    expect(await columns()).toContain('seq');
-    await rollBackThrough(t, ROLLBACK_0034);
-    expect(await columns()).not.toContain('seq');
+    expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
+    await rollBackThrough(t, ROLLBACK_0060);
+    expect(await columns()).not.toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
     // Two snapshots with created_at inverted vs write intent: backfill must follow created_at, computed_at, id.
-    const appId = newId();
-    const ownerId = newId();
-    await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Casey Owner', 'casey@example.test')`, [ownerId, t.workspaceId]);
-    await t.client.query(
-      `insert into apps (id, workspace_id, name, kind, owner_id, criticality) values ($1, $2, 'Portal', 'in_house', $3, 'medium')`,
-      [appId, t.workspaceId, ownerId],
-    );
+    const {appId} = await seedWorkspace(t, t.workspaceId);
     const firstId = newId();
     const secondId = newId();
     await t.client.query(
@@ -1739,7 +1736,7 @@ describe('database schema', () => {
       [secondId, t.workspaceId, appId],
     );
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
-    expect(await columns()).toContain('seq');
+    expect(await columns()).toEqual(expect.arrayContaining(SCORE_SNAPSHOT_COLUMNS_0060));
     const ordered = await t.client.query<{id: string; seq: number; score: number}>(
       `select id, seq, score from score_snapshots where app_id = $1 order by seq`,
       [appId],

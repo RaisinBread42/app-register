@@ -421,6 +421,13 @@
       "when": 1796579209236,
       "tag": "0059_yarn_lockfile",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796582900444,
+      "tag": "0060_score_snapshot_seq",
+      "breakpoints": true
     }
   ]
 }
