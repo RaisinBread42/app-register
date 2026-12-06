@@ -848,6 +848,15 @@ export const AUDIT_ACTION = {
   /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
   entityRoleGranted: 'cima.role_granted',
   entityRoleRemoved: 'cima.role_removed',
+  /**
+   * [96] A legal entity's asset register changed. The subject is the entity; `to` (or `from` when removed) is the asset's
+   * id. A change's note names the facts changed, an import's note its counts; never a name, an email or a value typed.
+   */
+  entityAssetLinked: 'cima.asset_linked',
+  entityAssetChanged: 'cima.asset_changed',
+  entityAssetRemoved: 'cima.asset_removed',
+  entityAssetEvidenceAdded: 'cima.asset_evidence_added',
+  entityAssetsImported: 'cima.assets_imported',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

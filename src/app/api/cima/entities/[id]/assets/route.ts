@@ -15,8 +15,8 @@ export async function POST(request: Request, {params}: Context): Promise<Respons
   const {id} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body, session, scopes}) => {
-      const asset = await linkEntityAsset(db, workspaceId, id, jsonObject(body), entityCaller({session, scopes}));
+    async ({db, workspaceId, body, actor, session, scopes}) => {
+      const asset = await linkEntityAsset(db, workspaceId, id, jsonObject(body), actor, entityCaller({session, scopes}));
       return created({asset}, {kind: RESOURCE_KIND.entityAsset, id: asset.id});
     },
     {entity: {id, action: ENTITY_ACTION.record}},

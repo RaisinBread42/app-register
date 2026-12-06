@@ -15,8 +15,8 @@ export async function PATCH(request: Request, {params}: Context): Promise<Respon
   const {id, assetId} = await params;
   return handle(
     request,
-    async ({db, workspaceId, body, session, scopes}) =>
-      ok({asset: await updateEntityAsset(db, workspaceId, id, assetId, jsonObject(body), entityCaller({session, scopes}))}, {kind: RESOURCE_KIND.entityAsset, id: assetId}),
+    async ({db, workspaceId, body, actor, session, scopes}) =>
+      ok({asset: await updateEntityAsset(db, workspaceId, id, assetId, jsonObject(body), actor, entityCaller({session, scopes}))}, {kind: RESOURCE_KIND.entityAsset, id: assetId}),
     {entity: {id, action: ENTITY_ACTION.record}},
   );
 }

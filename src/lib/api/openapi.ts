@@ -2679,7 +2679,7 @@ export const openApiSpec = {
         responses: {200: json(strict({assets: {type: 'array', items: ref('EntityAsset')}, orphans: {type: 'array', items: ref('AssetOrphan')}}), 'Asset register'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
       post: {
-        summary: '[96] Link an application of the register to the entity as its asset, with any facts (the compliance owner, a contributor or a tenant admin). The application is changed in the register, never here',
+        summary: '[96] Link an application of the register to the entity as its asset, with any facts (the compliance owner, a contributor or a tenant admin). The application is changed in the register, never here. An audit event',
         parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({appId: id, ...assetFactInput}, ['appId'])}}},
         responses: {201: json(strict({asset: ref('EntityAsset')}), 'Linked'), ...entityErrors},
@@ -2692,7 +2692,7 @@ export const openApiSpec = {
         responses: {200: json(strict({asset: ref('EntityAsset')}), 'Asset'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
       patch: {
-        summary: "[96] Change the asset's facts; a fact left out keeps its value",
+        summary: "[96] Change the asset's facts; a fact left out keeps its value. An audit event naming the facts changed",
         parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(assetFactInput)}}},
         responses: {200: json(strict({asset: ref('EntityAsset')}), 'Changed'), ...entityErrors},
@@ -2700,14 +2700,14 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/assets/{assetId}/remove': {
       post: {
-        summary: '[96] The application stops being the entity\'s asset; the link stays as history and the application stays in the register',
+        summary: '[96] The application stops being the entity\'s asset; the link stays as history and the application stays in the register; an audit event',
         parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
         responses: {200: json(strict({asset: ref('EntityAsset')}), 'Removed'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/assets/{assetId}/evidence': {
       post: {
-        summary: '[96] Add a link to evidence about the asset (an http(s) address and what it shows)',
+        summary: '[96] Add a link to evidence about the asset (an http(s) address and what it shows); an audit event',
         parameters: [pathId('id', 'Legal entity id'), pathId('assetId', 'Asset id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({url: {type: 'string', maxLength: ASSET_LINK_MAX_LENGTH}, label: {type: 'string', maxLength: EVIDENCE_LABEL_MAX_LENGTH}}, ['url', 'label'])}}},
         responses: {201: json(strict({asset: ref('EntityAsset')}), 'Added'), ...entityErrors},
@@ -2726,7 +2726,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/assets/import': {
       post: {
-        summary: '[96] Import assets from CSV: saves only the accepted rows without an error, and links each to the entity',
+        summary: '[96] Import assets from CSV: saves only the accepted rows without an error, and links each to the entity; an audit event with the counts',
         description:
           'Send the same file and `onDuplicate` as the dry run, its `planHash`, and `accept`: the lines to save, such as 2,5,9. A row with an error is never saved. ' +
           '400 and nothing changes when the file, the register or the facts changed since the dry run. Importing the same file again adds nothing. ' +

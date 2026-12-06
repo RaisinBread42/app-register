@@ -1,6 +1,8 @@
 import {and, asc, eq, inArray, isNotNull, isNull, or, sql} from 'drizzle-orm';
 import {
   APP_CRITICALITY,
+  AUDIT_ACTION,
+  AUDIT_SUBJECT,
   ASSET_CSV_COLUMN,
   ASSET_CSV_COLUMNS,
   ASSET_EVIDENCE_MAX,
@@ -21,15 +23,16 @@ import {
   type AppKind,
   type AssetGap,
   type AssetLifecycle,
+  type AuditAction,
   type DataClassification,
   type OrphanReason,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRelationships, apps, entityAssetEvidence, entityAssets, legalEntities, people} from '@/lib/db/schema';
+import {appRelationships, apps, auditEvents, entityAssetEvidence, entityAssets, legalEntities, people} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {todayIso} from '@/lib/notice-alerts';
-import type {Actor} from './actor';
+import {actorColumns, type Actor} from './actor';
 import {lockAppImports, onDuplicateOf, plan, summary, writePlannedRows, type FileValues, type ImportPlan, type PlannedRow} from './app-csv';
 import type {ImportSummary} from './dependency-import';
 import {NotFoundError, ValidationError, isUniqueViolation} from './errors';
@@ -265,8 +268,27 @@ async function assertWritable(tx: AppDatabase, workspaceId: string, entityId: st
   }
 }
 
+/**
+ * An audit event about the entity's asset register: the subject is the entity, so its events stay behind the entity's
+ * role check (CIMA_AUDIT_SUBJECTS). The note names facts changed or counts, never a name, an email or a value typed.
+ */
+async function recordEvent(tx: AppDatabase, workspaceId: string, entityId: string, event: {action: AuditAction; fromValue?: string; toValue?: string; note?: string}, actor: Actor, now: Date): Promise<void> {
+  await tx.insert(auditEvents).values({
+    id: newId(),
+    workspaceId,
+    occurredAt: now,
+    ...actorColumns(actor),
+    action: event.action,
+    subjectKind: AUDIT_SUBJECT.legalEntity,
+    subjectId: entityId,
+    fromValue: event.fromValue ?? null,
+    toValue: event.toValue ?? null,
+    note: event.note ?? null,
+  });
+}
+
 /** Links the application to the entity with these facts, or changes the facts of its active link; returns the asset's id. */
-async function upsertLink(tx: AppDatabase, workspaceId: string, entityId: string, appId: string, facts: Partial<AssetFacts>, now: Date): Promise<string> {
+async function upsertLink(tx: AppDatabase, workspaceId: string, entityId: string, appId: string, facts: Partial<AssetFacts>, now: Date): Promise<{id: string; isNew: boolean; changed: string[]}> {
   const [existing] = await tx
     .select()
     .from(entityAssets)
@@ -277,15 +299,15 @@ async function upsertLink(tx: AppDatabase, workspaceId: string, entityId: string
     if (changed.length > 0) {
       await tx.update(entityAssets).set({...facts, updatedAt: now}).where(eq(entityAssets.id, existing.id));
     }
-    return existing.id;
+    return {id: existing.id, isNew: false, changed};
   }
   const id = newId();
   await tx.insert(entityAssets).values({id, workspaceId, entityId, appId, ...facts, createdAt: now, updatedAt: now});
-  return id;
+  return {id, isNew: true, changed: []};
 }
 
 /** Links an application of the register (`appId`), with any facts sent (AC1). Linking one already linked is a 400. */
-export async function linkEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, input: FactsInput & {appId?: unknown}, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
+export async function linkEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, input: FactsInput & {appId?: unknown}, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
   const appId = requiredText(input.appId, 'appId');
   const facts = checkFacts(input);
   let id = '';
@@ -300,7 +322,8 @@ export async function linkEntityAsset(db: AppDatabase, workspaceId: string, enti
       if (linked) {
         throw new ValidationError('This application is already an asset of this entity');
       }
-      id = await upsertLink(tx, workspaceId, entityId, appId, facts, now);
+      id = (await upsertLink(tx, workspaceId, entityId, appId, facts, now)).id;
+      await recordEvent(tx, workspaceId, entityId, {action: AUDIT_ACTION.entityAssetLinked, toValue: id}, actor, now);
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
@@ -325,28 +348,33 @@ async function activeAsset(tx: AppDatabase, entityId: string, assetId: string) {
 }
 
 /** Changes the facts sent (AC1); a fact left out keeps its value. */
-export async function updateEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, input: FactsInput, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
+export async function updateEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, input: FactsInput, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
   const facts = checkFacts(input);
   await db.transaction(async (tx) => {
     await assertWritable(tx, workspaceId, entityId, caller);
     const asset = await activeAsset(tx, entityId, assetId);
-    await upsertLink(tx, workspaceId, entityId, asset.appId, facts, now);
+    const {changed} = await upsertLink(tx, workspaceId, entityId, asset.appId, facts, now);
+    // Sending what is already there records nothing.
+    if (changed.length > 0) {
+      await recordEvent(tx, workspaceId, entityId, {action: AUDIT_ACTION.entityAssetChanged, toValue: assetId, note: changed.join(', ')}, actor, now);
+    }
   });
   return getEntityAsset(db, workspaceId, assetId, entityId);
 }
 
 /** Removes the asset from the entity: the link stays as history, the application stays in the register. */
-export async function removeEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
+export async function removeEntityAsset(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
   await db.transaction(async (tx) => {
     await assertWritable(tx, workspaceId, entityId, caller);
     await activeAsset(tx, entityId, assetId);
     await tx.update(entityAssets).set({removedAt: now, updatedAt: now}).where(eq(entityAssets.id, assetId));
+    await recordEvent(tx, workspaceId, entityId, {action: AUDIT_ACTION.entityAssetRemoved, fromValue: assetId}, actor, now);
   });
   return getEntityAsset(db, workspaceId, assetId, entityId);
 }
 
 /** Adds a link to evidence about the asset (AC1): an http(s) address and what it shows. */
-export async function addAssetEvidence(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, input: {url?: unknown; label?: unknown}, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
+export async function addAssetEvidence(db: AppDatabase, workspaceId: string, entityId: string, assetId: string, input: {url?: unknown; label?: unknown}, actor: Actor, caller: EntityCaller, now = new Date()): Promise<EntityAssetView> {
   const url = optionalWebUrl(input.url, 'evidence link', ASSET_LINK_MAX_LENGTH);
   if (!url) {
     throw new ValidationError('The evidence link is required');
@@ -363,6 +391,7 @@ export async function addAssetEvidence(db: AppDatabase, workspaceId: string, ent
       throw new ValidationError(`An asset keeps at most ${ASSET_EVIDENCE_MAX} evidence links`);
     }
     await tx.insert(entityAssetEvidence).values({id: newId(), workspaceId, entityId, assetId, url, label, createdAt: now});
+    await recordEvent(tx, workspaceId, entityId, {action: AUDIT_ACTION.entityAssetEvidenceAdded, toValue: assetId}, actor, now);
   });
   return getEntityAsset(db, workspaceId, assetId, entityId);
 }
@@ -443,13 +472,22 @@ export async function commitAssetImport(
     throw new ValidationError('None of the accepted rows can be imported: accept at least one row without an error');
   }
   const written = await writePlannedRows(tx, workspaceId, current, chosen, actor, todayIso());
+  let linked = 0;
+  let changed = 0;
   for (const row of chosen) {
     const appId = written.get(row.line) ?? row.appId;
     if (appId) {
-      await upsertLink(tx, workspaceId, entityId, appId, row.facts ?? {}, now);
+      const link = await upsertLink(tx, workspaceId, entityId, appId, row.facts ?? {}, now);
+      linked += link.isNew ? 1 : 0;
+      changed += link.changed.length > 0 ? 1 : 0;
     }
   }
   const added = chosen.filter((row) => row.action === IMPORT_ROW_ACTION.create).length;
   const updated = chosen.filter((row) => row.action === IMPORT_ROW_ACTION.update).length;
+  // A repeat of the same file that changes nothing records nothing.
+  if (added + updated + linked + changed > 0) {
+    const note = `${added} added, ${updated} updated, ${linked} linked, ${changed} with changed facts`;
+    await recordEvent(tx, workspaceId, entityId, {action: AUDIT_ACTION.entityAssetsImported, note}, actor, now);
+  }
   return {counts: {added, updated, unchanged: rows.length - added - updated, removed: 0}, appIds: [...written.values()]};
 }

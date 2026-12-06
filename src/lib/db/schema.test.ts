@@ -897,11 +897,12 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0037));
   });
 
-  it('[96] S04: migration 0042 only adds the CIMA asset tables and widens the app kind and idempotency checks; every app and relationship keeps its id; its rollback drops just those tables', async () => {
+  it('[96] S04: migration 0042 only adds the CIMA asset tables and widens the app kind, audit action and idempotency checks; every app, relationship and audit event keeps its id; its rollback drops just those tables', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0042));
     expect(await check('apps_kind_allowed')).toContain("'physical'");
+    expect(await check('audit_events_action_allowed')).toContain("'cima.asset_linked'");
     const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
     const [personId, appId, otherId, entityId, assetId] = [newId(), newId(), newId(), newId(), newId()];
     await t.client.query(`insert into people (id, workspace_id, name, email) values ($1, $2, 'Marina Shore', 'marina@example.test')`, [personId, workspaceId]);
@@ -910,7 +911,11 @@ describe('database schema', () => {
     await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Seagrape Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
     await t.client.query(`insert into entity_assets (id, workspace_id, entity_id, app_id, rto_hours) values ($1, $2, $3, $4, 4)`, [assetId, workspaceId, entityId, appId]);
     await expect(t.client.query(`insert into entity_assets (id, workspace_id, entity_id, app_id, rto_hours) values ($1, $2, $3, $4, -1)`, [newId(), workspaceId, entityId, otherId])).rejects.toThrow();
-    const kept = async () => (await t.client.query<{id: string}>(`select id from apps union all select id from app_relationships union all select id from legal_entities order by 1`)).rows;
+    await t.client.query(
+      `insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, to_value) values ($1, $2, now(), 'System', 'cima.asset_linked', 'legal_entity', $3, $4)`,
+      [newId(), workspaceId, entityId, assetId],
+    );
+    const kept = async () => (await t.client.query<{id: string}>(`select id from apps union all select id from app_relationships union all select id from legal_entities union all select id from audit_events order by 1`)).rows;
     const before = await kept();
     await rollBackThrough(t, ROLLBACK_0042);
     expect((await tables()).filter((name) => TABLES_0042.includes(name))).toEqual([]);

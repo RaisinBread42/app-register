@@ -1,10 +1,12 @@
-import {eq} from 'drizzle-orm';
+import {asc, eq} from 'drizzle-orm';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import CimaRecordTabPage from '@/app/(register)/governance/cima/[entityId]/[tab]/page';
 import {
   APP_CRITICALITY,
   APP_KIND,
   ASSET_GAP,
+  AUDIT_ACTION,
+  AUDIT_SUBJECT,
   CIMA_TAB,
   CSV_CONTENT_TYPE,
   ENTITY_ROLE,
@@ -19,7 +21,7 @@ import {
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes, type RequestOptions} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
-import {apps, entityAssets, workspaces} from '@/lib/db/schema';
+import {apps, auditEvents, entityAssets, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
@@ -39,6 +41,7 @@ vi.mock('next/headers', () => ({cookies: async () => ({get: () => ({value: cooki
 /** [96] CIMA asset register and its CSV import through the routes (PGlite). Fictional names and example.test addresses only. */
 
 const PASSWORD = 'a long enough password';
+const ASSET_AUDIT_ACTIONS: string[] = [AUDIT_ACTION.entityAssetLinked, AUDIT_ACTION.entityAssetChanged, AUDIT_ACTION.entityAssetRemoved, AUDIT_ACTION.entityAssetEvidenceAdded, AUDIT_ACTION.entityAssetsImported];
 const CSV_HEADERS = {'content-type': CSV_CONTENT_TYPE};
 const HEADER = 'name,kind,criticality,supplier,owner_name,owner_email,business_function,data_classification,rto_hours,rpo_hours';
 /** Line 2 and 4 are valid; line 3 has an RTO that is not whole hours. */
@@ -59,6 +62,9 @@ describe('[96] CIMA asset register and CSV import API', () => {
   const commit = (file: string, planHash: string, accept: string) =>
     api('POST', `${assetsPath()}/import?planHash=${planHash}&accept=${accept}`, {body: file, headers: CSV_HEADERS});
   const register = async () => (await api('GET', assetsPath())).body;
+  /** The entity's asset register events, oldest first. */
+  const assetEvents = async () =>
+    (await t.db.select().from(auditEvents).where(eq(auditEvents.subjectId, entityId)).orderBy(asc(auditEvents.occurredAt))).filter((event) => ASSET_AUDIT_ACTIONS.includes(event.action));
   const addApp = async (name: string, extra: Record<string, unknown> = {}) => (await api('POST', '/api/apps', {body: {name, kind: APP_KIND.inHouse, ownerId, ...extra}})).body.app.id as string;
 
   beforeEach(async () => {
@@ -196,6 +202,33 @@ describe('[96] CIMA asset register and CSV import API', () => {
     vi.unstubAllGlobals();
   });
 
+  it('audit: linking, changing, removing an asset, adding evidence and an import commit each record one event with the actor and the entity, never a name or an email; a repeat that changes nothing records none', async () => {
+    const appId = await addApp('Cormorant Files', {criticality: APP_CRITICALITY.high});
+    const assetId = (await api('POST', assetsPath(), {body: {appId}})).body.asset.id;
+    await api('PATCH', `${assetsPath()}/${assetId}`, {body: {rtoHours: 8, dataClassification: 'confidential'}});
+    await api('PATCH', `${assetsPath()}/${assetId}`, {body: {rtoHours: 8}});
+    await api('POST', `${assetsPath()}/${assetId}/evidence`, {body: {url: 'https://files.example.test/review.pdf', label: 'Review by Marina Shore'}});
+    await api('POST', `${assetsPath()}/${assetId}/remove`);
+    const plan = (await dryRun(FILE)).body.plan;
+    await commit(FILE, plan.planHash, '2');
+    const again = (await dryRun(FILE)).body.plan;
+    await commit(FILE, again.planHash, '2');
+    const asset = await assetEvents();
+    expect(asset.map((event) => [event.action, event.subjectKind, event.fromValue ?? event.toValue, event.note])).toEqual([
+      [AUDIT_ACTION.entityAssetLinked, AUDIT_SUBJECT.legalEntity, assetId, null],
+      [AUDIT_ACTION.entityAssetChanged, AUDIT_SUBJECT.legalEntity, assetId, 'dataClassification, rtoHours'],
+      [AUDIT_ACTION.entityAssetEvidenceAdded, AUDIT_SUBJECT.legalEntity, assetId, null],
+      [AUDIT_ACTION.entityAssetRemoved, AUDIT_SUBJECT.legalEntity, assetId, null],
+      [AUDIT_ACTION.entityAssetsImported, AUDIT_SUBJECT.legalEntity, null, '1 added, 0 updated, 1 linked, 0 with changed facts'],
+    ]);
+    expect(asset.every((event) => event.actor !== '')).toBe(true);
+    const text = JSON.stringify(asset);
+    for (const personal of ['Marina', 'Rowan', 'example.test']) expect(text).not.toContain(personal);
+    // The register's own activity, which every member reads, does not list them.
+    const activity = JSON.stringify((await api('GET', '/api/audit-events')).body);
+    expect(activity).not.toContain('cima.asset');
+  });
+
   it('an archived entity\'s assets cannot change, and an application of another workspace cannot be linked', async () => {
     const appId = await addApp('Gannet CRM');
     const workspaceB = newId();
@@ -229,6 +262,7 @@ describe('[96] CIMA asset register and CSV import API', () => {
     const contributor = await member('Casey Contributor', 'casey@example.test', ENTITY_ROLE.contributor);
     expect((await callApi(auditor, 'POST', assetsPath(), {body: {appId}})).status).toBe(403);
     expect((await callApi(auditor, 'POST', `${assetsPath()}/import/dry-run`, {body: FILE, headers: CSV_HEADERS})).status).toBe(403);
+    expect(await assetEvents()).toEqual([]);
     expect((await callApi(contributor, 'POST', assetsPath(), {body: {appId}})).status).toBe(201);
     expect((await callApi(auditor, 'GET', assetsPath())).body.assets).toHaveLength(1);
   });

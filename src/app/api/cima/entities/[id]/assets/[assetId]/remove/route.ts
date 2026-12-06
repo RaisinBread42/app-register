@@ -7,7 +7,7 @@ export async function POST(request: Request, {params}: {params: Promise<{id: str
   const {id, assetId} = await params;
   return handle(
     request,
-    async ({db, workspaceId, session, scopes}) => ok({asset: await removeEntityAsset(db, workspaceId, id, assetId, entityCaller({session, scopes}))}, {kind: RESOURCE_KIND.entityAsset, id: assetId}),
+    async ({db, workspaceId, actor, session, scopes}) => ok({asset: await removeEntityAsset(db, workspaceId, id, assetId, actor, entityCaller({session, scopes}))}, {kind: RESOURCE_KIND.entityAsset, id: assetId}),
     {entity: {id, action: ENTITY_ACTION.record}},
   );
 }
