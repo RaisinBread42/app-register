@@ -1561,7 +1561,12 @@ export const API_HEADER = {
   contentSecurityPolicy: 'content-security-policy',
   location: 'location',
   accept: 'accept',
+  /** [106] Where the browser says a request came from (Fetch Metadata): page downloads refuse another site. */
+  secFetchSite: 'sec-fetch-site',
 } as const;
+
+/** [106] The Sec-Fetch-Site values a page download accepts: this site itself, or the person typing or bookmarking it. */
+export const FETCH_SITE = {sameOrigin: 'same-origin', none: 'none'} as const;
 
 export const JSON_CONTENT_TYPE = 'application/json';
 export const CSV_CONTENT_TYPE = 'text/csv; charset=utf-8';
@@ -3396,4 +3401,5 @@ export function cimaReportPreviewRoute(entityId: string, kind: CimaReportKind, s
 }
 /** The bundle's own files beside the reports. */
 export const REPORT_BUNDLE_FILE = {readme: 'README.txt', manifest: 'manifest.csv', reports: 'reports', attachments: 'attachments'} as const;
-export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records', 'record_ids'] as const;
+/** The manifest's columns; `note` is empty, or says a file a snapshot cites is no longer held (it is not in the ZIP). */
+export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records', 'record_ids', 'note'] as const;

@@ -77,7 +77,7 @@ test('the Reports tab lists the nine reports; a preview says Draft, a CSV downlo
 
   // T12: the redacted bundle downloads, named for the snapshot's day.
   const [zip] = await Promise.all([page.waitForEvent('download'), snapshots.getByRole('button', {name: 'Redacted ZIP'}).click()]);
-  expect(zip.suggestedFilename()).toMatch(/^inspection-bundle-\d{4}-\d{2}-\d{2}-redacted\.zip$/);
+  expect(zip.suggestedFilename()).toMatch(/^inspection-bundle-\d{4}-\d{2}-\d{2}-draft-redacted\.zip$/);
 
   await page.setViewportSize({width: 360, height: 780});
   await page.reload();

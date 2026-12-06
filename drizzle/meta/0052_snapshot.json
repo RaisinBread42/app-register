@@ -1,5 +1,5 @@
 {
-  "id": "f3a9c99c-e797-4fae-93a6-dbd70b8e3c2f",
+  "id": "1b79a584-a9a4-4748-9378-695579c92c6e",
   "prevId": "bb00bd21-7c6c-4863-ab9c-8fe58c0bb594",
   "version": "7",
   "dialect": "postgresql",
@@ -7851,6 +7851,113 @@
           "value": "(\"cima_report_download_links\".\"format\" = 'zip') = (\"cima_report_download_links\".\"report_kind\" is null)"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.cima_report_snapshot_evidence": {
+      "name": "cima_report_snapshot_evidence",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_version_id": {
+          "name": "evidence_version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cima_report_snapshot_evidence_workspace_id_workspaces_id_fk": {
+          "name": "cima_report_snapshot_evidence_workspace_id_workspaces_id_fk",
+          "tableFrom": "cima_report_snapshot_evidence",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_report_snapshot_evidence_snapshot_fk": {
+          "name": "cima_report_snapshot_evidence_snapshot_fk",
+          "tableFrom": "cima_report_snapshot_evidence",
+          "tableTo": "cima_report_snapshots",
+          "columnsFrom": [
+            "snapshot_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_report_snapshot_evidence_version_fk": {
+          "name": "cima_report_snapshot_evidence_version_fk",
+          "tableFrom": "cima_report_snapshot_evidence",
+          "tableTo": "evidence_versions",
+          "columnsFrom": [
+            "evidence_version_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cima_report_snapshot_evidence_version_unique": {
+          "name": "cima_report_snapshot_evidence_version_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "snapshot_id",
+            "evidence_version_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.cima_report_snapshot_files": {

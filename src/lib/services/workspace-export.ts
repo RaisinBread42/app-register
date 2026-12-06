@@ -135,11 +135,12 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.securityTasks,
   schema.securityTaskEvidence,
   schema.securityResults,
-  // [106] Report snapshots: who generated and approved each, the compliance owners it names, and each report's row count
-  // and SHA-256 checksums (the frozen CSV and PDF bytes are withheld: WITHHELD_COLUMNS).
+  // [106] Report snapshots: who generated and approved each, the compliance owners it names, each report's row count
+  // and SHA-256 checksums (the frozen CSV and PDF bytes are withheld: WITHHELD_COLUMNS), and the evidence versions it cites.
   schema.cimaReportSnapshots,
   schema.cimaReportSnapshotOwners,
   schema.cimaReportSnapshotFiles,
+  schema.cimaReportSnapshotEvidence,
 ];
 
 /**

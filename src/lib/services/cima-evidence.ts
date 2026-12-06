@@ -881,41 +881,74 @@ export async function downloadEvidence(db: AppDatabase, workspaceId: string, ent
   });
 }
 
-/** [106] An evidence file in the inspection bundle: the current version of a record, with its checksum. */
-export type BundledEvidenceFile = {evidenceId: string; version: number; fileName: string; sha256: string; bytes: Uint8Array};
+/** [106] An evidence file an inspection bundle names: its record, version, file name and checksum. */
+export type EvidenceFileFacts = {evidenceId: string; version: number; fileName: string; sha256: string};
+/** [106] An evidence file in the inspection bundle, with its bytes. */
+export type BundledEvidenceFile = EvidenceFileFacts & {bytes: Uint8Array};
+/**
+ * [106] What a bundle carries of the evidence: the files, those past its size limit (`leftOut`, to download from the
+ * vault), and those a snapshot cites whose bytes are no longer kept (`notHeld`, named by their recorded SHA-256).
+ */
+export type BundledEvidence = {files: BundledEvidenceFile[]; leftOut: EvidenceFileFacts[]; notHeld: EvidenceFileFacts[]};
+
+/** The bytes of these file versions, in order, up to `maxBytes` in all; never a file waiting for its scan or quarantined. */
+async function bundledFiles(db: AppDatabase, versions: VersionRow[], maxBytes: number): Promise<BundledEvidence> {
+  const bundled: BundledEvidence = {files: [], leftOut: [], notHeld: []};
+  let total = 0;
+  for (const version of versions) {
+    if (!version.fileName || !version.sha256) {
+      continue;
+    }
+    const described = {evidenceId: version.evidenceId, version: version.version, fileName: version.fileName, sha256: version.sha256};
+    if (notDownloadable(version)) {
+      bundled.notHeld.push(described);
+      continue;
+    }
+    if (total + (version.sizeBytes ?? 0) > maxBytes) {
+      bundled.leftOut.push(described);
+      continue;
+    }
+    const [stored] = await db.select({bytes: evidenceVersions.bytes}).from(evidenceVersions).where(eq(evidenceVersions.id, version.id));
+    if (stored?.bytes) {
+      bundled.files.push({...described, bytes: stored.bytes});
+      total += stored.bytes.length;
+    } else {
+      bundled.notHeld.push(described);
+    }
+  }
+  return bundled;
+}
 
 /**
- * [106] The files the inspection bundle carries: the current version of each evidence record of the entity that is not
- * archived, only a clean file whose bytes are kept (never one waiting for its scan or quarantined), oldest record first,
- * up to `maxBytes` in all. The files past it are named in `leftOut`, to download from the vault.
+ * [106] The files the bundle of the current state carries: the current version of each evidence record of the entity
+ * that is not archived, only a clean file whose bytes are kept (never one waiting for its scan or quarantined), oldest
+ * record first, up to `maxBytes` in all. The files past it are named in `leftOut`, to download from the vault.
  */
-export async function bundleEvidenceFiles(db: AppDatabase, workspaceId: string, entityId: string, maxBytes: number): Promise<{files: BundledEvidenceFile[]; leftOut: Omit<BundledEvidenceFile, 'bytes'>[]}> {
+export async function bundleEvidenceFiles(db: AppDatabase, workspaceId: string, entityId: string, maxBytes: number): Promise<BundledEvidence> {
   const items = await db
     .select({id: evidenceItems.id})
     .from(evidenceItems)
     .where(and(eq(evidenceItems.workspaceId, workspaceId), eq(evidenceItems.entityId, entityId), isNull(evidenceItems.archivedAt)))
     .orderBy(asc(evidenceItems.createdAt), asc(evidenceItems.id));
   const versions = await versionsOf(db, workspaceId, items.map((item) => item.id));
-  const files: BundledEvidenceFile[] = [];
-  const leftOut: Omit<BundledEvidenceFile, 'bytes'>[] = [];
-  let total = 0;
-  for (const item of items) {
-    const current = versions.find((version) => version.evidenceId === item.id);
-    if (!current || notDownloadable(current) || !current.fileName || !current.sha256) {
-      continue;
-    }
-    const described = {evidenceId: item.id, version: current.version, fileName: current.fileName, sha256: current.sha256};
-    if (total + (current.sizeBytes ?? 0) > maxBytes) {
-      leftOut.push(described);
-      continue;
-    }
-    const [stored] = await db.select({bytes: evidenceVersions.bytes}).from(evidenceVersions).where(eq(evidenceVersions.id, current.id));
-    if (stored?.bytes) {
-      files.push({...described, bytes: stored.bytes});
-      total += stored.bytes.length;
-    }
+  const current = items.flatMap((item) => versions.find((version) => version.evidenceId === item.id) ?? []).filter((version) => !notDownloadable(version));
+  return bundledFiles(db, current, maxBytes);
+}
+
+/**
+ * [106] The files of the evidence versions a snapshot cites, oldest first, up to `maxBytes` in all: exactly those
+ * versions, never a later one. A version whose bytes are no longer kept (deleted past retention) is named in `notHeld`.
+ */
+export async function evidenceVersionFiles(db: AppDatabase, workspaceId: string, versionIds: string[], maxBytes: number): Promise<BundledEvidence> {
+  if (versionIds.length === 0) {
+    return {files: [], leftOut: [], notHeld: []};
   }
-  return {files, leftOut};
+  const versions = await db
+    .select(VERSION_COLUMNS)
+    .from(evidenceVersions)
+    .where(and(eq(evidenceVersions.workspaceId, workspaceId), inArray(evidenceVersions.id, versionIds)))
+    .orderBy(asc(evidenceVersions.createdAt), asc(evidenceVersions.id));
+  return bundledFiles(db, versions, maxBytes);
 }
 
 export type ScanRun = {isScannerSetUp: boolean; scanned: number; clean: number; infected: number; failed: number; waiting: number};

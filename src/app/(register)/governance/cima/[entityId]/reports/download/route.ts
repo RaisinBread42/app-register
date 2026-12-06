@@ -1,5 +1,6 @@
 import {API_HEADER, CIMA_REPORT_KINDS, NOSNIFF, NO_STORE, REPORT_DOWNLOAD_PARAM, REPORT_FLAG_ON, REPORT_FORMAT, REPORT_FORMATS, TEXT_CONTENT_TYPE, type CimaReportKind, type ReportFormat} from '@/lib/constants';
 import {ApiError, apiClient} from '@/lib/ui/api-client';
+import {crossSiteRefusal} from '@/lib/ui/cross-site';
 
 /** The API's headers that travel with a report: an attachment, never sniffed, cached or run. */
 const PASSED_ON = [API_HEADER.contentType, API_HEADER.contentDisposition, API_HEADER.cacheControl, API_HEADER.contentTypeOptions, API_HEADER.contentSecurityPolicy];
@@ -9,9 +10,14 @@ const oneOf = <T extends string>(values: readonly T[], value: string | null): T 
 /**
  * GET /governance/cima/:entityId/reports/download?format=&kind=&snapshot=&redacted=true ([106] AC4): asks the API, as the
  * signed-in person, for a single-use link to one report or the bundle and passes the file on with the API's headers, so
- * it is always downloaded and never shown in the page. A refusal (no role, a rate limit) is plain text with its status.
+ * it is always downloaded and never shown in the page. A refusal (no role, a rate limit) is plain text with its status;
+ * one another site asked for is refused before any link is made (`crossSiteRefusal`).
  */
 export async function GET(request: Request, {params}: {params: Promise<{entityId: string}>}): Promise<Response> {
+  const refused = crossSiteRefusal(request);
+  if (refused) {
+    return refused;
+  }
   const {entityId} = await params;
   const query = new URL(request.url).searchParams;
   const format = oneOf<ReportFormat>(REPORT_FORMATS, query.get(REPORT_DOWNLOAD_PARAM.format)) ?? REPORT_FORMAT.zip;

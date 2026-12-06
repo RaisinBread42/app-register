@@ -1,5 +1,6 @@
 import {API_HEADER, EVIDENCE_VERSION_PARAM, NOSNIFF, NO_STORE, TEXT_CONTENT_TYPE} from '@/lib/constants';
 import {ApiError, apiClient} from '@/lib/ui/api-client';
+import {crossSiteRefusal} from '@/lib/ui/cross-site';
 
 /** The API's headers that travel with an evidence file: an attachment of octet-stream, never sniffed, cached or run. */
 const PASSED_ON = [API_HEADER.contentType, API_HEADER.contentDisposition, API_HEADER.cacheControl, API_HEADER.contentTypeOptions, API_HEADER.contentSecurityPolicy];
@@ -13,9 +14,14 @@ function versionOf(request: Request): number | undefined {
 /**
  * GET /governance/cima/:entityId/evidence/:evidenceId/download ([95] AC4): asks the API, as the signed-in person, for a
  * single-use link to the version's file and passes the file on with the API's headers, so it is always downloaded and
- * never shown in the page. A refusal (no role, a file waiting for its scan, a rate limit) is plain text with its status.
+ * never shown in the page. A refusal (no role, a file waiting for its scan, a rate limit) is plain text with its status;
+ * one another site asked for is refused before any link is made (`crossSiteRefusal`).
  */
 export async function GET(request: Request, {params}: {params: Promise<{entityId: string; evidenceId: string}>}): Promise<Response> {
+  const refused = crossSiteRefusal(request);
+  if (refused) {
+    return refused;
+  }
   const {entityId, evidenceId} = await params;
   let file: Response;
   try {

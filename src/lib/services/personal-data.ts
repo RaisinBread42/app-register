@@ -102,6 +102,9 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
       .set({name: REMOVED_PERSON_NAME, email: removedEmail(personId), status: PERSON_STATUS.left, leftOn: person.leftOn ?? today})
       .where(eq(people.id, personId));
     await removeCopiedSignInName(tx, workspaceId, person.email);
+    // [106] Draft report snapshots copy names into their frozen reports, and are drawn again from the live records: they
+    // are deleted, with their files, owners and cited evidence. An approved snapshot is a frozen record and stays.
+    await tx.delete(cimaReportSnapshots).where(and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNull(cimaReportSnapshots.approvedAt)));
     await tx.delete(alertRecipients).where(and(eq(alertRecipients.workspaceId, workspaceId), eq(alertRecipients.personId, personId)));
     await tx.delete(digestRecipients).where(and(eq(digestRecipients.workspaceId, workspaceId), eq(digestRecipients.personId, personId)));
     await tx.insert(auditEvents).values({
@@ -180,9 +183,6 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(securityTasks).set({cadenceSetByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceSetByUserId, user.id)));
   await tx.update(securityTasks).set({cadenceApprovedByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceApprovedByUserId, user.id)));
   await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
-  // [106] Who generated a draft report snapshot. An approved snapshot is a frozen record: the database refuses any change.
-  const drafts = and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNull(cimaReportSnapshots.approvedAt));
-  await tx.update(cimaReportSnapshots).set({generatedByName: REMOVED_PERSON_NAME}).where(and(drafts, eq(cimaReportSnapshots.generatedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

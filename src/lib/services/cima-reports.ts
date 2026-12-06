@@ -42,6 +42,7 @@ import {
   NO_GAPS_RECORDED,
   NO_OWNER,
   NO_PACK,
+  NOT_HELD,
   NOT_RECORDED,
   OVERDUE,
   packVersionLabel,
@@ -61,7 +62,7 @@ import {zipStored, type ZipEntry} from '@/lib/zip';
 import {getAssessmentRegister} from './cima-assessments';
 import {continuityRegister, type EvidenceRef} from './cima-continuity';
 import {contractRegister} from './cima-contracts';
-import {listEvidence, type BundledEvidenceFile, type EvidenceView} from './cima-evidence';
+import {listEvidence, type BundledEvidence, type EvidenceFileFacts, type EvidenceView} from './cima-evidence';
 import {listFindings} from './cima-findings';
 import {entityTime, getIncident, listIncidents} from './cima-incidents';
 import {isOpen, providerRegister} from './cima-providers';
@@ -97,8 +98,11 @@ export type ReportCover = {
   isRedacted: boolean;
 };
 
-/** The current state of all nine reports, read now: never approved. */
-export type CurrentReports = {cover: ReportCover; packId: string | null; tables: Record<CimaReportKind, ReportRows>};
+/**
+ * The current state of all nine reports, read now: never approved. `citedVersionIds`: the evidence versions the reports
+ * cite that are clean files kept, of records not archived (a snapshot's bundle carries exactly these).
+ */
+export type CurrentReports = {cover: ReportCover; packId: string | null; tables: Record<CimaReportKind, ReportRows>; citedVersionIds: string[]};
 
 const LIST = '; ';
 const orBlank = (value: string | number | null | undefined) => (value === null || value === undefined ? '' : String(value));
@@ -109,7 +113,7 @@ const utcDay = (instant: Date) => instant.toISOString().slice(0, 10);
 const COLUMNS: Record<CimaReportKind, Column[]> = {
   [CIMA_REPORT_KIND.providers]: [
     {label: COLUMN.provider},
-    {label: 'Service'},
+    {label: 'Service', isSensitive: true},
     {label: COLUMN.materiality},
     {label: COLUMN.criticality},
     {label: COLUMN.owner, isSensitive: true},
@@ -202,15 +206,20 @@ function evidenceReference(item: EvidenceView): string {
   return [`${item.id} v${current.version} (${state})`, current.sha256 ? `SHA-256 ${current.sha256}` : null].filter(Boolean).join(' ');
 }
 
-type Vault = Map<string, EvidenceView>;
+/** The entity's evidence by id, and the ids the reports cite (filled in as the rows are built). */
+type Vault = {items: Map<string, EvidenceView>; cited: Set<string>};
 
 /** A row's evidence from the vault, by id: its reference and, as detail, its title. */
 function fromVault(vault: Vault, refs: (EvidenceRef | {id: string; title: string} | null | undefined)[]): Pick<Row, 'evidence' | 'evidenceDetail'> {
   const known = refs.filter((ref): ref is {id: string; title: string} => Boolean(ref));
   return {
     evidence: known.map((ref) => {
-      const item = vault.get(ref.id);
-      return item ? evidenceReference(item) : `${ref.id} (${ARCHIVED_EVIDENCE})`;
+      const item = vault.items.get(ref.id);
+      if (!item) {
+        return `${ref.id} (${ARCHIVED_EVIDENCE})`;
+      }
+      vault.cited.add(item.id);
+      return evidenceReference(item);
     }),
     evidenceDetail: known.map((ref) => ref.title),
   };
@@ -247,7 +256,7 @@ async function assetRows(db: AppDatabase, workspaceId: string, entityId: string,
     .map((asset) => {
       const linked = fromVault(
         vault,
-        [...vault.values()].filter((item) => item.assets.some((linkedAsset) => linkedAsset.id === asset.id)),
+        [...vault.items.values()].filter((item) => item.assets.some((linkedAsset) => linkedAsset.id === asset.id)),
       );
       return {
         id: asset.id,
@@ -391,7 +400,7 @@ async function findingRows(db: AppDatabase, workspaceId: string, entityId: strin
       gaps: finding.gaps.map((gap) => FINDING_GAP_LABEL[gap]),
       ...fromVault(
         vault,
-        finding.retests.flatMap((retest) => (retest.evidenceId ? [{id: retest.evidenceId, title: vault.get(retest.evidenceId)?.title ?? ''}] : [])),
+        finding.retests.flatMap((retest) => (retest.evidenceId ? [{id: retest.evidenceId, title: vault.items.get(retest.evidenceId)?.title ?? ''}] : [])),
       ),
     };
   });
@@ -415,7 +424,7 @@ async function continuityRows(db: AppDatabase, workspaceId: string, entityId: st
   ]);
   const exitTasks: Row[] = register.exitTasks.map((task) => ({
     id: task.id,
-    cells: [EXIT_TASK_KIND_LABEL[task.kind], task.title, `${task.provider.name}: ${task.service}`, '', orBlank(task.doneOn ?? task.dueOn), EXIT_TASK_STATUS_LABEL[task.status]],
+    cells: [EXIT_TASK_KIND_LABEL[task.kind], `${task.title} (${task.service})`, task.provider.name, '', orBlank(task.doneOn ?? task.dueOn), EXIT_TASK_STATUS_LABEL[task.status]],
     gaps: [...task.gaps.map((gap) => CONTINUITY_GAP_LABEL[gap]), ...(task.isOverdue ? [OVERDUE] : [])],
     ...fromVault(vault, [task.evidence]),
   }));
@@ -505,7 +514,7 @@ export async function sourceClauses(db: AppDatabase, workspaceId: string, packId
 export async function currentReports(db: AppDatabase, workspaceId: string, entityId: string, now = new Date()): Promise<CurrentReports> {
   const entity = await getLegalEntity(db, workspaceId, entityId, null);
   const [{evidence}, pack, asOf] = await Promise.all([listEvidence(db, workspaceId, entityId, now), activePack(db, workspaceId, entityId), entityToday(db, workspaceId, entityId, now)]);
-  const vault: Vault = new Map(evidence.map((item) => [item.id, item]));
+  const vault: Vault = {items: new Map(evidence.map((item) => [item.id, item])), cited: new Set()};
   const rows: Record<CimaReportKind, Row[]> = {
     [CIMA_REPORT_KIND.providers]: await providerRows(db, workspaceId, entityId),
     [CIMA_REPORT_KIND.assets]: await assetRows(db, workspaceId, entityId, vault),
@@ -532,6 +541,10 @@ export async function currentReports(db: AppDatabase, workspaceId: string, entit
     },
     packId: pack?.id ?? null,
     tables,
+    citedVersionIds: [...vault.cited].flatMap((id) => {
+      const item = vault.items.get(id);
+      return item && !item.archivedAt && item.current.isDownloadable ? [item.current.id] : [];
+    }),
   };
 }
 
@@ -553,6 +566,11 @@ const column = (rows: ReportRows, label: string) => rows[0].indexOf(label);
 /** T12: "Draft: not approved" until a second person approves the snapshot; the current state is always a draft. */
 const coverApproval = (cover: ReportCover) => approvalLine({approvedByName: cover.isRedacted && cover.approvedByName ? REDACTED : cover.approvedByName, approvedAt: cover.approvedAt}, utcDay);
 
+/** A06: a section of the PDF or the preview shows at most REPORT_PDF_ROWS_MAX rows and says how many more the CSV holds. */
+function capped(columns: string[], rows: string[][]): ReportTable {
+  return {columns, rows: rows.slice(0, REPORT_PDF_ROWS_MAX), more: Math.max(rows.length - REPORT_PDF_ROWS_MAX, 0)};
+}
+
 /** AC2: the report as the PDF and the preview show it: the cover, then the register, its gaps, its evidence, its clauses and exclusions. */
 export function reportDocument(kind: CimaReportKind, rows: ReportRows, cover: ReportCover, clauses: string[]): GovernanceReport {
   const definition = REPORT_DEFINITION[kind];
@@ -562,10 +580,15 @@ export function reportDocument(kind: CimaReportKind, rows: ReportRows, cover: Re
   const detailAt = column(rows, REPORT_COLUMN.evidenceDetail);
   const nameOf = (record: string[]) => (record[1] && record[1] !== REDACTED ? record[1] : record[0]);
   const registerColumns = header.slice(1, gapsAt);
-  const shown = records.slice(0, REPORT_PDF_ROWS_MAX);
-  const register: ReportTable = {columns: registerColumns, rows: shown.map((record) => record.slice(1, gapsAt)), more: records.length - shown.length};
-  const withGaps = records.filter((record) => record[gapsAt] !== '');
-  const withEvidence = records.filter((record) => record[evidenceAt] !== '' || record[detailAt] !== '');
+  const register = capped(registerColumns, records.map((record) => record.slice(1, gapsAt)));
+  const gaps = capped(
+    [COLUMN.title, REPORT_COLUMN.gaps],
+    records.filter((record) => record[gapsAt] !== '').map((record) => [nameOf(record), record[gapsAt]]),
+  );
+  const evidence = capped(
+    [COLUMN.title, REPORT_COLUMN.evidence, REPORT_COLUMN.evidenceDetail],
+    records.filter((record) => record[evidenceAt] !== '' || record[detailAt] !== '').map((record) => [nameOf(record), record[evidenceAt], record[detailAt]]),
+  );
   return {
     title: definition.title,
     cover: [
@@ -585,16 +608,11 @@ export function reportDocument(kind: CimaReportKind, rows: ReportRows, cover: Re
       {title: SECTION_TITLE.register, blocks: [{table: register, empty: EMPTY_REGISTER}]},
       {
         title: SECTION_TITLE.gaps,
-        blocks: [{table: {columns: [COLUMN.title, REPORT_COLUMN.gaps], rows: withGaps.map((record) => [nameOf(record), record[gapsAt]]), more: 0}, empty: records.length === 0 ? EMPTY_REGISTER : NO_GAPS_RECORDED}],
+        blocks: [{table: gaps, empty: records.length === 0 ? EMPTY_REGISTER : NO_GAPS_RECORDED}],
       },
       {
         title: SECTION_TITLE.evidence,
-        blocks: [
-          {
-            table: {columns: [COLUMN.title, REPORT_COLUMN.evidence, REPORT_COLUMN.evidenceDetail], rows: withEvidence.map((record) => [nameOf(record), record[evidenceAt], record[detailAt]]), more: 0},
-            empty: NO_EVIDENCE_LINKED,
-          },
-        ],
+        blocks: [{table: evidence, empty: NO_EVIDENCE_LINKED}],
       },
       {title: SECTION_TITLE.clauses, blocks: clauses.length > 0 ? [{lines: clauses}] : [{empty: NO_CLAUSES}]},
       {title: SECTION_TITLE.exclusions, blocks: [{lines: definition.exclusions}]},
@@ -610,13 +628,18 @@ export type BundleReport = {kind: CimaReportKind; rows: ReportRows; pdf: Buffer}
 /** The record ids a report holds, once each, in order. */
 const recordIds = (rows: ReportRows) => [...new Set(rows.slice(1).map((record) => record[0]))];
 
+/** The path of an evidence file in the bundle. */
+const attachmentName = (file: EvidenceFileFacts) => `${REPORT_BUNDLE_FILE.attachments}/${file.evidenceId}-v${file.version}-${safeFileName(file.fileName)}`;
+
 /**
  * AC4, T12: the inspection bundle: a README, every report as PDF and CSV, the evidence files (left out when redacted),
- * and a manifest naming each file with its SHA-256, its size and the record ids it holds. It carries only this entity's
- * records and nothing secret: no download token, no key, no other tenant's data.
+ * and a manifest naming each file with its SHA-256, its size and the record ids it holds. A file a snapshot cites whose
+ * bytes are no longer kept is listed with its recorded SHA-256 and the note NOT_HELD. It carries only this entity's records
+ * and nothing secret: no download token, no key, no other tenant's data. `attachments` says which versions it carries.
  */
-export function inspectionBundle(input: {cover: ReportCover; reports: BundleReport[]; files: BundledEvidenceFile[]; leftOut: Omit<BundledEvidenceFile, 'bytes'>[]}): Buffer {
-  const {cover, reports, files, leftOut} = input;
+export function inspectionBundle(input: {cover: ReportCover; reports: BundleReport[]; evidence: BundledEvidence; attachments: string}): Buffer {
+  const {cover, reports, attachments} = input;
+  const {files, leftOut, notHeld} = cover.isRedacted ? {files: [], leftOut: [], notHeld: []} : input.evidence;
   const readme = [
     INSPECTION_AID_LABEL,
     '',
@@ -627,27 +650,28 @@ export function inspectionBundle(input: {cover: ReportCover; reports: BundleRepo
     ...(cover.isRedacted ? [`${COVER_LABEL.redacted}: ${REDACTED_NOTE}`] : []),
     '',
     `${REPORT_BUNDLE_FILE.manifest} lists every other file with its SHA-256: check a file by computing its SHA-256 (for example "sha256sum <file>") and comparing.`,
-    `The ${REPORT_BUNDLE_FILE.attachments} folder holds the current version of each evidence file that is clean and kept, as it stands at download.`,
+    attachments,
     ...(leftOut.length > 0 ? ['', 'Evidence files left out for size (download them from the evidence vault):', ...leftOut.map((file) => `${file.evidenceId} v${file.version} ${file.fileName} SHA-256 ${file.sha256}`)] : []),
+    ...(notHeld.length > 0 ? ['', `Evidence files the reports cite that are ${NOT_HELD} (their bytes were deleted past retention); the manifest names each with its recorded SHA-256:`, ...notHeld.map(attachmentName)] : []),
     '',
   ].join('\n');
   const entries: (ZipEntry & {ids: string[]})[] = [{name: REPORT_BUNDLE_FILE.readme, content: readme, ids: []}];
+  const missing = notHeld.map((file) => [attachmentName(file), file.sha256, '', '1', file.evidenceId, NOT_HELD]);
   reports.forEach((report, index) => {
     const ids = recordIds(report.rows);
     entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, REPORT_FORMAT.pdf)}`, content: report.pdf, ids});
     entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, REPORT_FORMAT.csv)}`, content: rowsCsv(report.rows), ids});
   });
-  if (!cover.isRedacted) {
-    for (const file of files) {
-      entries.push({name: `${REPORT_BUNDLE_FILE.attachments}/${file.evidenceId}-v${file.version}-${safeFileName(file.fileName)}`, content: Buffer.from(file.bytes), ids: [file.evidenceId]});
-    }
+  for (const file of files) {
+    entries.push({name: attachmentName(file), content: Buffer.from(file.bytes), ids: [file.evidenceId]});
   }
   const manifest = toCsv([
     [...REPORT_MANIFEST_COLUMNS],
     ...entries.map((entry) => {
       const bytes = typeof entry.content === 'string' ? Buffer.from(entry.content, 'utf8') : entry.content;
-      return [entry.name, sha256Hex(bytes), String(bytes.length), String(entry.ids.length), entry.ids.join(' ')];
+      return [entry.name, sha256Hex(bytes), String(bytes.length), String(entry.ids.length), entry.ids.join(' '), ''];
     }),
+    ...missing,
   ]);
   return zipStored([...entries.map(({name, content}) => ({name, content})), {name: REPORT_BUNDLE_FILE.manifest, content: manifest}]);
 }

@@ -26,13 +26,13 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {auditEvents, cimaReportDownloadLinks, cimaReportSnapshotFiles, cimaReportSnapshotOwners, cimaReportSnapshots, legalEntities} from '@/lib/db/schema';
+import {auditEvents, cimaReportDownloadLinks, cimaReportSnapshotEvidence, cimaReportSnapshotFiles, cimaReportSnapshotOwners, cimaReportSnapshots, legalEntities} from '@/lib/db/schema';
 import {sha256Hex} from '@/lib/hash';
 import {createRateLimiter} from '@/lib/rate-limit';
-import {REPORT_DEFINITION, reportFileName} from '@/lib/ui/cima-reports';
+import {ATTACHMENTS_CITED, ATTACHMENTS_CURRENT, REPORT_DEFINITION, reportFileName} from '@/lib/ui/cima-reports';
 import type {GovernanceReport} from '@/lib/ui/governance-report';
 import {actorColumns, type Actor} from './actor';
-import {assertWithinRate, bundleEvidenceFiles} from './cima-evidence';
+import {assertWithinRate, bundleEvidenceFiles, evidenceVersionFiles} from './cima-evidence';
 import {csvRows, currentReports, inspectionBundle, packOf, redactRows, reportDocument, reportPdf, rowsCsv, sourceClauses, type ReportCover, type ReportRows} from './cima-reports';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
@@ -241,7 +241,7 @@ export async function generateSnapshot(db: AppDatabase, workspaceId: string, ent
   }
   return db.transaction(async (tx) => {
     await openEntity(tx, workspaceId, entityId, caller, ENTITY_ACTION.record);
-    const {cover, packId, tables} = await currentReports(tx, workspaceId, entityId, now);
+    const {cover, packId, tables, citedVersionIds} = await currentReports(tx, workspaceId, entityId, now);
     const id = newId();
     const [row] = await tx
       .insert(cimaReportSnapshots)
@@ -267,6 +267,9 @@ export async function generateSnapshot(db: AppDatabase, workspaceId: string, ent
       return {id: newId(), workspaceId, entityId, snapshotId: id, reportKind: kind, rowCount: tables[kind].length - 1, csv, csvSha256: sha256Hex(csv), pdf: null, pdfSha256: null, createdAt: now};
     });
     await tx.insert(cimaReportSnapshotFiles).values(files);
+    if (citedVersionIds.length > 0) {
+      await tx.insert(cimaReportSnapshotEvidence).values(citedVersionIds.map((evidenceVersionId) => ({id: newId(), workspaceId, entityId, snapshotId: id, evidenceVersionId, createdAt: now})));
+    }
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.reportSnapshotGenerated, subjectKind: AUDIT_SUBJECT.reportSnapshot, subjectId: id, toValue: cover.asOf}, actor, now);
     return view(row, files);
   });
@@ -316,6 +319,7 @@ function reportKind(value: unknown): CimaReportKind {
 
 /** The reports a download or a preview is drawn from: a snapshot's, as frozen, or the current state's (always a draft). */
 type Sources = {
+  snapshotId: string | null;
   cover: ReportCover;
   packId: string | null;
   status: ReportStatus;
@@ -327,13 +331,13 @@ async function sources(db: AppDatabase, workspaceId: string, entityId: string, s
   if (!snapshot) {
     const {cover, packId, tables} = await currentReports(db, workspaceId, entityId, now);
     const reports = Object.fromEntries(CIMA_REPORT_KINDS.map((kind) => [kind, {rows: tables[kind], storedPdf: null}])) as Sources['reports'];
-    return {cover: {...cover, isRedacted}, packId, status: REPORT_STATUS.draft, generatedAt: now, reports};
+    return {snapshotId: null, cover: {...cover, isRedacted}, packId, status: REPORT_STATUS.draft, generatedAt: now, reports};
   }
   const files = await snapshotFiles(db, workspaceId, snapshot.id);
   const reports = Object.fromEntries(
     files.map((file) => [file.reportKind, {rows: csvRows(Buffer.from(file.csv).toString('utf8')), storedPdf: file.pdf ? Buffer.from(file.pdf) : null}]),
   ) as Sources['reports'];
-  return {cover: await snapshotCover(db, workspaceId, snapshot, isRedacted), packId: snapshot.packId, status: statusOf(snapshot), generatedAt: snapshot.generatedAt, reports};
+  return {snapshotId: snapshot.id, cover: await snapshotCover(db, workspaceId, snapshot, isRedacted), packId: snapshot.packId, status: statusOf(snapshot), generatedAt: snapshot.generatedAt, reports};
 }
 
 /** One report's rows as they download: redacted when asked. */
@@ -421,13 +425,17 @@ export async function createReportLink(db: AppDatabase, workspaceId: string, ent
     createdAt: now,
   });
   const url = `${API_ROUTES.cimaEntities}/${entityId}/${API_SUB_ROUTE.reportDownloads}/${token}`;
-  return {token, url, expiresAt, fileName: fileNameOf(snapshot?.asOf ?? null, reportKindValue, format as ReportFormat, isRedacted === true)};
+  return {token, url, expiresAt, fileName: fileNameOf(snapshot, reportKindValue, format as ReportFormat, isRedacted === true)};
 }
 
-/** What the downloaded file is called: the report (or bundle), the snapshot's day or "current", and whether it is redacted. */
-function fileNameOf(asOf: string | null, kind: CimaReportKind | null, format: ReportFormat, isRedacted: boolean): string {
+/**
+ * What the downloaded file is called, so a file on its own still says what it is: the report (or bundle), then the
+ * snapshot's day and its status (draft or approved) or "current", and whether it is redacted.
+ */
+function fileNameOf(snapshot: SnapshotRow | null, kind: CimaReportKind | null, format: ReportFormat, isRedacted: boolean): string {
   const what = kind ? reportFileName(kind, CIMA_REPORT_KINDS.indexOf(kind), format).replace(`.${format}`, '') : 'inspection-bundle';
-  return `${what}-${asOf ?? 'current'}${isRedacted ? '-redacted' : ''}.${format}`;
+  const when = snapshot ? `${snapshot.asOf}-${statusOf(snapshot)}` : 'current';
+  return `${what}-${when}${isRedacted ? '-redacted' : ''}.${format}`;
 }
 
 /** One report's file: an approved snapshot's PDF as it was stored at approval, else drawn from the frozen (or current) rows. */
@@ -473,7 +481,7 @@ export async function downloadReport(db: AppDatabase, workspaceId: string, entit
   const bytes = link.reportKind
     ? await reportBytes(db, workspaceId, link.reportKind, source, link.format, link.isRedacted)
     : await bundle(db, workspaceId, entityId, source, link.isRedacted);
-  const fileName = fileNameOf(snapshot?.asOf ?? null, link.reportKind, link.format, link.isRedacted);
+  const fileName = fileNameOf(snapshot, link.reportKind, link.format, link.isRedacted);
   await recordEvent(
     db,
     workspaceId,
@@ -490,12 +498,30 @@ export async function downloadReport(db: AppDatabase, workspaceId: string, entit
   return {fileName, contentType: CONTENT_TYPE[link.format], bytes};
 }
 
-/** T12: every report of a snapshot (or of the current state) with the evidence files (none when redacted), in one ZIP with its manifest. */
+/** The evidence versions a snapshot's reports cite, as stored when it was made. */
+async function citedVersionIds(db: AppDatabase, workspaceId: string, snapshotId: string): Promise<string[]> {
+  const rows = await db
+    .select({id: cimaReportSnapshotEvidence.evidenceVersionId})
+    .from(cimaReportSnapshotEvidence)
+    .where(and(eq(cimaReportSnapshotEvidence.workspaceId, workspaceId), eq(cimaReportSnapshotEvidence.snapshotId, snapshotId)));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * T12: every report of a snapshot (or of the current state) with the evidence files (none when redacted), in one ZIP with
+ * its manifest. A snapshot's bundle carries exactly the evidence versions its reports cite; the current state's, the
+ * current version of each evidence record.
+ */
 async function bundle(db: AppDatabase, workspaceId: string, entityId: string, source: Sources, isRedacted: boolean): Promise<Buffer> {
   const reports = [];
   for (const kind of CIMA_REPORT_KINDS) {
     reports.push({kind, rows: rowsOf(kind, source, isRedacted), pdf: await reportBytes(db, workspaceId, kind, source, REPORT_FORMAT.pdf, isRedacted)});
   }
-  const evidence = isRedacted ? {files: [], leftOut: []} : await bundleEvidenceFiles(db, workspaceId, entityId, REPORT_BUNDLE_ATTACHMENTS_MAX_BYTES);
-  return inspectionBundle({cover: source.cover, reports, ...evidence});
+  const max = REPORT_BUNDLE_ATTACHMENTS_MAX_BYTES;
+  if (source.snapshotId) {
+    const evidence = isRedacted ? {files: [], leftOut: [], notHeld: []} : await evidenceVersionFiles(db, workspaceId, await citedVersionIds(db, workspaceId, source.snapshotId), max);
+    return inspectionBundle({cover: source.cover, reports, evidence, attachments: ATTACHMENTS_CITED});
+  }
+  const evidence = isRedacted ? {files: [], leftOut: [], notHeld: []} : await bundleEvidenceFiles(db, workspaceId, entityId, max);
+  return inspectionBundle({cover: source.cover, reports, evidence, attachments: ATTACHMENTS_CURRENT});
 }

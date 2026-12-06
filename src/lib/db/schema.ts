@@ -3697,7 +3697,8 @@ export const exitTasks = pgTable(
  * active pack version, the compliance owners) is kept here and in cima_report_snapshot_owners, and each report's register
  * as the CSV it generated, so a report made before an edit stays unchanged. A draft until someone other than whoever
  * generated it approves it; approving keeps each report's PDF as well. A trigger refuses every change to an approved
- * snapshot and every deletion but a workspace's (drizzle/0052).
+ * snapshot, every row added to it and every deletion but its legal entity's or workspace's; a draft may be deleted, as
+ * removing a person's data does (drizzle/0052).
  */
 export const cimaReportSnapshots = pgTable(
   'cima_report_snapshots',
@@ -3774,6 +3775,28 @@ export const cimaReportSnapshotFiles = pgTable(
     check('cima_report_snapshot_files_csv_sha256_hex', sql`${t.csvSha256} ~ '^[0-9a-f]{64}$'`),
     check('cima_report_snapshot_files_pdf_sha256_hex', sql`${t.pdfSha256} ~ '^[0-9a-f]{64}$'`),
     check('cima_report_snapshot_files_pdf_has_sha256', sql`(${t.pdf} is null) = (${t.pdfSha256} is null)`),
+  ],
+);
+
+/**
+ * [106] An evidence version a snapshot's reports cite, as it was when the snapshot was made (a clean file whose bytes were
+ * kept): the snapshot's bundle carries exactly these files, never a later version, and names one whose bytes are no longer
+ * kept by its recorded SHA-256.
+ */
+export const cimaReportSnapshotEvidence = pgTable(
+  'cima_report_snapshot_evidence',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    evidenceVersionId: uuid('evidence_version_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_report_snapshot_evidence_version_unique').on(t.snapshotId, t.evidenceVersionId),
+    foreignKey({name: 'cima_report_snapshot_evidence_snapshot_fk', columns: [t.snapshotId, t.entityId, t.workspaceId], foreignColumns: [cimaReportSnapshots.id, cimaReportSnapshots.entityId, cimaReportSnapshots.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_report_snapshot_evidence_version_fk', columns: [t.evidenceVersionId, t.entityId, t.workspaceId], foreignColumns: [evidenceVersions.id, evidenceVersions.entityId, evidenceVersions.workspaceId]}).onDelete('cascade'),
   ],
 );
 

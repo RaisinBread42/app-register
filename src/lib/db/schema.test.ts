@@ -93,6 +93,7 @@ const ALL_TABLES = [
   'cima_provider_apps',
   'cima_providers',
   'cima_report_download_links',
+  'cima_report_snapshot_evidence',
   'cima_report_snapshot_files',
   'cima_report_snapshot_owners',
   'cima_report_snapshots',
@@ -224,7 +225,7 @@ const TABLES_0050 = ['security_results', 'security_task_evidence', 'security_tas
 /** [101] CIMA annual self-assessment schedules, assessments, their attestations, documents and people, board decisions and actions. */
 const TABLES_0051 = ['cima_assessment_attestations', 'cima_assessment_documents', 'cima_assessment_participants', 'cima_assessment_personnel', 'cima_assessment_schedules', 'cima_assessments', 'cima_board_actions', 'cima_board_decisions'];
 /** [106] CIMA report snapshots, their owners and files, and the report download links. */
-const TABLES_0052 = ['cima_report_download_links', 'cima_report_snapshot_files', 'cima_report_snapshot_owners', 'cima_report_snapshots'];
+const TABLES_0052 = ['cima_report_download_links', 'cima_report_snapshot_evidence', 'cima_report_snapshot_files', 'cima_report_snapshot_owners', 'cima_report_snapshots'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -1044,7 +1045,7 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
   });
 
-  it('[106] S04: migration 0052 only adds the CIMA report snapshot and download link tables and widens the audit and idempotency checks; an approved snapshot refuses every change, and its rollback drops just those tables and keeps every audit event', async () => {
+  it('[106] S04: migration 0052 only adds the CIMA report snapshot, cited evidence and download link tables and widens the audit and idempotency checks; a draft may be deleted, an approved snapshot refuses every change, addition, delete and truncate, and its rollback drops just those tables and keeps every audit event', async () => {
     const tables = async () => (await t.client.query<{table_name: string}>(`select table_name from information_schema.tables where table_schema = 'public'`)).rows.map((row) => row.table_name);
     const check = async (name: string) => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = $1`, [name])).rows[0].definition;
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0052));
@@ -1063,6 +1064,12 @@ describe('database schema', () => {
     await t.client.query(`insert into cima_report_snapshots (id, workspace_id, entity_id, legal_name, as_of, generated_by_name, generated_at) values ($1, $2, $3, 'Harbour Trust Ltd', '2026-12-04', 'Casey Contributor', now())`, [snapshotId, workspaceId, entityId]);
     await t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 0, 'Olive Owner')`, [newId(), workspaceId, entityId, snapshotId]);
     await t.client.query(`insert into cima_report_snapshot_files (id, workspace_id, entity_id, snapshot_id, report_kind, row_count, csv, csv_sha256) values ($1, $2, $3, $4, 'risks', 1, 'Record id', $5)`, [newId(), workspaceId, entityId, snapshotId, sha]);
+    // A draft may be deleted, with its files and owners.
+    const draftId = newId();
+    await t.client.query(`insert into cima_report_snapshots (id, workspace_id, entity_id, legal_name, as_of, generated_by_name, generated_at) values ($1, $2, $3, 'Harbour Trust Ltd', '2026-12-04', 'Casey Contributor', now())`, [draftId, workspaceId, entityId]);
+    await t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 0, 'Olive Owner')`, [newId(), workspaceId, entityId, draftId]);
+    await t.client.query(`delete from cima_report_snapshots where id = $1`, [draftId]);
+    expect((await t.client.query(`select 1 from cima_report_snapshot_owners where snapshot_id = $1`, [draftId])).rows).toHaveLength(0);
     // A draft's files take their PDF on approval, but never a new register.
     await expect(t.client.query(`update cima_report_snapshot_files set csv = 'Changed'`)).rejects.toThrow(/never changed/);
     await t.client.query(`update cima_report_snapshot_files set pdf = 'PDF', pdf_sha256 = $1`, [sha]);
@@ -1072,6 +1079,8 @@ describe('database schema', () => {
     await expect(t.client.query(`update cima_report_snapshot_files set pdf = 'Other'`)).rejects.toThrow(/never changed/);
     await expect(t.client.query(`update cima_report_snapshot_owners set name = 'Someone Else'`)).rejects.toThrow(/never changed/);
     await expect(t.client.query(`delete from cima_report_snapshots`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values ($1, $2, $3, $4, 1, 'Mallory Added')`, [newId(), workspaceId, entityId, snapshotId])).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`truncate cima_report_snapshot_owners`)).rejects.toThrow(/never changed/);
     // A download link of a single report names it; the bundle is a ZIP.
     await expect(
       t.client.query(`insert into cima_report_download_links (id, workspace_id, entity_id, format, token_hash, key_id, expires_at) values ($1, $2, $3, 'pdf', 'hash', $4, now())`, [newId(), workspaceId, entityId, newId()]),

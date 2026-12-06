@@ -12,6 +12,8 @@ import {
   CONTROL_STATUS,
   DEFAULT_ENTITY_TIME_ZONE,
   ENTITY_ROLE,
+  ENV,
+  FETCH_SITE,
   FINDING_GAP,
   FINDING_SEVERITY,
   LICENCE_TYPE,
@@ -19,7 +21,6 @@ import {
   MEMBER_ROLE,
   PACK_KEY,
   REDACTED,
-  REMOVED_PERSON_NAME,
   REPORT_BUNDLE_FILE,
   REPORT_COLUMN,
   REPORT_EXPORT_RATE_LIMIT,
@@ -43,9 +44,10 @@ import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 import {ARRANGEMENT_GAP_LABEL} from '@/lib/ui/cima-providers';
 import {FINDING_GAP_LABEL} from '@/lib/ui/cima-evidence';
-import {INSPECTION_AID_LABEL, REPORT_DEFINITION} from '@/lib/ui/cima-reports';
+import {INSPECTION_AID_LABEL, NOT_HELD, REPORT_DEFINITION} from '@/lib/ui/cima-reports';
 import {CONTROL_STATUS_LABEL} from '@/lib/ui/cima';
 import {readStoredZip} from '@/lib/zip';
+import {GET as downloadPage} from '@/app/(register)/governance/cima/[entityId]/reports/download/route';
 
 let t: TestDb;
 
@@ -99,6 +101,10 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
   const bundle = async (extra: Partial<Link> = {}) => readStoredZip((await download('auditor', {format: REPORT_FORMAT.zip, ...extra})).body as Buffer);
   const preview = async (kind: string, query = '') => (await as('auditor', 'GET', `${base()}/reports/${kind}${query}`)).body;
   const coverValue = (report: {cover: {label: string; value: string}[]}, label: string) => report.cover.find((line) => line.label === label)?.value;
+  const approve = async (snapshotId: string) => expect((await as('reviewer', 'POST', `${base()}/report-snapshots/${snapshotId}/approve`)).status).toBe(200);
+  const manifestOf = (entries: {name: string; content: unknown}[]) => rowsOf(String(entries.find((entry) => entry.name === REPORT_BUNDLE_FILE.manifest)?.content));
+  const attachmentsOf = (entries: {name: string}[]) => entries.map((entry) => entry.name).filter((name) => name.startsWith(`${REPORT_BUNDLE_FILE.attachments}/`));
+  const rowsIn = async (table: string, column: string, id: string) => (await t.client.query(`select 1 from ${table} where ${column} = $1`, [id])).rows;
 
   beforeEach(async () => {
     t = await createTestDb();
@@ -177,6 +183,7 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it('AC1, T12: the seeded entity exports all nine reports, as a snapshot and in the bundle, each as PDF and CSV', async () => {
@@ -328,16 +335,91 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     );
   });
 
-  it('security: removing a person’s data renames them on their draft snapshots; an approved snapshot is a frozen record', async () => {
-    const approved = await generate('contributor');
-    expect((await callApi(tokens.reviewer, 'POST', `${base()}/report-snapshots/${approved.id}/approve`)).status).toBe(200);
-    const draft = await generate('contributor');
-    const person = await createPerson(t.db, workspaceA, {name: 'Casey Contributor', email: 'casey@example.test'});
-    await removePersonalData(t.db, workspaceA, person.id, SYSTEM_ACTOR);
+  it('security: removing a person’s data deletes every draft snapshot with its files, owners, cited evidence and links; an approved snapshot stays as it was', async () => {
+    const dana = await createPerson(t.db, workspaceA, {name: 'Dana Draftowner', email: 'dana@example.test'});
+    expect((await as('contributor', 'POST', `${base()}/risks`, {title: 'Vendor lock-in', ownerId: dana.id})).status).toBe(201);
+    const approved = await generate();
+    await approve(approved.id);
+    const frozen = await csvOf(CIMA_REPORT_KIND.risks, {snapshotId: approved.id});
+    const draft = await generate();
+    expect((await link('auditor', {format: REPORT_FORMAT.zip, snapshotId: draft.id})).status).toBe(200);
+    expect(await rowsIn('cima_report_snapshot_evidence', 'snapshot_id', draft.id)).toHaveLength(1);
+    await removePersonalData(t.db, workspaceA, dana.id, SYSTEM_ACTOR);
+    expect((await csvOf(CIMA_REPORT_KIND.risks)).flat()).not.toContain('Dana Draftowner');
+    expect(await rowsIn('cima_report_snapshots', 'id', draft.id)).toHaveLength(0);
+    for (const table of ['cima_report_snapshot_files', 'cima_report_snapshot_owners', 'cima_report_snapshot_evidence', 'cima_report_download_links']) {
+      expect(await rowsIn(table, 'snapshot_id', draft.id), table).toHaveLength(0);
+    }
     const listed = (await callApi(tokens.owner, 'GET', `${base()}/report-snapshots`)).body.snapshots as {id: string; generatedByName: string}[];
-    expect(listed.find((snapshot) => snapshot.id === draft.id)?.generatedByName).toBe(REMOVED_PERSON_NAME);
-    expect(coverValue((await preview(CIMA_REPORT_KIND.risks, `?snapshot=${draft.id}`)).report, 'Generated')).not.toContain('Casey');
-    expect(listed.find((snapshot) => snapshot.id === approved.id)?.generatedByName).toBe('Casey Contributor');
+    expect(listed).toEqual([expect.objectContaining({id: approved.id, generatedByName: 'Casey Contributor'})]);
+    expect(await csvOf(CIMA_REPORT_KIND.risks, {snapshotId: approved.id})).toEqual(frozen);
+  });
+
+  it('T10, AC4: a snapshot’s bundle attaches the evidence versions its reports cite, never a later one; a file no longer held is listed with its SHA-256', async () => {
+    const snapshot = await generate();
+    await approve(snapshot.id);
+    const first = await bundle({snapshotId: snapshot.id});
+    expect(attachmentsOf(first)).toEqual([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v1-restore-notes.txt`]);
+    // A file on its own says what it is: the snapshot's day and status.
+    expect((await link('auditor', {format: REPORT_FORMAT.csv, kind: CIMA_REPORT_KIND.risks, snapshotId: snapshot.id})).body.link.fileName).toBe(`03-risks-${today}-approved.csv`);
+    // A new version of the cited evidence, and new evidence, after the snapshot.
+    const file = (name: string, text: string) => ({name, contentBase64: Buffer.from(text).toString('base64')});
+    const replaced = await as('contributor', 'POST', `${base()}/evidence/${evidenceId}/versions`, {collectedOn: today, expiresOn: addDaysIso(today, 365), file: file('restore-notes-v2.txt', 'Second restore, 5 hours.\n')});
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(201);
+    const added = await as('contributor', 'POST', `${base()}/evidence`, {title: 'Backup policy', collectedOn: today, expiresOn: addDaysIso(today, 365), assetIds: [crmAsset], file: file('backup-policy.txt', 'Nightly backups.\n')});
+    expect(added.status, JSON.stringify(added.body)).toBe(201);
+    await t.db.update(evidenceVersions).set({scanStatus: SCAN_STATUS.clean});
+    const second = await bundle({snapshotId: snapshot.id});
+    expect(attachmentsOf(second)).toEqual(attachmentsOf(first));
+    expect(manifestOf(second)).toEqual(manifestOf(first));
+    // The current state attaches what is current today.
+    const current = attachmentsOf(await bundle());
+    expect(current).toHaveLength(2);
+    expect(current).toEqual(expect.arrayContaining([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v2-restore-notes-v2.txt`, `${REPORT_BUNDLE_FILE.attachments}/${added.body.evidence.id}-v1-backup-policy.txt`]));
+    // Retention removed the cited version's bytes: the manifest still names it, with the SHA-256 recorded when it was added.
+    await t.db.update(evidenceVersions).set({bytes: null, filesDeletedAt: new Date()}).where(and(eq(evidenceVersions.evidenceId, evidenceId), eq(evidenceVersions.version, 1)));
+    const gone = await bundle({snapshotId: snapshot.id});
+    expect(attachmentsOf(gone)).toEqual([]);
+    expect(manifestOf(gone)).toContainEqual([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v1-restore-notes.txt`, sha256Hex(RESTORE_NOTES), '', '1', evidenceId, NOT_HELD]);
+  });
+
+  it('T12: nothing is added to an approved snapshot, no snapshot table is emptied, and an approved snapshot goes only with its legal entity or workspace', async () => {
+    const snapshot = await generate();
+    await approve(snapshot.id);
+    const refused = /never changed/;
+    await expect(t.client.query(`insert into cima_report_snapshot_owners (id, workspace_id, entity_id, snapshot_id, position, name) values (gen_random_uuid(), $1, $2, $3, 99, 'Mallory Inserted')`, [workspaceA, entity, snapshot.id])).rejects.toThrow(refused);
+    await expect(
+      t.client.query(`insert into cima_report_snapshot_files (id, workspace_id, entity_id, snapshot_id, report_kind, row_count, csv, csv_sha256) select gen_random_uuid(), workspace_id, entity_id, snapshot_id, report_kind, 0, csv, csv_sha256 from cima_report_snapshot_files where snapshot_id = $1 limit 1`, [snapshot.id]),
+    ).rejects.toThrow(refused);
+    await expect(
+      t.client.query(`insert into cima_report_snapshot_evidence (id, workspace_id, entity_id, snapshot_id, evidence_version_id) select gen_random_uuid(), workspace_id, entity_id, $1, id from evidence_versions where evidence_id = $2`, [snapshot.id, evidenceId]),
+    ).rejects.toThrow(refused);
+    for (const table of ['cima_report_snapshot_owners', 'cima_report_snapshot_evidence', 'cima_report_snapshots cascade']) {
+      await expect(t.client.query(`truncate ${table}`), table).rejects.toThrow(refused);
+    }
+    expect(coverValue((await preview(CIMA_REPORT_KIND.risks, `?snapshot=${snapshot.id}`)).report, 'Owner')).toBe('Morgan Admin');
+    await expect(t.client.query(`delete from cima_report_snapshots where id = $1`, [snapshot.id])).rejects.toThrow(refused);
+    // Another entity's approved snapshot, to go with the workspace.
+    const lagoon = (await callApi(tokens.owner, 'POST', `${base(otherEntity)}/report-snapshots`)).body.snapshot;
+    await t.client.query(`update cima_report_snapshots set approved_at = now(), approved_by_name = 'Riley Reviewer' where id = $1`, [lagoon.id]);
+    await t.client.query(`delete from legal_entities where id = $1`, [entity]);
+    expect(await rowsIn('cima_report_snapshots', 'id', snapshot.id)).toHaveLength(0);
+    expect(await rowsIn('cima_report_snapshots', 'id', lagoon.id)).toHaveLength(1);
+    await t.client.query(`delete from workspaces where id = $1`, [workspaceA]);
+    expect((await t.client.query(`select 1 from cima_report_snapshots`)).rows).toHaveLength(0);
+  });
+
+  it('security: a report download another site asks for is refused before any link is made', async () => {
+    vi.stubEnv(ENV.appUrl, 'http://app.example.test');
+    const send = vi.fn(async () => Response.json({error: 'Not found'}, {status: 404}));
+    vi.stubGlobal('fetch', send);
+    const ask = (site: string) => downloadPage(new Request(`http://app.example.test/governance/cima/${entity}/reports/download?format=zip`, {headers: {[API_HEADER.secFetchSite]: site}}), {params: Promise.resolve({entityId: entity})});
+    for (const site of ['cross-site', 'same-site']) {
+      expect((await ask(site)).status, site).toBe(403);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect((await ask(FETCH_SITE.sameOrigin)).status).toBe(404);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('T12: missing evidence and overdue tasks appear as unresolved gaps', async () => {
@@ -366,7 +448,7 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     const entries = await bundle({snapshotId: snapshot.id, isRedacted: true});
     expect(entries.some((entry) => entry.name.startsWith(`${REPORT_BUNDLE_FILE.attachments}/`))).toBe(false);
     const everything = entries.map((entry) => Buffer.from(entry.content as Buffer).toString('latin1')).join('\n');
-    for (const sensitive of ['Priya Natarajan', 'Morgan Admin', 'Casey Contributor', 'Client onboarding and KYC files', 'Standby site restore notes', 'Restore took longer']) {
+    for (const sensitive of ['Priya Natarajan', 'Morgan Admin', 'Casey Contributor', 'Client onboarding and KYC files', 'Standby site restore notes', 'Restore took longer', 'Cloud hosting of the client portal', 'Fax relay']) {
       expect(everything).not.toContain(sensitive);
     }
     const cover = (await preview(CIMA_REPORT_KIND.assets, `?snapshot=${snapshot.id}&redacted=true`)).report;

@@ -171,8 +171,14 @@ export const EMPTY_REGISTER = 'Nothing is recorded in this register yet. An empt
 export const NO_GAPS_RECORDED = 'No gap is recorded against the records listed; anything not recorded is not checked.';
 export const NO_EVIDENCE_LINKED = 'No evidence is linked to these records.';
 export const NO_CLAUSES = 'No clause is cited: no active control pack covers this report.';
-export const REDACTED_NOTE = 'Yes: names, free text, links, evidence titles and attachments are left out';
+export const REDACTED_NOTE =
+  'Yes: people’s names, free text, links, evidence titles and attachments are left out; provider and application names are business names, not personal data, and stay';
 export const PDF_MORE_NOTE = 'see the CSV for every record';
+/** The bundle's README: which evidence versions its attachments folder holds. */
+export const ATTACHMENTS_CURRENT = 'The attachments folder holds the current version of each evidence file that is clean and kept, as it stands at download.';
+export const ATTACHMENTS_CITED = 'The attachments folder holds the evidence versions the reports cite, as they were when the snapshot was made; never a later version.';
+/** The manifest's note on a cited evidence file whose bytes were deleted past retention: listed by its recorded SHA-256. */
+export const NOT_HELD = 'no longer held';
 
 /** The approval line on a cover: Draft until a second person approves the snapshot. */
 export function approvalLine(status: {approvedByName: string | null; approvedAt: Date | null}, formatDate: (date: Date) => string): string {
@@ -199,6 +205,6 @@ export const REPORTS_COPY = {
   closePreview: 'Close',
   exportZip: 'Export ZIP',
   exportRedacted: 'Export redacted ZIP',
-  redactedHint: 'Redacted: leaves out names, free text, links, evidence titles and attachments.',
+  redactedHint: 'Redacted: leaves out people’s names, free text, links, evidence titles and attachments. Provider and application names stay.',
   ownApproval: 'You generated it: someone else approves it.',
 } as const;
