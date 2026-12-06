@@ -46,8 +46,11 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
       <PanelCard
         title="Scoring version"
         subtitle="v1 takes the same points off for each kind of finding. v2 weighs each finding for the application: its criticality, whether it runs in production, how close a deadline is, and how sure we are the finding applies.">
-        <VStack gap={3} hAlign="start">
-          <Selector label="Scoring" options={VERSION_OPTIONS} value={version} onChange={(value) => setVersion((value as ScoringVersion | undefined) ?? settings.version)} width={360} />
+        <VStack gap={3}>
+          {/* In a row the selector keeps its width on a wide screen and shrinks to fit a phone. */}
+          <HStack>
+            <Selector label="Scoring" options={VERSION_OPTIONS} value={version} onChange={(value) => setVersion((value as ScoringVersion | undefined) ?? settings.version)} width={360} />
+          </HStack>
           {needsApproval && (
             <TextInput label="Who approved v2, and when" value={note} onChange={(value) => setNote(value ?? '')} placeholder="e.g. Approved by the IT director on 2 Dec 2026" isRequired />
           )}

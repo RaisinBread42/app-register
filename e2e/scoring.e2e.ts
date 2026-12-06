@@ -23,6 +23,9 @@ test('the dry run lists every active application under v1 and v2 with coverage, 
   await expectNoAxeViolations(page);
   await page.setViewportSize({width: 360, height: 780});
   await expectNoHorizontalScroll(page);
+  // The card clips what runs past it, so the page doesn't scroll: check the selector itself fits on a phone.
+  const selectorBox = await page.getByRole('combobox', {name: 'Scoring'}).boundingBox();
+  expect((selectorBox?.x ?? 0) + (selectorBox?.width ?? 0), 'the Scoring selector ends inside a 360px screen').toBeLessThanOrEqual(360);
   await captureAtAllWidths(page, 'settings-scoring');
 });
 
