@@ -23,20 +23,24 @@ import {
   MEMBER_ROLE,
   PACK_KEY,
   READINESS_LEVEL,
+  REMOVED_PERSON_NAME,
   SCAN_STATUS,
   type EntityRole,
 } from '@/lib/constants';
 import {callApi, fetchFromRoutes} from '@/lib/api/test/client';
-import {readinessLevel} from '@/lib/cima/readiness';
+import {cycleState, nextDueOn} from '@/lib/cima/assessment-cycle';
+import {readiness as readinessOf, readinessLevel} from '@/lib/cima/readiness';
 import {CIMA_CYBER_2023, type PackDefinition} from '@/lib/cima/packs';
 import {todayIn} from '@/lib/contract-dates';
 import {newId} from '@/lib/db/ids';
-import {auditEvents, evidenceVersions, workspaces} from '@/lib/db/schema';
+import {auditEvents, cimaAssessmentAttestations, cimaAssessmentSchedules, cimaAssessments, cimaBoardActions, evidenceVersions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {addDaysIso} from '@/lib/notice-alerts';
 import {formatDate} from '@/lib/ui/register-view';
 import {SYSTEM_ACTOR, userActor} from '@/lib/services/actor';
 import {createApiKey} from '@/lib/services/api-keys';
+import {createPerson} from '@/lib/services/people';
+import {removePersonalData} from '@/lib/services/personal-data';
 import {loadControlPack, publishControlPack, reviewControlPack} from '@/lib/services/control-packs';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin, removeUser} from '@/lib/services/users';
@@ -239,6 +243,15 @@ describe('[101] CIMA assessments, attestations and the board', () => {
   it('T06: the annual assessment recurs from the approved schedule: once one is approved the next is due on its anniversary, and a cycle cannot be started twice', async () => {
     const assessment = await started({firstDueOn: addDaysIso(today, 10)});
     expect((await register()).cycle).toEqual({state: ASSESSMENT_CYCLE_STATE.dueSoon, dueOn: addDaysIso(today, 10)});
+    // Due soon from 30 days before the due day, overdue the day after it.
+    expect(['2027-02-28', '2027-03-01', '2027-03-31', '2027-04-01'].map((day) => cycleState('2027-03-31', day))).toEqual([
+      ASSESSMENT_CYCLE_STATE.scheduled,
+      ASSESSMENT_CYCLE_STATE.dueSoon,
+      ASSESSMENT_CYCLE_STATE.dueSoon,
+      ASSESSMENT_CYCLE_STATE.overdue,
+    ]);
+    // Each anniversary after the latest approved one; a schedule moved past it starts again from its own first date.
+    expect([nextDueOn('2027-03-31', '2029-03-31'), nextDueOn('2030-06-30', '2029-03-31')]).toEqual(['2030-03-31', '2030-06-30']);
     const again = await start();
     expect(again.status).toBe(400);
     expect(again.body.error).toContain('already been started');
@@ -269,6 +282,12 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     expect([statusOf(ANNUAL_REF), statusOf(EVENT_REF)]).toEqual([CONTROL_STATUS.overdue, CONTROL_STATUS.missingEvidence]);
     expect(after.readiness.byStatus[CONTROL_STATUS.overdue]).toBe(1);
     expect(readinessLevel(after.readiness, view.cycle.state)).toBe(READINESS_LEVEL.red);
+    // Green only when every applicable control is verified and the cycle is on schedule; a control still to decide, or nothing applicable, is amber.
+    const allVerified = readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.notApplicable]);
+    expect(readinessLevel(allVerified, ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.green);
+    expect(readinessLevel(allVerified, ASSESSMENT_CYCLE_STATE.overdue)).toBe(READINESS_LEVEL.red);
+    expect(readinessLevel(readinessOf([CONTROL_STATUS.verified, CONTROL_STATUS.pendingApplicability]), ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.amber);
+    expect(readinessLevel(readinessOf([CONTROL_STATUS.notApplicable]), ASSESSMENT_CYCLE_STATE.scheduled)).toBe(READINESS_LEVEL.amber);
 
     // Approving the overdue cycle moves the next one a year on, and the annual control reads its evidence again.
     await decideAll();
@@ -452,6 +471,34 @@ describe('[101] CIMA assessments, attestations and the board', () => {
     await removeUser(t.db, workspaceA, userIds.auditor, SYSTEM_ACTOR);
     const [action] = (await register(tokens.owner)).decisions[0].actions;
     expect(action).toMatchObject({owner: null, gaps: [BOARD_ACTION_GAP.owner]});
+  });
+
+  it("[41] removing a person's personal data replaces their copied name on the schedule, assessments, attestations and board records, and keeps the user ids", async () => {
+    const assessment = await started();
+    await attestAll(assessment);
+    expect((await step(assessment.id, 'submit', tokens.contributor)).status).toBe(200);
+    expect((await step(assessment.id, 'approve', tokens.reviewer)).status).toBe(200);
+    const decision = (await recordDecision({assessmentId: assessment.id})).body.register.decisions[0];
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/board-decisions/${decision.id}/actions`, {body: {title: 'Price two backup sites'}})).status).toBe(201);
+    const [action] = (await register(tokens.owner)).decisions[0].actions;
+    expect((await callApi(tokens.contributor, 'POST', `${base()}/board-actions/${action.id}/complete`, {body: {note: 'Two quotes received'}})).status).toBe(200);
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/board-actions/${action.id}/verify`)).status).toBe(200);
+    for (const [, , name, email] of HOLDERS.slice(0, 3)) {
+      const person = await createPerson(t.db, workspaceA, {name, email});
+      await removePersonalData(t.db, workspaceA, person.id, SYSTEM_ACTOR);
+    }
+    const everything = JSON.stringify((await callApi(tokens.admin, 'GET', `${base()}/assessments`)).body);
+    for (const [, , name] of HOLDERS.slice(0, 3)) {
+      expect(everything).not.toContain(name);
+    }
+    const [schedule] = await t.db.select().from(cimaAssessmentSchedules).where(eq(cimaAssessmentSchedules.entityId, harbour));
+    expect(schedule).toMatchObject({approvedByUserId: userIds.owner, approvedByName: REMOVED_PERSON_NAME});
+    const [row] = await t.db.select().from(cimaAssessments).where(eq(cimaAssessments.id, assessment.id));
+    expect(row).toMatchObject({startedByUserId: userIds.contributor, startedByName: REMOVED_PERSON_NAME, submittedByName: REMOVED_PERSON_NAME, approvedByUserId: userIds.reviewer, approvedByName: REMOVED_PERSON_NAME});
+    const attestations = await t.db.select().from(cimaAssessmentAttestations).where(eq(cimaAssessmentAttestations.assessmentId, assessment.id));
+    expect(attestations.map((entry) => [entry.attestedByUserId, entry.attestedByName])).toEqual(attestations.map(() => [userIds.contributor, REMOVED_PERSON_NAME]));
+    const [verified] = await t.db.select().from(cimaBoardActions).where(eq(cimaBoardActions.id, action.id));
+    expect(verified).toMatchObject({completedByUserId: userIds.contributor, completedByName: REMOVED_PERSON_NAME, verifiedByUserId: userIds.reviewer, verifiedByName: REMOVED_PERSON_NAME});
   });
 
   it('edge: an archived entity refuses every assessment and board change, and an assessment of another entity is not found', async () => {

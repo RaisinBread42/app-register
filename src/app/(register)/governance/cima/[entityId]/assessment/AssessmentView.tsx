@@ -582,7 +582,7 @@ function BoardPanel({entity, register, people, userId, mayRecord, mayApprove, ke
                   {
                     key: 'step',
                     header: 'Step',
-                    renderCell: (row: BoardDecision) => <Button label="Add action" aria-label={`Add an action to ${row.title}`} variant="secondary" size="sm" onClick={() => (setDecision(row), reset(), show(ACTION_DIALOG.add))} />,
+                    renderCell: (row: BoardDecision) => <Button label="Add action" aria-label={`Add action to ${row.title}`} variant="secondary" size="sm" onClick={() => (setDecision(row), reset(), show(ACTION_DIALOG.add))} />,
                   },
                 ]
               : []),
