@@ -1150,6 +1150,8 @@ export const dependencyAdvisories = pgTable(
     source: text('source').$type<AdvisorySource>().notNull(),
     severity: text('severity').$type<AdvisorySeverity>().notNull(),
     summary: text('summary').notNull().default(''),
+    /** [150] The first version OSV says fixes it for this dependency's version; null when it names none, or recorded by hand. */
+    fixedVersion: text('fixed_version'),
     position: integer('position').notNull(),
     createdAt: createdAt(),
   },
@@ -1344,6 +1346,28 @@ export const sourceCredentials = pgTable(
   (t) => [
     unique('source_credentials_id_workspace_unique').on(t.id, t.workspaceId),
     check('source_credentials_provider_allowed', oneOf(t.provider, SOURCE_PROVIDERS)),
+  ],
+);
+
+/**
+ * [150] The exact versions the linked repository's lockfile listed at its last read: direct and indirect, one row per
+ * name and version. Says whether the repository already has a fix for what production runs. Replaced by each read; a
+ * read that gives no lockfile leaves none, and linking another repository or unlinking it removes them.
+ */
+export const appRepositoryPackages = pgTable(
+  'app_repository_packages',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    appId: uuid('app_id').notNull(),
+    name: text('name').notNull(),
+    version: text('version').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'app_repository_packages_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
+    // Also serves "an app's repository versions of a package".
+    uniqueIndex('app_repository_packages_app_name_version_unique').on(t.appId, sql`lower(${t.name})`, t.version),
   ],
 );
 
@@ -1994,6 +2018,8 @@ export const deployReports = pgTable(
     /** Which pipeline of the application sent it (several can deploy one app); `main` unless said. */
     component: text('component').notNull().default(DEPLOY_COMPONENT_DEFAULT),
     commitSha: text('commit_sha').notNull(),
+    /** [150] The branch the build came from, when the report names one (older reports do not). */
+    branch: text('branch'),
     packageCount: integer('package_count').notNull(),
     receivedAt: timestamp('received_at', {withTimezone: true}).notNull(),
     createdAt: createdAt(),

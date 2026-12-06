@@ -16,6 +16,7 @@ import {
   NOTICE_ORIGIN,
   NOTICE_SEVERITY,
   NOTICE_SOURCE,
+  REPOSITORY_FIX,
   SCORING_VERSION,
   type AppTab,
   type MatchStatus,
@@ -138,6 +139,7 @@ const notice = (severity: NoticeSeverity, category: NoticeCategory = NOTICE_CATE
         snoozedUntil: status === MATCH_STATUS.snoozed ? '2026-12-05' : null,
         statusChangedAt: null,
         assignee: null,
+        whereItRuns: null,
       },
     ],
   };
@@ -192,6 +194,15 @@ describe('[77][119] the hero and its open notices', () => {
     expect(text).toContain('8 of 8 items checked · checked 4 min ago');
     expect(text).toContain('In-house · Bookings · owner Avery Fictional · checked 4 min ago');
     expect(text).toContain('Open notices 2');
+  });
+
+  it('[150] AC5: an advisory says where its version runs and whether the repository already has the fix', async () => {
+    const advisory = notice(NOTICE_SEVERITY.critical);
+    advisory.matches[0].whereItRuns = {
+      deploy: {environment: 'production', branch: 'release', commit: '859c8970aa1b2c3d4e5f60718293a4b5c6d7e8f9', deployedAt: CHECKED},
+      repository: {branch: 'develop', readAt: CHECKED, versions: ['0.20.4'], fix: REPOSITORY_FIX.fixed},
+    };
+    expect(textOf(await render({notices: [advisory]}))).toContain('In production (release branch, commit 859c897), deployed 4 min ago. develop already has xlsx 0.20.4: release develop to production to clear this.');
   });
 
   it('offers fix instructions for all and for each notice a code change fixes, named by what they copy (#119)', async () => {

@@ -158,6 +158,8 @@ import {
   PACKAGE_CHANGE_KINDS,
   CHECK_NOW_DEADLINE_MS,
   DEPLOYS_ARE_TRUTH_DAYS,
+  REPOSITORY_FIXES,
+  BRANCH_NAME_PATTERN,
   AZURE_RESOURCE_KINDS,
   AZURE_UNLINKED_SHOWN,
   CHANGES_WINDOW_DAYS,
@@ -2093,6 +2095,7 @@ const schemas = {
     environment: text,
     component: text,
     commit: text,
+    branch: {...nullable('string'), description: '[150] The branch the build came from; null when the report named none'},
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
     changes: strict({added: {type: 'integer'}, removed: {type: 'integer'}, changed: {type: 'integer'}, noticesResolved: {type: 'integer'}}),
@@ -2115,6 +2118,7 @@ const schemas = {
     environment: text,
     component: text,
     commit: {...text, description: 'The full commit'},
+    branch: {...nullable('string'), description: '[150] The branch the build came from; null when the report named none'},
     packageCount: {type: 'integer'},
     receivedAt: timestamp,
     changes: {
@@ -2436,6 +2440,30 @@ const schemas = {
     snoozedUntil: nullable('string', {format: 'date'}),
     statusChangedAt: nullable('string', {format: 'date-time'}),
     assignee: {oneOf: [personRef, {type: 'null'}]},
+    whereItRuns: {
+      oneOf: [
+        strict({
+          deploy: {
+            oneOf: [strict({environment: text, branch: nullable('string'), commit: text, deployedAt: timestamp}), {type: 'null'}],
+            description: `The app's latest ${DEPLOY_ENVIRONMENT_PRODUCTION} deploy report while deploys say what runs (the last ${DEPLOYS_ARE_TRUTH_DAYS} days); null otherwise`,
+          },
+          repository: {
+            oneOf: [
+              strict({
+                branch: nullable('string'),
+                readAt: timestamp,
+                versions: {type: 'array', items: text, description: 'The versions of the package the lockfile lists'},
+                fix: {type: 'string', enum: [...REPOSITORY_FIXES], description: 'fixed: only versions at or above the fixed one; same: the affected version; gone: not the package; other: a version not known to fix it'},
+              }),
+              {type: 'null'},
+            ],
+            description: "What the linked repository's last read has of the package; null when no read recorded its lockfile",
+          },
+        }),
+        {type: 'null'},
+      ],
+      description: '[150] An OSV advisory\'s: where the affected version runs and whether the repository already has a fix; null for other notices',
+    },
   }),
   StatusChange: input(
     {
@@ -3626,7 +3654,7 @@ export const openApiSpec = {
           "A deploy key for this application (purpose deploys, scope deploys:write; another application is a 404), a full-access key or a signed-in session; an AI agent's report removes nothing. " +
           `Only a ${DEPLOY_ENVIRONMENT_PRODUCTION} report (the default) changes the app's packages; another environment's is recorded as facts only. A report removes only packages its component (default ${DEPLOY_COMPONENT_DEFAULT}) reported before. ` +
           'A notice closes only when the check that follows finds its advisory no longer applies to the deployed version. ' +
-          `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters. ` +
+          `400 for an empty list, more than ${DEPLOY_REPORT_MAX_PACKAGES} packages, a body over ${DEPLOY_REPORT_MAX_BYTES / BYTES_PER_MB} MB, an ecosystem other than ${PACKAGE_ECOSYSTEMS.join(', ')}, a name that breaks npm's naming rule, a version with whitespace or control characters, or a buildId, environment, component or commit longer than ${DEPLOY_FIELD_MAX_LENGTH} characters or with control characters, or a branch with other characters than letters, digits and . _ / + -. ` +
           'Dev dependencies are never removed by a report. A new package of a known vendor becomes a proposal. ' +
           `[130] Optional indirectPackages: the build's indirect runtime packages, held to the same rules and cap as packages, each with via (at most ${INDIRECT_VIA_MAX} direct package names that bring it in) and viaCount; ` +
           'a production report replaces the app\'s indirect packages of its component with them, another environment\'s is recorded as one fact, and a report without the list leaves them as they are. ' +
@@ -3642,6 +3670,7 @@ export const openApiSpec = {
                   environment: {type: 'string', description: `Default ${DEPLOY_ENVIRONMENT_PRODUCTION}`},
                   component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
+                  branch: {type: 'string', pattern: BRANCH_NAME_PATTERN.source, description: '[150] The branch the build came from (optional): letters, digits and . _ / + -'},
                   packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
                   indirectPackages: {
                     type: 'array',

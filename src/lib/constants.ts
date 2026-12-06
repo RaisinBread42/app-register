@@ -2431,6 +2431,21 @@ export const DEPLOY_REPORT_FACTS_MAX = 100;
 export const LAST_DEPLOYED_MAX_ENVIRONMENTS = 4;
 /** [128] How many characters of a commit the Deploys tab shows; the copy button copies all of it. */
 export const SHORT_COMMIT_LENGTH = 7;
+/**
+ * [150] A branch name a deploy report or a repository read may name: letters, digits and `. _ / + -`, as git branches
+ * are in practice. Anything else is refused by the API, and never shown or put in an AI agent's instructions.
+ */
+export const BRANCH_NAME_PATTERN = new RegExp(`^[A-Za-z0-9._/+-]{1,${DEPLOY_FIELD_MAX_LENGTH}}$`);
+/**
+ * [150] What the linked repository's last read has of a package that a production advisory names: a version at or
+ * above the advisory's fixed one (`fixed`), the affected version itself (`same`), not the package at all (`gone`), or
+ * another version not known to fix it (`other`).
+ */
+/** [150] A full or short git commit: only such a commit is named in a notice's "where it runs" line. */
+export const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,64}$/i;
+export const REPOSITORY_FIX = {fixed: 'fixed', same: 'same', gone: 'gone', other: 'other'} as const;
+export const REPOSITORY_FIXES = Object.values(REPOSITORY_FIX);
+export type RepositoryFix = (typeof REPOSITORY_FIXES)[number];
 /** [40] Most changes the weekly digest names for one application; the rest are counted. */
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */

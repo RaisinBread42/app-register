@@ -40,7 +40,8 @@ export type KnownAdvisories = {vulnerabilities: string[]; advisories: FoundAdvis
 export type DependencyRecord = AppDependencyRow & KnownAdvisories;
 
 type DependencyKey = Pick<AppDependencyRow, 'id' | 'workspaceId'>;
-type AdvisoryToStore = Pick<Advisory, 'id' | 'aliases' | 'severity' | 'summary'>;
+/** [150] With the first version OSV says fixes it, when the check found one. */
+type AdvisoryToStore = Pick<Advisory, 'id' | 'aliases' | 'severity' | 'summary'> & {fixedVersion?: string | null};
 
 /** The dependencies matching `where` (a filter on `app_dependencies`) with their advisories, by name. */
 export async function loadDependencies(db: AppDatabase, where: SQL | undefined): Promise<DependencyRecord[]> {
@@ -164,6 +165,7 @@ export async function replaceAdvisories(
     source,
     severity: advisory.severity,
     summary: advisory.summary,
+    fixedVersion: advisory.fixedVersion ?? null,
     position,
   }));
   await tx.insert(dependencyAdvisories).values(rows);

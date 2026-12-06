@@ -44,6 +44,7 @@ function row(title: string, extra: {category?: NoticeCategory; severity?: Notice
     snoozedUntil: null,
     statusChangedAt: null,
     assignee: {id: 'p1', name: 'Avery Owner'},
+    whereItRuns: null,
   };
   return {notice: {...notice, matches: [match]}, match};
 }

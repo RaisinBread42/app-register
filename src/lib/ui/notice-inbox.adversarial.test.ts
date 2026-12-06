@@ -7,7 +7,7 @@ import {nextStep} from './notice-inbox';
 const match: NoticeMatch = {
   id: 'm1', app: {id: 'a1', name: 'Northwind Portal'}, component: 'Node.js', version: '18', region: null,
   matchReason: 'runs on it', confidence: MATCH_CONFIDENCE.high, firstSeenAt: '2026-11-28T09:00:00Z', lastSeenAt: '2026-11-28T09:00:00Z',
-  resolvedAt: null, status: MATCH_STATUS.new, statusNote: null, snoozedUntil: null, statusChangedAt: null, assignee: null,
+  resolvedAt: null, status: MATCH_STATUS.new, statusNote: null, snoozedUntil: null, statusChangedAt: null, assignee: null, whereItRuns: null,
 };
 const notice = (category: NoticeCategory, dueOn: string | null): Notice => ({
   id: 'n1', category, severity: NOTICE_SEVERITY.high, title: 't', summary: '', source: NOTICE_SOURCE.osv, sourceName: 's', sourceUrl: null,

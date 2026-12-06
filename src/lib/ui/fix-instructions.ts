@@ -2,6 +2,7 @@ import {NOTICE_CATEGORY, OPEN_MATCH_STATUSES} from '@/lib/constants';
 import type {Dependency, Notice} from './api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from './copy';
 import type {InboxRow} from './notice-inbox';
+import {whereItRunsLine} from './notice-where';
 import {formatDate} from './register-view';
 
 /**
@@ -23,6 +24,8 @@ export type FixInstructionsInput = {
   dependencies?: Pick<Dependency, 'name' | 'latestVersion'>[];
   /** "Copy fix instructions for all": ends with the open notices a code change cannot fix. */
   isAll?: boolean;
+  /** [150] For "deployed 8 h ago" in a package's Where line. */
+  now?: Date;
 };
 
 const SAFETY =
@@ -63,7 +66,7 @@ function noticeLines({notice}: InboxRow): string[] {
 }
 
 /** The Markdown to paste into an AI agent; the same function serves one notice, one package and the whole application. */
-export function fixInstructions({app, rows, dependencies = [], isAll = false}: FixInstructionsInput): string {
+export function fixInstructions({app, rows, dependencies = [], isAll = false, now = new Date()}: FixInstructionsInput): string {
   const open = rows.filter(isOpen);
   const fixable = open.filter((row) => isCodeFixable(row.notice));
   const groups = new Map<string, InboxRow[]>();
@@ -80,13 +83,17 @@ export function fixInstructions({app, rows, dependencies = [], isAll = false}: F
   ];
   for (const [component, groupRows] of groups) {
     const latest = dependencies.find((dependency) => dependency.name === component)?.latestVersion;
+    // [150] Where it runs, once for the package; per notice when the repository fixes some of its advisories and not others.
+    const wheres = groupRows.map((row) => whereItRunsLine(row.match.whereItRuns, component, now));
+    const isOneWhere = new Set(wheres).size === 1;
     lines.push(
       '',
       `## ${component}`,
       '',
       ...valueLines('In use', groupRows[0].match.version, 'not recorded'),
       ...valueLines('Latest known', latest, 'not known'),
-      ...groupRows.flatMap(noticeLines),
+      ...(isOneWhere && wheres[0] ? [`- Where: ${wheres[0]}`] : []),
+      ...groupRows.flatMap((row, index) => [...noticeLines(row), ...(!isOneWhere && wheres[index] ? [`  - Where: ${wheres[index]}`] : [])]),
     );
   }
   lines.push('', '## Steps', '', ...STEPS.map((step, index) => `${index + 1}. ${step}`));

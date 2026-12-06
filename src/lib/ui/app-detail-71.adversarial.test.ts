@@ -162,6 +162,7 @@ const notice = (severity: NoticeSeverity, status: MatchStatus = MATCH_STATUS.new
         snoozedUntil: status === MATCH_STATUS.snoozed ? '2026-12-05' : null,
         statusChangedAt: null,
         assignee: null,
+        whereItRuns: null,
       },
     ],
   };

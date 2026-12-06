@@ -194,7 +194,7 @@ type FactRow = Awaited<ReturnType<typeof factsOf>>[number];
  */
 function reportDetail(row: ReportRow, counts: CountRow[], facts: FactRow[]): DeployReportDetail {
   const count = (kind: ChangeKind) => counts.find((each) => each.kind === kind)?.n ?? 0;
-  const report = {id: row.id, appId: row.appId, buildId: row.buildId, environment: row.environment, component: row.component, commit: row.commitSha, packageCount: row.packageCount, receivedAt: row.receivedAt};
+  const report = {id: row.id, appId: row.appId, buildId: row.buildId, environment: row.environment, component: row.component, commit: row.commitSha, branch: row.branch, packageCount: row.packageCount, receivedAt: row.receivedAt};
   if (row.environment === DEPLOY_ENVIRONMENT_PRODUCTION) {
     return {
       ...report,

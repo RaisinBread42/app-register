@@ -59,6 +59,7 @@ import {
 } from '@/lib/ui/copy';
 import {lastDeployedLine} from '@/lib/ui/deploys';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
+import {whereItRunsLine} from '@/lib/ui/notice-where';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
 import {useOpenNoticesCollapsed} from '@/lib/ui/open-notices-memory';
@@ -365,7 +366,7 @@ function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: 
           </VStack>
           <HStack gap={1} vAlign="center">
             {rows !== null && hasFixable && (
-              <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
+              <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true, now})} />
             )}
             <Button
               label={toggleLabel}
@@ -488,6 +489,7 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
   const {notice, match} = row;
   const titleId = useId();
   const tag = deadlineTag(notice, today);
+  const where = whereItRunsLine(match.whereItRuns, match.component, now);
   const variant = isPrimary ? 'primary' : 'ghost';
   // [129] An advisory monitoring found on a package can be marked Not affected here too.
   const notAffected = app.archivedAt ? null : notAffectedChoice(row, app.dependencies);
@@ -504,13 +506,18 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
               {match.matchReason}
             </Text>
           )}
+          {where && (
+            <Text size="sm" weight="semibold">
+              {where}
+            </Text>
+          )}
           <Text type="supporting" color="secondary">
             {attentionMeta(row, now)}
           </Text>
         </VStack>
         <HStack gap={1} vAlign="center">
           {isCodeFixable(notice) && (
-            <CopyFixButton label={`Copy fix instructions for ${notice.title}`} variant="ghost" size="sm" isIconOnly markdown={() => fixInstructions({app, rows: [row], dependencies: app.dependencies})} />
+            <CopyFixButton label={`Copy fix instructions for ${notice.title}`} variant="ghost" size="sm" isIconOnly markdown={() => fixInstructions({app, rows: [row], dependencies: app.dependencies, now})} />
           )}
           {notAffected && <NotAffectedButton appId={app.id} dependency={notAffected.dependency} advisories={[notAffected.advisory]} />}
           {notice.category === NOTICE_CATEGORY.deadline ? (

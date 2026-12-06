@@ -59,6 +59,7 @@ export function azurePipelinesStep({url, appId}: SnippetValues): string {
     `    DEPLOY_ENVIRONMENT: production ${ENVIRONMENT_HINT}`,
     '    DEPLOY_COMPONENT: main',
     '    DEPLOY_COMMIT: $(Build.SourceVersion)',
+    '    DEPLOY_BRANCH: $(Build.SourceBranchName)',
     '    DEPLOY_LOCKFILE: package-lock.json',
   ].join('\n');
 }
