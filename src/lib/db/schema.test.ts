@@ -266,6 +266,7 @@ const ROLLBACK_0051 = '0051_cima_assessments.down.sql';
 const ROLLBACK_0052 = '0052_cima_reports.down.sql';
 const ROLLBACK_0053 = '0053_cima_calendar.down.sql';
 const ROLLBACK_0054 = '0054_cima_proposals.down.sql';
+const ROLLBACK_0055 = '0055_demo_entities.down.sql';
 const ROLLBACK_0034 = '0034_share_links.down.sql';
 const ROLLBACK_0035 = '0035_free_plan_limits.down.sql';
 const ROLLBACK_0036 = '0036_stack_check.down.sql';
@@ -310,7 +311,7 @@ function rollbackSql(file: string): string {
 
 /** Runs the rollbacks down to and including `oldest`, newest first. */
 async function rollBackThrough(t: TestDb, oldest: string) {
-  const newestFirst = [ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
+  const newestFirst = [ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0032, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0028, ROLLBACK_0027, ROLLBACK_0026, ROLLBACK_0025, ROLLBACK_0024, ROLLBACK_0023, ROLLBACK_0022, ROLLBACK_0021, ROLLBACK_0020, ROLLBACK_0019, ROLLBACK_0018, ROLLBACK_0017, ROLLBACK_0016, ROLLBACK_0015, ROLLBACK_0014, ROLLBACK_0013, ROLLBACK_0012, ROLLBACK_0011, ROLLBACK_0010, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001];
   for (const file of newestFirst.slice(0, newestFirst.indexOf(oldest) + 1)) {
     await t.client.exec(rollbackSql(file));
   }
@@ -1050,6 +1051,21 @@ describe('database schema', () => {
     expect((await t.client.query<{id: string}>(`select id from apps order by id`)).rows).toEqual(appIds);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
+  });
+
+  it('[107] migration 0055 only adds the demo marker to legal entities: an entity already there reads as real (not demo), every row kept; its rollback drops just that column', async () => {
+    const columns = async () => (await t.client.query<{column_name: string}>(`select column_name from information_schema.columns where table_name = 'legal_entities'`)).rows.map((row) => row.column_name);
+    const workspaceId = (await t.client.query<{id: string}>(`select id from workspaces limit 1`)).rows[0].id;
+    const entityId = newId();
+    await rollBackThrough(t, ROLLBACK_0055);
+    expect(await columns()).not.toContain('is_demo');
+    await t.client.query(`insert into legal_entities (id, workspace_id, legal_name, licence_type) values ($1, $2, 'Harbour Trust Ltd', 'corporate_services')`, [entityId, workspaceId]);
+    await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
+    // Every entity a person added before [107] is real: "Remove demo data" keeps it.
+    expect((await t.client.query(`select id, legal_name, is_demo from legal_entities`)).rows).toEqual([{id: entityId, legal_name: 'Harbour Trust Ltd', is_demo: false}]);
+    await rollBackThrough(t, ROLLBACK_0055);
+    expect(await columns()).not.toContain('is_demo');
+    expect((await t.client.query(`select id from legal_entities`)).rows).toEqual([{id: entityId}]);
   });
 
   it('[105] S04: migration 0054 only widens the pack keys for the preview packs and adds the migration columns to the change report, every row kept; its rollback drops just those columns and keeps the change rows', async () => {
@@ -1843,7 +1859,7 @@ describe('database schema', () => {
   });
 
   it('every rollback names the hash of the migration file it undoes, so migrating again re-applies it', () => {
-    for (const file of [ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
+    for (const file of [ROLLBACK_0055, ROLLBACK_0054, ROLLBACK_0053, ROLLBACK_0052, ROLLBACK_0051, ROLLBACK_0050, ROLLBACK_0049, ROLLBACK_0048, ROLLBACK_0047, ROLLBACK_0046, ROLLBACK_0045, ROLLBACK_0044, ROLLBACK_0043, ROLLBACK_0042, ROLLBACK_0041, ROLLBACK_0040, ROLLBACK_0039, ROLLBACK_0038, ROLLBACK_0037, ROLLBACK_0036, ROLLBACK_0035, ROLLBACK_0034, ROLLBACK_0033, ROLLBACK_0031, ROLLBACK_0030, ROLLBACK_0029, ROLLBACK_0009, ROLLBACK_0008, ROLLBACK_0007, ROLLBACK_0006, ROLLBACK_0005, ROLLBACK_0004, ROLLBACK_0003, ROLLBACK_0002, ROLLBACK_0001]) {
       const migration = readFileSync(path.join(MIGRATIONS_FOLDER, file.replace('.down.sql', '.sql')));
       const down = readFileSync(path.join(MIGRATIONS_FOLDER, 'rollback', file), 'utf8');
       expect(down, file).toContain(createHash('sha256').update(migration).digest('hex'));

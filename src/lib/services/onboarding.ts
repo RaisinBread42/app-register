@@ -12,8 +12,9 @@ import {ValidationError} from './errors';
  * there, no new application or person can be added and nothing is exported or emailed (see assertNoDemoData and
  * hasDemoData), and every page says so. What people add to the demo records or change in them is part of the demo:
  * removing it deletes every application, person and notice in one transaction. [107] The demo includes CIMA legal
- * entities, so loading it also needs a workspace with no legal entity, no new entity can be added while it is there, and
- * removing it deletes every legal entity with everything recorded on it. The audit trail is append-only, so
+ * entities, each marked as demo. Loading it also needs a workspace with no legal entity, and no new entity can be added
+ * while it is there. Removing it deletes the demo's entities, with everything recorded on them, and never an entity
+ * someone added: one added beside the demo before [107] refused that stays. The audit trail is append-only, so
  * events about removed applications and notices stay stored, hidden wherever events are listed; workspace events
  * (settings changed, a dry run) are what real people did, and stay.
  */
@@ -104,17 +105,21 @@ export async function loadDemoData(db: AppDatabase, workspaceId: string, today =
 }
 
 /**
- * Removes the demo data in one transaction: every legal entity, notice, application (each with everything recorded on
- * it) and person in the workspace, which while demo data is loaded are all demo. Does nothing when the workspace holds
- * no demo data, so it can never remove real data. Settings, users and API keys stay.
+ * Removes the demo data in one transaction: the demo's legal entities (marked as demo), and every notice, application
+ * (each with everything recorded on it) and person in the workspace, which while demo data is loaded are all demo. Does
+ * nothing when the workspace holds no demo data, so it can never remove real data. A legal entity someone added stays,
+ * with its records. Settings, users and API keys stay.
  */
 export async function removeDemoData(db: AppDatabase, workspaceId: string): Promise<{onboarding: Onboarding; removed: DemoRemoval}> {
   const removed = await db.transaction(async (tx): Promise<DemoRemoval> => {
     if (!(await lockWorkspace(tx, workspaceId))) {
       return {apps: 0, people: 0, notices: 0, legalEntities: 0};
     }
-    // Entities first: their records name demo apps and people.
-    const deletedEntities = await tx.delete(legalEntities).where(eq(legalEntities.workspaceId, workspaceId)).returning({id: legalEntities.id});
+    // The demo's entities first: their records name demo apps and people.
+    const deletedEntities = await tx
+      .delete(legalEntities)
+      .where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.isDemo, true)))
+      .returning({id: legalEntities.id});
     const deletedNotices = await tx.delete(notices).where(eq(notices.workspaceId, workspaceId)).returning({id: notices.id});
     const deletedApps = await tx.delete(apps).where(eq(apps.workspaceId, workspaceId)).returning({id: apps.id});
     const deletedPeople = await tx.delete(people).where(eq(people.workspaceId, workspaceId)).returning({id: people.id});

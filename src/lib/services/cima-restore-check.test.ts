@@ -90,7 +90,7 @@ describe('[107] S05 restore check', () => {
     });
   }, 60_000);
 
-  it('edge: a byte changed in a restored evidence file or a frozen report is reported by id, while a file deleted past retention is only counted as not held', async () => {
+  it('edge: a byte changed in a restored evidence file or a frozen report is reported by id, while a file deleted past retention (files_deleted_at kept in the copy) is only counted as not held', async () => {
     const {t, fileVersionId} = await fixture();
     const source = await checkRestoredFiles(t.db);
     const [{id: csvId}] = (await t.client.query<{id: string}>(`select id from cima_report_snapshot_files order by id limit 1`)).rows;
@@ -103,10 +103,24 @@ describe('[107] S05 restore check', () => {
       // The recorded checksums themselves are unchanged: it is the bytes that no longer match them.
       expect(check.fingerprint).toBe(source.fingerprint);
     });
+    // Deleted past retention before the backup, as deleteEvidenceFiles does: the copy keeps when, and only the checksum.
+    await t.db.update(evidenceVersions).set({bytes: null, filesDeletedAt: new Date()}).where(eq(evidenceVersions.id, fileVersionId));
+    const retained = await checkRestoredFiles(t.db);
+    expect(retained).toMatchObject({problems: [], evidenceFiles: 0, evidenceNotHeld: 1});
+    // When the bytes were deleted is part of the fingerprint.
+    expect(retained.fingerprint).not.toBe(source.fingerprint);
     await restoredCopy(t, async (copy) => {
-      await damage(copy, `update evidence_versions set bytes = null, files_deleted_at = now() where id = $1`, [fileVersionId]);
+      expect(await checkRestoredFiles(drizzle(copy, {schema}))).toEqual(retained);
+    });
+  }, 60_000);
+
+  it('S05: a restored copy that lost an evidence file, never deleted past retention (no files_deleted_at), is reported by id as a missing file, not counted as not held', async () => {
+    const {t, fileVersionId} = await fixture();
+    await restoredCopy(t, async (copy) => {
+      // A data-only restore that dropped the file's bytes; retention never ran on this version.
+      await damage(copy, `update evidence_versions set bytes = null where id = $1`, [fileVersionId]);
       const check = await checkRestoredFiles(drizzle(copy, {schema}));
-      expect(check).toMatchObject({problems: [], evidenceFiles: 0, evidenceNotHeld: 1, fingerprint: source.fingerprint});
+      expect(check).toMatchObject({problems: [{problem: RESTORE_PROBLEM.evidenceFileMissing, id: fileVersionId}], evidenceFiles: 0, evidenceNotHeld: 0});
     });
   }, 60_000);
 

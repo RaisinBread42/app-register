@@ -468,6 +468,20 @@ function gapsOf(item: ItemRow, owner: EvidenceView['owner'], current: EvidenceVe
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }
 
+/** S07: rows by their evidence record's id, each group in query order (a plain loop: Map.groupBy needs Node 21). */
+function byEvidenceId<T extends {evidenceId: string}>(rows: T[]): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = grouped.get(row.evidenceId);
+    if (group) {
+      group.push(row);
+    } else {
+      grouped.set(row.evidenceId, [row]);
+    }
+  }
+  return grouped;
+}
+
 /** The entity's evidence records as their views, newest first; `ids` narrows them. Callers check read access first. */
 async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: string, now: Date, ids?: string[]): Promise<EvidenceVault> {
   const [entity] = isUuid(entityId) ? await db.select().from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId))) : [];
@@ -501,10 +515,10 @@ async function evidenceViews(db: AppDatabase, workspaceId: string, entityId: str
   ]);
   const monthsOf = new Map(retention.map((row) => [row.measure, row.retentionMonths]));
   // S07: each record's rows are looked up by its id, grouped once (in query order), not scanned for per record.
-  const versionsBy = Map.groupBy(versions, (row) => row.evidenceId);
-  const controlsBy = Map.groupBy(controls, (row) => row.evidenceId);
-  const assetsBy = Map.groupBy(assets, (row) => row.evidenceId);
-  const measuresBy = Map.groupBy(measureRows, (row) => row.evidenceId);
+  const versionsBy = byEvidenceId(versions);
+  const controlsBy = byEvidenceId(controls);
+  const assetsBy = byEvidenceId(assets);
+  const measuresBy = byEvidenceId(measureRows);
   const evidence = items.map(({item, ownerName, ownerIsMember}) => {
     const own = (versionsBy.get(item.id) ?? []).map((row) => versionView(row, today));
     const [current] = own;

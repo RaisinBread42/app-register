@@ -142,7 +142,13 @@ const specTests = read('docs/compliance/cima/spec-tests.csv');
 /** [105] The preview packs' controls: drafts, so they have their own matrix and never sit beside a clause in force. */
 const proposalMatrix = read('docs/compliance/cima/traceability-proposals.csv');
 const paths = (cell: string) => cell.split(' ').filter((file) => file !== '');
-const mentions = (file: string, words: string[]) => words.some((word) => new RegExp(`(\\b${word}\\b|\\[${word}\\])`).test(readFileSync(path.join(process.cwd(), file), 'utf8')));
+const namesWord = (text: string, word: string) => new RegExp(`(\\b${word}\\b|\\[${word}\\])`).test(text);
+const sourceOf = (file: string) => readFileSync(path.join(process.cwd(), file), 'utf8');
+const mentions = (file: string, words: string[]) => words.some((word) => namesWord(sourceOf(file), word));
+/** The title of each it( or test( call in a test file's source. */
+const TEST_TITLE = /\b(?:it|test)(?:\.\w+)*\(\s*(['"`])((?:\\.|(?!\1)[\s\S])*?)\1/g;
+/** Whether a test's own title names the spec test: a mention in a comment or elsewhere does not count. */
+const namesInTitle = (source: string, testId: string) => [...source.matchAll(TEST_TITLE)].some(([, , title]) => namesWord(title, testId));
 
 /** The catalog clauses that neither the matrix maps nor a mapped clause replaced. */
 function unmappedClauses(clauses: Record<string, string>[], matrixKeys: Set<string>, replacedBy: Record<string, string>[]): string[] {
@@ -158,7 +164,7 @@ describe('[107] CIMA traceability: every catalog clause and spec test', () => {
     expect(supersession.map(key).sort()).toEqual(allCatalogs.filter((row) => row.source_id === 'R1').map(key).sort());
   });
 
-  it('AC4: every spec test the matrix cites names test files that exist and name it, or is a known gap with its reason', () => {
+  it('AC4: every spec test the matrix cites names test files that exist and name it (a unit test in its own title), or is a known gap with its reason', () => {
     expect(specTests.map((row) => row.test_id)).toEqual(SPEC_TEST_IDS);
     expect(new Set(matrix.flatMap((row) => row.test_ids.split(' '))).size).toBeGreaterThan(0);
     for (const row of specTests) {
@@ -168,7 +174,10 @@ describe('[107] CIMA traceability: every catalog clause and spec test', () => {
       for (const file of [...paths(row.unit_tests), ...paths(row.e2e_tests), ...paths(row.on_demand)]) {
         expect(existsSync(path.join(process.cwd(), file)), `${row.test_id} ${file}`).toBe(true);
       }
-      for (const file of [...paths(row.unit_tests), ...paths(row.on_demand)]) {
+      for (const file of paths(row.unit_tests)) {
+        expect(namesInTitle(sourceOf(file), row.test_id), `${row.test_id} ${file}`).toBe(true);
+      }
+      for (const file of paths(row.on_demand)) {
         expect(mentions(file, [row.test_id]), `${row.test_id} ${file}`).toBe(true);
       }
       for (const file of paths(row.e2e_tests)) {
@@ -208,5 +217,12 @@ describe('[107] CIMA traceability: every catalog clause and spec test', () => {
     expect(unmappedClauses([...allCatalogs, draft], matrixKeys, supersession)).toEqual(['R4 18.1']);
     const lost = [...supersession.filter((row) => row.clause_ref !== '6'), {source_id: 'R1', clause_ref: '6', current_source_id: 'R1v2', current_clause_ref: '99.9'}];
     expect(unmappedClauses(allCatalogs, matrixKeys, lost)).toEqual(['R1 6']);
+  });
+
+  it('edge: a unit test file names its spec test only in an it( or test( title, never by a mention in a comment or another string', () => {
+    expect(namesInTitle(`// T06: covered here\nit('a schedule recurs', () => {});`, 'T06')).toBe(false);
+    expect(namesInTitle(`const note = 'T06';\nit('a schedule recurs', () => {});`, 'T06')).toBe(false);
+    expect(namesInTitle(`it('T06, T11: a schedule recurs', () => {});`, 'T06')).toBe(true);
+    expect(namesInTitle(`test.skip("edge, [T06]: the leap day", () => {});`, 'T06')).toBe(true);
   });
 });

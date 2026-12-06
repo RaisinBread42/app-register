@@ -3555,15 +3555,19 @@ export const REPORT_SNAPSHOT_LOCK = 'cima_report_snapshots';
 export const REPORT_CITATION_BATCH = 1_000;
 /**
  * [107] S05: what a restore check finds wrong with a restored copy. A stored file whose bytes no longer hash to the
- * SHA-256 recorded with it (an evidence version, or a report snapshot's frozen CSV or PDF), or a snapshot that cites an
- * evidence version the copy no longer holds.
+ * SHA-256 recorded with it (an evidence version, or a report snapshot's frozen CSV or PDF), an evidence file the copy lost
+ * (no bytes, never deleted past retention), or a snapshot that cites an evidence version the copy no longer holds.
  */
 export const RESTORE_PROBLEM = {
   evidenceChecksum: 'evidence_checksum',
   reportCsvChecksum: 'report_csv_checksum',
   reportPdfChecksum: 'report_pdf_checksum',
   missingCitedVersion: 'missing_cited_version',
+  /** An evidence version whose bytes are gone though they were never deleted past retention (no files_deleted_at). */
+  evidenceFileMissing: 'evidence_file_missing',
 } as const;
 export type RestoreProblem = (typeof RESTORE_PROBLEM)[keyof typeof RESTORE_PROBLEM];
 /** [107] How many stored files a restore check reads at a time, so a large copy never sits in memory at once. */
 export const RESTORE_CHECK_BATCH = 50;
+/** [107] The hosts of a database on this machine: the only ones db:seed and the S07 run (scripts) write fictional data to. */
+export const LOCAL_DATABASE_HOSTS = ['localhost', '127.0.0.1', '::1'];

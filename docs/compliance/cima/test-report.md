@@ -10,21 +10,24 @@ App Register keeps an entity's own records for the CIMA cybersecurity Rule and S
 | --- | --- | --- |
 | Unit tests this issue touches or depends on (21 files: the seed, demo load and removal, legal entities, providers, restore check, migration fixture, traceability, personal data and the copy guard, schema, API spec, shell, [105] proposals and controls) | `npx vitest run <files> --maxWorkers=2` | 20 files passed, 1 skipped (`onboarding.pg.adversarial.test.ts` needs a Postgres URL); 215 tests passed, 3 skipped |
 | Unit tests after the review fixes (every CIMA API and service test file, the CIMA seed, traceability, personal data and the copy guard: 20 files) | `npx vitest run <files> --maxWorkers=2` | 20 files passed; 285 tests passed |
+| Unit tests after the adversarial review fixes (29 files: every CIMA API and service test file, both seeds, traceability, the assessment cycle, personal data and the copy guard, the schema and its migrations, the S04 fixture, demo load and removal in the services and the API with their adversarial tests, legal entities) | `npx vitest run <files> --maxWorkers=2` | 29 files passed; 384 tests passed |
 | Type check | `npm run typecheck` | Passes |
 | Lint | `npm run lint` | 0 errors; 6 warnings, all in files this issue does not touch |
 | Magic strings | `bash scripts/magic-strings.sh` | 2 findings, both fine: a JavaScript `typeof` result in `scripts/cima-perf.ts` and a JSON Schema type in `openapi.ts` |
 | E2E: CI shard 2 (every CIMA file, the journey and the [105] proposals) and the Governance tabs, after a fresh build | `bash scripts/e2e.sh <files>` on a throwaway Postgres 16.15 | 19 passed in 3.9 minutes; the journey took 34 s. `cima-evidence.e2e.ts` ran with main's fix that loads the pack by its full name (#253) |
 | E2E: the journey after the review fixes, after a fresh build | `bash scripts/e2e.sh e2e/cima-journey.e2e.ts` on a throwaway Postgres 16.15 | Passed in 35 s, including the new check that "No contract" clears once the contract is recorded |
+| E2E: the journey after the adversarial review fixes, every field and option matched by its full name, after a fresh build | `bash scripts/e2e.sh e2e/cima-journey.e2e.ts` on a throwaway Postgres 16.15 | Passed in 34 s |
 | E2E: CI shard 6 and the journey, before [105] merged | `bash scripts/e2e.sh <files>` | 69 passed |
 | S05 drill | `pg_dump`, `pg_restore`, `scripts/cima-restore-check.ts` on both | Passed: no problems, the same fingerprint, every row compared the same (below) |
-| S04 drill | migrate to `0040`, add a fixture, migrate to `0054`, compare | Passed: every pre-CIMA row kept with its id (below) |
-| S07 | `npx tsx scripts/cima-perf.ts` | After the fixes, two runs: every list met its target (the slowest, the evidence vault, at 574 and 528 ms p95) and the report job took 18.6 s and 18.4 s. Three earlier runs missed; numbers, causes and fixes in [performance.md](../../quality/performance.md) |
+| S04 drill | migrate to `0040`, add a fixture, migrate to `0055`, compare | Passed: every pre-CIMA row kept with its id (below) |
+| S07 | `npx tsx scripts/cima-perf.ts` | After the fixes, three runs (the third after the adversarial review fixes): every list met its target (the slowest, the evidence vault, at 574, 528 and 593 ms p95) and the report job took 18.6 s, 18.4 s and 20.0 s. Three earlier runs missed; numbers, causes and fixes in [performance.md](../../quality/performance.md) |
+| The guards of the scripts that write fictional data | `npx tsx scripts/cima-perf.ts` and `npm run db:seed` on a throwaway cluster | The perf script refused a database not named for it, and one named for it that `db:seed` had filled. `db:seed` refused a database holding a workspace it did not make |
 
 The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue was built in a batch, CI is the check, and the full gate runs on main after the batch.
 
 ## Every spec test, and where it is tested
 
-[spec-tests.csv](spec-tests.csv) maps each of T01–T13 and S01–S07 to its unit tests, e2e files and on-demand scripts. `src/lib/cima/traceability.test.ts` fails if a spec test is missing, if a listed file does not exist, or if a listed unit test does not name its id.
+[spec-tests.csv](spec-tests.csv) maps each of T01–T13 and S01–S07 to its unit tests, e2e files and on-demand scripts. `src/lib/cima/traceability.test.ts` fails if a spec test is missing, if a listed file does not exist, or if a listed unit test file does not name its id in an `it(` or `test(` title (a mention in a comment or another string does not count). An e2e file passes if it names the id or its issue anywhere: the tab e2e files of the earlier CIMA issues do not put ids in their titles.
 
 | Spec test | Status | Where |
 | --- | --- | --- |
@@ -33,7 +36,7 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 | S01 tenant isolation | covered | Every CIMA API test file; the demo seed adds a second tenant to test against |
 | S02 roles | covered | Every CIMA API test file; the journey's independent reviewer cannot record and approves what someone else recorded |
 | S03 hostile input | covered | Assets, evidence and providers API tests |
-| S04 migration on existing data | covered | `src/lib/db/cima-migration-fixture.test.ts`, and the Postgres drill below |
+| S04 migration on existing data | covered | `src/lib/db/cima-migration-fixture.test.ts` (a database migrated to `0040` by a journal cut there, then `0041`–`0055`), and the Postgres drill below |
 | S05 restore | covered | `src/lib/services/cima-restore-check.test.ts`, `scripts/cima-restore-check.ts`, and the Postgres drill below |
 | S06 concurrency | covered | Calendar API tests |
 | S07 performance | covered, on demand | `scripts/cima-perf.ts`; numbers in [performance.md](../../quality/performance.md). `src/app/api/cima-reports.test.ts` checks that a snapshot citing more versions than one insert holds is written in batches in one transaction, and that the Reports tab's counts match each report's CSV |
@@ -58,15 +61,18 @@ The local gate (`bash scripts/gate.sh`) was not run on the branch: this issue wa
 
 Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed after it, under the heavy lock (the e2e scripts' pattern). The script is kept outside the repo; each step is below.
 
-**S05: back up and restore the e2e database.** It held what the e2e run below had written: the CIMA demo in two workspaces, the per-tab runs, the [105] proposal run and the journey.
-- `pg_dump -Fc` (920 KB) and `pg_restore --exit-on-error` into a new database took about 1 second.
-- `scripts/cima-restore-check.ts` on both: 4 evidence files, 27 frozen report files (CSVs and PDFs) and 2 snapshot citations checked. No problems. The same fingerprint on both (`49047462…ca1d`).
-- Every row of `apps` (21), `app_relationships` (0), `people` (12), `legal_entities` (22), `evidence_versions` (8), `cima_report_snapshots` (2), `cima_report_snapshot_files` (18) and `audit_events` (176) is the same in the copy (an MD5 of the sorted rows).
+The last run was after the adversarial review fixes, with migration `0055` and the restore check that tells a missing file from one deleted past retention. The run before it, on the larger database of CI shard 2, passed the same way.
+
+**S05: back up and restore the e2e database.** It held what `db:seed` and the journey had written: the CIMA demo in two workspaces, and the journey's workspace.
+- `pg_dump -Fc` (819 KB) and `pg_restore --exit-on-error` into a new database took about 1 second.
+- `scripts/cima-restore-check.ts` on both: 3 evidence files, 18 frozen report files (CSVs and PDFs) and 2 snapshot citations checked. No problems. The same fingerprint on both (`e18f2e72…e9af`).
+- Every row of `apps` (20), `app_relationships` (0), `people` (11), `legal_entities` (7), `evidence_versions` (6), `cima_report_snapshots` (1), `cima_report_snapshot_files` (9) and `audit_events` (88) is the same in the copy (an MD5 of the sorted rows).
+- The run before, on CI shard 2's database: 4 evidence files, 27 report files, 2 citations, and every row the same in the same 8 tables.
 
 **S04: a register from before CIMA, migrated.**
 - A new database was migrated to `0040_discovery` only (the first 41 migrations).
 - It was given a fixture: a workspace, two people, a critical application with a backup owner, a second application, an archived one, and three relationships (to an app, to a data store, and from the archived app).
-- Applying `0041`–`0054` took under a second. All 55 migrations are recorded.
+- Applying `0041`–`0055` took about a second. All 56 migrations are recorded.
 - Every row of all 53 pre-CIMA tables, read with the columns they had before, is unchanged after: 9 fixture rows, same ids, and the 3 relationships still there.
 
 ## Coverage gaps
@@ -75,6 +81,7 @@ Both ran on a throwaway Postgres 16.15 cluster, made for the run and removed aft
 - **No CIMA list is paginated.** Only Governance history is (50 a page). S07 therefore measured each list in full, which is stricter than the spec's "paginated list", and every list met its target, so none was paginated.
 - **S07 measures the server side:** the service call and turning its answer into JSON. It does not include the network or drawing the page. The page budgets of [47] (`e2e/zzzzzz-performance.e2e.ts`) cover drawing for the main pages, on the small demo data.
 - **Re-applying the CIMA migrations after a full rollback of a used module is refused** (see [migration-notes.md](migration-notes.md)). The documented recovery is the backup restore, which is tested.
+- **The rollback files keep five widened checks** (`apps_kind_allowed`, `audit_events_action_allowed`, `audit_events_subject_kind_allowed`, `idempotency_keys_resource_kind_allowed` and `idempotency_keys_counts_only_for_import`), so a rolled-back database has the tables and columns of `0040` but not its exact checks. The S04 test therefore builds its pre-CIMA register by migrating to `0040` itself, not by rolling back.
 - **The journey runs in Chromium only**, as every e2e file does.
 
 ## Clause coverage (AC4)

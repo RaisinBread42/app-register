@@ -35,7 +35,7 @@ import {createArrangement, createProvider} from '@/lib/services/cima-providers';
 import {createRisk} from '@/lib/services/cima-risks';
 import {loadControlPack} from '@/lib/services/control-packs';
 import {linkEntityAsset} from '@/lib/services/entity-assets';
-import {createLegalEntity, type EntityCaller} from '@/lib/services/legal-entities';
+import {createLegalEntity, type EntityCaller, type LegalEntityView} from '@/lib/services/legal-entities';
 
 /**
  * [107] The fictional CIMA demo (spec §6, AC1), loaded with the rest of the demo data (demo-seed.ts): a Cayman corporate
@@ -43,7 +43,8 @@ import {createLegalEntity, type EntityCaller} from '@/lib/services/legal-entitie
  * incomplete contract, an overdue assessment, a failed restore test, an expired evidence item and a potentially
  * material incident, beside a private fund profile that the cybersecurity pack does not apply to and [105] a VASP with
  * the VASP profile. The October 2026 drafts are loaded only as previews, never as in force. Every name is made up
- * and the one evidence file is a line of synthetic text. Removing the demo data removes all of it (onboarding.ts).
+ * and the one evidence file is a line of synthetic text. Each entity is marked as demo, so removing the demo data removes
+ * all of it and no entity someone added (onboarding.ts).
  *
  * The seed acts as a tenant admin through the services wherever a script may act. What only a signed-in person may do
  * (approve a schedule, record an exercise result, add evidence) is written as already done by a fictional demo person,
@@ -108,7 +109,7 @@ export async function seedCimaDemoData(db: AppDatabase, workspaceId: string, dem
   }
   if (!(await hasEntity(db, workspaceId, DEMO_PRIVATE_FUND_NAME))) {
     // The Rule and the SOG exclude private funds (R1 3.1 footnote 1): no pack is loaded for it.
-    await createLegalEntity(db, workspaceId, {legalName: DEMO_PRIVATE_FUND_NAME, licenceType: LICENCE_TYPE.privateFund, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.low}, actor, null, now);
+    await createDemoEntity(db, workspaceId, {legalName: DEMO_PRIVATE_FUND_NAME, licenceType: LICENCE_TYPE.privateFund, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.low}, actor, now);
     entitiesCreated += 1;
   }
   if (!(await hasEntity(db, workspaceId, DEMO_VASP_NAME))) {
@@ -124,10 +125,17 @@ export async function seedCimaDemoData(db: AppDatabase, workspaceId: string, dem
  * under its draft watermark and never counts in readiness or a report.
  */
 async function seedVasp(db: AppDatabase, workspaceId: string, actor: Actor, now: Date): Promise<void> {
-  const entity = await createLegalEntity(db, workspaceId, {legalName: DEMO_VASP_NAME, licenceType: LICENCE_TYPE.vasp, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.high}, actor, null, now);
+  const entity = await createDemoEntity(db, workspaceId, {legalName: DEMO_VASP_NAME, licenceType: LICENCE_TYPE.vasp, regulatedStatus: REGULATED_STATUS.regulated, riskProfile: ENTITY_RISK_PROFILE.high}, actor, now);
   for (const packKey of [PACK_KEY.cimaCyber2023, PACK_KEY.cimaCyberProposal2026, PACK_KEY.cimaVaspProposal2026]) {
     await loadControlPack(db, workspaceId, entity.id, {packKey}, actor, TENANT_ADMIN, now);
   }
+}
+
+/** An entity made as any other is, then marked as demo: "Remove demo data" removes only marked entities (onboarding.ts). */
+async function createDemoEntity(db: AppDatabase, workspaceId: string, input: Parameters<typeof createLegalEntity>[2], actor: Actor, now: Date): Promise<LegalEntityView> {
+  const entity = await createLegalEntity(db, workspaceId, input, actor, null, now);
+  await db.update(legalEntities).set({isDemo: true}).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entity.id)));
+  return entity;
 }
 
 async function hasEntity(db: AppDatabase, workspaceId: string, legalName: string): Promise<boolean> {
@@ -144,7 +152,7 @@ function idOf(ids: Map<string, string>, name: string): string {
 }
 
 async function seedCorporateServices(db: AppDatabase, workspaceId: string, {appIds, ownerId: owner, contactId}: CimaSeedPeople, actor: Actor, now: Date): Promise<void> {
-  const entity = await createLegalEntity(
+  const entity = await createDemoEntity(
     db,
     workspaceId,
     {
@@ -156,7 +164,6 @@ async function seedCorporateServices(db: AppDatabase, workspaceId: string, {appI
       reportingContactIds: [contactId],
     },
     actor,
-    null,
     now,
   );
   const entityId = entity.id;

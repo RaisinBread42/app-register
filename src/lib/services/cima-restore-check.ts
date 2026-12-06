@@ -16,7 +16,10 @@ export type RestoreFinding = {problem: RestoreProblem; id: string};
 export type RestoreCheck = {
   /** Evidence versions whose bytes are kept, each hashed and compared. */
   evidenceFiles: number;
-  /** Evidence versions whose bytes were deleted past retention: only their recorded SHA-256 is kept, as designed. */
+  /**
+   * Evidence versions whose bytes were deleted past retention (files_deleted_at set): only their recorded SHA-256 is kept,
+   * as designed. A version with no bytes and no such date lost its file in the copy: a problem, not counted here.
+   */
   evidenceNotHeld: number;
   /** Report snapshots' frozen CSVs and approved PDFs, each hashed and compared. */
   reportFiles: number;
@@ -43,15 +46,20 @@ export async function checkRestoredFiles(db: AppDatabase): Promise<RestoreCheck>
 async function checkEvidenceFiles(db: AppDatabase, result: RestoreCheck, recorded: string[]): Promise<void> {
   for (let after = FIRST_ID; ; ) {
     const rows = await db
-      .select({id: evidenceVersions.id, sha256: evidenceVersions.sha256, bytes: evidenceVersions.bytes})
+      .select({id: evidenceVersions.id, sha256: evidenceVersions.sha256, bytes: evidenceVersions.bytes, filesDeletedAt: evidenceVersions.filesDeletedAt})
       .from(evidenceVersions)
       .where(and(gt(evidenceVersions.id, after), isNotNull(evidenceVersions.sha256)))
       .orderBy(asc(evidenceVersions.id))
       .limit(RESTORE_CHECK_BATCH);
     for (const row of rows) {
-      recorded.push(`${RESTORE_PROBLEM.evidenceChecksum} ${row.id} ${row.sha256}`);
-      if (!row.bytes) {
+      // When its bytes were deleted is part of what a faithful copy keeps.
+      recorded.push(`${RESTORE_PROBLEM.evidenceChecksum} ${row.id} ${row.sha256} ${row.filesDeletedAt?.toISOString() ?? ''}`);
+      if (!row.bytes && row.filesDeletedAt) {
         result.evidenceNotHeld += 1;
+        continue;
+      }
+      if (!row.bytes) {
+        result.problems.push({problem: RESTORE_PROBLEM.evidenceFileMissing, id: row.id});
         continue;
       }
       result.evidenceFiles += 1;

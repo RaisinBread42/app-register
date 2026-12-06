@@ -13,33 +13,38 @@ import {
   EVIDENCE_KIND,
   EXERCISE_RESULT,
   LICENCE_TYPE,
+  MATERIALITY,
   NOTIFICATION_CLOCK,
   PACK_KEY,
   PROPOSAL_CONTROL_REF_PREFIX,
   PROPOSAL_TITLE_PREFIX,
 } from '@/lib/constants';
 import {todayIn} from '@/lib/contract-dates';
-import {legalEntities, evidenceVersions, workspaces} from '@/lib/db/schema';
+import {apps, cimaArrangements, cimaProviders, legalEntities, evidenceVersions, workspaces} from '@/lib/db/schema';
+import {isLocalDatabaseUrl} from '@/lib/db/local-database';
 import {createTestDb} from '@/lib/db/test-db';
 import {sha256Hex} from '@/lib/hash';
-import {DEMO_ACTOR} from '@/lib/services/actor';
+import {DEMO_ACTOR, SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createApp} from '@/lib/services/apps';
 import {assessmentCycle} from '@/lib/services/cima-assessment-cycle';
 import {contractRegister} from '@/lib/services/cima-contracts';
 import {continuityRegister} from '@/lib/services/cima-continuity';
 import {listEvidence} from '@/lib/services/cima-evidence';
 import {listIncidents} from '@/lib/services/cima-incidents';
-import {providerRegister} from '@/lib/services/cima-providers';
+import {createArrangement, createProvider, providerRegister} from '@/lib/services/cima-providers';
 import {listEntityControls, loadControlPack} from '@/lib/services/control-packs';
 import {listEntityAssets} from '@/lib/services/entity-assets';
-import {createLegalEntity, listLegalEntities} from '@/lib/services/legal-entities';
+import {createLegalEntity, DEMO_DATA_NO_ENTITY, listLegalEntities} from '@/lib/services/legal-entities';
 import {loadDemoData, removeDemoData} from '@/lib/services/onboarding';
+import {createPerson} from '@/lib/services/people';
 import {DEMO_CIMA_APPS, DEMO_CIMA_ENTITY_NAME, DEMO_CLOUD_PROVIDER_NAME, DEMO_EXPIRED_EVIDENCE_TITLE, DEMO_FILE_EVIDENCE_TITLE, DEMO_MATERIAL_SERVICE, DEMO_PRIVATE_FUND_NAME, DEMO_VASP_NAME} from './cima-demo-seed';
-import {ensureDemoSecondTenant, seedDemoData} from './demo-seed';
+import {ensureDemoSecondTenant, seedDemoData, seedLocalDatabase} from './demo-seed';
 
 /** [107] The fictional CIMA demo (spec §6, AC1): what it holds, that a repeat adds nothing, and that the demo's removal takes it away. */
 
 const TODAY = '2026-12-06';
 const ADMIN = {userId: null, isTenantAdmin: true};
+const REAL_ENTITY = 'Seven Mile Trust Ltd';
 
 async function entitiesOf(db: Awaited<ReturnType<typeof createTestDb>>['db'], workspaceId: string) {
   const entities = await listLegalEntities(db, workspaceId, ADMIN);
@@ -159,11 +164,54 @@ describe('[107] CIMA demo seed', () => {
   it('edge: no legal entity is added while demo data is loaded, and demo data is not loaded beside a real entity', async () => {
     const t = await createTestDb();
     await loadDemoData(t.db, t.workspaceId, TODAY);
-    await expect(createLegalEntity(t.db, t.workspaceId, {legalName: 'Seven Mile Trust Ltd', licenceType: LICENCE_TYPE.corporateServices}, DEMO_ACTOR, null)).rejects.toThrow(/holds demo data/);
+    await expect(createLegalEntity(t.db, t.workspaceId, {legalName: 'Seven Mile Trust Ltd', licenceType: LICENCE_TYPE.corporateServices}, DEMO_ACTOR, null)).rejects.toThrow(DEMO_DATA_NO_ENTITY);
     await removeDemoData(t.db, t.workspaceId);
     await createLegalEntity(t.db, t.workspaceId, {legalName: 'Seven Mile Trust Ltd', licenceType: LICENCE_TYPE.corporateServices}, DEMO_ACTOR, null);
     await expect(loadDemoData(t.db, t.workspaceId, TODAY)).rejects.toThrow(/no legal entities/);
     const [{n}] = await t.db.select({n: count()}).from(legalEntities).where(and(eq(legalEntities.workspaceId, t.workspaceId)));
     expect(n).toBe(1);
+  }, 60_000);
+
+  it('"Remove demo data" removes only the legal entities the demo made: one someone added beside the demo before [107] refused it stays, with its provider and arrangement', async () => {
+    const t = await createTestDb();
+    await loadDemoData(t.db, t.workspaceId, TODAY);
+    // Before [107], adding an entity beside demo data was allowed, so UAT can hold one. [107] refuses it now, so make it
+    // as then: with the demo flag cleared for that one insert.
+    const [{demoLoadedAt}] = await t.db.select({demoLoadedAt: workspaces.demoLoadedAt}).from(workspaces).where(eq(workspaces.id, t.workspaceId));
+    await t.db.update(workspaces).set({demoLoadedAt: null}).where(eq(workspaces.id, t.workspaceId));
+    const real = await createLegalEntity(t.db, t.workspaceId, {legalName: REAL_ENTITY, licenceType: LICENCE_TYPE.corporateServices}, SYSTEM_ACTOR, null);
+    await t.db.update(workspaces).set({demoLoadedAt}).where(eq(workspaces.id, t.workspaceId));
+    const provider = await createProvider(t.db, t.workspaceId, real.id, {legalName: 'Northwind Cloud Ltd'}, SYSTEM_ACTOR, ADMIN);
+    const arrangement = await createArrangement(t.db, t.workspaceId, real.id, provider.id, {service: 'Hosting', materiality: MATERIALITY.notMaterial}, SYSTEM_ACTOR, ADMIN);
+
+    const {removed} = await removeDemoData(t.db, t.workspaceId);
+
+    expect(removed.legalEntities).toBe(3);
+    expect(await t.db.select({id: legalEntities.id, isDemo: legalEntities.isDemo}).from(legalEntities).where(eq(legalEntities.workspaceId, t.workspaceId))).toEqual([{id: real.id, isDemo: false}]);
+    expect(await t.db.select({id: cimaProviders.id}).from(cimaProviders).where(eq(cimaProviders.id, provider.id))).toHaveLength(1);
+    expect(await t.db.select({id: cimaArrangements.id}).from(cimaArrangements).where(eq(cimaArrangements.id, arrangement.id))).toHaveLength(1);
+  }, 60_000);
+
+  it('the seed refuses a workspace that holds a legal entity the demo did not make, as loading demo data does: demo data never sits beside a real entity', async () => {
+    const t = await createTestDb();
+    await createLegalEntity(t.db, t.workspaceId, {legalName: REAL_ENTITY, licenceType: LICENCE_TYPE.corporateServices}, SYSTEM_ACTOR, null);
+    await expect(seedDemoData(t.db, t.workspaceId, TODAY)).rejects.toThrow(/not demo data/);
+    expect((await t.db.select({name: legalEntities.legalName}).from(legalEntities).where(eq(legalEntities.workspaceId, t.workspaceId))).map((row) => row.name)).toEqual([REAL_ENTITY]);
+  }, 60_000);
+
+  it('db:seed writes only to a database on this machine, and refuses one with a workspace it did not make before adding anything: a database holding real data gets no demo and no second tenant', async () => {
+    expect(['postgres://u@localhost:5432/dev', 'postgres://u@127.0.0.1/dev', 'postgres://u@[::1]:5432/dev'].map(isLocalDatabaseUrl)).toEqual([true, true, true]);
+    expect(isLocalDatabaseUrl('postgres://u@db.uat.example.test:5432/app_register')).toBe(false);
+    const t = await createTestDb();
+    // A real client workspace beside the operator's own default one, which holds nothing yet.
+    const clientWorkspace = '00000000-0000-4000-8000-0000000000c1';
+    await t.db.insert(workspaces).values({id: clientWorkspace, name: 'Client workspace', slug: 'client-workspace'});
+    const owner = await createPerson(t.db, clientWorkspace, {name: 'Real Owner', email: 'owner@client.test'});
+    await createApp(t.db, clientWorkspace, {name: 'Client ERP', kind: APP_KIND.saas, ownerId: owner.id});
+
+    await expect(seedLocalDatabase(t.db)).rejects.toThrow(/workspaces other than/);
+    expect((await t.db.select({slug: workspaces.slug}).from(workspaces)).map((row) => row.slug).sort()).toEqual(['client-workspace', 'default']);
+    expect(await t.db.select({id: apps.id}).from(apps).where(eq(apps.workspaceId, t.workspaceId))).toEqual([]);
+    await expect(ensureDemoSecondTenant(t.db)).rejects.toThrow(/workspaces other than/);
   }, 60_000);
 });

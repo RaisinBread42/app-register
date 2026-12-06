@@ -2002,6 +2002,8 @@ export const legalEntities = pgTable(
     riskProfile: text('risk_profile').$type<EntityRiskProfile>(),
     governingBody: text('governing_body'),
     archivedAt: timestamp('archived_at', {withTimezone: true}),
+    /** [107] Made by the demo data: "Remove demo data" removes only these. An entity someone added is real (false). */
+    isDemo: boolean('is_demo').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

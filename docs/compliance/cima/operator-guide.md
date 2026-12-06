@@ -20,11 +20,14 @@ App Register helps an entity keep its own records for the CIMA cybersecurity Rul
 - A second workspace, **Lagoon Demo Tenant**, holds the same demo, so tenant isolation can be checked against real-looking records (S01).
 
 **Loading it.**
-- Locally and in e2e: `npm run db:seed` (the e2e script runs it). It refuses a workspace that holds applications it did not create.
-- In the app: an Admin's "Load demo data" on the empty Overview, for a workspace with no applications.
-- While demo data is loaded, a new legal entity is refused. Real records never mix with the demo.
+- Locally and in e2e: `npm run db:seed` (the e2e script runs it on a throwaway database). It refuses, before adding anything:
+  - a database that is not on this machine;
+  - a database with any workspace other than the default one and Lagoon Demo Tenant;
+  - a workspace that holds people, applications or legal entities the demo did not make.
+- In the app: an Admin's "Load demo data" on the empty Overview, for a workspace with no applications, people or legal entities. It adds no second tenant.
+- Each legal entity the demo makes is marked as demo. While demo data is loaded, "Add legal entity" is disabled and says why, and the API refuses a new entity. Real records never mix with the demo.
 
-**Removing it.** "Remove demo data" removes the CIMA demo with the rest: entities, their records, and the evidence file.
+**Removing it.** "Remove demo data" removes the CIMA demo with the rest: the entities marked as demo, their records, and the evidence file. It never removes a legal entity someone added. An entity added beside demo data before [107] refused that stays, with its records. Before [107] the demo made no legal entity, so every entity already in a database is real.
 
 ## 2. Backup, restore and the restore check (S05)
 
@@ -46,9 +49,10 @@ What a problem means:
 | --- | --- | --- |
 | `evidence_checksum <version id>` | A stored evidence file no longer matches its SHA-256 | Restore from an earlier backup; do not re-upload over it, because the history must show the original |
 | `report_csv_checksum <file id>` / `report_pdf_checksum <file id>` | A frozen report file changed | Restore from an earlier backup; a snapshot is never regenerated in place |
+| `evidence_file_missing <version id>` | An evidence version has no file in the copy, though it was never deleted past retention | Restore from an earlier backup, or the whole database |
 | `missing_cited_version <citation id>` | A snapshot cites an evidence version the copy lacks (a partial or data-only restore) | Restore the whole database, not some tables |
 
-A file deleted past its retention period is counted as "deleted past retention, checksum kept". That is not a problem: its checksum stays as the record.
+A file deleted past its retention period (its version records when: `files_deleted_at`) is counted as "deleted past retention, checksum kept". That is not a problem: its checksum stays as the record, and when it was deleted is part of the fingerprint. A version with no file and no such date is the `evidence_file_missing` problem.
 
 The drill was run on Postgres 16 with the e2e database; see [test-report.md](test-report.md).
 
@@ -64,8 +68,11 @@ See [migration-notes.md](migration-notes.md). In short:
 `scripts/cima-perf.ts` measures the S07 targets on demand. It never runs in CI.
 - **Volume:** 1,000 applications, 500 providers and 10,000 evidence records.
 - **Targets:** each list the CIMA screens load has a p95 under 2 seconds, and the report job runs within 60 seconds.
-- **How:** `DATABASE_URL=postgres://...localhost.../<throwaway> npm run db:migrate`, then the same `DATABASE_URL` with `npx tsx scripts/cima-perf.ts`.
-- It refuses a database that is not on this machine, and writes into a workspace of its own.
+- **How:** `DATABASE_URL=postgres://...localhost.../perf_throwaway npm run db:migrate`, then the same `DATABASE_URL` with `npx tsx scripts/cima-perf.ts`.
+- It writes into a workspace of its own, and only to a throwaway database. It refuses:
+  - a database that is not on this machine;
+  - a database whose name does not hold "perf" or "throwaway";
+  - a database with any workspace other than an empty default one and earlier S07 runs' own.
 - It exits 1 if a target is missed. Record the environment and the numbers in [docs/quality/performance.md](../../quality/performance.md).
 
 ## 5. The sample inspection bundle
@@ -81,4 +88,4 @@ See [migration-notes.md](migration-notes.md). In short:
 - [r1-supersession.csv](r1-supersession.csv) maps the earlier Rule upload to the current text.
 - [traceability-proposals.csv](traceability-proposals.csv) lists every control of the [105] preview packs, each marked "Proposal, not in force". They are kept apart from the clauses in force.
 - [spec-tests.csv](spec-tests.csv) maps every spec test (T01–T13, S01–S07) to its tests.
-- `src/lib/cima/traceability.test.ts` fails on any clause, preview control or spec test that is unmapped, and on any test file that is listed but missing.
+- `src/lib/cima/traceability.test.ts` fails on any clause, preview control or spec test that is unmapped, on any test file that is listed but missing, and on a listed unit test file with no `it(` or `test(` title that names the spec test.

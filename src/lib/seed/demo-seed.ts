@@ -5,6 +5,7 @@ import {
   APP_CRITICALITY,
   APP_ENVIRONMENT,
   APP_KIND,
+  DEFAULT_WORKSPACE_SLUG,
   DEMO_SECOND_TENANT_NAME,
   DEMO_SECOND_TENANT_SLUG,
   INCIDENT_IMPACT,
@@ -18,7 +19,7 @@ import {
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
-import {appDependencies, appHosting, apps, people, workspaces} from '@/lib/db/schema';
+import {appDependencies, appHosting, apps, legalEntities, people, workspaces} from '@/lib/db/schema';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {createApp} from '@/lib/services/apps';
 import {addDependency} from '@/lib/services/dependencies';
@@ -29,6 +30,7 @@ import {replaceIncidents} from '@/lib/services/hosting-incidents';
 import {syncAppNotices} from '@/lib/services/notices';
 import {recordScoreChange} from '@/lib/services/score-history';
 import {createPerson, updatePerson} from '@/lib/services/people';
+import {ensureDefaultWorkspace} from '@/lib/services/workspaces';
 import {DEMO_CIMA_APPS, seedCimaDemoData} from './cima-demo-seed';
 
 /**
@@ -175,8 +177,35 @@ export async function seedDemoData(db: AppDatabase, workspaceId: string, today =
   });
 }
 
+/** [107] Why db:seed refuses a database: it holds a workspace the seed did not make, which is someone's real data. */
+const OTHER_WORKSPACES = 'This database holds workspaces other than the default one and the demo tenant, so the seed will not touch it.';
+
+/**
+ * [107] `npm run db:seed` (local and e2e only): the demo into the default workspace, then into a second tenant (S01).
+ * Before adding anything, it refuses a database with any workspace other than those two; seedDemoData refuses real
+ * data in the default workspace, so a database holding real data gets no second tenant.
+ */
+export async function seedLocalDatabase(db: AppDatabase): Promise<SeedResult[]> {
+  await assertOnlySeedWorkspaces(db);
+  const results = [await seedDemoData(db, await ensureDefaultWorkspace(db))];
+  results.push(await seedDemoData(db, await ensureDemoSecondTenant(db)));
+  return results;
+}
+
+async function assertOnlySeedWorkspaces(db: AppDatabase): Promise<void> {
+  const others = await db
+    .select({id: workspaces.id})
+    .from(workspaces)
+    .where(notInArray(workspaces.slug, [DEFAULT_WORKSPACE_SLUG, DEMO_SECOND_TENANT_SLUG]))
+    .limit(1);
+  if (others.length > 0) {
+    throw new ValidationError(OTHER_WORKSPACES);
+  }
+}
+
 /** [107] The second tenant of the local and e2e seed, made once: a workspace of its own for tenant isolation checks (S01). */
 export async function ensureDemoSecondTenant(db: AppDatabase): Promise<string> {
+  await assertOnlySeedWorkspaces(db);
   await db.insert(workspaces).values({id: newId(), name: DEMO_SECOND_TENANT_NAME, slug: DEMO_SECOND_TENANT_SLUG}).onConflictDoNothing({target: workspaces.slug});
   const [row] = await db.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.slug, DEMO_SECOND_TENANT_SLUG));
   return row.id;
@@ -196,6 +225,7 @@ async function demoAppIds(db: AppDatabase, workspaceId: string): Promise<Map<str
  * by someone who is not a demo person. Apps owned by demo people (example.test, a reserved
  * domain) are test data, so an e2e run can seed a database earlier runs added apps to.
  * A real app that happens to share a demo app's name is still refused: its owner is real.
+ * [107] So is any legal entity the demo did not make (not marked as demo): demo data never sits beside a real entity.
  */
 async function assertOnlyDemoData(db: AppDatabase, workspaceId: string): Promise<void> {
   const demoEmails = DEMO_PEOPLE.map((person) => person.email);
@@ -215,8 +245,13 @@ async function assertOnlyDemoData(db: AppDatabase, workspaceId: string): Promise
       ),
     )
     .limit(1);
-  if (realPeople.length > 0 || realApps.length > 0) {
-    throw new ValidationError('This workspace holds people or apps that are not demo data, so the seed will not touch it.');
+  const realEntities = await db
+    .select({id: legalEntities.id})
+    .from(legalEntities)
+    .where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.isDemo, false)))
+    .limit(1);
+  if (realPeople.length > 0 || realApps.length > 0 || realEntities.length > 0) {
+    throw new ValidationError('This workspace holds people, apps or legal entities that are not demo data, so the seed will not touch it.');
   }
 }
 

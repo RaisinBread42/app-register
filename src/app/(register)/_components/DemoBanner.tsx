@@ -79,7 +79,8 @@ export function DemoBadge() {
 
 /**
  * [38] On every register page while the workspace holds demo data (spec Journey E step 19: example data only
- * if clearly labelled "Demo"). An Admin removes it all in one action; nothing real is ever mixed in (D14).
+ * if clearly labelled "Demo"). An Admin removes it all in one action; nothing real is ever mixed in (D14). [107] It
+ * includes the demo's legal entities and their CIMA records; an entity someone added is not demo, and stays.
  */
 function DemoBanner() {
   const user = useCurrentUser();
@@ -91,7 +92,7 @@ function DemoBanner() {
       <Banner
         status="info"
         title="Demo data"
-        description={`Every application, person and notice here is fictional, to show how App Register works. Anything added to it or changed in it is removed with it; your own applications can be added once it is removed${isAdmin ? '.' : ' (an Admin removes it).'}`}
+        description={`Every application, person and notice here is fictional, and so are the demo legal entities with their CIMA records, to show how App Register works. Anything added to it or changed in it is removed with it; your own applications and legal entities can be added once it is removed${isAdmin ? '.' : ' (an Admin removes it).'}`}
         collapsible={false}
         endContent={isAdmin ? <Button label={REMOVE_LABEL} variant="secondary" size="sm" onClick={() => setIsConfirming(true)} /> : undefined}
       />
@@ -100,7 +101,7 @@ function DemoBanner() {
         isOpen={isConfirming}
         onOpenChange={(open) => !open && setIsConfirming(false)}
         title="Remove demo data?"
-        description="Every demo application, person and notice is removed, with everything recorded on them, including what was added or changed since the demo data was loaded. Settings, users and API keys stay. This cannot be undone."
+        description="Every demo application, person and notice, and the demo legal entities with all their CIMA records, are removed, with everything recorded on them, including what was added or changed since the demo data was loaded. Legal entities you added yourself stay. Settings, users and API keys stay. This cannot be undone."
         actionLabel={REMOVE_LABEL}
         isActionLoading={remove.isPending}
         onAction={() => remove.run(() => removeDemoDataAction(), () => setIsConfirming(false))}

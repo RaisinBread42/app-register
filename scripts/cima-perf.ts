@@ -3,18 +3,20 @@
 // In a workspace of its own it records 1,000 applications (each an asset of one legal entity), 500 providers with an
 // arrangement each and 10,000 evidence records, then times each list the CIMA screens load (p95 of 30 runs) and the report
 // job (generate a snapshot of the nine reports, approve it, build its inspection bundle). Targets: a list's p95 under
-// 2 seconds, the report job within 60 seconds. These are product targets, not regulatory thresholds. It refuses a database
-// that is not on this machine: use a throwaway one. The environment and the numbers go in docs/quality/performance.md.
+// 2 seconds, the report job within 60 seconds. These are product targets, not regulatory thresholds. It writes only to a
+// throwaway database: it refuses one that is not on this machine, one whose name does not say "perf" or "throwaway", and
+// one holding any workspace but an empty default one and earlier runs' own. The numbers go in docs/quality/performance.md.
 import {cpus, totalmem} from 'node:os';
 import {performance} from 'node:perf_hooks';
-import {and, eq} from 'drizzle-orm';
+import {and, count, eq, inArray} from 'drizzle-orm';
 import {drizzle} from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
-import {APP_CRITICALITY, APP_KIND, ENTITY_ROLE, LICENCE_TYPE, MATERIALITY, MEMBER_ROLE, PACK_KEY, REPORT_FORMAT} from '../src/lib/constants';
+import {APP_CRITICALITY, APP_KIND, DEFAULT_WORKSPACE_SLUG, ENTITY_ROLE, LICENCE_TYPE, MATERIALITY, MEMBER_ROLE, PACK_KEY, REPORT_FORMAT} from '../src/lib/constants';
 import type {AppDatabase} from '../src/lib/db/client';
 import {newId} from '../src/lib/db/ids';
+import {isLocalDatabaseUrl} from '../src/lib/db/local-database';
 import * as schema from '../src/lib/db/schema';
-import {packControls, workspaces} from '../src/lib/db/schema';
+import {apps, legalEntities, packControls, people, workspaces} from '../src/lib/db/schema';
 import {addDaysIso, todayIso} from '../src/lib/notice-alerts';
 import {SYSTEM_ACTOR, type Actor} from '../src/lib/services/actor';
 import {createApp, listActiveApps} from '../src/lib/services/apps';
@@ -33,16 +35,38 @@ const RUNS = 30;
 const WARM_UP_RUNS = 2;
 const PERCENTILE = 0.95;
 const PROGRESS_EVERY = 1000;
-const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+/** The run's own workspaces: a slug with this prefix and the run's time. */
+const RUN_SLUG_PREFIX = 's07-performance-';
+/** A throwaway database says so in its name. */
+const THROWAWAY_DATABASE_NAME = /perf|throwaway/i;
+const NOT_THROWAWAY = 'cima-perf writes thousands of records: point DATABASE_URL at a throwaway database on this machine (localhost), named for it (perf or throwaway in its name), that holds nothing but earlier S07 runs';
 const PASSWORD = 'a long enough password for the S07 run';
 const REASON_MAX_LENGTH = 300;
 
 type Setup = {db: AppDatabase; workspaceId: string; entityId: string; admin: Actor; adminCaller: EntityCaller; reviewer: Actor; reviewerCaller: EntityCaller};
 
-function assertLocal(url: string): void {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
-  if (!LOCAL_HOSTS.includes(host)) {
-    throw new Error('cima-perf writes thousands of records: point DATABASE_URL at a throwaway database on this machine (localhost)');
+function assertThrowawayUrl(url: string): void {
+  if (!isLocalDatabaseUrl(url) || !THROWAWAY_DATABASE_NAME.test(new URL(url).pathname)) {
+    throw new Error(NOT_THROWAWAY);
+  }
+}
+
+/** Every workspace is an earlier run's, or the default one with no apps, people or legal entities: nobody's real data. */
+async function assertThrowawayData(db: AppDatabase): Promise<void> {
+  const rows = await db.select({id: workspaces.id, slug: workspaces.slug}).from(workspaces);
+  const defaults = rows.filter((row) => row.slug === DEFAULT_WORKSPACE_SLUG).map((row) => row.id);
+  const others = rows.filter((row) => row.slug !== DEFAULT_WORKSPACE_SLUG && !row.slug.startsWith(RUN_SLUG_PREFIX));
+  const counts =
+    defaults.length > 0
+      ? await Promise.all([
+          db.select({n: count()}).from(apps).where(inArray(apps.workspaceId, defaults)),
+          db.select({n: count()}).from(people).where(inArray(people.workspaceId, defaults)),
+          db.select({n: count()}).from(legalEntities).where(inArray(legalEntities.workspaceId, defaults)),
+        ])
+      : [];
+  const held = counts.reduce((sum, [row]) => sum + (row?.n ?? 0), 0);
+  if (others.length > 0 || held > 0) {
+    throw new Error(NOT_THROWAWAY);
   }
 }
 
@@ -64,7 +88,7 @@ const verdict = (isMet: boolean) => (isMet ? 'met' : 'MISSED');
 async function setUp(db: AppDatabase): Promise<Setup> {
   const stamp = Date.now().toString(36);
   const workspaceId = newId();
-  await db.insert(workspaces).values({id: workspaceId, name: `S07 performance ${stamp}`, slug: `s07-performance-${stamp}`});
+  await db.insert(workspaces).values({id: workspaceId, name: `S07 performance ${stamp}`, slug: `${RUN_SLUG_PREFIX}${stamp}`});
   const adminId = await addUser(db, workspaceId, {name: 'Perf Admin', email: `perf.admin.${stamp}@example.test`, password: PASSWORD, role: MEMBER_ROLE.admin}, SYSTEM_ACTOR);
   const reviewerId = await addUser(db, workspaceId, {name: 'Perf Reviewer', email: `perf.reviewer.${stamp}@example.test`, password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
   const admin: Actor = {name: 'Perf Admin', keyId: null, userId: adminId};
@@ -198,10 +222,11 @@ async function main(): Promise<void> {
   if (!url) {
     throw new Error('DATABASE_URL is not set (see .env.example)');
   }
-  assertLocal(url);
+  assertThrowawayUrl(url);
   const client = postgres(url, {max: 1, onnotice: () => {}});
   try {
     const db = drizzle(client, {schema});
+    await assertThrowawayData(db);
     const [{version}] = await client<{version: string}[]>`select version()`;
     console.log(`Environment: Node ${process.version}; ${version.split(',')[0]}; ${cpus().length} × ${cpus()[0]?.model ?? 'unknown CPU'}; ${Math.round(totalmem() / 2 ** 30)} GiB memory`);
     const started = performance.now();
