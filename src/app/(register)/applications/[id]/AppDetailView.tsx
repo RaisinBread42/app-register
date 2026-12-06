@@ -130,7 +130,7 @@ const TAB_NAME: Record<AppTab, string> = {
 };
 /** [71] Tabs with a primary action of their own; on the others the hero's first next step is the page's one primary. */
 const TABS_WITH_OWN_PRIMARY: readonly AppTab[] = [APP_TAB.hosting, APP_TAB.licence, APP_TAB.relationships, APP_TAB.access];
-/** "What lowers it" shows the biggest deductions; "How the score works" shows every one (spec §8). */
+/** "Contributing findings" (what lowers the score) shows the biggest deductions; "How the score works" shows every one (spec §8). */
 const TOP_DEDUCTIONS = 3;
 /** [77] A deadline's tag in place of a severity pill: passed is the loudest state, soon is amber, later quiet. */
 const DEADLINE_TAG_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
@@ -163,6 +163,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
   const relationshipCount = relationships ? relationships.dependsOn.length + relationships.usedBy.length : null;
   const tabLabel: Record<AppTab, string> = {
     ...TAB_NAME,
+    [APP_TAB.dependencies]: atRisk > 0 ? `${TAB_NAME[APP_TAB.dependencies]} · ${atRisk} at risk` : TAB_NAME[APP_TAB.dependencies],
     [APP_TAB.hosting]: withCount(TAB_NAME[APP_TAB.hosting], app.hosting.length),
     [APP_TAB.relationships]: withCount(TAB_NAME[APP_TAB.relationships], relationshipCount),
     [APP_TAB.access]: withCount(TAB_NAME[APP_TAB.access], access ? access.filter((row) => row.removedAt === null).length : null),
@@ -245,10 +246,10 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
       {!isArchived && isSetupIncomplete(setup) && <SetupChecklist app={app} items={setup} onOpenTab={setTab} />}
 
       <HStack gap={4} vAlign="start" wrap="wrap">
-        <VStack style={{flex: '2 1 26rem', minWidth: 0}}>
-          <AboutCard app={app} isReadOnly={isArchived} />
+        <VStack style={{flex: '3 1 26rem', minWidth: 0}}>
+          <BusinessContextCard app={app} isReadOnly={isArchived} />
         </VStack>
-        <VStack style={{flex: '1 1 18rem', minWidth: 0}}>
+        <VStack style={{flex: '2 1 18rem', minWidth: 0}}>
           <HealthCard health={app.health} />
         </VStack>
       </HStack>
@@ -258,13 +259,7 @@ export function AppDetailView({app, notices, activity, initialTab, keys, catalog
           <VStack paddingInline={4} paddingBlockStart={2}>
             <TabList value={tab} onChange={setTab} role="tablist">
               {APP_TABS.map((value) => (
-                <Tab
-                  key={value}
-                  value={value}
-                  label={tabLabel[value]}
-                  panelId={TAB_PANEL_ID}
-                  endContent={value === APP_TAB.dependencies && atRisk > 0 ? <Badge label={`${atRisk} at risk`} variant="red" /> : undefined}
-                />
+                <Tab key={value} value={value} label={tabLabel[value]} panelId={TAB_PANEL_ID} />
               ))}
             </TabList>
           </VStack>
@@ -314,89 +309,121 @@ const BREAKDOWN: {label: string; severities: NoticeSeverity[]}[] = [
 ];
 
 /**
- * [71][77] "Is this application healthy, and why?": the open notices lead as a count, then what to fix first and its next
- * step, the severity breakdown and how much is checked (counts lead, scores support). Beside them, what needs attention,
- * the first next step being the page's one primary action.
+ * [71][77][119] "Is this application healthy, and why?": "Open notices" with its count and how to read them; below, the
+ * summary leads as a count (counts lead, scores support) beside the notices as rows, the first next step being the
+ * page's one primary action (Figma 04, "Open notices").
  */
 function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: InboxRow[] | null; today: string; now: Date; isPrimaryHere: boolean}) {
+  const hasFixable = (rows ?? []).some((row) => isCodeFixable(row.notice));
+  return (
+    <Card elevation="med" padding={0}>
+      <VStack gap={0}>
+        <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
+          <VStack gap={0.5}>
+            <Heading level={2}>
+              Open notices
+              {rows !== null && (
+                <>
+                  {' '}
+                  <Text weight="medium" color="secondary" hasTabularNumbers>
+                    {rows.length}
+                  </Text>
+                </>
+              )}
+            </Heading>
+            {rows !== null && rows.length > 0 && (
+              // Only when there is something to read: a calm, archived or unloaded hero has nothing to act on.
+              <Text type="supporting" color="secondary">
+                Read the finding and its source before choosing an action.
+              </Text>
+            )}
+          </VStack>
+          {rows !== null && hasFixable && (
+            <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
+          )}
+        </HStack>
+        <Divider />
+        <HStack gap={0} vAlign="start" wrap="wrap">
+          <VStack padding={4} style={{flex: '1 1 16rem', minWidth: 0}}>
+            <HeroSummary app={app} rows={rows} today={today} now={now} />
+          </VStack>
+          <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
+            {rows === null ? (
+              <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
+            ) : rows.length === 0 ? (
+              <EmptyState
+                title="No open notices"
+                description={app.archivedAt ? 'Its notices closed when it was archived. Unarchive it to watch it again.' : 'Snoozed and handled notices are in the Notices inbox.'}
+                isCompact
+              />
+            ) : (
+              // The first next step is the page's one primary action; on a tab with its own primary action, that one is.
+              rows.map((row, index) => <AttentionRow key={row.match.id} app={app} row={row} today={today} now={now} isPrimary={isPrimaryHere && index === 0} />)
+            )}
+          </VStack>
+        </HStack>
+      </VStack>
+    </Card>
+  );
+}
+
+/**
+ * The hero's summary, in a muted well: the count (in the error colour when one is critical), what to fix first and its
+ * next step, the severity breakdown, staleness and how much is checked (counts lead, scores support).
+ */
+function HeroSummary({app, rows, today, now}: {app: AppDetail; rows: InboxRow[] | null; today: string; now: Date}) {
   const headline = openNoticesHeadline(rows ?? []);
   const counts = severityCounts(rows ?? []);
   const isCritical = counts[NOTICE_SEVERITY.critical] > 0;
-  // [71] A notice deadline passed with no decision is the loudest state (brand.md), even with its notice handled.
-  const isLoud = isCritical || isOverdue(app);
   const top = rows?.[0];
-  const hasFixable = (rows ?? []).some((row) => isCodeFixable(row.notice));
   return (
-    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
-      <HStack gap={0} wrap="wrap">
-        <VStack gap={3} padding={6} style={{flex: '1 1 20rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
-          {rows === null ? (
-            <Text weight="bold">Notices could not be loaded</Text>
-          ) : (
-            <HStack gap={2} vAlign="end" wrap="wrap">
-              <Text type="display-2" hasTabularNumbers style={isCritical ? {color: 'var(--color-text-error)'} : undefined}>
-                {headline.count}
-              </Text>{' '}
-              <Text type="large" weight="bold">
-                {headline.words}
-              </Text>
-            </HStack>
-          )}
-          {isOverdue(app) && (
-            <Text weight="bold" style={{color: 'var(--color-text-error)'}}>
-              Notice deadline passed with no decision: record one on the Licences tab.
+    <Card variant="muted" padding={4}>
+      <VStack gap={3}>
+        {rows === null ? (
+          <Text weight="bold">Notices could not be loaded</Text>
+        ) : (
+          <HStack gap={2} vAlign="end" wrap="wrap">
+            <Text type="display-2" hasTabularNumbers style={isCritical ? {color: 'var(--color-text-error)'} : undefined}>
+              {headline.count}
+            </Text>{' '}
+            <Text type="large" weight="bold">
+              {headline.words}
             </Text>
-          )}
-          <VStack gap={1}>
-            {top && (
-              <Text type="large" weight="bold">
-                {firstToFix(top)}
-              </Text>
-            )}
-            <Text color="secondary">{heroVerdict(app, rows, today)}</Text>
-          </VStack>
-          <Divider />
-          {rows !== null && (
-            <HStack gap={2} wrap="wrap">
-              {BREAKDOWN.map(({label, severities}) => {
-                // The first severity present gives the colour, so an unrated notice alone stays grey, never Low's blue.
-                const present = severities.find((severity) => counts[severity] > 0);
-                const count = severities.reduce((sum, severity) => sum + counts[severity], 0);
-                return <Badge key={label} label={`${label} ${count}`} variant={present ? NOTICE_SEVERITY_VARIANT[present] : 'neutral'} />;
-              })}
-            </HStack>
-          )}
-          {app.health.staleSince && (
-            // Spec §8: stale data stays visible on every tab, not only beside the score.
-            <Text size="sm" weight="bold" style={{color: 'var(--color-text-warning)'}}>
-              {`Data stale since ${formatDate(app.health.staleSince)}: a later check failed.`}
-            </Text>
-          )}
-          <Text type="supporting" color="secondary">
-            {checkedCoverageLine(app, now)}
+          </HStack>
+        )}
+        {isOverdue(app) && (
+          // [71] A notice deadline passed with no decision is the loudest state (brand.md), even with its notice handled.
+          <Text weight="bold" style={{color: 'var(--color-text-error)'}}>
+            Notice deadline passed with no decision: record one on the Licences tab.
+          </Text>
+        )}
+        <VStack gap={1}>
+          {top && <Text weight="bold">{firstToFix(top)}</Text>}
+          <Text size="sm" color="secondary">
+            {heroVerdict(app, rows, today)}
           </Text>
         </VStack>
-        <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
-          <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
-            <Heading level={2}>{rows === null ? 'Needs attention' : `Needs attention · ${rows.length}`}</Heading>
-            {rows !== null && hasFixable && (
-              <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true})} />
-            )}
+        <Divider />
+        {rows !== null && (
+          <HStack gap={2} wrap="wrap">
+            {BREAKDOWN.map(({label, severities}) => {
+              // The first severity present gives the colour, so an unrated notice alone stays grey, never Low's blue.
+              const present = severities.find((severity) => counts[severity] > 0);
+              const count = severities.reduce((sum, severity) => sum + counts[severity], 0);
+              return <Badge key={label} label={`${label} ${count}`} variant={present ? NOTICE_SEVERITY_VARIANT[present] : 'neutral'} />;
+            })}
           </HStack>
-          {rows === null ? (
-            <EmptyState title="Notices could not be loaded" description="Reload the page to try again; the rest of this page is current." isCompact />
-          ) : rows.length === 0 ? (
-            <EmptyState
-              title="No open notices"
-              description={app.archivedAt ? 'Its notices closed when it was archived. Unarchive it to watch it again.' : 'Snoozed and handled notices are in the Notices inbox.'}
-              isCompact
-            />
-          ) : (
-            // The first next step is the page's one primary action; on a tab with its own primary action, that one is.
-            rows.map((row, index) => <AttentionRow key={row.match.id} app={app} row={row} today={today} now={now} isPrimary={isPrimaryHere && index === 0} />)
-          )}
-        </VStack>
-      </HStack>
+        )}
+        {app.health.staleSince && (
+          // Spec §8: stale data stays visible on every tab, not only beside the score.
+          <Text size="sm" weight="bold" style={{color: 'var(--color-text-warning)'}}>
+            {`Data stale since ${formatDate(app.health.staleSince)}: a later check failed.`}
+          </Text>
+        )}
+        <Text type="supporting" color="secondary">
+          {checkedCoverageLine(app, now)}
+        </Text>
+      </VStack>
     </Card>
   );
 }
@@ -417,18 +444,17 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
   const {notice, match} = row;
   const titleId = useId();
   const tag = deadlineTag(notice, today);
-  const variant = isPrimary ? 'primary' : 'secondary';
+  const variant = isPrimary ? 'primary' : 'ghost';
   return (
     <VStack gap={0}>
-      <Divider />
       <HStack gap={3} vAlign="start" wrap="wrap" paddingInline={5} paddingBlock={4}>
         {tag ? <Badge label={tag.label} variant={DEADLINE_TAG_VARIANT[tag.tone]} /> : <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />}
         <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
-          <Text id={titleId} weight="bold" size="sm">
+          <Text id={titleId} weight="semibold" size="sm">
             {notice.title}
           </Text>
           {match.matchReason && (
-            <Text size="sm" maxLines={2}>
+            <Text size="sm" color="secondary" maxLines={2}>
               {match.matchReason}
             </Text>
           )}
@@ -447,20 +473,26 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
           )}
         </HStack>
       </HStack>
+      <Divider />
     </VStack>
   );
 }
 
-/** [77] Who owns it, what it does and what it runs on, as label-above-value pairs in two columns. */
-function AboutCard({app, isReadOnly}: {app: AppDetail; isReadOnly: boolean}) {
+/**
+ * [77] Business context: what breaks if it stops leads in a muted well, then the data it holds, then who owns it, what
+ * it runs on and its contract as label-above-value pairs (Figma 04, "Business context").
+ */
+function BusinessContextCard({app, isReadOnly}: {app: AppDetail; isReadOnly: boolean}) {
   const where = runsOn(app);
   const pairs: {label: string; value: React.ReactNode}[] = [
-    {label: 'Website', value: app.websiteUrl ? <WebsiteValue app={app} websiteUrl={app.websiteUrl} isReadOnly={isReadOnly} /> : NOT_SET},
     {label: 'Owner', value: app.owner.name},
     {label: 'Backup owner', value: app.backupOwner?.name ?? NO_BACKUP_OWNER},
     {label: 'Criticality', value: app.criticality ? <Badge label={CRITICALITY_LABEL[app.criticality]} variant="neutral" /> : CRITICALITY_NOT_SET},
     {label: 'Environments', value: environmentsLine(app) ?? NOT_SET},
     {label: 'Runs on', value: where.length ? where.map((line) => <Text key={line}>{line}</Text>) : NOT_SET},
+    {label: 'Contract', value: contractLine(app) ?? NOT_SET},
+    ...(app.vendor ? [{label: 'Supplier', value: app.vendor}] : []),
+    {label: 'Website', value: app.websiteUrl ? <WebsiteValue app={app} websiteUrl={app.websiteUrl} isReadOnly={isReadOnly} /> : NOT_SET},
     {
       label: 'Code',
       value: app.repositoryUrl ? (
@@ -471,25 +503,44 @@ function AboutCard({app, isReadOnly}: {app: AppDetail; isReadOnly: boolean}) {
         NOT_SET
       ),
     },
-    {label: 'If it stops', value: orDash(app.whatBreaksIfStopped)},
-    {label: 'Data it holds', value: orDash(app.dataAndKeys)},
-    ...(app.vendor ? [{label: 'Supplier', value: app.vendor}] : []),
-    {label: 'Contract', value: contractLine(app) ?? NOT_SET},
   ];
   return (
-    <PanelCard title="About this application">
-      <Grid columns={{minWidth: 220, max: 2}} gap={5}>
-        {pairs.map(({label, value}) => (
-          // Long values (repository addresses, host names) wrap anywhere instead of running off a phone screen.
-          <VStack key={label} gap={1} style={{minWidth: 0, overflowWrap: 'anywhere'}}>
-            <Text type="supporting" weight="semibold" color="secondary">
-              {label}
-            </Text>
-            {typeof value === 'string' ? <Text>{value}</Text> : value}
+    <PanelCard title="Business context">
+      <VStack gap={4}>
+        <Card variant="muted" padding={3}>
+          <VStack gap={1}>
+            <LabelText>If it stops</LabelText>
+            <Text weight="semibold">{orDash(app.whatBreaksIfStopped)}</Text>
           </VStack>
-        ))}
-      </Grid>
+        </Card>
+        <ContextPair label="Data it holds" value={orDash(app.dataAndKeys)} />
+        <Divider />
+        <Grid columns={{minWidth: 180, max: 3}} gap={4}>
+          {pairs.map(({label, value}) => (
+            <ContextPair key={label} label={label} value={value} />
+          ))}
+        </Grid>
+      </VStack>
     </PanelCard>
+  );
+}
+
+/** A quiet label above its value. */
+function LabelText({children}: {children: string}) {
+  return (
+    <Text type="supporting" weight="medium" color="secondary">
+      {children}
+    </Text>
+  );
+}
+
+/** One label-above-value pair; long values (repository addresses, host names) wrap anywhere instead of running off a phone screen. */
+function ContextPair({label, value}: {label: string; value: React.ReactNode}) {
+  return (
+    <VStack gap={1} style={{minWidth: 0, overflowWrap: 'anywhere'}}>
+      <LabelText>{label}</LabelText>
+      {typeof value === 'string' ? <Text>{value}</Text> : value}
+    </VStack>
   );
 }
 
@@ -540,9 +591,7 @@ function HealthCard({health}: {health: Health}) {
           <NoScore health={health} />
         ) : (
           <VStack gap={2}>
-            <Text type="supporting" weight="semibold" color="secondary">
-              What lowers it
-            </Text>
+            <LabelText>Contributing findings</LabelText>
             {shown.map((deduction) => (
               <PointsLine key={`${deduction.label} ${deduction.detail}`} label={deduction.label} points={deduction.points} />
             ))}
@@ -617,7 +666,7 @@ function NothingLowersIt({health}: {health: Health}) {
   );
 }
 
-/** One line of "What lowers it": its label and its points in the state that deduction alone would cause. */
+/** One line of "Contributing findings": its label and its points in the state that deduction alone would cause. */
 function PointsLine({label, points}: {label: string; points: number}) {
   return (
     <HStack gap={3} hAlign="between" vAlign="start">
