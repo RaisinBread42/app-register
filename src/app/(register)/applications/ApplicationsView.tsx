@@ -160,6 +160,8 @@ const DEADLINE_TAG_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'
 /** No open notice is known, but the last check failed: never an all-clear ([31]). */
 const NONE_KNOWN_FAILED = 'None known: last check failed';
 const DEADLINE_PASSED = 'Notice deadline passed';
+/** Without the notices, a healthy row can't claim calm: it says why instead ([117]). */
+const NOTICES_NOT_LOADED = 'Notices not loaded';
 const AGENT_GUIDE_TOOLTIP =
   'Downloads a Markdown (.md) file to give your AI agent. It connects to App Register after you approve it in your browser, then adds your applications with you: it finds what it can and asks you for the rest.';
 
@@ -563,7 +565,7 @@ function StatusCell({app, issue, isAttention, isNoticesKnown, today}: {app: App;
   if (tone === STATUS_TONE.success && !isNoticesKnown) {
     return (
       <Text size="sm" color="secondary">
-        {label}
+        {NOTICES_NOT_LOADED}
       </Text>
     );
   }
