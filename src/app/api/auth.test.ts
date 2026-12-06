@@ -105,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; securityTask: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -149,6 +149,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
+    // [103] Its technical security evidence tasks; one of them.
+    const securityTask = (await api('POST', `/api/cima/entities/${entity.id}/security/tasks`)).body.tasks[0];
     a = {
       app: app.id,
       person: person.id,
@@ -173,6 +175,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       agreement: agreement.id,
       clause: agreement.current.clauses[0].id,
       obligation: obligation.id,
+      securityTask: securityTask.id,
     };
   });
 
@@ -202,6 +205,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{notificationId}', a.notification)
       .replace('{evidenceId}', a.evidence)
       .replace('{findingId}', a.finding)
+      .replace('{taskId}', a.securityTask)
       .replace('{token}', DOWNLOAD_TOKEN)
       .replace('{agreementId}', a.agreement)
       .replace('{clauseId}', a.clause)

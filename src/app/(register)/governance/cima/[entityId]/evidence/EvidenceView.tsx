@@ -25,6 +25,7 @@ import {
   EVIDENCE_TAB_PARAM,
   cimaEvidenceDownloadRoute,
   cimaEvidenceItemRoute,
+  cimaSecurityRoute,
   type EvidenceGap,
   type RetentionMeasure,
 } from '@/lib/constants';
@@ -135,6 +136,9 @@ export function EvidenceView({entity, vault, findings, controls, assets, owners,
 
   return (
     <VStack gap={6}>
+      <HStack>
+        <Link href={cimaSecurityRoute(entity.id)}>Technical security evidence: tasks, outside results and critical notices</Link>
+      </HStack>
       {!vault.isScannerSetUp && <Banner status="warning" title="Uploaded files wait for their malware scan" description={NO_SCANNER_COPY} collapsible={false} />}
       {vault.isScannerSetUp && waiting.length > 0 && (
         <Banner

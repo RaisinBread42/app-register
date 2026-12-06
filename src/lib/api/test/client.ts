@@ -170,6 +170,12 @@ import * as cimaFindingsRoute from '@/app/api/cima/entities/[id]/findings/route'
 import * as cimaFindingRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/route';
 import * as cimaFindingRetestsRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/retests/route';
 import * as cimaFindingCloseRoute from '@/app/api/cima/entities/[id]/findings/[findingId]/close/route';
+import * as cimaSecurityRoute from '@/app/api/cima/entities/[id]/security/route';
+import * as cimaSecurityTasksRoute from '@/app/api/cima/entities/[id]/security/tasks/route';
+import * as cimaSecurityTaskRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/route';
+import * as cimaSecurityTaskApproveRoute from '@/app/api/cima/entities/[id]/security/tasks/[taskId]/approve/route';
+import * as cimaSecurityImportRoute from '@/app/api/cima/entities/[id]/security/results/import/route';
+import * as cimaSecurityImportDryRunRoute from '@/app/api/cima/entities/[id]/security/results/import/dry-run/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, OCTET_STREAM, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -301,6 +307,12 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/findings/{findingId}': cimaFindingRoute,
   '/api/cima/entities/{id}/findings/{findingId}/retests': cimaFindingRetestsRoute,
   '/api/cima/entities/{id}/findings/{findingId}/close': cimaFindingCloseRoute,
+  '/api/cima/entities/{id}/security': cimaSecurityRoute,
+  '/api/cima/entities/{id}/security/tasks': cimaSecurityTasksRoute,
+  '/api/cima/entities/{id}/security/tasks/{taskId}': cimaSecurityTaskRoute,
+  '/api/cima/entities/{id}/security/tasks/{taskId}/approve': cimaSecurityTaskApproveRoute,
+  '/api/cima/entities/{id}/security/results/import': cimaSecurityImportRoute,
+  '/api/cima/entities/{id}/security/results/import/dry-run': cimaSecurityImportDryRunRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
   '/api/invitations': invitationsRoute,

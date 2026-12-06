@@ -240,6 +240,16 @@ import {
   OBLIGATION_STATUS,
   OBLIGATION_STATUSES,
   RENEWAL_TYPES,
+  CADENCE_BASES,
+  NOTICE_REMEDIATION_GAPS,
+  SECURITY_AREAS,
+  SECURITY_CADENCE_MONTHS_MAX,
+  SECURITY_CSV_COLUMNS,
+  SECURITY_CSV_REQUIRED,
+  SECURITY_RESULTS,
+  SECURITY_ROW_ACTIONS,
+  SECURITY_TASK_GAPS,
+  SECURITY_TASK_STATES,
 } from '@/lib/constants';
 
 /**
@@ -1175,6 +1185,71 @@ const schemas = {
     gaps: {type: 'array', items: {type: 'string', enum: [...FINDING_GAPS]}},
     createdAt: timestamp,
     updatedAt: timestamp,
+  }),
+  SecurityTask: strict({
+    id,
+    entityId: id,
+    area: {type: 'string', enum: [...SECURITY_AREAS]},
+    controlRef: {...text, description: 'The CIMA control it is evidence for: a failed result opens a finding about it'},
+    coverage: {type: ['string', 'null'], enum: [...CONTROL_COVERAGES, null]},
+    isExternalOnly: {type: 'boolean', description: 'Only outside evidence can satisfy its control: imported results never evidence it, reviewed vault evidence does'},
+    cadenceMonths: {type: 'integer', minimum: 1, maximum: SECURITY_CADENCE_MONTHS_MAX},
+    cadenceBasis: {type: 'string', enum: [...CADENCE_BASES]},
+    cadenceClause: {...nullable('string'), description: 'The verified clause a clause cadence cites, such as R2 9.1(h)'},
+    cadenceSetByUserId: nullable('string', {format: 'uuid'}),
+    cadenceSetByName: nullable('string'),
+    cadenceApprovedByName: nullable('string'),
+    cadenceApprovedAt: nullable('string', {format: 'date-time'}),
+    owner: {oneOf: [personRef, {type: 'null'}], description: 'Null when nobody is accountable: a gap'},
+    evidence: {type: 'array', items: strict({id, title: text, collectedOn: day, expiresOn: day, state: {type: 'string', enum: Object.values(EVIDENCE_STATE)}, isReviewed: {type: 'boolean'}})},
+    lastEvidencedOn: nullable('string', {format: 'date'}),
+    dueOn: {...nullable('string', {format: 'date'}), description: 'Null when never evidenced: due now'},
+    state: {type: 'string', enum: [...SECURITY_TASK_STATES], description: 'failed while a finding from its results is open; no_evidence is a gap; stale is never healthy'},
+    openFindings: {type: 'array', items: strict({id, title: text, severity: {type: 'string', enum: [...FINDING_SEVERITIES]}})},
+    gaps: {type: 'array', items: {type: 'string', enum: [...SECURITY_TASK_GAPS]}},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  SecurityResult: strict({
+    id,
+    taskId: id,
+    area: {type: 'string', enum: [...SECURITY_AREAS]},
+    tool: {...text, description: 'The outside scanner or tester that produced it: App Register runs no scan'},
+    reference: text,
+    scope: text,
+    performedOn: day,
+    result: {type: 'string', enum: [...SECURITY_RESULTS]},
+    severity: {type: ['string', 'null'], enum: [...FINDING_SEVERITIES, null]},
+    remediation: nullable('string'),
+    findingId: {...nullable('string', {format: 'uuid'}), description: 'The finding a fail opened, or the open finding a retest retested'},
+    isRetest: {type: 'boolean'},
+    importedByName: text,
+    createdAt: timestamp,
+  }),
+  CriticalDependencyNotice: strict({
+    id,
+    title: text,
+    externalId: nullable('string'),
+    sourceUrl: nullable('string'),
+    apps: {
+      type: 'array',
+      items: strict({appId: id, name: text, status: {type: 'string', enum: [...MATCH_STATUSES]}, assignee: {oneOf: [personRef, {type: 'null'}]}, gap: {type: ['string', 'null'], enum: [...NOTICE_REMEDIATION_GAPS, null]}}),
+    },
+  }),
+  SecurityImportPlan: strict({
+    rows: {
+      type: 'array',
+      items: strict({
+        line: {type: 'integer', description: 'The line in the file (the header is line 1)'},
+        area: text,
+        reference: text,
+        result: text,
+        action: {type: 'string', enum: [...SECURITY_ROW_ACTIONS], description: 'add saves it (a fail opens a finding); retest records it on the open finding with the same area and reference; duplicate: already imported; error: see errors'},
+        errors: {type: 'array', items: text},
+      }),
+    },
+    counts: strict(Object.fromEntries(SECURITY_ROW_ACTIONS.map((action) => [action, {type: 'integer'}]))),
+    planHash: {...text, description: 'Pass to the commit, which refuses if the file or the register changed since'},
   }),
   AssetOrphan: strict({
     app: strict({id, name: text, kind: {type: 'string', enum: [...APP_KINDS]}, archivedAt: nullable('string', {format: 'date-time'})}),
@@ -3597,6 +3672,74 @@ export const openApiSpec = {
         summary: '[95] Close a finding (compliance owner or independent reviewer, signed in) on its latest retest when it passed, or on its rationale; never on a retest the closer recorded or a rationale they wrote (403). With neither it is a 400; so is closing it again',
         parameters: [pathId('id', 'Legal entity id'), pathId('findingId', 'Finding id'), idempotencyKey],
         responses: {200: json(strict({finding: ref('Finding')}), 'Closed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/security': {
+      get: {
+        summary: "[103] The entity's technical security evidence: one task per area with its cadence, state and gaps, the outside results imported (newest first), and the critical dependency notices on its applications with the remediation assigned. Anyone with a role on it",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {
+          200: json(strict({tasks: {type: 'array', items: ref('SecurityTask')}, results: {type: 'array', items: ref('SecurityResult')}, notices: {type: 'array', items: ref('CriticalDependencyNotice')}}), 'Technical security evidence'),
+          401: errors[401],
+          403: entityErrors[403],
+          404: entityErrors[404],
+          500: errors[500],
+        },
+      },
+    },
+    '/api/cima/entities/{id}/security/tasks': {
+      post: {
+        summary: '[103] Set up one evidence task for each area that has none (compliance owner or contributor): a clause cadence where a verified clause sets one, else a policy cadence waiting for approval. Nothing left to set up is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {201: json(strict({tasks: {type: 'array', items: ref('SecurityTask')}}), 'Set up'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/security/tasks/{taskId}': {
+      patch: {
+        summary: '[103] Change the fields sent of an evidence task (compliance owner or contributor): its owner, its cadence (a new policy cadence waits for approval again; a clause cadence can only be made more frequent) and the vault evidence linked to it. An audit event per field changed',
+        parameters: [pathId('id', 'Legal entity id'), pathId('taskId', 'Evidence task id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({
+                ownerUserId: {...nullable('string'), format: 'uuid'},
+                cadenceMonths: {type: 'integer', minimum: 1, maximum: SECURITY_CADENCE_MONTHS_MAX},
+                evidenceIds: {type: 'array', items: id, maxItems: EVIDENCE_LINKS_MAX},
+              }),
+            },
+          },
+        },
+        responses: {200: json(strict({task: ref('SecurityTask')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/security/tasks/{taskId}/approve': {
+      post: {
+        summary: '[103] Approve a task\'s policy cadence (compliance owner or independent reviewer, signed in; an API key gets 403), never one you set (403). A clause cadence, or one already approved, is a 400. An audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('taskId', 'Evidence task id'), idempotencyKey],
+        responses: {200: json(strict({task: ref('SecurityTask')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/security/results/import/dry-run': {
+      post: {
+        summary: '[103] Dry run of a CSV import of outside scanner and test results: what each row would do, or why it cannot, writing nothing',
+        description:
+          `The body is the CSV file (UTF-8, at most ${CSV_IMPORT_MAX_BYTES / BYTES_PER_MB} MB and ${CSV_IMPORT_MAX_ROWS} rows). Columns: ${SECURITY_CSV_COLUMNS.join(', ')} ` +
+          `(${SECURITY_CSV_REQUIRED.join(', ')} required; severity for a fail only). App Register runs no scan: each row is what the file says. Safe to repeat.`,
+        parameters: [pathId('id', 'Legal entity id')],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({plan: ref('SecurityImportPlan')}), 'The plan'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/security/results/import': {
+      post: {
+        summary: '[103] Import outside scanner and test results from CSV (compliance owner or contributor): a fail opens a finding; a result about an open finding with the same area and reference retests it, signed in only',
+        description:
+          'Send the same file as the dry run and its `planHash`. 400 and nothing changes when the file or the register changed since the dry run, or while any row has an error. ' +
+          'Rows already imported are skipped. `added` are new results, `updated` retests recorded, `unchanged` rows already imported; `removed` is always 0.',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey, {name: API_QUERY.planHash, in: 'query', required: true, schema: text}],
+        requestBody: {required: true, content: {'text/csv': {schema: {type: 'string'}}}},
+        responses: {200: json(strict({import: ref('DependencyImport')}), 'Imported'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/assets/import/dry-run': {

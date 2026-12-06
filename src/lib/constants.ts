@@ -560,6 +560,13 @@ export const API_SUB_ROUTE = {
   obligations: 'obligations',
   clauses: 'clauses',
   contractReminders: 'contract-reminders',
+  /**
+   * [103] `/api/cima/entities/:id/security` (its tasks and notices), `/security/tasks` (set up, `/:taskId`,
+   * `/:taskId/approve`) and `/security/results/import` (and `/dry-run`).
+   */
+  security: 'security',
+  tasks: 'tasks',
+  results: 'results',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -970,6 +977,15 @@ export const AUDIT_ACTION = {
   obligationMet: 'cima.obligation_met',
   /** [98] The entity's contract reminder offsets were changed (from, to: the days before the notice deadline, largest first). */
   contractRemindersChanged: 'cima.contract_reminders_changed',
+  /**
+   * [103] Technical security evidence: the evidence tasks set up (subject: the entity; to: how many), a task changed (subject:
+   * the task; note: the field; from and to), its policy cadence approved (to: months), and outside results imported (subject:
+   * the entity; note: the counts). A failed result's finding and a retest are the finding's own events.
+   */
+  securityTasksSetUp: 'cima.security_tasks_set_up',
+  securityTaskChanged: 'cima.security_task_changed',
+  securityCadenceApproved: 'cima.security_cadence_approved',
+  securityResultsImported: 'cima.security_results_imported',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1004,6 +1020,8 @@ export const AUDIT_SUBJECT = {
   cimaAgreement: 'cima_agreement',
   agreementClause: 'agreement_clause',
   agreementObligation: 'agreement_obligation',
+  /** [103] A technical security evidence task of a legal entity. */
+  securityTask: 'cima_security_task',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1712,11 +1730,15 @@ export const RESOURCE_KIND = {
   /** [98] A contract agreement: every write to it, its versions, clauses and obligations answers with it. And an entity's contract reminders. */
   cimaAgreement: 'cima_agreement',
   contractReminders: 'contract_reminders',
+  /** [103] One technical security evidence task; the tasks set up (the entity's id); a CSV import of results (counts). */
+  securityTask: 'cima_security_task',
+  securityTasks: 'cima_security_tasks',
+  securityImport: 'cima_security_import',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 /** Resource kinds whose replay is the counts stored with the key, not a row read again. */
-export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport, RESOURCE_KIND.discoveryAdd] as const;
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport, RESOURCE_KIND.discoveryAdd, RESOURCE_KIND.securityImport] as const;
 export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
 export function isCounted(kind: string): kind is CountedResourceKind {
   return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);
@@ -2885,4 +2907,101 @@ export type EvidenceTabParam = (typeof EVIDENCE_TAB_PARAM)[keyof typeof EVIDENCE
 /** `/governance/cima/:id/evidence?evidence=:evidenceId` (or `?finding=:findingId`). */
 export function cimaEvidenceItemRoute(entityId: string, param: EvidenceTabParam, id: string): string {
   return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}?${param}=${encodeURIComponent(id)}`;
+}
+
+// [103] CIMA technical security evidence (spec F07, T07; R2 §§7.2.3, 9, 12, 14; C9)
+/** AC1: the areas technical security evidence is kept for. Each entity has one evidence task per area. */
+export const SECURITY_AREA = {
+  accessReview: 'access_review',
+  privilegedAccess: 'privileged_access',
+  configurationBaseline: 'configuration_baseline',
+  loggingMonitoring: 'logging_monitoring',
+  patching: 'patching',
+  changeControl: 'change_control',
+  secureDevelopment: 'secure_development',
+  vulnerabilityAssessment: 'vulnerability_assessment',
+  penetrationTest: 'penetration_test',
+  networkSecurity: 'network_security',
+  encryption: 'encryption',
+  training: 'training',
+  dataProtection: 'data_protection',
+} as const;
+export const SECURITY_AREAS = Object.values(SECURITY_AREA);
+export type SecurityArea = (typeof SECURITY_AREAS)[number];
+/**
+ * The CIMA control (docs/compliance/cima/traceability.csv) each area is evidence for: a failed result's finding is about
+ * it, so the control reads as failed while the finding is open. A test checks each is a control of the pack.
+ */
+export const SECURITY_AREA_CONTROL: Record<SecurityArea, string> = {
+  [SECURITY_AREA.accessReview]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.privilegedAccess]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.configurationBaseline]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.loggingMonitoring]: 'CIMA-R2-7.2.3',
+  [SECURITY_AREA.patching]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.changeControl]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.secureDevelopment]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.vulnerabilityAssessment]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.penetrationTest]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.networkSecurity]: 'CIMA-R2-9.1',
+  [SECURITY_AREA.encryption]: 'CIMA-R2-9.2',
+  [SECURITY_AREA.training]: 'CIMA-R2-12.3',
+  [SECURITY_AREA.dataProtection]: 'CIMA-R2-14.1',
+};
+/**
+ * C9, AC1: the cadences a verified clause sets. R2 9.1(h): vulnerability assessments and penetration tests "at a minimum,
+ * be carried out annually" (catalog-r2.csv, retrieved 2026-12-05; a test fails if the clause stops saying so). Every other
+ * area's cadence is the entity's own policy, which counts only once a second person approves it.
+ */
+export const SECURITY_CLAUSE_CADENCE: Partial<Record<SecurityArea, {sourceId: string; clauseRef: string; months: number}>> = {
+  [SECURITY_AREA.vulnerabilityAssessment]: {sourceId: CIMA_SOURCE.guidance, clauseRef: '9.1(h)', months: 12},
+  [SECURITY_AREA.penetrationTest]: {sourceId: CIMA_SOURCE.guidance, clauseRef: '9.1(h)', months: 12},
+};
+/** Where a task's cadence comes from: a verified clause, or the entity's policy (approved by a second person). */
+export const CADENCE_BASIS = {clause: 'clause', policy: 'policy'} as const;
+export const CADENCE_BASES = Object.values(CADENCE_BASIS);
+export type CadenceBasis = (typeof CADENCE_BASES)[number];
+/** The policy cadence a new task proposes when no clause sets one: a product default, shown as policy until approved. */
+export const SECURITY_POLICY_DEFAULT_MONTHS = 12;
+export const SECURITY_CADENCE_MONTHS_MAX = 60;
+/** T07: where a task stands, most urgent first. Stale is never healthy; no evidence is a gap, never a pass. */
+export const SECURITY_TASK_STATE = {failed: 'failed', noEvidence: 'no_evidence', stale: 'stale', current: 'current'} as const;
+export const SECURITY_TASK_STATES = Object.values(SECURITY_TASK_STATE);
+export type SecurityTaskState = (typeof SECURITY_TASK_STATES)[number];
+/** What a task still lacks. Each is shown as a gap. */
+export const SECURITY_TASK_GAP = {owner: 'owner', cadenceUnapproved: 'cadence_unapproved'} as const;
+export const SECURITY_TASK_GAPS = Object.values(SECURITY_TASK_GAP);
+export type SecurityTaskGap = (typeof SECURITY_TASK_GAPS)[number];
+/** An outside scanner's or tester's result, as imported: it passed or it failed. */
+export const SECURITY_RESULT = {pass: 'pass', fail: 'fail'} as const;
+export const SECURITY_RESULTS = Object.values(SECURITY_RESULT);
+export type SecurityResult = (typeof SECURITY_RESULTS)[number];
+/** AC2: the results CSV's columns. Severity is for a fail only; remediation is optional. */
+export const SECURITY_CSV_COLUMN = {
+  area: 'area',
+  tool: 'tool',
+  reference: 'reference',
+  scope: 'scope',
+  performedOn: 'performed_on',
+  result: 'result',
+  severity: 'severity',
+  remediation: 'remediation',
+} as const;
+export const SECURITY_CSV_COLUMNS = Object.values(SECURITY_CSV_COLUMN);
+export const SECURITY_CSV_REQUIRED = [SECURITY_CSV_COLUMN.area, SECURITY_CSV_COLUMN.tool, SECURITY_CSV_COLUMN.reference, SECURITY_CSV_COLUMN.scope, SECURITY_CSV_COLUMN.performedOn, SECURITY_CSV_COLUMN.result];
+/**
+ * What an import does with each row: a new result (a fail opens a finding), a retest of the open finding with the same
+ * area and reference, a row already imported, or an error.
+ */
+export const SECURITY_ROW_ACTION = {add: 'add', retest: 'retest', duplicate: 'duplicate', error: 'error'} as const;
+export const SECURITY_ROW_ACTIONS = Object.values(SECURITY_ROW_ACTION);
+export type SecurityRowAction = (typeof SECURITY_ROW_ACTIONS)[number];
+/** The longest tool name or reference: a failed result's finding is titled "<reference> (<tool>)", within the finding title's limit. */
+export const SECURITY_TEXT_MAX_LENGTH = 90;
+/** What a critical dependency notice still lacks for one affected app: nobody assigned, or the assignee has left. */
+export const NOTICE_REMEDIATION_GAP = {unassigned: 'unassigned', assigneeLeft: 'assignee_left'} as const;
+export const NOTICE_REMEDIATION_GAPS = Object.values(NOTICE_REMEDIATION_GAP);
+export type NoticeRemediationGap = (typeof NOTICE_REMEDIATION_GAPS)[number];
+/** `/governance/cima/:id/evidence/security`: the technical security evidence, under Evidence & Findings. */
+export function cimaSecurityRoute(entityId: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}/${API_SUB_ROUTE.security}`;
 }

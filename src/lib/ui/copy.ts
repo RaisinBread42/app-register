@@ -245,6 +245,10 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.findingChanged]: "changed a finding",
   [AUDIT_ACTION.findingRetested]: "recorded a retest of a finding",
   [AUDIT_ACTION.findingClosed]: "closed a finding",
+  [AUDIT_ACTION.securityTasksSetUp]: "set up the technical security evidence tasks of",
+  [AUDIT_ACTION.securityTaskChanged]: "changed a technical security evidence task",
+  [AUDIT_ACTION.securityCadenceApproved]: "approved the policy cadence of a technical security evidence task",
+  [AUDIT_ACTION.securityResultsImported]: "imported outside security results for",
 };
 
 /** [34] What was decided at a cancellation deadline. */

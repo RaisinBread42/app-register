@@ -107,6 +107,10 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.findings,
   schema.findingControls,
   schema.findingRetests,
+  // [103] Technical security evidence: the evidence tasks, the vault evidence linked to each, and the outside results imported.
+  schema.securityTasks,
+  schema.securityTaskEvidence,
+  schema.securityResults,
 ];
 
 /**
