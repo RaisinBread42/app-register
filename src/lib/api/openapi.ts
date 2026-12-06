@@ -227,6 +227,19 @@ import {
   PROVIDER_SUGGESTION_SOURCES,
   PROVIDER_TEXT_MAX_LENGTH,
   PROVIDER_URL_MAX_LENGTH,
+  AGREEMENT_ARRANGEMENTS_MAX,
+  AGREEMENT_GAPS,
+  AGREEMENT_TEXT_MAX_LENGTH,
+  AGREEMENT_TITLE_MAX_LENGTH,
+  CLAUSE_GAPS,
+  CLAUSE_SOURCES,
+  CLAUSE_STATUSES,
+  CONTRACT_CLAUSES,
+  CONTRACT_REMINDER_MAX_DAYS,
+  CONTRACT_REMINDERS_MAX,
+  OBLIGATION_STATUS,
+  OBLIGATION_STATUSES,
+  RENEWAL_TYPES,
 } from '@/lib/constants';
 
 /**
@@ -466,6 +479,38 @@ const entityErrors = {
   ...errors,
   403: json(ref('Error'), 'Your role on this legal entity does not allow that, an Admin-only change by a Member, an AI agent, or a restricted API key'),
   404: json(ref('Error'), 'Unknown id, an id from another workspace, or a legal entity you hold no role on'),
+};
+
+/** [98] A contract agreement's terms, as a request sends them; a value left out is unknown, a gap. */
+const agreementNote = nullable('string', {maxLength: AGREEMENT_TEXT_MAX_LENGTH});
+const agreementTerms = {
+  reference: nullable('string', {maxLength: AGREEMENT_TITLE_MAX_LENGTH}),
+  startsOn: nullable('string', {format: 'date'}),
+  endsOn: {...nullable('string', {format: 'date'}), description: 'When it expires or renews; on or after the start date'},
+  renewalType: {type: ['string', 'null'], enum: [...RENEWAL_TYPES, null]},
+  noticePeriodDays: nullable('integer', {minimum: 0, maximum: CONTRACT_NOTICE_PERIOD_MAX_DAYS}),
+  currency: {...nullable('string', {pattern: '^[A-Za-z]{3}$'}), description: 'An ISO 4217 code, such as KYD'},
+  annualCostCents: nullable('integer', {minimum: 0}),
+};
+const agreementSummaryProperties = {
+  id,
+  providerId: id,
+  providerName: text,
+  title: text,
+  owner: {...nullable('object'), properties: {id, name: text}, description: 'The accountable owner, by name only'},
+  arrangements: {type: 'array', items: strict({id, service: text, status: {type: 'string'}}), description: 'The outsourcing arrangements (services) it covers'},
+  current: ref('CimaAgreementVersion'),
+  versionCount: {type: 'integer', minimum: 1},
+  noticeDeadline: nullable('string', {format: 'date'}),
+  isNoticeDeadlinePassed: {type: 'boolean', description: "The deadline's day is over in the entity's time zone"},
+  reminders: {type: 'array', items: strict({offsetDays: {type: 'integer'}, dueOn: day}), description: "One per reminder offset, counted back from the notice deadline"},
+  obligations: {
+    type: 'array',
+    items: strict({id, description: text, owner: {...nullable('object'), properties: {id, name: text}}, dueOn: day, status: {type: 'string', enum: [...OBLIGATION_STATUSES]}, metOn: nullable('string', {format: 'date'}), isOverdue: {type: 'boolean'}}),
+  },
+  gaps: {type: 'array', items: {type: 'string', enum: [...AGREEMENT_GAPS]}, description: 'What the agreement is missing; each is shown as a gap'},
+  createdAt: timestamp,
+  updatedAt: timestamp,
 };
 
 
@@ -918,6 +963,51 @@ const schemas = {
       items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, arrangementId: nullable('string', {format: 'uuid'}), note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
     },
   }),
+  CimaAgreementVersion: strict({
+    id,
+    number: {type: 'integer', minimum: 1, description: '1 for the first version, in the order versions were written'},
+    reference: nullable('string'),
+    startsOn: nullable('string', {format: 'date'}),
+    endsOn: nullable('string', {format: 'date'}),
+    renewalType: {type: ['string', 'null'], enum: [...RENEWAL_TYPES, null], description: 'Null: unknown, a gap'},
+    noticePeriodDays: nullable('integer'),
+    currency: nullable('string'),
+    annualCostCents: nullable('integer'),
+    noticeDeadline: {...nullable('string', {format: 'date'}), description: 'The end date less the notice period; null without both'},
+    createdBy: text,
+    createdAt: timestamp,
+    clauses: {
+      type: 'array',
+      description: 'The clause checklist of this version, in the order of the spec; an earlier version keeps its review',
+      items: strict({
+        id,
+        clause: {type: 'string', enum: [...CONTRACT_CLAUSES]},
+        status: {type: 'string', enum: [...CLAUSE_STATUSES]},
+        pageReference: nullable('string'),
+        evidence: nullable('string'),
+        source: {type: ['string', 'null'], enum: [...CLAUSE_SOURCES, null], description: 'Who read it: a person, or an AI extraction'},
+        recordedBy: nullable('string'),
+        recordedByUserId: nullable('string', {format: 'uuid'}),
+        recordedAt: nullable('string', {format: 'date-time'}),
+        approvedBy: nullable('string'),
+        approvedAt: nullable('string', {format: 'date-time'}),
+        isVerified: {type: 'boolean', description: 'Recorded by a signed-in person as their own reading, or approved by one'},
+        reviewer: {...nullable('string'), description: 'Who stands behind it, by name'},
+        gap: {type: ['string', 'null'], enum: [...CLAUSE_GAPS, null], description: 'Missing, pending or unverified; null when nothing is missing'},
+      }),
+    },
+  }),
+  CimaAgreementSummary: strict(agreementSummaryProperties),
+  CimaAgreement: strict({
+    ...agreementSummaryProperties,
+    versions: {type: 'array', items: ref('CimaAgreementVersion'), description: 'Every version, newest first'},
+    history: {
+      type: 'array',
+      description: 'Every change to the agreement, its clauses and obligations, newest first: one event per field with its earlier and new value; free text is named, never quoted',
+      items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, clauseId: nullable('string', {format: 'uuid'}), obligationId: nullable('string', {format: 'uuid'}), note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
+    },
+  }),
+  CimaContractReminders: strict({offsetDays: {type: 'array', items: {type: 'integer'}, description: 'Days before each notice deadline, largest first'}, isDefault: {type: 'boolean', description: "The notice alerts' default, until the entity sets its own"}}),
   CimaProviderRegister: strict({
     providers: {type: 'array', items: ref('CimaProviderSummary')},
     concentration: strict({
@@ -1649,6 +1739,16 @@ const schemas = {
       items: strict({id, entityId: id, providerId: id, providerName: text, service: text}),
       description: '[97] Open CIMA outsourcing arrangements they are the accountable owner of, on entities the caller may read',
     },
+    agreements: {
+      type: 'array',
+      items: strict({id, entityId: id, title: text, providerName: text}),
+      description: '[98] CIMA contract agreements they are the accountable owner of, on entities the caller may read',
+    },
+    obligations: {
+      type: 'array',
+      items: strict({id, entityId: id, agreementId: id, description: text, dueOn: day}),
+      description: '[98] Open CIMA contract obligations they own, on entities the caller may read',
+    },
     progress: strict({done: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
   }),
   Leaver: strict({
@@ -1660,6 +1760,8 @@ const schemas = {
     activeAccess: {type: 'integer', minimum: 0},
     openNotices: {type: 'integer', minimum: 0},
     arrangements: {type: 'integer', minimum: 0, description: '[97] Open CIMA arrangements they own, on entities the caller may read'},
+    agreements: {type: 'integer', minimum: 0, description: '[98] CIMA contract agreements they own, on entities the caller may read'},
+    obligations: {type: 'integer', minimum: 0, description: '[98] Open CIMA contract obligations they own, on entities the caller may read'},
   }),
   AccessImportPlan: strict({
     rows: {
@@ -3120,6 +3222,95 @@ export const openApiSpec = {
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
         requestBody: {content: {'application/json': {schema: input({terminatedOn: day, exitEvidence: providerNote, dataReturnEvidence: providerNote})}}},
         responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Terminated'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/agreements': {
+      get: {
+        summary: "[98] The entity's contract agreements, soonest notice deadline first, each with its current version, notice deadline, reminders, obligations and gaps, and the entity's reminder offsets. Anyone with a role on the entity, or a tenant admin",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({agreements: {type: 'array', items: ref('CimaAgreementSummary')}, reminders: ref('CimaContractReminders')}), 'Agreements'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: "[98] Record an agreement with one of the entity's providers (compliance owner, contributor or tenant admin): version 1 of its terms, with a pending clause checklist; an audit event",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  providerId: id,
+                  title: {type: 'string', minLength: 1, maxLength: AGREEMENT_TITLE_MAX_LENGTH},
+                  ownerId: {...nullable('string', {format: 'uuid'}), description: 'The accountable owner: an active person from People'},
+                  arrangementIds: {type: 'array', items: id, maxItems: AGREEMENT_ARRANGEMENTS_MAX, description: "Open arrangements with the agreement's provider"},
+                  ...agreementTerms,
+                },
+                ['providerId', 'title'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({agreement: ref('CimaAgreement')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/agreements/{agreementId}': {
+      get: {
+        summary: '[98] One agreement with every version and its clause review, its obligations and its history',
+        parameters: [pathId('id', 'Legal entity id'), pathId('agreementId', 'Agreement id')],
+        responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Agreement'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: '[98] Change an agreement’s title, accountable owner or the arrangements it covers (the whole list); only the fields sent change. An audit event per field',
+        parameters: [pathId('id', 'Legal entity id'), pathId('agreementId', 'Agreement id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({title: {type: 'string', minLength: 1, maxLength: AGREEMENT_TITLE_MAX_LENGTH}, ownerId: nullable('string', {format: 'uuid'}), arrangementIds: {type: 'array', items: id, maxItems: AGREEMENT_ARRANGEMENTS_MAX}})}}},
+        responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/agreements/{agreementId}/versions': {
+      post: {
+        summary: '[98] A new version of the terms (fields left out are kept from the current one) with a pending clause checklist; the earlier version and its review stay. An audit event per term changed',
+        parameters: [pathId('id', 'Legal entity id'), pathId('agreementId', 'Agreement id'), idempotencyKey],
+        requestBody: {content: {'application/json': {schema: input(agreementTerms)}}},
+        responses: {201: json(strict({agreement: ref('CimaAgreement')}), 'Versioned'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/agreements/{agreementId}/obligations': {
+      post: {
+        summary: '[98] An obligation of the agreement, with an owner (an active person) and a due date; an audit event',
+        parameters: [pathId('id', 'Legal entity id'), pathId('agreementId', 'Agreement id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({description: {type: 'string', minLength: 1, maxLength: AGREEMENT_TEXT_MAX_LENGTH}, ownerId: id, dueOn: day}, ['description', 'ownerId', 'dueOn'])}}},
+        responses: {201: json(strict({agreement: ref('CimaAgreement')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/clauses/{clauseId}': {
+      patch: {
+        summary: "[98] Record a clause of an agreement's current version, as a signed-in person (an API key or AI agent gets 403); only the fields sent change. A reading with source ai stays the AI's, unverified, until another person approves it or records their own reading with a status (source person without a status is a 400); audit and regulator access marked not_applicable also waits for another person's approval. An earlier version's clause is refused",
+        parameters: [pathId('id', 'Legal entity id'), pathId('clauseId', 'Clause id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({status: {type: 'string', enum: [...CLAUSE_STATUSES]}, pageReference: nullable('string', {maxLength: AGREEMENT_TITLE_MAX_LENGTH}), evidence: agreementNote, source: {type: 'string', enum: [...CLAUSE_SOURCES], description: 'A person unless an AI extraction is named'}})}}},
+        responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/clauses/{clauseId}/approve': {
+      post: {
+        summary: '[98] A compliance owner or an independent reviewer (or a tenant admin), signed in, approves a clause that is not verified yet; never the person who recorded it. An API key or an AI agent is refused (403); approving again is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('clauseId', 'Clause id'), idempotencyKey],
+        responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/obligations/{obligationId}': {
+      patch: {
+        summary: `[98] Change an open obligation (only the fields sent), or record it met (status ${OBLIGATION_STATUS.met}, on metOn or today in the entity's time zone, never in the future). A met obligation refuses every change. Moving an overdue obligation to a later due date also needs the approve role and a signed-in person (403 otherwise)`,
+        parameters: [pathId('id', 'Legal entity id'), pathId('obligationId', 'Obligation id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({description: {type: 'string', minLength: 1, maxLength: AGREEMENT_TEXT_MAX_LENGTH}, ownerId: id, dueOn: day, status: {type: 'string', enum: [OBLIGATION_STATUS.met]}, metOn: day})}}},
+        responses: {200: json(strict({agreement: ref('CimaAgreement')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/contract-reminders': {
+      patch: {
+        summary: "[98] How many days before each agreement's notice deadline its reminders fall (the notice alerts' 90/60/30 until set). The compliance owner or a tenant admin; an audit event with the earlier and new offsets",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({offsetDays: {type: 'array', items: {type: 'integer', minimum: 1, maximum: CONTRACT_REMINDER_MAX_DAYS}, minItems: 1, maxItems: CONTRACT_REMINDERS_MAX}}, ['offsetDays'])}}},
+        responses: {200: json(strict({reminders: ref('CimaContractReminders')}), 'Changed'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/controls': {

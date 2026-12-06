@@ -8,6 +8,8 @@ import {
   appAccess,
   apps,
   auditEvents,
+  cimaAgreementClauses,
+  cimaAgreementVersions,
   cimaIncidentChronology,
   cimaIncidentCorrections,
   cimaIncidentNotifications,
@@ -40,7 +42,8 @@ import {getPerson, type PersonView} from './people';
  * [94] CIMA control packs and control decisions copy the signed-in reviewer's, publisher's, decider's and approver's
  * name next to their user id. When the removed person signs in with the same email, those copied names read
  * "Removed person" too; the user ids stay, so who did what still holds together.
- * [100] So do CIMA incident chronology entries, corrections and notifications (who drafted, approved and recorded the send).
+ * [100] So do CIMA incident chronology entries, corrections and notifications (who drafted, approved and recorded the send),
+ * and [98] contract versions (who wrote them) and clause readings (who recorded and approved them).
  *
  * Retention: audit events and score history are kept for good; alert and digest deliveries older than
  * DELIVERY_RETENTION_YEARS are removed by the daily job. Archived applications are kept (they hold the history).
@@ -133,6 +136,11 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(findings).set({rationaleByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.rationaleByUserId, user.id)));
   await tx.update(findings).set({closedByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.closedByUserId, user.id)));
   await tx.update(findingRetests).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(findingRetests.workspaceId, workspaceId), eq(findingRetests.recordedByUserId, user.id)));
+  // [98] Contract versions and clause readings.
+  await tx.update(cimaAgreementVersions).set({createdBy: REMOVED_PERSON_NAME}).where(and(eq(cimaAgreementVersions.workspaceId, workspaceId), eq(cimaAgreementVersions.createdByUserId, user.id)));
+  const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);
+  await tx.update(cimaAgreementClauses).set({recordedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.recordedByUserId, user.id)));
+  await tx.update(cimaAgreementClauses).set({approvedBy: REMOVED_PERSON_NAME}).where(and(clauses, eq(cimaAgreementClauses.approvedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

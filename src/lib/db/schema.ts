@@ -59,6 +59,14 @@ import {
   DEFAULT_CONTRACT_TIME_ZONE,
   DEFAULT_DIGEST_TIME_ZONE,
   DEFAULT_ENTITY_TIME_ZONE,
+  CLAUSE_SOURCES,
+  CLAUSE_STATUS,
+  CLAUSE_STATUSES,
+  CONTRACT_CLAUSES,
+  CONTRACT_REMINDER_MAX_DAYS,
+  OBLIGATION_STATUS,
+  OBLIGATION_STATUSES,
+  RENEWAL_TYPES,
   ARRANGEMENT_CRITICALITIES,
   ARRANGEMENT_STATUS,
   ARRANGEMENT_STATUSES,
@@ -174,6 +182,11 @@ import {
   type EmailProvider,
   type EndOfSupportSource,
   type EntityRiskProfile,
+  type ClauseSource,
+  type ClauseStatus,
+  type ContractClause,
+  type ObligationStatus,
+  type RenewalType,
   type ArrangementCriticality,
   type ArrangementStatus,
   type DueDiligenceStatus,
@@ -2096,6 +2109,175 @@ export const cimaArrangementLocations = pgTable(
     check('cima_arrangement_locations_kind_allowed', oneOf(t.kind, LOCATION_KINDS)),
     check('cima_arrangement_locations_country_code', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),
     unique('cima_arrangement_locations_unique').on(t.arrangementId, t.kind, t.countryCode),
+  ],
+);
+
+/**
+ * [98] A contract agreement with a provider (spec F04): its title and accountable owner (from People); its terms are
+ * kept as versions. [95] evidence and [102] the calendar pin to it by (id, entity_id, workspace_id). Kept, never deleted.
+ */
+export const cimaAgreements = pgTable(
+  'cima_agreements',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    providerId: uuid('provider_id').notNull(),
+    title: text('title').notNull(),
+    ownerId: uuid('owner_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_agreements_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_agreements_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
+    // Removing a person leaves the agreement with no owner, a gap. The migration nulls owner_id only, as [97] does.
+    foreignKey({name: 'cima_agreements_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('set null'),
+    check('cima_agreements_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    index('cima_agreements_entity_idx').on(t.entityId),
+    index('cima_agreements_provider_idx').on(t.providerId),
+    index('cima_agreements_owner_idx').on(t.ownerId),
+  ],
+);
+
+/**
+ * [98] One version of an agreement's terms, numbered by `seq` as app contract versions are ([34]): a new version never
+ * overwrites an earlier one or its clause review. The notice deadline is worked out from the end date and the notice
+ * period (contract-dates.ts), never stored.
+ */
+export const cimaAgreementVersions = pgTable(
+  'cima_agreement_versions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    agreementId: uuid('agreement_id').notNull(),
+    /** Assigned at insert: the order versions were written in, even when two saves overlap. */
+    seq: bigint('seq', {mode: 'number'}).generatedAlwaysAsIdentity(),
+    reference: text('reference'),
+    startsOn: date('starts_on', {mode: 'string'}),
+    /** When the agreement expires or renews. */
+    endsOn: date('ends_on', {mode: 'string'}),
+    renewalType: text('renewal_type').$type<RenewalType>(),
+    noticePeriodDays: integer('notice_period_days'),
+    /** ISO 4217. */
+    currency: text('currency'),
+    annualCostCents: bigint('annual_cost_cents', {mode: 'number'}),
+    createdBy: text('created_by').notNull(),
+    createdByUserId: uuid('created_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('cima_agreement_versions_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_agreement_versions_agreement_fk', columns: [t.agreementId, t.entityId, t.workspaceId], foreignColumns: [cimaAgreements.id, cimaAgreements.entityId, cimaAgreements.workspaceId]}).onDelete('cascade'),
+    check('cima_agreement_versions_renewal_type_allowed', oneOf(t.renewalType, RENEWAL_TYPES)),
+    check('cima_agreement_versions_notice_period_range', sql`${t.noticePeriodDays} between 0 and ${sql.raw(String(CONTRACT_NOTICE_PERIOD_MAX_DAYS))}`),
+    check('cima_agreement_versions_currency_code', sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check('cima_agreement_versions_cost_not_negative', sql`${t.annualCostCents} >= 0`),
+    check('cima_agreement_versions_end_after_start', sql`${t.endsOn} >= ${t.startsOn}`),
+    index('cima_agreement_versions_agreement_idx').on(t.agreementId, t.seq),
+  ],
+);
+
+/** [98] An outsourcing arrangement ([97]) an agreement covers: what it is for, and so which service. One row per pair. */
+export const cimaAgreementArrangements = pgTable(
+  'cima_agreement_arrangements',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    agreementId: uuid('agreement_id').notNull(),
+    arrangementId: uuid('arrangement_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_agreement_arrangements_agreement_fk', columns: [t.agreementId, t.entityId, t.workspaceId], foreignColumns: [cimaAgreements.id, cimaAgreements.entityId, cimaAgreements.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_agreement_arrangements_arrangement_fk', columns: [t.arrangementId, t.entityId, t.workspaceId], foreignColumns: [cimaArrangements.id, cimaArrangements.entityId, cimaArrangements.workspaceId]}).onDelete('cascade'),
+    unique('cima_agreement_arrangements_unique').on(t.agreementId, t.arrangementId),
+    index('cima_agreement_arrangements_arrangement_idx').on(t.arrangementId),
+  ],
+);
+
+/**
+ * [98] One clause of a version's checklist (F04): present, missing, not applicable or pending, with its page, evidence and
+ * who read it. An AI extraction, or anything recorded without a signed-in person, is unverified until a person approves it.
+ * Copied names read "Removed person" once that person's data is removed; the user ids stay.
+ */
+export const cimaAgreementClauses = pgTable(
+  'cima_agreement_clauses',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    versionId: uuid('version_id').notNull(),
+    clause: text('clause').$type<ContractClause>().notNull(),
+    status: text('status').$type<ClauseStatus>().notNull().default(CLAUSE_STATUS.pending),
+    pageReference: text('page_reference'),
+    evidence: text('evidence'),
+    source: text('source').$type<ClauseSource>(),
+    recordedBy: text('recorded_by'),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    recordedAt: timestamp('recorded_at', {withTimezone: true}),
+    approvedBy: text('approved_by'),
+    approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    approvedAt: timestamp('approved_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_agreement_clauses_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_agreement_clauses_version_fk', columns: [t.versionId, t.entityId, t.workspaceId], foreignColumns: [cimaAgreementVersions.id, cimaAgreementVersions.entityId, cimaAgreementVersions.workspaceId]}).onDelete('cascade'),
+    unique('cima_agreement_clauses_version_clause_unique').on(t.versionId, t.clause),
+    check('cima_agreement_clauses_clause_allowed', oneOf(t.clause, CONTRACT_CLAUSES)),
+    check('cima_agreement_clauses_status_allowed', oneOf(t.status, CLAUSE_STATUSES)),
+    check('cima_agreement_clauses_source_allowed', oneOf(t.source, CLAUSE_SOURCES)),
+  ],
+);
+
+/** [98] Something a contract obliges someone to do, with an owner (from People) and a due date (F04). Met is one way. */
+export const cimaAgreementObligations = pgTable(
+  'cima_agreement_obligations',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    agreementId: uuid('agreement_id').notNull(),
+    description: text('description').notNull(),
+    ownerId: uuid('owner_id'),
+    dueOn: date('due_on', {mode: 'string'}).notNull(),
+    status: text('status').$type<ObligationStatus>().notNull().default(OBLIGATION_STATUS.open),
+    metOn: date('met_on', {mode: 'string'}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cima_agreement_obligations_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'cima_agreement_obligations_agreement_fk', columns: [t.agreementId, t.entityId, t.workspaceId], foreignColumns: [cimaAgreements.id, cimaAgreements.entityId, cimaAgreements.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'cima_agreement_obligations_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('set null'),
+    check('cima_agreement_obligations_description_not_blank', sql`btrim(${t.description}) <> ''`),
+    check('cima_agreement_obligations_status_allowed', oneOf(t.status, OBLIGATION_STATUSES)),
+    check('cima_agreement_obligations_met_has_date', sql`(${t.status} = ${sql.raw(`'${OBLIGATION_STATUS.met}'`)}) = (${t.metOn} is not null)`),
+    index('cima_agreement_obligations_agreement_idx').on(t.agreementId),
+    index('cima_agreement_obligations_owner_idx').on(t.ownerId),
+  ],
+);
+
+/**
+ * [98] How many days before an agreement's notice deadline its reminders fall, per legal entity (AC4). No rows: the
+ * notice alerts' default (NOTICE_ALERT_OFFSET_DAYS, 90/60/30). [102] sends them; one row per offset.
+ */
+export const cimaContractReminderOffsets = pgTable(
+  'cima_contract_reminder_offsets',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    offsetDays: integer('offset_days').notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_contract_reminder_offsets_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('cima_contract_reminder_offsets_unique').on(t.entityId, t.offsetDays),
+    check('cima_contract_reminder_offsets_range', sql`${t.offsetDays} between 1 and ${sql.raw(String(CONTRACT_REMINDER_MAX_DAYS))}`),
   ],
 );
 

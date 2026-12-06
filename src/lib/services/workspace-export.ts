@@ -75,6 +75,13 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaProviderApps,
   schema.cimaArrangements,
   schema.cimaArrangementLocations,
+  // [98] Contract agreements, their versions, clause checklists, covered arrangements and obligations, and reminder offsets.
+  schema.cimaAgreements,
+  schema.cimaAgreementVersions,
+  schema.cimaAgreementArrangements,
+  schema.cimaAgreementClauses,
+  schema.cimaAgreementObligations,
+  schema.cimaContractReminderOffsets,
   // [94] Their control pack versions, controls, change reports and each entity's decisions on a control.
   schema.controlPacks,
   schema.packControls,

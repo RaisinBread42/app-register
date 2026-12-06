@@ -98,7 +98,7 @@ describe('[79] leaver hand-over', () => {
     // Avery was the backup: as the new owner they cannot also be the backup, so it is left empty, never the leaver.
     const [row] = await t.db.select({ownerId: apps.ownerId, backupOwnerId: apps.backupOwnerId}).from(apps).where(eq(apps.id, portal));
     expect(row).toEqual({ownerId: avery, backupOwnerId: null});
-    expect(await listLeavers(t.db, t.workspaceId)).toEqual([{id: lee, name: 'Lee Leaver', leftOn: LEFT_ON, owns: 0, backs: 1, activeAccess: 1, openNotices: 0, arrangements: 0}]);
+    expect(await listLeavers(t.db, t.workspaceId)).toEqual([{id: lee, name: 'Lee Leaver', leftOn: LEFT_ON, owns: 0, backs: 1, activeAccess: 1, openNotices: 0, arrangements: 0, agreements: 0, obligations: 0}]);
   }, 60_000);
 
   it('a new owner who has also left is refused, and nothing changes', async () => {
