@@ -52,8 +52,12 @@ export function NewVersionPrompt({version}: {version: string}) {
     };
   }, [version, isNew]);
 
+  // Rendered only once a new version is found: a closed dialog would still put its text on every page.
+  if (!isNew) {
+    return null;
+  }
   return (
-    <Dialog isOpen={isNew} onOpenChange={() => undefined} purpose="required" width={440}>
+    <Dialog isOpen onOpenChange={() => undefined} purpose="required" width={440}>
       <VStack gap={4}>
         <DialogHeader title="A new version of App Register is ready" hasDivider={false} />
         <Text>Reload the page to use it. Anything not saved on this page will be lost: it could not be saved from the old version anyway.</Text>
