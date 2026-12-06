@@ -43,11 +43,11 @@ async function fixture(): Promise<Fixture> {
   return {t, entityId, snapshotId: snapshot.id, reviewer, fileVersionId: file.id};
 }
 
-/** A copy of the database as a restore from its backup makes it, run against `use` and closed after. */
-async function restoredCopy<T>(t: TestDb, use: (copy: PGlite) => Promise<T>): Promise<T> {
+/** A copy of the database as a restore from its backup makes it, run through `check` and closed after. */
+async function restoredCopy<T>(t: TestDb, check: (copy: PGlite) => Promise<T>): Promise<T> {
   const copy = new PGlite({loadDataDir: await t.client.dumpDataDir('none')});
   try {
-    return await use(copy);
+    return await check(copy);
   } finally {
     await copy.close();
   }
