@@ -48,6 +48,9 @@ param clamavEnabled bool = true
 @description('[127] The ClamAV image in this template\'s registry, as repository:tag, pinned to a version. The Deploy UAT workflow copies docker.io/clamav/<repository:tag> there (`az acr import`), so UAT pulls it with the app\'s identity, never from Docker Hub; keep it equal to CLAMAV_IMAGE in .github/workflows/deploy-uat.yml. A new environment needs that copy before the app is deployed with clamavEnabled. clamd listens on TCP 3310 and fetches its signatures at start-up (outbound HTTPS to database.clamav.net).')
 param clamavImage string = 'clamav:1.4.7'
 
+@description('[142] How many times a day freshclam looks for new signatures (the clamav image\'s own default is once). 12, every 2 hours, is freshclam\'s documented default; keep it equal to FRESHCLAM_CHECKS in scripts/uat-clamav-sidecar.sh.')
+param freshclamChecks int = 12
+
 var postgresAdmin = 'appregadmin'
 var databaseName = 'app_register'
 var suffix = uniqueString(resourceGroup().id)
@@ -191,6 +194,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = if (!empty(image)) {
         {
           name: 'clamav'
           image: '${registry.properties.loginServer}/${clamavImage}'
+          env: [{name: 'FRESHCLAM_CHECKS', value: string(freshclamChecks)}]
           resources: {cpu: json('1.5'), memory: '3Gi'}
         }
       ] : [])

@@ -36,7 +36,7 @@ const APP = {
     {name: 'NODE_ENV', value: 'production'},
   ],
 };
-const CLAMAV = {name: 'clamav', image: 'acr.azurecr.io/clamav:1.4.3', resources: {cpu: 1.5, memory: '3Gi'}};
+const CLAMAV = {name: 'clamav', image: 'acr.azurecr.io/clamav:1.4.3', env: [{name: 'FRESHCLAM_CHECKS', value: '12'}], resources: {cpu: 1.5, memory: '3Gi'}};
 
 // A container app as ARM holds it. GET answers with secret names only, as Azure does; `secret list --show-values`
 // answers with the values, and records the permissions of the script's copies at that moment.
@@ -168,7 +168,7 @@ describe('[127] UAT ClamAV sidecar', () => {
     expect(result.app.properties.configuration).toEqual(uatApp().properties.configuration);
   });
 
-  it('AC3: with clamav already beside the app on the same image, it sends no PATCH and never reads the secrets', () => {
+  it('AC3: with clamav already beside the app on the same image and environment, it sends no PATCH and never reads the secrets', () => {
     const result = run(uatApp([APP, CLAMAV]));
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([['rest', '--method', 'GET', '--url', expect.stringContaining('api-version=2024-03-01'), '-o', 'json']]);
@@ -179,6 +179,22 @@ describe('[127] UAT ClamAV sidecar', () => {
     const [patch, ...others] = patches(result.calls);
     expect({code: result.code, others}).toEqual({code: 0, others: []});
     expect(JSON.parse(valueOf(patch, '--body')).properties.template.containers).toEqual([APP, CLAMAV]);
+  });
+
+  it('[142] AC3: clamav on the same image without FRESHCLAM_CHECKS gets it through the same guarded PATCH, the app as it was', () => {
+    const {env, ...withoutEnv} = CLAMAV;
+    expect(env).toHaveLength(1);
+    const result = run(uatApp([APP, withoutEnv]));
+    const [patch, ...others] = patches(result.calls);
+    expect({code: result.code, others}).toEqual({code: 0, others: []});
+    expect(JSON.parse(valueOf(patch, '--body')).properties.template.containers).toEqual([APP, CLAMAV]);
+    expect(result.app.properties.configuration).toEqual(uatApp().properties.configuration);
+  });
+
+  it('[142] a clamav FRESHCLAM_CHECKS set to another value is set back to 12', () => {
+    const result = run(uatApp([APP, {...CLAMAV, env: [{name: 'FRESHCLAM_CHECKS', value: '1'}]}]));
+    expect(result.code).toBe(0);
+    expect(result.app.properties.template.containers).toEqual([APP, CLAMAV]);
   });
 
   it('AC4: secrets the PATCH loses are set again from the saved copy, and the run fails naming them', () => {

@@ -42,3 +42,20 @@ describe('[141] the ClamAV image on UAT', () => {
     expect(settings.image).toBe(`clamav:${settings.sourceTag}`);
   });
 });
+
+const SIDECAR = readFileSync(path.join(ROOT, 'scripts/uat-clamav-sidecar.sh'), 'utf8');
+const LOG_WORKFLOW = readFileSync(path.join(ROOT, '.github/workflows/uat-clamav-log.yml'), 'utf8');
+
+describe('[142] freshclam on UAT', () => {
+  it('AC3: freshclam looks for new signatures 12 times a day, the same in the deploy script and the template', () => {
+    const sidecar = SIDECAR.match(/^FRESHCLAM_CHECKS=(\d+)$/m)?.[1];
+    const template = TEMPLATE.match(/^param freshclamChecks int = (\d+)$/m)?.[1];
+    expect({sidecar, template}).toEqual({sidecar: '12', template: '12'});
+    expect(TEMPLATE).toContain("env: [{name: 'FRESHCLAM_CHECKS', value: string(freshclamChecks)}]");
+  });
+
+  it('AC1: the log workflow asks for the system log as JSON, the only format Azure serves it in', () => {
+    const systemLog = LOG_WORKFLOW.split('\n').find((line) => line.includes('--type system'));
+    expect(systemLog).toContain('--format json');
+  });
+});

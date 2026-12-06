@@ -2,10 +2,10 @@
 # [127] Puts ClamAV (clamd) beside the app in the UAT container app, so [95] can scan CIMA evidence files on
 # localhost:3310. Run by .github/workflows/deploy-uat.yml before the rollout. UAT only: never point it at PROD.
 #
-# With $CLAMAV_CONTAINER already there on $CLAMAV_IMAGE it does nothing (and reads no secret). Without an
-# $APP_CONTAINER container it refuses. Otherwise (no clamav yet, or an older image) it sends one ARM PATCH, a JSON Merge
-# Patch (Container Apps - Update), with only `location` and `properties.template.containers`: the current containers as
-# they are, with clamav from the registry added or swapped in.
+# With $CLAMAV_CONTAINER already there on $CLAMAV_IMAGE with its environment as below it does nothing (and reads no
+# secret). Without an $APP_CONTAINER container it refuses. Otherwise (no clamav yet, an older image or another
+# environment) it sends one ARM PATCH, a JSON Merge Patch (Container Apps - Update), with only `location` and
+# `properties.template.containers`: the current containers as they are, with clamav from the registry added or swapped in.
 #
 # Guard, because the PATCH must never leave UAT without its secrets or change the app:
 # - Before the PATCH it saves the app container (whole), the scale, the ingress and registries, and the secrets with
@@ -26,6 +26,10 @@ REQUIRED_ENV=(AZURE_SUBSCRIPTION_ID RESOURCE_GROUP APP_NAME APP_CONTAINER ACR_NA
 # With the app's 0.25 / 0.5Gi the total is 1.75 vCPU / 3.5Gi, a Consumption combination (product owner, 6 Dec 2026).
 CLAMAV_CPU=1.5
 CLAMAV_MEMORY=3Gi
+# [142] How many times a day freshclam looks for new signatures. The clamav image runs it once a day unless told
+# otherwise; 12 (every 2 hours) is freshclam's own default and within the ClamAV mirrors' limits. Keep it equal to
+# freshclamChecks in infra/main.bicep.
+FRESHCLAM_CHECKS=12
 PROVISIONING_DONE=Succeeded
 PROVISIONING_RUNNING=InProgress
 WAIT_TRIES=60
@@ -60,12 +64,23 @@ settings_of() {
   jq -cS '{ingress: (.properties.configuration.ingress | {fqdn, targetPort}), registries: (.properties.configuration.registries // [])}'
 }
 
+# The clamav container as it should be.
+clamav_container() {
+  jq -cn --arg name "$CLAMAV_CONTAINER" --arg image "$clamav_ref" --arg checks "$FRESHCLAM_CHECKS" --argjson cpu "$CLAMAV_CPU" --arg memory "$CLAMAV_MEMORY" \
+    '{name: $name, image: $image, env: [{name: "FRESHCLAM_CHECKS", value: $checks}], resources: {cpu: $cpu, memory: $memory}}'
+}
+
+# The clamav container's image and environment, as compared with the wanted ones; null when there is none.
+clamav_settings_of() {
+  jq -cS --arg name "$CLAMAV_CONTAINER" '[.properties.template.containers[]? | select(.name == $name) | {image, env: (.env // [])}][0]'
+}
+
 # Only `location` (the Update operation requires it; same value) and the containers: the current ones without any
 # clamav, then clamav from the registry.
 patch_body_of() {
-  jq -c --arg name "$CLAMAV_CONTAINER" --arg image "$clamav_ref" --argjson cpu "$CLAMAV_CPU" --arg memory "$CLAMAV_MEMORY" '{
+  jq -c --arg name "$CLAMAV_CONTAINER" --argjson clamav "$(clamav_container)" '{
     location: .location,
-    properties: {template: {containers: ([.properties.template.containers[] | select(.name != $name)] + [{name: $name, image: $image, resources: {cpu: $cpu, memory: $memory}}])}}
+    properties: {template: {containers: ([.properties.template.containers[] | select(.name != $name)] + [$clamav])}}
   }'
 }
 
@@ -145,8 +160,9 @@ if [ "$app_before" = null ]; then
   exit 1
 fi
 clamav_now="$(jq -r --arg name "$CLAMAV_CONTAINER" '[.properties.template.containers[] | select(.name == $name) | .image][0] // ""' <<<"$app")"
-if [ "$clamav_now" = "$clamav_ref" ]; then
-  echo "The $CLAMAV_CONTAINER container is already in $APP_NAME on $CLAMAV_IMAGE: nothing to change."
+clamav_wanted="$(clamav_container | jq -cS '{image, env}')"
+if [ "$(clamav_settings_of <<<"$app")" = "$clamav_wanted" ]; then
+  echo "The $CLAMAV_CONTAINER container is already in $APP_NAME on $CLAMAV_IMAGE with FRESHCLAM_CHECKS=$FRESHCLAM_CHECKS: nothing to change."
   exit 0
 fi
 
@@ -156,9 +172,9 @@ settings_before="$(settings_of <<<"$app")"
 body="$(patch_body_of <<<"$app")"
 
 if [ -n "$clamav_now" ]; then
-  echo "Swapping $CLAMAV_CONTAINER from $clamav_now to $clamav_ref beside $APP_CONTAINER in $APP_NAME."
+  echo "Swapping $CLAMAV_CONTAINER from $clamav_now to $clamav_ref (FRESHCLAM_CHECKS=$FRESHCLAM_CHECKS) beside $APP_CONTAINER in $APP_NAME."
 else
-  echo "Adding $CLAMAV_CONTAINER ($clamav_ref, $CLAMAV_CPU vCPU, $CLAMAV_MEMORY) beside $APP_CONTAINER in $APP_NAME."
+  echo "Adding $CLAMAV_CONTAINER ($clamav_ref, $CLAMAV_CPU vCPU, $CLAMAV_MEMORY, FRESHCLAM_CHECKS=$FRESHCLAM_CHECKS) beside $APP_CONTAINER in $APP_NAME."
 fi
 patch_app "$body" "adds $CLAMAV_CONTAINER"
 
@@ -193,4 +209,4 @@ if [ "${#problems[@]}" -gt 0 ]; then
   for problem in "${problems[@]}"; do echo "::error::$problem"; done
   exit 1
 fi
-echo "$CLAMAV_CONTAINER is beside $APP_CONTAINER on $CLAMAV_IMAGE; the app container, scale, secrets, ingress and registries are as saved."
+echo "$CLAMAV_CONTAINER is beside $APP_CONTAINER on $CLAMAV_IMAGE with FRESHCLAM_CHECKS=$FRESHCLAM_CHECKS; the app container, scale, secrets, ingress and registries are as saved."
