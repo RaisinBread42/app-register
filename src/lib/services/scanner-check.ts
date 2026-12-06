@@ -1,0 +1,169 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+import {clamdScanner, clamdVersion, ClamdTimeoutError, type ClamdAddress} from '@/lib/clamav';
+import {
+  CONNECTION_REFUSED,
+  MS_PER_DAY,
+  SCANNER_CHECK_RATE_LIMIT,
+  SCANNER_CHECK_RATE_WINDOW_MS,
+  SCANNER_CHECK_RETRY_MS,
+  SCANNER_CHECK_STARTUP_WAIT_MS,
+  SCANNER_CHECK_STATUS,
+  SCANNER_CHECK_TIMEOUT_MS,
+  SCANNER_SIGNATURES_STALE_DAYS,
+  type ScannerCheckStatus,
+} from '@/lib/constants';
+import {createRateLimiter} from '@/lib/rate-limit';
+import {errorCode} from '@/lib/services/errors';
+
+/**
+ * [139] The scanner check behind GET /api/health/scanner, which the Deploy UAT workflow calls after every rollout. It asks
+ * clamd for its signature version and date (VERSION), then streams the EICAR anti-virus test string to it (INSTREAM),
+ * and passes only when clamd has signatures and detects the string. It takes no input, and its answer says nothing about
+ * where clamd is or how it is set up.
+ */
+
+export type ScannerSignatures = {version: number; date: string; isStale: boolean};
+
+export type ScannerCheck = {
+  status: ScannerCheckStatus;
+  isPassed: boolean;
+  message: string;
+  /** The signature clamd named for the EICAR string, when it detected it. */
+  detectedAs: string | null;
+  /** clamd's signature database version and build date, when it reported them. */
+  signatures: ScannerSignatures | null;
+  checkedAt: string;
+};
+
+const MESSAGES: Record<ScannerCheckStatus, string> = {
+  [SCANNER_CHECK_STATUS.detected]: 'ClamAV detected the EICAR test string: scanning works.',
+  [SCANNER_CHECK_STATUS.notDetected]: 'ClamAV answered but did not detect the EICAR test string.',
+  [SCANNER_CHECK_STATUS.noSignatures]: 'ClamAV answered but has no signatures loaded.',
+  [SCANNER_CHECK_STATUS.unreachable]: 'ClamAV could not be reached, or did not answer as clamd does.',
+  [SCANNER_CHECK_STATUS.timeout]: 'ClamAV took the connection but did not answer in time.',
+};
+
+/**
+ * The EICAR anti-virus test string (eicar.org): harmless, and detected by every scanner. It is kept in two halves and
+ * joined at run time, so no file in the repository holds it and developers' anti-virus leaves the source alone.
+ */
+const EICAR_HEAD = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$';
+const EICAR_TAIL = 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*';
+
+export function eicarTestFile(): Buffer {
+  return Buffer.concat([Buffer.from(EICAR_HEAD), Buffer.from(EICAR_TAIL)]);
+}
+
+/** `ClamAV 1.4.3/27480/Fri Dec  5 09:24:02 2026`; `ClamAV 1.4.3` alone when clamd has no signature database. */
+const VERSION_REPLY = /^ClamAV [^\s/]+(?:\/(\d+)\/(.+))?$/;
+/** The date as C's ctime() writes it, in the clamd container's time zone (UTC). */
+const CTIME = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([A-Z][a-z]{2}) {1,2}(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function ctimeToDate(text: string): Date | null {
+  const match = CTIME.exec(text);
+  const month = MONTHS.indexOf(match?.[1] ?? '');
+  if (!match || month < 0) {
+    return null;
+  }
+  const [day, hours, minutes, seconds, year] = match.slice(2).map(Number);
+  const date = new Date(Date.UTC(year, month, day, hours, minutes, seconds));
+  return date.getUTCDate() === day ? date : null;
+}
+
+/** clamd's VERSION answer read: its signatures, or null when it has none loaded. Anything else is not clamd's answer. */
+function readSignatures(reply: string, now: Date): ScannerSignatures | null {
+  const match = VERSION_REPLY.exec(reply);
+  if (match && !match[1]) {
+    return null;
+  }
+  const date = match ? ctimeToDate(match[2]) : null;
+  if (!match || !date) {
+    throw new Error('The malware scanner did not answer VERSION as clamd does');
+  }
+  const isStale = now.getTime() - date.getTime() > SCANNER_SIGNATURES_STALE_DAYS * MS_PER_DAY;
+  return {version: Number(match[1]), date: date.toISOString(), isStale};
+}
+
+/**
+ * clamd's VERSION answer. While clamd refuses the connection (it opens its port once its signatures are loaded), it is
+ * asked again every SCANNER_CHECK_RETRY_MS until `startupWaitMs` has passed.
+ */
+async function versionOnceListening(address: ClamdAddress, timeoutMs: number, startupWaitMs: number): Promise<string> {
+  const giveUpAt = Date.now() + startupWaitMs;
+  for (;;) {
+    try {
+      return await clamdVersion(address, timeoutMs);
+    } catch (error) {
+      if (errorCode(error) !== CONNECTION_REFUSED || Date.now() + SCANNER_CHECK_RETRY_MS > giveUpAt) {
+        throw error;
+      }
+      await sleep(SCANNER_CHECK_RETRY_MS);
+    }
+  }
+}
+
+function answer(status: ScannerCheckStatus, found: Partial<Pick<ScannerCheck, 'detectedAs' | 'signatures'>> = {}): ScannerCheck {
+  return {
+    status,
+    isPassed: status === SCANNER_CHECK_STATUS.detected,
+    message: MESSAGES[status],
+    detectedAs: found.detectedAs ?? null,
+    signatures: found.signatures ?? null,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+export type ScannerCheckOptions = {timeoutMs?: number; startupWaitMs?: number};
+
+/**
+ * One real check of clamd at `address` (null: none is set up, which reads as unreachable). It never throws: a failure is
+ * an answer, logged by its error code only (a connection error's message names the address).
+ */
+export async function checkScanner(
+  address: ClamdAddress | null,
+  {timeoutMs = SCANNER_CHECK_TIMEOUT_MS, startupWaitMs = SCANNER_CHECK_STARTUP_WAIT_MS}: ScannerCheckOptions = {},
+): Promise<ScannerCheck> {
+  if (!address) {
+    return answer(SCANNER_CHECK_STATUS.unreachable);
+  }
+  try {
+    const signatures = readSignatures(await versionOnceListening(address, timeoutMs, startupWaitMs), new Date());
+    if (!signatures) {
+      return answer(SCANNER_CHECK_STATUS.noSignatures);
+    }
+    const verdict = await clamdScanner(address, timeoutMs)(eicarTestFile());
+    return verdict.isClean
+      ? answer(SCANNER_CHECK_STATUS.notDetected, {signatures})
+      : answer(SCANNER_CHECK_STATUS.detected, {signatures, detectedAs: verdict.signature});
+  } catch (error) {
+    const status = error instanceof ClamdTimeoutError ? SCANNER_CHECK_STATUS.timeout : SCANNER_CHECK_STATUS.unreachable;
+    console.error('Scanner check failed', {status, code: errorCode(error)});
+    return answer(status);
+  }
+}
+
+/** One count for the whole server: the limit is on clamd, not on a visitor. */
+const WHOLE_SERVER = 'scanner-check';
+
+/**
+ * [139] `run` at most SCANNER_CHECK_RATE_LIMIT times in each SCANNER_CHECK_RATE_WINDOW_MS, so the public route cannot be
+ * used to load clamd. The limit is counted first, before any work. A call it refuses, or one made while a check is still
+ * running, gets the last check's result.
+ */
+export function limitedScannerCheck(run: () => Promise<ScannerCheck>): (now?: number) => Promise<ScannerCheck> {
+  const allow = createRateLimiter(SCANNER_CHECK_RATE_LIMIT, SCANNER_CHECK_RATE_WINDOW_MS);
+  let last: Promise<ScannerCheck> | null = null;
+  let isRunning = false;
+  return (now = Date.now()) => {
+    const {isAllowed} = allow(WHOLE_SERVER, now);
+    if (last && (!isAllowed || isRunning)) {
+      return last;
+    }
+    isRunning = true;
+    last = run().finally(() => {
+      isRunning = false;
+    });
+    return last;
+  };
+}

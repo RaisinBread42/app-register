@@ -132,6 +132,20 @@ times again and commit `scripts/test-durations.json`:
 - **Risk accepted:** a change that breaks a journey it did not touch reaches main and UAT, and shows up only in the
   next whole-suite run on main.
 
+## The real-scan check on deploy ([139], 6 Dec 2026)
+
+- **What it adds:** one step after the smoke test, "Prove a real ClamAV scan" (`scripts/uat-scanner-check.sh`): one
+  call to `GET /api/health/scanner`, which sends clamd two commands (VERSION, then INSTREAM of 68 bytes). Budget: under
+  15 s. The step logs how long it took and warns above 15 s.
+- **Measured before merge** (the step and the route against fakes on 127.0.0.1, since the runner cannot reach UAT's
+  clamd from here): the step's run with a fake app under 1 s; the check itself against a fake clamd a few
+  milliseconds. On UAT the call goes through the ingress and clamd scans 68 bytes, so about 1–2 s is expected when clamd
+  is up.
+- **When clamd is still starting:** clamd opens its port only after loading its signatures (about a minute after the
+  replica starts). If the app answers first, the check waits for clamd, trying every second for up to 90 s, so that
+  deploy takes as much longer as clamd needs to finish loading. The log's warning then says so.
+- **Measured on UAT:** to be recorded from the first deploy after the merge (the step's "The check took N s" line).
+
 ## Still over budget: next fixes, by payoff
 
 1. **Push to UAT (about 8 min, budget 7):** the deploy rebuilds the image from scratch in Azure Container Registry

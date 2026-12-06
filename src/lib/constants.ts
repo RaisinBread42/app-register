@@ -3107,6 +3107,36 @@ export const EVIDENCE_RATE_WINDOW_MS = 10 * 60_000;
 export const CLAMAV_CHUNK_BYTES = 64 * BYTES_PER_KB;
 export const CLAMAV_TIMEOUT_MS = 30_000;
 export const CLAMAV_REPLY_MAX_BYTES = 1024;
+/** [139] The error code Node gives a TCP connection nothing listens for: clamd is down, or still loading its signatures. */
+export const CONNECTION_REFUSED = 'ECONNREFUSED';
+/** [139] The scanner check's public path (no sign-in): the Deploy UAT workflow calls it after every rollout. */
+export const SCANNER_CHECK_PATH = '/api/health/scanner';
+/**
+ * [139] What the scanner check found. Only `detected` passes: clamd answered, has signatures and found the EICAR test
+ * string. `unreachable` also covers an answer that is not clamd's.
+ */
+export const SCANNER_CHECK_STATUS = {
+  detected: 'detected',
+  notDetected: 'not_detected',
+  noSignatures: 'no_signatures',
+  unreachable: 'unreachable',
+  timeout: 'timeout',
+} as const;
+export const SCANNER_CHECK_STATUSES = Object.values(SCANNER_CHECK_STATUS);
+export type ScannerCheckStatus = (typeof SCANNER_CHECK_STATUSES)[number];
+/** [139] At most this many real checks in each window, for the whole server; a call within it gets the last result. */
+export const SCANNER_CHECK_RATE_LIMIT = 1;
+export const SCANNER_CHECK_RATE_WINDOW_MS = 60_000;
+/** [139] Each clamd command of the check (VERSION, then INSTREAM of 68 bytes) must answer within this. */
+export const SCANNER_CHECK_TIMEOUT_MS = 10_000;
+/**
+ * [139] While clamd refuses the connection (it opens its port only once its signatures are loaded, about a minute
+ * after the replica starts), the check connects again every SCANNER_CHECK_RETRY_MS, for at most this long.
+ */
+export const SCANNER_CHECK_STARTUP_WAIT_MS = 90_000;
+export const SCANNER_CHECK_RETRY_MS = 1000;
+/** [139] Signatures older than this many days are reported as stale: a warning in the deploy log, not a failure. */
+export const SCANNER_SIGNATURES_STALE_DAYS = 3;
 /** Most files one scan request scans; the rest wait for the next one. */
 export const EVIDENCE_SCAN_BATCH = 20;
 /**

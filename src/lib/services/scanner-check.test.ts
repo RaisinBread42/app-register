@@ -1,0 +1,210 @@
+import {spawnSync} from 'node:child_process';
+import {createServer, type AddressInfo, type Server, type Socket} from 'node:net';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {callApi} from '@/lib/api/test/client';
+import {API_HEADER, ENV, HTTP_STATUS, MS_PER_DAY, NO_STORE, SCANNER_CHECK_PATH, SCANNER_CHECK_RATE_WINDOW_MS, SCANNER_CHECK_STATUS} from '@/lib/constants';
+import {sha256Hex} from '@/lib/hash';
+import {checkScanner, eicarTestFile, limitedScannerCheck, type ScannerCheck} from './scanner-check';
+
+/**
+ * [139] The scanner check against a fake clamd on 127.0.0.1, which answers VERSION and INSTREAM as clamd does. The EICAR
+ * test string is never written here: the fake keeps what it was sent, and the test compares its SHA-256 with EICAR's
+ * published one.
+ */
+
+/** The published SHA-256 of the 68-byte EICAR test file (eicar.org). */
+const EICAR_SHA256 = '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f';
+const VERSION = 'zVERSION\0';
+const INSTREAM = 'zINSTREAM\0';
+const SIGNATURE_VERSION = 27480;
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A date as C's ctime() writes it in UTC, as clamd's VERSION answer carries it: `Fri Dec  5 09:24:02 2026`. */
+function ctime(date: Date): string {
+  const time = date.toISOString().slice(11, 19);
+  return `${WEEKDAYS[date.getUTCDay()]} ${MONTHS[date.getUTCMonth()]} ${String(date.getUTCDate()).padStart(2, ' ')} ${time} ${date.getUTCFullYear()}`;
+}
+
+/** The file inside an INSTREAM request, once its zero-length end has arrived. */
+function instreamFile(data: Buffer): Buffer | null {
+  const parts: Buffer[] = [];
+  for (let offset = INSTREAM.length; offset + 4 <= data.length; ) {
+    const length = data.readUInt32BE(offset);
+    offset += 4;
+    if (length === 0) return Buffer.concat(parts);
+    if (offset + length > data.length) return null;
+    parts.push(data.subarray(offset, offset + length));
+    offset += length;
+  }
+  return null;
+}
+
+type Fake = {verdict?: string; version?: string; isSilent?: boolean};
+
+/** A fake clamd: VERSION answers `version`, INSTREAM answers `verdict`; with `isSilent` it takes the connection and never answers. */
+async function fakeClamd({verdict = 'stream: Win.Test.EICAR_HDB-1 FOUND', version = `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(new Date())}`, isSilent = false}: Fake, port = 0) {
+  const commands: string[] = [];
+  const scanned: Buffer[] = [];
+  const sockets: Socket[] = [];
+  const server = createServer((socket) => {
+    sockets.push(socket);
+    let data = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      data = Buffer.concat([data, chunk]);
+      if (isSilent) return;
+      if (data.toString('latin1') === VERSION) {
+        commands.push(VERSION);
+        socket.end(`${version}\0`);
+        return;
+      }
+      const file = data.toString('latin1').startsWith(INSTREAM) ? instreamFile(data) : null;
+      if (file) {
+        commands.push(INSTREAM);
+        scanned.push(file);
+        socket.end(`${verdict}\0`);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  servers.push({server, sockets});
+  return {address: {host: '127.0.0.1', port: (server.address() as AddressInfo).port}, commands, scanned};
+}
+
+/** A port on 127.0.0.1 that nothing listens on: connecting to it is refused. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const {port} = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+let servers: {server: Server; sockets: Socket[]}[] = [];
+
+describe('[139] the scanner check', () => {
+  afterEach(async () => {
+    for (const {server, sockets} of servers) {
+      sockets.forEach((socket) => socket.destroy());
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    servers = [];
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it('AC2: a scanner that detects EICAR passes, with the verdict and the signature version and date clamd reports; clamd was sent exactly the EICAR test file', async () => {
+    const built = new Date(Date.UTC(2026, 11, 5, 9, 24, 2));
+    vi.setSystemTime(new Date(built.getTime() + MS_PER_DAY));
+    const clamd = await fakeClamd({version: `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(built)}`});
+    const check = await checkScanner(clamd.address);
+    expect(check).toEqual({
+      status: SCANNER_CHECK_STATUS.detected,
+      isPassed: true,
+      message: 'ClamAV detected the EICAR test string: scanning works.',
+      detectedAs: 'Win.Test.EICAR_HDB-1',
+      signatures: {version: SIGNATURE_VERSION, date: '2026-12-05T09:24:02.000Z', isStale: false},
+      checkedAt: new Date(built.getTime() + MS_PER_DAY).toISOString(),
+    });
+    expect(clamd.commands).toEqual([VERSION, INSTREAM]);
+    expect(clamd.scanned.map((file) => sha256Hex(file))).toEqual([EICAR_SHA256]);
+  });
+
+  it('AC1: a scanner that answers but does not detect EICAR fails, saying so', async () => {
+    const clamd = await fakeClamd({verdict: 'stream: OK'});
+    const check = await checkScanner(clamd.address);
+    expect(check).toMatchObject({status: SCANNER_CHECK_STATUS.notDetected, isPassed: false, detectedAs: null, signatures: {version: SIGNATURE_VERSION}});
+    expect(check.message).toBe('ClamAV answered but did not detect the EICAR test string.');
+  });
+
+  it('AC1: a scanner with no signatures loaded fails, saying so, and is never sent the test file', async () => {
+    const clamd = await fakeClamd({version: 'ClamAV 1.4.3'});
+    const check = await checkScanner(clamd.address);
+    expect(check).toMatchObject({status: SCANNER_CHECK_STATUS.noSignatures, isPassed: false, signatures: null});
+    expect(clamd.commands).toEqual([VERSION]);
+  });
+
+  it('AC1: a scanner that cannot be reached (nothing listening, none set up, or not answering as clamd) fails as unreachable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const port = await freePort();
+    const notClamd = await fakeClamd({version: 'HTTP/1.1 400 Bad Request'});
+    const checks = [
+      await checkScanner({host: '127.0.0.1', port}, {startupWaitMs: 0}),
+      await checkScanner(null),
+      await checkScanner(notClamd.address),
+    ];
+    expect(checks.map(({status, isPassed, signatures}) => ({status, isPassed, signatures}))).toEqual(
+      Array(3).fill({status: SCANNER_CHECK_STATUS.unreachable, isPassed: false, signatures: null}),
+    );
+    // The log names the error code only: a connection error's message carries the address.
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(String(port));
+  });
+
+  it('AC1: a scanner that takes the connection but never answers fails as a timeout', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const clamd = await fakeClamd({isSilent: true});
+    const check = await checkScanner(clamd.address, {timeoutMs: 200});
+    expect(check).toMatchObject({status: SCANNER_CHECK_STATUS.timeout, isPassed: false, message: 'ClamAV took the connection but did not answer in time.'});
+  });
+
+  it('AC4: signatures more than 3 days old are reported stale, and the check still passes; 3 days less a minute is not stale', async () => {
+    const at = (days: number, minutes: number) => new Date(Date.now() - days * MS_PER_DAY - minutes * 60_000);
+    const stale = await checkScanner((await fakeClamd({version: `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(at(3, 1))}`})).address);
+    const fresh = await checkScanner((await fakeClamd({version: `ClamAV 1.4.3/${SIGNATURE_VERSION}/${ctime(at(3, -1))}`})).address);
+    expect([stale, fresh].map(({isPassed, signatures}) => ({isPassed, isStale: signatures?.isStale}))).toEqual([
+      {isPassed: true, isStale: true},
+      {isPassed: true, isStale: false},
+    ]);
+  });
+
+  it('edge: clamd still loading its signatures (refusing connections) is waited for, then scans', async () => {
+    const port = await freePort();
+    const started = setTimeout(() => void fakeClamd({}, port), 1500);
+    const check = await checkScanner({host: '127.0.0.1', port}, {startupWaitMs: 10_000});
+    clearTimeout(started);
+    expect(check.status).toBe(SCANNER_CHECK_STATUS.detected);
+  });
+
+  it('AC2: the rate limit runs before any work: one real check a minute for the whole server; repeats, and calls while one runs, get the last result', async () => {
+    let finish: (check: ScannerCheck) => void = () => {};
+    const run = vi.fn(() => new Promise<ScannerCheck>((resolve) => (finish = resolve)));
+    const check = limitedScannerCheck(run);
+    const first = check(0);
+    const repeat = check(SCANNER_CHECK_RATE_WINDOW_MS / 2);
+    // A minute on, the first check is still running (clamd still starting): the call shares it.
+    const whileRunning = check(SCANNER_CHECK_RATE_WINDOW_MS + 1);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish({status: SCANNER_CHECK_STATUS.detected} as ScannerCheck);
+    expect([await repeat, await whileRunning]).toEqual([await first, await first]);
+    expect(await check(SCANNER_CHECK_RATE_WINDOW_MS + 2)).toBe(await first);
+    expect(run).toHaveBeenCalledTimes(1);
+    // The window that started with the call made while the first check ran is over: the next call runs a real check.
+    void check(2 * SCANNER_CHECK_RATE_WINDOW_MS + 1);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('AC3: no file in the repository holds the EICAR test string; the one assembled at run time is the real one', () => {
+    expect(sha256Hex(eicarTestFile())).toBe(EICAR_SHA256);
+    const search = spawnSync('git', ['grep', '--fixed-strings', '--files-with-matches', '-e', eicarTestFile().toString()], {encoding: 'utf8'});
+    expect({code: search.status, files: search.stdout}).toEqual({code: 1, files: ''});
+  });
+
+  it('security (AC2): GET /api/health/scanner needs no token, reads nothing from the request, answers one real check a minute, and names no address, stack or setting', async () => {
+    const clamd = await fakeClamd({});
+    vi.stubEnv(ENV.clamavAddress, `${clamd.address.host}:${clamd.address.port}`);
+    const asked = await callApi('', 'GET', `${SCANNER_CHECK_PATH}?address=198.51.100.7:3310`, {key: null});
+    const repeated = await callApi('', 'GET', SCANNER_CHECK_PATH, {key: null, headers: {[API_HEADER.forwardedFor]: '203.0.113.9'}});
+    expect({status: asked.status, check: asked.body.status, cache: asked.headers.get(API_HEADER.cacheControl)}).toEqual({
+      status: HTTP_STATUS.ok,
+      check: SCANNER_CHECK_STATUS.detected,
+      cache: NO_STORE,
+    });
+    expect(repeated.body).toEqual(asked.body);
+    expect(clamd.commands).toEqual([VERSION, INSTREAM]);
+    const answer = JSON.stringify(asked.body);
+    for (const revealing of [clamd.address.host, String(clamd.address.port), ENV.clamavAddress, '1.4.3', 'Error']) {
+      expect(answer).not.toContain(revealing);
+    }
+  });
+});

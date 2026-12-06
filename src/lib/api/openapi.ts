@@ -311,6 +311,14 @@ import {
   REPORT_RATE_WINDOW_MS,
   REPORT_STATUSES,
 } from '@/lib/constants';
+import {
+  MS_PER_SECOND,
+  SCANNER_CHECK_PATH,
+  SCANNER_CHECK_RATE_LIMIT,
+  SCANNER_CHECK_RATE_WINDOW_MS,
+  SCANNER_CHECK_STATUSES,
+  SCANNER_SIGNATURES_STALE_DAYS,
+} from '@/lib/constants';
 
 /**
  * Hand-written OpenAPI 3.1 document for every route in `src/app/api/`.
@@ -913,6 +921,25 @@ const hostingCheckFields = {
 
 const schemas = {
   Error: strict({error: text}),
+  /** [139] The scanner check's answer: nothing about where ClamAV is or how it is set up. */
+  ScannerCheck: strict({
+    status: {type: 'string', enum: [...SCANNER_CHECK_STATUSES]},
+    isPassed: {type: 'boolean', description: 'true only when status is detected'},
+    message: text,
+    detectedAs: {...nullable('string'), description: 'The signature ClamAV named for the EICAR string, when it detected it'},
+    signatures: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      required: ['version', 'date', 'isStale'],
+      properties: {
+        version: {type: 'integer', description: 'The signature database version ClamAV reports'},
+        date: {...timestamp, description: 'When that database was built'},
+        isStale: {type: 'boolean', description: `true when the signatures are more than ${SCANNER_SIGNATURES_STALE_DAYS} days old`},
+      },
+      description: 'null when ClamAV did not report a signature database',
+    },
+    checkedAt: {...timestamp, description: 'When the real check ran: a call within the rate limit gets an earlier one'},
+  }),
   /** [89] A JSON-RPC 2.0 answer from the MCP server: a result, an error, or a batch of them. */
   McpMessage: {
     type: jsonRpcTypes,
@@ -5078,6 +5105,16 @@ export const openApiSpec = {
         summary: '[46] Turn generated notice summaries on or off (Admin only; an audit event). Choosing what is set changes nothing, so no Idempotency-Key is needed',
         requestBody: {required: true, content: {'application/json': {schema: strict({isEnabled: {type: 'boolean'}})}}},
         responses: {200: json(strict({isEnabled: {type: 'boolean'}}), 'Notice summaries'), 400: errors[400], 401: errors[401], 403: errors[403]},
+      },
+    },
+    [SCANNER_CHECK_PATH]: {
+      get: {
+        summary: `[139] Proves a real malware scan (no token needed): streams the EICAR anti-virus test string to ClamAV and answers with the verdict and the signature version and date ClamAV reports. Takes no input. At most ${SCANNER_CHECK_RATE_LIMIT} real check every ${SCANNER_CHECK_RATE_WINDOW_MS / MS_PER_SECOND} s for the whole server; a call within that time gets the last result. Never cached`,
+        security: [],
+        responses: {
+          200: json(ref('ScannerCheck'), 'ClamAV has signatures and detected the EICAR test string'),
+          503: json(ref('ScannerCheck'), 'The check failed: status names the reason (not detected, no signatures, unreachable, timeout)'),
+        },
       },
     },
     '/api/openapi.json': {
