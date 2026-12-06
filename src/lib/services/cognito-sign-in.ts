@@ -2,14 +2,15 @@ import {and, eq, isNull, ne} from 'drizzle-orm';
 import {AUDIT_ACTION, AUTH_PROVIDER, EXTERNAL_SIGN_IN_PASSWORD_HASH, SIGN_IN_ERROR, USER_NAME_MAX_LENGTH, type AuditAction} from '@/lib/constants';
 import type {CognitoSettings} from '@/lib/auth-provider';
 import type {AppDatabase} from '@/lib/db/client';
-import {newId} from '@/lib/db/ids';
+import {isUuid, newId} from '@/lib/db/ids';
 import {memberships, userSessions, users} from '@/lib/db/schema';
 import {userActor} from './actor';
 import {cognitoIdentity, type CognitoIdentity, type Fetch} from './cognito';
-import {SignInRefusedError, UnauthorizedError, ValidationError, isUniqueViolation} from './errors';
+import {NotFoundError, SignInRefusedError, UnauthorizedError, ValidationError, isUniqueViolation} from './errors';
 import {startSession} from './sessions';
+import {referencedUserId, signInReference} from './sign-in-reference';
 import {recordUserEvent} from './users';
-import {acceptPendingInvitations, startingWorkspace} from './workspaces';
+import {acceptInvitation, createWorkspace, listMyInvitations, startingWorkspace, workspaceName, type MyInvitation, type MyWorkspace} from './workspaces';
 
 /**
  * [82] After Cognito managed login: who the person is in App Register, then a session of App Register's own (so API
@@ -20,33 +21,50 @@ import {acceptPendingInvitations, startingWorkspace} from './workspaces';
  *   ASCII email, and never an account linked to a different subject of the same pool (one linked to a replaced pool
  *   is re-linked). Linking ends every earlier session of the account, opened with its password.
  * - Otherwise a new user (sign-up is open).
- * Then pending invitations become memberships ([81]). Access needs a membership: someone in no workspace gets no
- * session and is told to ask an Admin for an invitation. The session starts in their starting workspace ([81]), as
- * password sign-in does. Every link and sign-up is an audit event in each of the person's workspaces. Logs name users
- * by id only, never by email.
+ * Access needs a membership: someone in no workspace gets no session, but a 403 naming their open invitations ([81])
+ * and [111] a sealed, short-lived reference the sign-in page lists them with (`sign-in-reference.ts`).
+ * [111] Signing in never accepts an invitation by itself: anyone can sign up, become an Admin and invite any email. The
+ * sign-in page offers Join for each invitation, and Create your workspace; either signs them in with Cognito once more,
+ * carrying the invitation (`invitationId`) or the name (`workspaceName`). Only then, with the person proved again, is
+ * that one invitation accepted (it must still be open and theirs), or, while they are still in no workspace, their own
+ * workspace made, with them as its Admin on the free plan, within the rate limit.
+ * The session starts in their starting workspace ([81]), as password sign-in does. Every link is an audit event in each
+ * of the person's workspaces; a sign-up is one in the first workspace they enter. Logs name users by id only, never by
+ * email.
  */
 
 export type CognitoSessionStart = {token: string; expiresAt: Date; workspace: {id: string; name: string}};
-export type CognitoSignInInput = {code?: unknown; codeVerifier?: unknown; nonce?: unknown};
+/**
+ * [111] `invitationId`: the invitation the person chose to join. `workspaceName`: the workspace to start if they turn out
+ * to be in none. Absent: neither happens.
+ */
+export type CognitoSignInInput = {code?: unknown; codeVerifier?: unknown; nonce?: unknown; invitationId?: unknown; workspaceName?: unknown};
 
 /** Codes, verifiers and nonces are short; anything longer is not one. */
 const VALUE_MAX_LENGTH = 2048;
 const LINKED_ELSEWHERE = 'This account is linked to a different sign-in. Ask an Admin.';
 const EMAIL_TAKEN = 'Your email address belongs to another account in App Register. Ask an Admin.';
 const TRY_AGAIN = 'Signing in with AWS Cognito did not work. Please try again.';
+const INVITATION_CLOSED = 'That invitation is no longer open: it was used, withdrawn or has expired. Ask an Admin to invite you again.';
 
-const noWorkspace = (email: string) => `You're signed in as ${email}, but you're not in any workspace yet. Ask an Admin to invite you.`;
+const noWorkspace = (email: string) =>
+  `You're signed in as ${email}, but you're not in any workspace yet. Join a workspace you're invited to, name one to start your own, or ask an Admin to invite you.`;
 
 /** What one sign-in came to: a session, or a refusal to give once what had to be kept (a new account, an audit event) is saved. */
 type Outcome = {session: CognitoSessionStart} | {refusal: SignInRefusedError};
 
+/** `visitor`: [111] the visitor's address, which the rate limit on starting a workspace counts. */
 export async function signInWithCognito(
   db: AppDatabase,
   settings: CognitoSettings,
   input: CognitoSignInInput,
   send: Fetch = fetch,
   now = new Date(),
+  visitor: string | null = null,
 ): Promise<CognitoSessionStart> {
+  // Checked before the code is used, so a bad name or invitation costs no sign-in.
+  const ownWorkspaceName = isAbsent(input.workspaceName) ? null : workspaceName(input.workspaceName);
+  const invitationId = isAbsent(input.invitationId) ? null : validInvitationId(input.invitationId);
   const identity = await cognitoIdentity(
     settings,
     {code: requiredValue(input.code), codeVerifier: requiredValue(input.codeVerifier), nonce: requiredValue(input.nonce)},
@@ -61,11 +79,14 @@ export async function signInWithCognito(
         return match;
       }
       const {userId, name, change} = match;
-      await acceptPendingInvitations(tx, userId, identity.email, now);
-      const workspace = await startingWorkspace(tx, userId);
+      if (invitationId && !(await joinInvited(tx, userId, invitationId, now))) {
+        return {refusal: new SignInRefusedError(INVITATION_CLOSED, SIGN_IN_ERROR.invitationClosed)};
+      }
+      const workspace = (await startingWorkspace(tx, userId)) ?? (ownWorkspaceName ? await startOwnWorkspace(tx, userId, ownWorkspaceName, visitor, now) : null);
       if (!workspace) {
         console.info('Cognito sign-in: no workspace yet', {userId});
-        return {refusal: new SignInRefusedError(noWorkspace(identity.email), SIGN_IN_ERROR.noWorkspace, identity.email)};
+        const invitations = await listMyInvitations(tx, userId, now);
+        return {refusal: new SignInRefusedError(noWorkspace(identity.email), SIGN_IN_ERROR.noWorkspace, identity.email, invitations, referenceFor(userId, now))};
       }
       if (change) {
         await recordInEachWorkspace(tx, userId, name, change);
@@ -84,6 +105,51 @@ export async function signInWithCognito(
     throw outcome.refusal;
   }
   return outcome.session;
+}
+
+/**
+ * [111] For the sign-in page, each time it renders: the email and every open invitation of the person a live sign-in
+ * reference names (the 403 of `signInWithCognito` gave it), while they are still in no workspace. Anything else is a
+ * 401, also once they joined or started one: they sign in again.
+ */
+export async function waitingForWorkspace(db: AppDatabase, reference: unknown, now = new Date()): Promise<{email: string; invitations: MyInvitation[]}> {
+  const userId = referencedUserId(reference, now);
+  const [person] = await db.select({email: users.email}).from(users).where(eq(users.id, userId));
+  if (!person || (await startingWorkspace(db, userId))) {
+    throw new UnauthorizedError(TRY_AGAIN);
+  }
+  return {email: person.email, invitations: await listMyInvitations(db, userId, now)};
+}
+
+/** [111] The sign-in page's reference to the person; without CREDENTIALS_KEY there is none, and that is logged. */
+function referenceFor(userId: string, now: Date): string | null {
+  const reference = signInReference(userId, now);
+  if (!reference) {
+    console.error('Cognito sign-in: CREDENTIALS_KEY is not set, so the sign-in page cannot list invitations', {userId});
+  }
+  return reference;
+}
+
+/** [111] Someone in no workspace who named one: it is made with them as its Admin, on the free plan, within the rate limit. */
+async function startOwnWorkspace(tx: AppDatabase, userId: string, name: string, visitor: string | null, now: Date): Promise<MyWorkspace> {
+  const workspace = await createWorkspace(tx, userId, name, null, now, visitor);
+  console.info('Cognito sign-in started their own workspace', {userId, workspaceId: workspace.id});
+  return workspace;
+}
+
+/** [111] The invitation the person chose becomes their membership; false when it is not theirs or no longer open. */
+async function joinInvited(tx: AppDatabase, userId: string, invitationId: string, now: Date): Promise<boolean> {
+  try {
+    const workspace = await acceptInvitation(tx, userId, invitationId, now);
+    console.info('Cognito sign-in joined an invited workspace', {userId, workspaceId: workspace.id});
+    return true;
+  } catch (error) {
+    if (error instanceof NotFoundError) {
+      console.warn('Cognito sign-in refused: the invitation is not open for this person', {userId});
+      return false;
+    }
+    throw error;
+  }
 }
 
 type Match = {userId: string; name: string; change: AuditAction | null} | {refusal: SignInRefusedError};
@@ -133,7 +199,8 @@ async function findOrCreateUser(tx: AppDatabase, identity: CognitoIdentity, now:
     emailVerifiedAt: now,
   });
   console.info('Cognito sign-in created a user', {userId});
-  return {userId, name, change: AUDIT_ACTION.userSignedUp};
+  // Their sign-up is recorded in the first workspace they enter (createWorkspace, acceptInvitation), in this sign-in or a later one.
+  return {userId, name, change: null};
 }
 
 /** A known person's email follows Cognito's verified one, unless another account has it: then it stays, in words and in the audit trail. */
@@ -161,6 +228,15 @@ async function recordInEachWorkspace(tx: AppDatabase, userId: string, name: stri
   for (const {workspaceId} of memberOf) {
     await recordUserEvent(tx, workspaceId, userId, action, userActor(name, userId), null, AUTH_PROVIDER.cognito);
   }
+}
+
+const isAbsent = (value: unknown) => value === undefined || value === null;
+
+function validInvitationId(value: unknown): string {
+  if (typeof value !== 'string' || !isUuid(value)) {
+    throw new ValidationError('invitationId must be an invitation id');
+  }
+  return value;
 }
 
 function requiredValue(value: unknown): string {

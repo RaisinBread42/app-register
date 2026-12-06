@@ -1,22 +1,29 @@
 import {and, eq, inArray} from 'drizzle-orm';
-import {ANY_VERSION_RANGE, BYTES_PER_MB, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE} from '@/lib/constants';
+import {ANY_VERSION_RANGE, BYTES_PER_MB, CHANGE_KIND, DEPENDENCY_IMPORT_MAX_BYTES, DEPENDENCY_SOURCE, MANIFEST_FILE, SYNC_SOURCE, type ChangeKind, type Lockfile, type ManifestFile} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies} from '@/lib/db/schema';
 import {lockActiveApp} from './app-scope';
+import {recordPackageChanges, type ChangeSource} from './change-log';
 import {dependencyName, dependencyVersion} from './dependencies';
 import {clearFoundAdvisories} from './dependency-advisories';
 import {UNCHECKED} from './dependency-health';
 import {ValidationError} from './errors';
 import {stripRange} from './package-versions';
 import {isPlainObject} from './validation';
+import {applyIndirectPackages, recordIndirectChange} from './indirect-packages';
+import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from './lockfile-tree';
+import {recordPackageFile} from './package-files';
+import {isPnpmLockfile, readPnpmLockfile} from './pnpm-lockfile';
+import {isYarnLockfile, readYarnLockfile} from './yarn-lockfile';
 import {recordDriftBeforeEdit} from './score-history';
 
 /**
- * Import of an npm `package.json` or `package-lock.json`: the request body is
- * the file itself. Only direct dependencies are taken. A lockfile (npm 7+) gives
+ * Import of an npm `package.json` or `package-lock.json`, or [132] pnpm's `pnpm-lock.yaml`: the request body is
+ * the file itself. The direct dependencies are the app's dependencies. A lockfile (npm 7+) gives
  * the exact installed versions; a package.json gives its ranges with the
- * operators stripped (`^16.4.6` → `16.4.6`).
+ * operators stripped (`^16.4.6` → `16.4.6`). [130] A lockfile also gives the indirect runtime
+ * packages (`lockfile-tree.ts`), kept apart in `indirect-packages.ts`.
  */
 
 export type ImportedPackage = {name: string; currentVersion: string; isDev: boolean};
@@ -42,17 +49,42 @@ const LOCKFILE_ROOT = '';
 const LOCKFILE_MODULES_PREFIX = 'node_modules/';
 /** `"forms-old": "npm:quill-forms@^3.9.0"` installs quill-forms under another name. */
 const ALIAS_PREFIX = 'npm:';
+/** [133] A body that starts as a lockfile-and-package.json pair does; a real package file never has these keys first. */
+const PAIR_START = /^\s*\{\s*"(?:lockfile|packageJson)"\s*:/;
 const NOT_A_PACKAGE_FILE =
   'This is not a package.json or package-lock.json: it has no "dependencies", "devDependencies" or "optionalDependencies"';
 
 /** The direct dependencies a package file lists, each once, under its real package name. */
-export function parsePackageFile(text: string): ImportedPackage[] {
+export function parsePackageFile(text: string, packageJson: string | null = null): ImportedPackage[] {
+  return readPackages(text, packageJson).packages;
+}
+
+/**
+ * [130] What a package file gives: its direct dependencies and, for a lockfile, its indirect runtime packages with the
+ * direct ones that bring each in. `indirect` is null for a package.json, which cannot say what is installed.
+ * [132] And which file it was (told from its text: JSON is npm's, YAML starting with lockfileVersion is pnpm's), and
+ * the projects of a pnpm workspace that were not read.
+ */
+export type PackageFileRead = {file: ManifestFile; packages: ImportedPackage[]; indirect: IndirectPackage[] | null; unreadImporters: string[]};
+
+export function readPackages(text: string, packageJson: string | null = null): PackageFileRead {
   if (Buffer.byteLength(text) > DEPENDENCY_IMPORT_MAX_BYTES) {
     throw new ValidationError(`The file is larger than ${DEPENDENCY_IMPORT_MAX_BYTES / BYTES_PER_MB} MB`);
   }
-  const {root, installed} = readPackageFile(text);
+  const pair = packageJson === null ? packageFilePair(text) : null;
+  if (pair) {
+    return readPackages(pair.lockfile, pair.packageJson);
+  }
+  if (isPnpmLockfile(text)) {
+    return {file: MANIFEST_FILE.pnpmLockfile, ...readPnpmLockfile(text)};
+  }
+  if (isYarnLockfile(text)) {
+    return {file: MANIFEST_FILE.yarnLockfile, ...readYarnLockfile(text, packageJson)};
+  }
+  const {root, installed, isLockfile} = readPackageFile(text);
 
   const packages = new Map<string, ImportedPackage>();
+  const direct: DirectInstall[] = [];
   for (const {key, isDev} of SECTIONS) {
     const inSection = new Set<string>();
     for (const [listedAs, range] of Object.entries(ranges(root[key], key))) {
@@ -63,9 +95,111 @@ export function parsePackageFile(text: string): ImportedPackage[] {
       }
       inSection.add(nameKey);
       packages.set(nameKey, {name, currentVersion, isDev});
+      direct.push({listedAs, name, version: currentVersion, isDev});
     }
   }
-  return [...packages.values()];
+  // A name in several lists counts as the last list has it: a runtime dependency wins over a dev one.
+  const runtime = direct.map((item) => ({...item, isDev: packages.get(item.name.toLowerCase())!.isDev}));
+  return {
+    file: isLockfile ? MANIFEST_FILE.npmLockfile : MANIFEST_FILE.packageJson,
+    packages: [...packages.values()],
+    indirect: isLockfile ? indirectRuntimePackages(installed, runtime) : null,
+    unreadImporters: [],
+  };
+}
+
+/**
+ * [133] A lockfile sent with its package.json, as one JSON body: `{"lockfile": "<text>", "packageJson": "<text>"}`. A
+ * yarn.lock needs package.json to say which packages are direct and which are dev-only. Null for any other body.
+ */
+function packageFilePair(text: string): {lockfile: string; packageJson: string} | null {
+  if (!PAIR_START.test(text)) {
+    return null;
+  }
+  try {
+    const body: unknown = JSON.parse(text);
+    if (isPlainObject(body) && typeof body.lockfile === 'string' && typeof body.packageJson === 'string' && Object.keys(body).length === 2) {
+      return {lockfile: body.lockfile, packageJson: body.packageJson};
+    }
+  } catch {
+    // Not a pair: read as a package file, which says why it is refused.
+  }
+  return null;
+}
+
+/** [85] One package that an import or a deploy report added, removed or moved to another version. */
+export type PackageChange = {kind: ChangeKind; name: string; from: string | null; to: string | null};
+
+export type ApplyOptions = {
+  /** An add-only import (an AI agent's, [59]) removes nothing. */
+  isAddOnly?: boolean;
+  /**
+   * [85] The nightly re-read of an app that production deploys report on: deploys say what runs, so the re-read only
+   * adds packages the app lacks, and never changes a version or removes one.
+   */
+  isNewPackagesOnly?: boolean;
+  /**
+   * [85] The pipeline component of a production deploy report. A report lists what runs, not what builds it: it never
+   * marks a package as a dev dependency or not, removes only what the same component reported before, and leaves the
+   * advisories of a changed version in place (the follow-up check decides whether they still apply).
+   */
+  deployComponent?: string;
+  /** [85] Who said so: the facts of what changed are recorded in the change log, with the build when a deploy did. */
+  changeSource?: ChangeSource;
+  /** [132] A repository read: the other lockfiles it found besides the one it read, for the tab's warning. */
+  otherLockfiles?: readonly Lockfile[];
+  /** [133] A repository read: its package.json, which a yarn.lock needs beside it. */
+  packageJson?: string | null;
+};
+
+type DependencyRow = typeof appDependencies.$inferSelect;
+
+/** What a list of packages would do to an app's dependencies, by name (case-insensitive). */
+type PackagePlan = {
+  added: ImportedPackage[];
+  changed: {row: DependencyRow; to: ImportedPackage}[];
+  unchanged: {row: DependencyRow; to: ImportedPackage}[];
+  gone: DependencyRow[];
+};
+
+function planPackages(existing: DependencyRow[], packages: ImportedPackage[], options: ApplyOptions): PackagePlan {
+  const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
+  const plan: PackagePlan = {added: [], changed: [], unchanged: [], gone: []};
+  for (const item of packages) {
+    const row = byName.get(item.name.toLowerCase());
+    byName.delete(item.name.toLowerCase());
+    if (!row) {
+      plan.added.push(item);
+    } else if (row.currentVersion !== item.currentVersion && !options.isNewPackagesOnly) {
+      plan.changed.push({row, to: item});
+    } else {
+      plan.unchanged.push({row, to: item});
+    }
+  }
+  // Dependencies added by hand are never removed; a deploy removes only what its own component reported.
+  const isRemoving = !options.isAddOnly && !options.isNewPackagesOnly;
+  const isRemovable = (row: DependencyRow) =>
+    row.source === DEPENDENCY_SOURCE.import && (options.deployComponent === undefined || (row.deployComponent === options.deployComponent && !row.isDev));
+  plan.gone = isRemoving ? [...byName.values()].filter(isRemovable) : [];
+  return plan;
+}
+
+function changesOf(plan: PackagePlan): PackageChange[] {
+  return [
+    ...plan.added.map((item) => ({kind: CHANGE_KIND.packageAdded, name: item.name, from: null, to: item.currentVersion})),
+    ...plan.changed.map(({row, to}) => ({kind: CHANGE_KIND.packageChanged, name: row.name, from: row.currentVersion, to: to.currentVersion})),
+    ...plan.gone.map((row) => ({kind: CHANGE_KIND.packageRemoved, name: row.name, from: row.currentVersion, to: null})),
+  ];
+}
+
+const appRows = (workspaceId: string, appId: string) => and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId));
+
+/**
+ * [85] How a list of packages differs from the app's dependencies, without changing them: a deploy to an environment
+ * other than production is recorded as facts only.
+ */
+export async function comparePackages(db: AppDatabase, workspaceId: string, appId: string, packages: ImportedPackage[], options: ApplyOptions = {}): Promise<PackageChange[]> {
+  return changesOf(planPackages(await db.select().from(appDependencies).where(appRows(workspaceId, appId)), packages, options));
 }
 
 /**
@@ -82,53 +216,74 @@ export async function importDependencies(
   workspaceId: string,
   appId: string,
   fileText: string,
-  options: {isAddOnly?: boolean} = {},
+  options: ApplyOptions = {},
 ): Promise<ImportSummary> {
-  const summary: ImportSummary = {added: 0, updated: 0, unchanged: 0, removed: 0};
+  const {file, packages, indirect, unreadImporters} = readPackages(fileText, options.packageJson ?? null);
   await recordDriftBeforeEdit(db, workspaceId, appId);
-
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     await lockActiveApp(tx, workspaceId, appId);
-    const packages = parsePackageFile(fileText);
-    const existing = await tx
-      .select()
-      .from(appDependencies)
-      .where(and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)))
-      .for('update');
-    const byName = new Map(existing.map((row) => [row.name.toLowerCase(), row]));
-
-    for (const {name, currentVersion, isDev} of packages) {
-      const known = byName.get(name.toLowerCase());
-      byName.delete(name.toLowerCase());
-      if (!known) {
-        await tx
-          .insert(appDependencies)
-          .values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import});
-        summary.added++;
-      } else if (known.currentVersion !== currentVersion) {
-        // What monitoring found was about the old version.
-        await tx
-          .update(appDependencies)
-          .set({currentVersion, isDev, ...UNCHECKED})
-          .where(eq(appDependencies.id, known.id));
-        await clearFoundAdvisories(tx, known);
-        summary.updated++;
-      } else {
-        if (known.isDev !== isDev) {
-          await tx.update(appDependencies).set({isDev}).where(eq(appDependencies.id, known.id));
-        }
-        summary.unchanged++;
-      }
+    const {summary} = await applyPackages(tx, workspaceId, appId, packages, options);
+    // [132] Which file it was, so the tab names it, and what it left aside.
+    await recordPackageFile(tx, workspaceId, appId, {file, otherLockfiles: options.otherLockfiles ?? [], unreadImporters}, options.changeSource?.occurredAt ?? new Date());
+    // [130] A lockfile also gives the indirect packages; a package.json cannot, so they are left as they are. Their one
+    // summary line is a fact for every import: a file someone imported, with no other source, is a package file import.
+    if (indirect !== null) {
+      const changed = await applyIndirectPackages(tx, workspaceId, appId, indirect, options);
+      await recordIndirectChange(tx, workspaceId, appId, changed, options.changeSource ?? {source: SYNC_SOURCE.fileImport, occurredAt: new Date()});
     }
-
-    // An add-only import ([59], an AI agent's) keeps what the file leaves out.
-    const gone = options.isAddOnly ? [] : [...byName.values()].filter((row) => row.source === DEPENDENCY_SOURCE.import).map((row) => row.id);
-    if (gone.length > 0) {
-      await tx.delete(appDependencies).where(inArray(appDependencies.id, gone));
-    }
-    summary.removed = gone.length;
+    return summary;
   });
-  return summary;
+}
+
+/**
+ * Applies a list of packages to an app whose row the caller already holds (`lockActiveApp`), and answers what changed.
+ * With `changeSource`, each change is a fact in the change log and a new package of a known vendor is a proposal.
+ */
+export async function applyPackages(
+  tx: AppDatabase,
+  workspaceId: string,
+  appId: string,
+  packages: ImportedPackage[],
+  options: ApplyOptions = {},
+): Promise<{summary: ImportSummary; changes: PackageChange[]}> {
+  const existing = await tx.select().from(appDependencies).where(appRows(workspaceId, appId)).for('update');
+  const plan = planPackages(existing, packages, options);
+  const isDeploy = options.deployComponent !== undefined;
+  const component = isDeploy ? {deployComponent: options.deployComponent} : {};
+  const keepsDevFlag = isDeploy || Boolean(options.isNewPackagesOnly);
+
+  for (const {name, currentVersion, isDev} of plan.added) {
+    await tx.insert(appDependencies).values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import, ...component});
+  }
+  for (const {row, to} of plan.changed) {
+    await tx
+      .update(appDependencies)
+      .set({currentVersion: to.currentVersion, isDev: keepsDevFlag ? row.isDev : to.isDev, ...component, ...UNCHECKED})
+      .where(eq(appDependencies.id, row.id));
+    // What monitoring found was about the old version. A deploy keeps it until the follow-up check answers for the new one.
+    if (!isDeploy) {
+      await clearFoundAdvisories(tx, row);
+    }
+  }
+  for (const {row, to} of plan.unchanged) {
+    const isDev = keepsDevFlag ? row.isDev : to.isDev;
+    if (row.isDev !== isDev || (isDeploy && row.deployComponent !== options.deployComponent)) {
+      await tx.update(appDependencies).set({isDev, ...component}).where(eq(appDependencies.id, row.id));
+    }
+  }
+  if (plan.gone.length > 0) {
+    await tx.delete(appDependencies).where(
+      inArray(
+        appDependencies.id,
+        plan.gone.map((row) => row.id),
+      ),
+    );
+  }
+  const changes = changesOf(plan);
+  if (options.changeSource) {
+    await recordPackageChanges(tx, workspaceId, appId, changes, options.changeSource);
+  }
+  return {summary: {added: plan.added.length, updated: plan.changed.length, unchanged: plan.unchanged.length, removed: plan.gone.length}, changes};
 }
 
 /**
@@ -138,12 +293,12 @@ export async function importDependencies(
  * section, or has at least one of the dependency lists (an empty one counts).
  * Anything else is refused, so a stray JSON file can never empty an app's dependencies.
  */
-function readPackageFile(text: string): {root: Record<string, unknown>; installed: Installed} {
+function readPackageFile(text: string): {root: Record<string, unknown>; installed: Installed; isLockfile: boolean} {
   let file: unknown;
   try {
     file = JSON.parse(text);
   } catch {
-    throw new ValidationError('The file must be JSON: send package.json or package-lock.json as the request body');
+    throw new ValidationError('The file must be package.json, package-lock.json, pnpm-lock.yaml or yarn.lock (with its package.json), sent as the request body');
   }
   if (!isPlainObject(file)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);
@@ -155,12 +310,12 @@ function readPackageFile(text: string): {root: Record<string, unknown>; installe
         'This package-lock.json has no "packages" section: create it with npm 7 or newer, or send package.json',
       );
     }
-    return {root, installed: file.packages};
+    return {root, installed: file.packages, isLockfile: true};
   }
   if (SECTIONS.every(({key}) => file[key] === undefined)) {
     throw new ValidationError(NOT_A_PACKAGE_FILE);
   }
-  return {root: file, installed: {}};
+  return {root: file, installed: {}, isLockfile: false};
 }
 
 /** A `{name: range}` section, or a 400 when it is anything else. */

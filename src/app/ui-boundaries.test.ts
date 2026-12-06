@@ -91,8 +91,29 @@ describe('UI boundaries', () => {
     expect(page?.text).not.toMatch(/redirect\(/);
   });
 
-  it("the app stays in light mode even when the reader's system is in dark mode", () => {
+  it('[119] a server page or layout reads only components from a client module: any other value it imports is a client reference', () => {
+    const byPath = new Map(files.map(({file, text}) => [path.join(ROOT, file), text]));
+    const resolve = (from: string, source: string) => {
+      const base = source.startsWith('@/') ? path.join(ROOT, source.slice(2)) : path.resolve(path.dirname(path.join(ROOT, from)), source);
+      return [`${base}.tsx`, `${base}.ts`, path.join(base, 'index.tsx'), path.join(base, 'index.ts')].find((candidate) => byPath.has(candidate));
+    };
+    const serverFiles = files.filter(({file, text}) => /^(page|layout)\.tsx$/.test(path.basename(file)) && !isClient(text));
+    expect(serverFiles.length).toBeGreaterThan(10);
+    for (const {file, text} of serverFiles) {
+      for (const [, names, source] of text.matchAll(/^import\s+(?!type\b)\{([^}]*)\}\s+from\s+['"]((?:\.|@\/)[^'"]+)['"]/gm)) {
+        const target = resolve(file, source);
+        if (!target || !isClient(byPath.get(target)!)) continue;
+        const values = names.split(',').map((name) => name.trim()).filter((name) => name && !name.startsWith('type '));
+        for (const name of values) {
+          expect(name, `${file} imports ${name} from ${source}`).toMatch(/^[A-Z][a-z]\w*( as \w+)?$/);
+        }
+      }
+    }
+  });
+
+  it("[115] the app follows the reader's system light or dark setting: the theme pins no mode and there is no toggle", () => {
     const providers = files.find(({file}) => file === path.join('app', 'providers.tsx'));
-    expect(providers?.text).toMatch(/<Theme[^>]*\bmode="light"/);
+    expect(providers?.text).toMatch(/<Theme\b/);
+    expect(providers?.text).not.toMatch(/<Theme[^>]*\bmode=/);
   });
 });

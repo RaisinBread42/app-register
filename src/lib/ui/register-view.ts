@@ -21,7 +21,8 @@ import type {
   Hosting,
   HostingIncident,
 } from "./api-client";
-import { CHECK_ERROR_LABEL, CHECK_FAILED, DIMENSION_NAME, NO_SCORE_TITLE, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
+import { isLocalVersion } from "@/lib/services/package-versions";
+import { CHECK_ERROR_LABEL, CHECK_FAILED, LOCAL_PACKAGE_NOTE, DIMENSION_NAME, NO_SCORE_TITLE, NOT_CHECKED_YET, NOT_MONITORED, healthVerdict } from "./copy";
 
 /**
  * Display-only shaping of data the pages already loaded: dates, statuses,
@@ -38,8 +39,18 @@ export function handRecordedAdvisories(dependency: Dependency): string[] {
   return dependency.vulnerabilities.filter((id) => !found.has(id.toUpperCase()));
 }
 
+/** [129] A found advisory whose Not affected record applies to the version in use counts nowhere. */
+export function isNotAffected(advisory: Advisory): boolean {
+  return advisory.notAffected?.isApplying === true;
+}
+
+/** [129] The found advisories that count: every one but those marked Not affected on the version in use. */
+export function countingAdvisories(dependency: Pick<Dependency, "advisories">): Advisory[] {
+  return dependency.advisories.filter((advisory) => !isNotAffected(advisory));
+}
+
 /** Advisories with the most severe first (critical, high, medium, low, unrated). */
-export function worstAdvisoriesFirst(advisories: Advisory[]): Advisory[] {
+export function worstAdvisoriesFirst<T extends Advisory>(advisories: T[]): T[] {
   const rank = (advisory: Advisory) => ADVISORY_SEVERITIES.indexOf(advisory.severity);
   return [...advisories].sort((a, b) => rank(a) - rank(b));
 }
@@ -49,6 +60,9 @@ export function worstAdvisoriesFirst(advisories: Advisory[]): Advisory[] {
  * answer, or that it has not been checked yet. Null when there is nothing to add.
  */
 export function statusNote(dependency: Dependency): string | null {
+  if (isLocalVersion(dependency.currentVersion)) {
+    return LOCAL_PACKAGE_NOTE;
+  }
   if (dependency.checkError) {
     return CHECK_ERROR_LABEL[dependency.checkError];
   }

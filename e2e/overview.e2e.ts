@@ -22,7 +22,7 @@ test('Journey A: the Overview leads with what needs you today; acting on the top
   await expect(page.getByText('Health distribution')).toHaveCount(0);
   await expect(page.getByText('Average health score')).toHaveCount(0);
 
-  const foot = page.getByText(/^Most severe first\./);
+  const foot = page.getByText(/^Most severe first · /);
   const footBefore = await foot.textContent();
   const {row, matchId, title} = await firstNewReviewRow(page);
   await row.getByRole('link', {name: 'Review notice'}).click();

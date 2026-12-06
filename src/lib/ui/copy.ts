@@ -46,6 +46,9 @@ export const KIND_LABEL: Record<AppKind, string> = {
   in_house: "In-house",
   citizen_built: "Citizen-built",
   vendor_service: "Vendor service",
+  infrastructure: "Infrastructure",
+  physical: "Physical asset",
+  interface: "Interface",
 };
 
 export const KIND_OPTIONS = APP_KINDS.map((kind) => ({
@@ -111,6 +114,16 @@ export const NOTICE_CATEGORY_LABEL: Record<NoticeCategory, string> = {
   [NOTICE_CATEGORY.deadline]: "Deadline",
 };
 
+/** [90] What a share link's public page says for a notice a person entered or recorded, in place of their own words. */
+export const SHARED_NOTICE_WORDS: Record<NoticeCategory, string> = {
+  [NOTICE_CATEGORY.security]: "Security advisory recorded by hand",
+  [NOTICE_CATEGORY.lifecycle]: "End of support recorded by hand",
+  [NOTICE_CATEGORY.outage]: "Provider incident recorded by hand",
+  [NOTICE_CATEGORY.licensing]: "Licensing change entered by hand",
+  [NOTICE_CATEGORY.pricing]: "Pricing change entered by hand",
+  [NOTICE_CATEGORY.deadline]: "Licence renewal due: decide whether to renew",
+};
+
 /** [77] What kind of thing needs someone, as counted words ("2 security advisories · 1 renewal decision"): one and many. */
 export const NOTICE_KIND_PHRASE: Record<NoticeCategory, [string, string]> = {
   [NOTICE_CATEGORY.security]: ["security advisory", "security advisories"],
@@ -137,6 +150,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeReopened]: "reopened",
   [AUDIT_ACTION.appArchived]: "archived",
   [AUDIT_ACTION.appUnarchived]: "unarchived",
+  [AUDIT_ACTION.appAddedFromSource]: "added from what a source found:",
   [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
   [AUDIT_ACTION.noticeSummariesChanged]: "turned generated notice summaries",
   [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",
@@ -156,10 +170,13 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.personDataRemoved]: "removed a person's name and email from",
   [AUDIT_ACTION.workspaceExported]: "exported every record of",
   [AUDIT_ACTION.sourceCredentialChanged]: "changed a source token of",
+  [AUDIT_ACTION.azureConnectionChanged]: 'changed the Azure connection of',
   [AUDIT_ACTION.relationshipAdded]: "recorded a relationship of",
   [AUDIT_ACTION.relationshipRemoved]: "removed a relationship of",
   [AUDIT_ACTION.accessAdded]: "recorded access to",
   [AUDIT_ACTION.accessRemoved]: "marked access removed on",
+  [AUDIT_ACTION.notAffectedMarked]: 'marked',
+  [AUDIT_ACTION.notAffectedWithdrawn]: 'withdrew the Not affected mark on',
   [AUDIT_ACTION.alertAcknowledged]: "acknowledged a deadline reminder for",
   [AUDIT_ACTION.alertRetried]: "retried a deadline reminder for",
   [AUDIT_ACTION.alertsDryRun]: "ran the deadline reminder dry run for",
@@ -169,9 +186,102 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeResolved]: "stopped reporting",
   [AUDIT_ACTION.workspaceCreated]: "created",
   [AUDIT_ACTION.workspaceRenamed]: "renamed",
+  [AUDIT_ACTION.workspacePlanChanged]: "changed the plan of",
   [AUDIT_ACTION.invitationCreated]: "invited someone to",
   [AUDIT_ACTION.invitationRevoked]: "revoked an invitation to",
   [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",
+  [AUDIT_ACTION.shareLinkCreated]: "made a read-only share link to",
+  [AUDIT_ACTION.shareLinkRevoked]: "revoked a share link to",
+  [AUDIT_ACTION.entityCreated]: "added the legal entity",
+  [AUDIT_ACTION.entityChanged]: "changed the profile of",
+  [AUDIT_ACTION.entityArchived]: "archived the legal entity",
+  [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
+  [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
+  [AUDIT_ACTION.providerAdded]: 'added the provider',
+  [AUDIT_ACTION.providerChanged]: 'changed the provider',
+  [AUDIT_ACTION.providerAppLinked]: 'linked an application to the provider',
+  [AUDIT_ACTION.arrangementAdded]: 'added an arrangement with',
+  [AUDIT_ACTION.arrangementChanged]: 'changed an arrangement with',
+  [AUDIT_ACTION.arrangementTerminated]: 'terminated an arrangement with',
+  [AUDIT_ACTION.riskAdded]: 'added a risk to',
+  [AUDIT_ACTION.riskChanged]: 'changed a risk of',
+  [AUDIT_ACTION.riskApproved]: 'approved a risk assessment of',
+  [AUDIT_ACTION.riskPolicyChanged]: 'changed the risk policy of',
+  [AUDIT_ACTION.dueDiligenceRecorded]: 'recorded due diligence on an arrangement with',
+  [AUDIT_ACTION.dueDiligenceReviewed]: 'reviewed the due diligence on an arrangement with',
+  [AUDIT_ACTION.dueDiligenceExceptionRequested]: 'asked for a due diligence exception on an arrangement with',
+  [AUDIT_ACTION.dueDiligenceExceptionApproved]: 'approved a due diligence exception on an arrangement with',
+  [AUDIT_ACTION.agreementAdded]: 'added the agreement',
+  [AUDIT_ACTION.agreementChanged]: 'changed the agreement',
+  [AUDIT_ACTION.agreementVersionAdded]: 'added a version of the agreement',
+  [AUDIT_ACTION.clauseRecorded]: 'recorded a clause of the agreement',
+  [AUDIT_ACTION.clauseApproved]: 'approved a clause of the agreement',
+  [AUDIT_ACTION.obligationAdded]: 'added an obligation to the agreement',
+  [AUDIT_ACTION.obligationChanged]: 'changed an obligation of the agreement',
+  [AUDIT_ACTION.obligationMet]: 'recorded an obligation met for the agreement',
+  [AUDIT_ACTION.contractRemindersChanged]: 'changed the contract reminders of',
+  [AUDIT_ACTION.packLoaded]: 'loaded a control pack for',
+  [AUDIT_ACTION.packReviewed]: 'reviewed the source mapping of a control pack for',
+  [AUDIT_ACTION.packPublished]: 'published a control pack for',
+  [AUDIT_ACTION.controlChanged]: 'changed a control of',
+  [AUDIT_ACTION.controlApproved]: 'approved a control rationale for',
+  [AUDIT_ACTION.entityAssetLinked]: "linked an asset to",
+  [AUDIT_ACTION.entityAssetChanged]: "changed an asset of",
+  [AUDIT_ACTION.entityAssetRemoved]: "removed an asset from",
+  [AUDIT_ACTION.entityAssetEvidenceAdded]: "added evidence to an asset of",
+  [AUDIT_ACTION.entityAssetsImported]: "imported assets into",
+  [AUDIT_ACTION.incidentRecorded]: "recorded an incident on",
+  [AUDIT_ACTION.incidentChanged]: "changed an incident on",
+  [AUDIT_ACTION.incidentClassified]: "classified an incident on",
+  [AUDIT_ACTION.incidentClosed]: "closed an incident on",
+  [AUDIT_ACTION.incidentAlerted]: "raised the notification alert for an incident on",
+  [AUDIT_ACTION.incidentCorrected]: "corrected an incident on",
+  [AUDIT_ACTION.incidentChronologyAdded]: "added to an incident's chronology on",
+  [AUDIT_ACTION.notificationDrafted]: "drafted a CIMA notification for",
+  [AUDIT_ACTION.notificationExported]: "exported a CIMA notification for",
+  [AUDIT_ACTION.notificationApproved]: "approved a CIMA notification for",
+  [AUDIT_ACTION.notificationSent]: "recorded a CIMA notification as sent for",
+  [AUDIT_ACTION.evidenceAdded]: "added evidence",
+  [AUDIT_ACTION.evidenceChanged]: "changed evidence",
+  [AUDIT_ACTION.evidenceReplaced]: "added a new version of evidence",
+  [AUDIT_ACTION.evidenceReviewed]: "reviewed evidence",
+  [AUDIT_ACTION.evidenceArchived]: "archived evidence",
+  [AUDIT_ACTION.evidenceHoldChanged]: "changed the legal hold on evidence",
+  [AUDIT_ACTION.evidenceFilesDeleted]: "deleted the stored files of evidence",
+  [AUDIT_ACTION.evidenceScanned]: "recorded the malware scan of evidence",
+  [AUDIT_ACTION.evidenceDownloaded]: "downloaded evidence",
+  [AUDIT_ACTION.evidenceRetentionChanged]: "changed how long evidence is kept for",
+  [AUDIT_ACTION.findingOpened]: "opened a finding",
+  [AUDIT_ACTION.findingChanged]: "changed a finding",
+  [AUDIT_ACTION.findingRetested]: "recorded a retest of a finding",
+  [AUDIT_ACTION.findingClosed]: "closed a finding",
+  [AUDIT_ACTION.assessmentScheduleSet]: "set the assessment schedule",
+  [AUDIT_ACTION.assessmentStarted]: "started an annual assessment",
+  [AUDIT_ACTION.assessmentChanged]: "changed an annual assessment",
+  [AUDIT_ACTION.controlAttested]: "attested a control",
+  [AUDIT_ACTION.assessmentSubmitted]: "submitted an annual assessment",
+  [AUDIT_ACTION.assessmentReturned]: "returned an annual assessment to draft",
+  [AUDIT_ACTION.assessmentApproved]: "approved an annual assessment",
+  [AUDIT_ACTION.boardDecisionRecorded]: "recorded a board decision",
+  [AUDIT_ACTION.boardActionAdded]: "added a board action",
+  [AUDIT_ACTION.boardActionCompleted]: "completed a board action",
+  [AUDIT_ACTION.boardActionVerified]: "verified a board action",
+  [AUDIT_ACTION.continuityPlanAdded]: "added a continuity plan",
+  [AUDIT_ACTION.continuityPlanChanged]: "changed a continuity plan",
+  [AUDIT_ACTION.continuityProviderChanged]: "changed what a continuity plan records about a provider",
+  [AUDIT_ACTION.exerciseScheduled]: "scheduled a recovery exercise",
+  [AUDIT_ACTION.exerciseRecorded]: "recorded the result of a recovery exercise",
+  [AUDIT_ACTION.exitTaskAdded]: "added an exit task",
+  [AUDIT_ACTION.exitTaskCompleted]: "completed an exit task",
+  [AUDIT_ACTION.calendarRemindersChanged]: 'changed the calendar reminders of',
+  [AUDIT_ACTION.calendarReminderRetried]: 'retried a calendar reminder of',
+  [AUDIT_ACTION.securityTasksSetUp]: "set up the technical security evidence tasks of",
+  [AUDIT_ACTION.securityTaskChanged]: "changed a technical security evidence task",
+  [AUDIT_ACTION.securityCadenceApproved]: "approved the policy cadence of a technical security evidence task",
+  [AUDIT_ACTION.securityResultsImported]: "imported outside security results for",
+  [AUDIT_ACTION.reportSnapshotGenerated]: "generated a report snapshot for",
+  [AUDIT_ACTION.reportSnapshotApproved]: "approved a report snapshot for",
+  [AUDIT_ACTION.reportExported]: "exported a report of",
 };
 
 /** [34] What was decided at a cancellation deadline. */
@@ -185,7 +295,7 @@ export const NO_BACKUP_OWNER = "No backup owner";
 export const CRITICALITY_NOT_SET = "Not set";
 
 export const APP_LIST_SORT_LABEL: Record<AppListSort, string> = {
-  [APP_LIST_SORT.attention]: "Needs attention first",
+  [APP_LIST_SORT.attention]: "Highest priority first",
   [APP_LIST_SORT.name]: "Name (A–Z)",
   [APP_LIST_SORT.health]: "Health (lowest)",
   [APP_LIST_SORT.deadline]: "Next date (soonest)",
@@ -212,7 +322,7 @@ export const ICON_FAILURE_WORDS: Record<IconFailure, string> = {
 
 /** [70] The Notices inbox's group headings. */
 export const NOTICE_URGENCY_LABEL: Record<NoticeUrgency, string> = {
-  [NOTICE_URGENCY.actNow]: "Act now",
+  [NOTICE_URGENCY.actNow]: "High priority",
   [NOTICE_URGENCY.dueSoon]: "Due soon",
   [NOTICE_URGENCY.toLookAt]: "To look at",
   [NOTICE_URGENCY.notOpen]: "Snoozed or handled",
@@ -287,6 +397,8 @@ export const CHECK_ERROR_LABEL: Record<DependencyCheckError, string> = {
   [DEPENDENCY_CHECK_ERROR.invalidVersion]:
     "Version is a range; import package-lock.json for exact versions",
 };
+/** [132][133] Beside a dependency on a local folder, a workspace or a patched package: no registry or advisory source knows it. */
+export const LOCAL_PACKAGE_NOTE = 'Local, workspace or patched package (link:, file:, portal:, workspace: or patch:): not checkable';
 /** Why a dependency has no status when no check has failed: none has finished yet. */
 /** Beside a looked-up end-of-support date whose version matched several releases. */
 export const VERSION_NOT_EXACT = 'Version is not exact; using the earliest matching release';
@@ -324,3 +436,8 @@ export function formatCost(
 
 /** [77] Applications: the word beside a critical score in a list row ("48 Critical"). */
 export const CRITICAL_SCORE = "Critical";
+
+/** [130] The change log's one line for a lockfile's indirect packages: "12 indirect packages changed". */
+export function indirectChangeWords(count: string | null): string {
+  return `${count} indirect ${Number(count) === 1 ? "package" : "packages"} changed`;
+}

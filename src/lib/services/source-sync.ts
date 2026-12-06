@@ -1,15 +1,19 @@
-import {and, asc, count, eq, isNull} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {and, asc, count, eq, isNull, sql} from 'drizzle-orm';
+import {AUDIT_ACTION, AUDIT_SUBJECT, CHANGE_KIND, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
-import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
-import {isRepositoryName, readRepository} from '@/lib/github';
-import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
+import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
+import {isAzureProjectName, isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
+import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github';
+import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
-import {importDependencies} from './dependency-import';
+import {lockActiveApp} from './app-scope';
+import {comparePackages, importDependencies, parsePackageFile, type ImportedPackage, type PackageChange} from './dependency-import';
+import {hasRecentProductionDeploy} from './deploy-reports';
+import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
+import {listWorkspaceIdsStalestFirst} from './workspaces';
 
 /**
  * [42][43] Read-only sync from GitHub and Azure DevOps (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
@@ -18,7 +22,19 @@ import {errorCode, NotFoundError, ValidationError} from './errors';
  * by the daily job. Nothing else from the repository is stored. A failed read keeps what was read before and says why.
  */
 
-export type CredentialView = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: Date; updatedAt: Date};
+/** [84] `organization` (and, for Azure DevOps, `project`): where "Find my applications" looks; null for a token that only links repositories. */
+export type CredentialView = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  organization: string | null;
+  project: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
 export type RepositoryView = {
   appId: string;
   provider: SourceProvider;
@@ -34,6 +50,23 @@ export type RepositoryView = {
   syncError: string | null;
 };
 export type SyncResult = {appId: string; isOk: boolean; manifestFile: ManifestFile | null; error: string | null};
+/**
+ * [131] What one read did, for Check now's answer: the repository as linked when it began, the branch read, the packages
+ * the file lists, the packages this read changed, and while production deploys say what runs (`isDeploysTruth`: it then
+ * only adds packages), the versions it found that differ and left as they were. `isLinkChanged`: the link changed while
+ * the code host was being read, so nothing was written.
+ */
+export type SyncReport = SyncResult & {
+  repository: RepositoryView;
+  branch: string | null;
+  packages: ImportedPackage[];
+  changes: PackageChange[];
+  notApplied: PackageChange[];
+  isDeploysTruth: boolean;
+  isLinkChanged: boolean;
+};
+
+const NOTHING_APPLIED = {branch: null, packages: [], changes: [], notApplied: [], isDeploysTruth: false, isLinkChanged: false};
 
 const HINT_LENGTH = 4;
 const TOKEN_MIN_LENGTH = 20;
@@ -41,6 +74,11 @@ const TOKEN_MAX_LENGTH = 400;
 const NO_MANIFEST = 'No package-lock.json or package.json at the repository root: no dependencies were read';
 const ARCHIVED_REPOSITORY = 'The repository is disabled: its files cannot be read, so the dependencies read before are kept';
 const LINK_CHANGED = 'The repository link changed while it was being read: nothing was written';
+
+/** [88] Whether a repository's stored `syncError` says its last read failed; no manifest or a disabled repository is a read that answered. */
+export function isReadFailure(syncError: string | null): boolean {
+  return syncError !== null && syncError !== NO_MANIFEST && syncError !== ARCHIVED_REPOSITORY;
+}
 
 function validText(value: unknown, label: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -104,26 +142,60 @@ export async function listCredentials(db: AppDatabase, workspaceId: string): Pro
     hint: row.secretHint,
     isRevoked: row.revokedAt !== null,
     repositories: usesOf.get(row.id) ?? 0,
+    organization: row.organization,
+    project: row.project,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }));
 }
 
-/** Stores a token, encrypted; only its last four characters are ever shown again. */
-export async function addCredential(db: AppDatabase, workspaceId: string, input: {provider?: unknown; label?: unknown; token?: unknown}, actor: Actor): Promise<CredentialView> {
+/**
+ * [84] Where a token finds applications: a GitHub organisation, or an Azure DevOps organization and project. Both left
+ * out (or blank): the token only links repositories, as before. [113] Also checks the organisation an Admin names to
+ * list the repositories of a token that names none.
+ */
+export function validScope(provider: SourceProvider, input: {organization?: unknown; project?: unknown}): {organization: string | null; project: string | null} {
+  const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+  if (blank(input.organization) && blank(input.project)) {
+    return {organization: null, project: null};
+  }
+  const organization = validText(input.organization, 'organization');
+  if (provider === SOURCE_PROVIDER.github) {
+    if (!blank(input.project) || !isOrganizationName(organization)) {
+      throw new ValidationError('organization: a GitHub organisation name, such as octo-org (no project)');
+    }
+    return {organization, project: null};
+  }
+  const project = validText(input.project, 'project');
+  if (!isAzureProjectName(organization, project)) {
+    throw new ValidationError('organization and project: an Azure DevOps organization and project, such as contoso / Portal');
+  }
+  return {organization, project};
+}
+
+/** Stores a token, encrypted; only its last four characters are ever shown again. [83] Refused past the free plan's connected sources. */
+export async function addCredential(
+  db: AppDatabase,
+  workspaceId: string,
+  input: {provider?: unknown; label?: unknown; token?: unknown; organization?: unknown; project?: unknown},
+  actor: Actor,
+): Promise<CredentialView> {
   const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
   const label = validText(input.label, 'label');
+  const scope = validScope(provider, input);
   const token = validToken(input.token);
   const sealed = sealToken(token);
   const id = newId();
   await db.transaction(async (tx) => {
-    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
+    await assertRoomForSource(tx, workspaceId);
+    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, ...scope, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
     await recordCredentialEvent(tx, workspaceId, id, 'added', label, actor);
   });
   return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
 }
 
-async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
+/** The workspace's token with this id (revoked or not), or a 404: another workspace's id reads as unknown. */
+export async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
   const [row] = isUuid(id) ? await db.select().from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), eq(sourceCredentials.id, id))) : [];
   if (!row) {
     throw new NotFoundError('Token not found');
@@ -239,6 +311,12 @@ export async function unlinkRepository(db: AppDatabase, workspaceId: string, app
 
 /** Reads the linked repository now: metadata, then the manifest's dependencies (imported as from the import API). */
 export async function syncRepository(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncResult> {
+  const {isOk, manifestFile, error} = await syncRepositoryReporting(db, workspaceId, appId, send, now);
+  return {appId, isOk, manifestFile, error};
+}
+
+/** [131] The same read, answering what it did (`SyncReport`). */
+export async function syncRepositoryReporting(db: AppDatabase, workspaceId: string, appId: string, send: typeof fetch = fetch, now = new Date()): Promise<SyncReport> {
   const [row] = isUuid(appId)
     ? await db
         .select({repo: appRepositories, credential: sourceCredentials})
@@ -249,9 +327,9 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   if (!row) {
     throw new NotFoundError('No repository is linked to this app');
   }
-  const fail = async (message: string): Promise<SyncResult> => {
+  const fail = async (message: string): Promise<SyncReport> => {
     await db.update(appRepositories).set({syncError: message.slice(0, DELIVERY_ERROR_MAX_LENGTH)}).where(eq(appRepositories.id, row.repo.id));
-    return {appId, isOk: false, manifestFile: null, error: message};
+    return {appId, isOk: false, manifestFile: null, error: message, repository: toView(row.repo), ...NOTHING_APPLIED};
   };
   if (row.credential.revokedAt) {
     return fail('The token for this repository was revoked: link it with another token');
@@ -266,6 +344,7 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     const read = await readLinked(row.repo, token, send);
     const message = read.manifest ? null : read.isArchived ? ARCHIVED_REPOSITORY : NO_MANIFEST;
     // The link may have changed while the code host was being read: then this read belongs to nothing, and nothing is written.
+    let applied: Pick<SyncReport, 'packages' | 'changes' | 'notApplied' | 'isDeploysTruth'> = NOTHING_APPLIED;
     const isStillLinked = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(appRepositories).where(eq(appRepositories.id, row.repo.id)).for('update');
       const isSame =
@@ -279,7 +358,25 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
         return false;
       }
       if (read.manifest) {
-        await importDependencies(tx, workspaceId, appId, read.manifest.text);
+        // [85] What the re-read changed is recorded as facts, compared with what the app had. While production deploys
+        // report what runs, the re-read only adds packages the app lacks: it never changes a version or removes one.
+        // [131] Worked out under the app's lock first, so it is what the import applies, whatever else writes meanwhile.
+        await lockActiveApp(tx, workspaceId, appId);
+        const packages = parsePackageFile(read.manifest.text, read.manifest.packageJson);
+        const isNewPackagesOnly = await hasRecentProductionDeploy(tx, workspaceId, appId, now);
+        // Only another version is a difference to show: a package the file lacks may be another deploy component's.
+        applied = {
+          packages,
+          changes: await comparePackages(tx, workspaceId, appId, packages, {isNewPackagesOnly}),
+          notApplied: isNewPackagesOnly ? (await comparePackages(tx, workspaceId, appId, packages)).filter((change) => change.kind === CHANGE_KIND.packageChanged) : [],
+          isDeploysTruth: isNewPackagesOnly,
+        };
+        await importDependencies(tx, workspaceId, appId, read.manifest.text, {
+          isNewPackagesOnly,
+          otherLockfiles: read.manifest.otherLockfiles,
+          packageJson: read.manifest.packageJson,
+          changeSource: {source: SYNC_SOURCE_OF_PROVIDER[row.repo.provider], occurredAt: now},
+        });
       }
       await tx
         .update(appRepositories)
@@ -294,10 +391,14 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
       return true;
     });
     if (!isStillLinked) {
-      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED};
+      return {appId, isOk: false, manifestFile: null, error: LINK_CHANGED, repository: toView(row.repo), ...NOTHING_APPLIED, isLinkChanged: true};
     }
-    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message};
+    return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message, repository: toView(row.repo), ...applied, branch: read.defaultBranch, isLinkChanged: false};
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     if (error instanceof SourceReadError || error instanceof ValidationError) {
       return fail(error.message);
     }
@@ -309,18 +410,50 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   }
 }
 
-/** The daily job: syncs every linked repository of an active application, one after another. */
-export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number}> {
+/**
+ * [110] When a repository was last read, null when never: its row is written on every read, so once it has a result (a
+ * sync time or an error) its updated_at is its last read.
+ */
+const repositoryLastRead = sql`case when ${appRepositories.syncedAt} is null and ${appRepositories.syncError} is null then null else ${appRepositories.updatedAt} end`;
+
+/**
+ * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
+ * repositories of active apps, the Azure connection and a connected Entra ID. A workspace with none has nothing to do
+ * in this call, so it goes last.
+ */
+export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
+  return listWorkspaceIdsStalestFirst(
+    db,
+    sql`select ${appRepositories.workspaceId} as workspace_id, ${repositoryLastRead} as done_at
+        from ${appRepositories} join ${apps} on ${apps.id} = ${appRepositories.appId} and ${apps.archivedAt} is null
+        union all
+        select ${azureConnections.workspaceId}, ${azureConnections.lastAttemptAt} from ${azureConnections}
+        union all
+        select ${entraConnections.workspaceId}, ${entraConnections.lastAttemptAt} from ${entraConnections} where ${entraConnections.disconnectedAt} is null`,
+    {isEmptyFirst: false},
+  );
+}
+
+/**
+ * The daily job: syncs every linked repository of an active application, one after another. [110] With a `send` bound
+ * to the call's deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read.
+ * Never read first, then least recently read, so a call the deadline cut short continues where it stopped.
+ */
+export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
   const linked = await db
     .select({appId: appRepositories.appId})
     .from(appRepositories)
     .innerJoin(apps, and(eq(apps.id, appRepositories.appId), eq(apps.workspaceId, appRepositories.workspaceId)))
     .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
-    .orderBy(asc(appRepositories.createdAt));
-  const result = {synced: 0, failed: 0};
+    .orderBy(sql`${repositoryLastRead} asc nulls first`, asc(appRepositories.createdAt), asc(appRepositories.id));
+  const result = {synced: 0, failed: 0, notRead: 0};
   for (const {appId} of linked) {
-    const outcome = await syncRepository(db, workspaceId, appId, send);
-    result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));
+    if (outcome === SOURCE_NOT_READ) {
+      result.notRead += 1;
+    } else {
+      result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    }
   }
   return result;
 }

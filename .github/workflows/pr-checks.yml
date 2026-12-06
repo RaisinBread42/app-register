@@ -1,9 +1,13 @@
-# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 3 shards, e2e in 3 shards)
-# so the whole run takes about 5 minutes instead of 12.
+# Same checks as the local hook, on every PR. Split into parallel jobs (checks, unit tests in 6 shards, e2e in 6 shards)
+# so the whole run stays within the 4-minute CI budget (CLAUDE.md; docs/quality/build-speed.md).
+# [126] A PR runs only the e2e files it adds or changes (all of them when the e2e setup changes); every push to main
+# (each merge) runs the whole e2e suite, checked with each batch gate (docs/quality/build-speed.md).
 name: PR checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -60,6 +64,13 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      # [114] The unit and e2e jobs run the files scripts/test-shards.mjs gives each shard. Vitest and Playwright say
+      # which files each shard's list picks: together they must be every test file, each exactly once.
+      - name: Every unit and e2e test file runs in exactly one shard
+        run: |
+          node scripts/test-shards.mjs check unit 6
+          node scripts/test-shards.mjs check e2e 6
+
       - name: Apply migrations to Postgres 18 (twice, to prove re-running is a no-op)
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
@@ -108,7 +119,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
 
@@ -119,15 +130,28 @@ jobs:
 
       - run: npm ci
 
-      - name: Unit tests (shard ${{ matrix.shard }} of 3)
-        run: npx vitest run --shard=${{ matrix.shard }}/3
+      # [114] Shards of about equal recorded run time (scripts/test-shards.mjs); Vitest's --shard splits by file count,
+      # so slow files clustered on one shard. The files go through xargs: a path holds [id], which the shell would expand.
+      # Each file's run time on CI's own runners is kept, to refresh scripts/test-durations.json from.
+      - name: Unit tests (shard ${{ matrix.shard }} of 6)
+        run: |
+          files="$(node scripts/test-shards.mjs list unit ${{ matrix.shard }} 6)"
+          xargs npx vitest run --reporter=default --reporter=./scripts/unit-durations-reporter.mjs \
+            --outputFile=unit-durations.json <<< "$files"
+
+      - name: Upload each test file's run time
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-durations-${{ matrix.shard }}
+          path: unit-durations.json
+          retention-days: 14
 
   e2e:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:18
@@ -143,36 +167,88 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     steps:
+      # Two commits deep: on a PR, HEAD is GitHub's merge commit and HEAD^1 the base, so their diff is the PR's change.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # [126] all: this shard's share of every e2e file; changed: the PR's added or changed e2e files, all on shard 1;
+      # none: nothing to run here, so the steps below are skipped.
+      - name: Which e2e files this shard runs
+        id: scope
+        run: bash scripts/e2e-scope.sh "${{ github.event_name }}" ${{ matrix.shard }} >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.scope != 'none'
         with:
           node-version: 22
           cache: npm
 
       - run: npm ci
+        if: steps.scope.outputs.scope != 'none'
 
-      - run: npx playwright install --with-deps chromium
+      # [108] The browser is cached between runs, keyed on the exact Playwright version in package-lock.json.
+      - name: Playwright version
+        id: playwright
+        if: steps.scope.outputs.scope != 'none'
+        run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/@playwright/test"].version')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: browser-cache
+        if: steps.scope.outputs.scope != 'none'
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      # [108] Ubuntu's package server sometimes fails: try up to 3 times. With a cached browser only its system packages
+      # are installed.
+      - name: Install the browser and its system packages (retried)
+        if: steps.scope.outputs.scope != 'none'
+        env:
+          IS_BROWSER_CACHED: ${{ steps.browser-cache.outputs.cache-hit }}
+        run: |
+          for attempt in 1 2 3; do
+            if [ "$IS_BROWSER_CACHED" = "true" ]; then
+              npx playwright install-deps chromium && exit 0
+            else
+              npx playwright install --with-deps chromium && exit 0
+            fi
+            echo "::warning::Browser install failed (attempt $attempt of 3); retrying in 15 s."
+            sleep 15
+          done
+          exit 1
 
       # Next.js reuses its compile cache between runs, so the build in each shard is quicker.
       - uses: actions/cache@v4
+        if: steps.scope.outputs.scope != 'none'
         with:
           path: .next/cache
           key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
           restore-keys: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
 
       # Each shard has its own database and seed; files keep their order within a shard (playwright.config.ts).
-      - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 3)
+      # [114] Each shard is a run of neighbouring files of about equal recorded run time (scripts/test-shards.mjs), not
+      # Playwright's --shard, which splits by test count.
+      - name: Journeys, accessibility (axe) and screenshots on seeded demo data (shard ${{ matrix.shard }} of 6)
+        if: steps.scope.outputs.scope != 'none'
         env:
           DATABASE_URL: postgres://app_register:app_register_ci@localhost:5432/app_register
-        run: npm run e2e -- --shard=${{ matrix.shard }}/3
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          CHANGED_FILES: ${{ steps.scope.outputs.files }}
+        run: |
+          if [ "$SCOPE" = "all" ]; then
+            files="$(node scripts/test-shards.mjs list e2e ${{ matrix.shard }} 6)"
+          else
+            files="$CHANGED_FILES"
+          fi
+          xargs npm run e2e -- <<< "$files"
 
       - name: Summarise e2e in the job summary
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'none'
         run: node scripts/e2e-summary.mjs e2e-artifacts/report.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload screenshots and report
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'none'
         uses: actions/upload-artifact@v4
         with:
           name: e2e-artifacts-${{ matrix.shard }}

@@ -1,21 +1,16 @@
 import {createHmac} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AUDIT_ACTION, EXTERNAL_SIGN_IN_PASSWORD_HASH, MEMBER_ROLE} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {auditEvents, memberships, users, userSessions, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {SYSTEM_ACTOR} from './actor';
+import {SYSTEM_ACTOR, userActor} from './actor';
 import {signInWithCognito} from './cognito-sign-in';
 import {authenticateSession, signIn} from './sessions';
 import {FORGER_KEY, TEST_COGNITO, TEST_ISSUER, fakeCognito, idClaims, signedToken, unsignedToken, type Claims, type FakeCognito} from './test/fake-cognito';
 import {addUser, createFirstAdmin} from './users';
-
-const invitations = vi.hoisted(() => ({accept: vi.fn<(...args: unknown[]) => Promise<string[]>>()}));
-vi.mock('./workspaces', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./workspaces')>()),
-  acceptPendingInvitations: invitations.accept,
-}));
+import {inviteMember} from './workspaces';
 
 /**
  * [82] Signing in with AWS Cognito, against a fake Cognito (token endpoint and JWKS, a test RSA key): the callback's
@@ -36,16 +31,24 @@ let workspaceId: string;
 beforeEach(async () => {
   t = await createTestDb();
   cognito = fakeCognito();
-  invitations.accept.mockReset();
-  invitations.accept.mockImplementation(async () => []);
   ({workspaceId} = await createFirstAdmin(t.db, {setupPassword: 'setup', name: 'Morgan Admin', email: MORGAN.email, password: PASSWORD}, 'setup'));
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 /** Cognito hands out `code` for a token with these claims; App Register then finishes the sign-in. */
-function signInWith(claims: Claims, options: {token?: string; verifier?: string; nonce?: string} = {}) {
+function signInWith(claims: Claims, options: {token?: string; verifier?: string; nonce?: string; invitationId?: string} = {}) {
   const code = `code-${newId()}`;
   cognito.issue(code, VERIFIER, options.token ?? signedToken(claims));
-  return signInWithCognito(t.db, TEST_COGNITO, {code, codeVerifier: options.verifier ?? VERIFIER, nonce: options.nonce ?? NONCE}, cognito.fetch, NOW);
+  return signInWithCognito(
+    t.db,
+    TEST_COGNITO,
+    {code, codeVerifier: options.verifier ?? VERIFIER, nonce: options.nonce ?? NONCE, invitationId: options.invitationId},
+    cognito.fetch,
+    NOW,
+  );
 }
 
 const userByEmail = async (email: string) => (await t.db.select().from(users).where(eq(users.email, email)))[0];
@@ -81,31 +84,29 @@ describe('[82] signing in with AWS Cognito', () => {
     expect(events).toEqual([expect.objectContaining({subjectId: after.id, actorUserId: after.id, toValue: 'cognito'})]);
   });
 
-  it('someone new with no invitation gets an account with no usable password, but no session: access needs an invitation', async () => {
+  it('someone new with no invitation gets an account with no usable password, but no session until they start a workspace ([111]) or are invited', async () => {
     await expect(signInWith(idClaims(NEWCOMER, NOW))).rejects.toMatchObject({
       name: 'SignInRefusedError',
       code: 'no-workspace',
       email: NEWCOMER.email,
-      message: "You're signed in as quinn@example.test, but you're not in any workspace yet. Ask an Admin to invite you.",
+      message: "You're signed in as quinn@example.test, but you're not in any workspace yet. Join a workspace you're invited to, name one to start your own, or ask an Admin to invite you.",
+      invitations: [],
     });
 
     const quinn = await userByEmail(NEWCOMER.email);
     expect(quinn).toMatchObject({authSubject: NEWCOMER.sub, passwordHash: EXTERNAL_SIGN_IN_PASSWORD_HASH, name: 'quinn', emailVerifiedAt: NOW});
-    expect(invitations.accept).toHaveBeenCalledWith(expect.anything(), quinn.id, NEWCOMER.email, NOW);
     expect(await t.db.select().from(memberships).where(eq(memberships.userId, quinn.id))).toEqual([]);
     expect(await t.db.select().from(userSessions).where(eq(userSessions.userId, quinn.id))).toEqual([]);
     // The marker is never a password: signing in with it as the password fails.
     await expect(signIn(t.db, {email: NEWCOMER.email, password: EXTERNAL_SIGN_IN_PASSWORD_HASH}, NOW)).rejects.toThrow(/wrong|no access/);
   });
 
-  it('someone new whose invitation became a membership lands in that workspace, and their sign-up is an audit event there', async () => {
-    invitations.accept.mockImplementation(async (...args: unknown[]) => {
-      const [db, userId] = args as [TestDb['db'], string];
-      await db.insert(memberships).values({id: newId(), workspaceId, userId, role: MEMBER_ROLE.member});
-      return [workspaceId];
-    });
+  it('someone new who joins their invitation as they sign in lands in that workspace, and their sign-up is an audit event there', async () => {
+    vi.stubEnv('AUTH_PROVIDER', 'cognito');
+    const morganId = (await userByEmail(MORGAN.email)).id;
+    const invitationId = await inviteMember(t.db, workspaceId, {email: NEWCOMER.email, role: MEMBER_ROLE.member}, userActor('Morgan Admin', morganId), NOW);
 
-    const started = await signInWith(idClaims(NEWCOMER, NOW));
+    const started = await signInWith(idClaims(NEWCOMER, NOW), {invitationId});
 
     expect(started.workspace?.id).toBe(workspaceId);
     const quinn = await userByEmail(NEWCOMER.email);

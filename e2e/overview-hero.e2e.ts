@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {expect, test} from '@playwright/test';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations} from './helpers';
+import {ERROR_COLOURS, THEME} from './theme-colours';
 
 /**
  * [68] The Overview answers "What needs you today?" (docs/design/screens.md, [77] wording): the count and the queue
@@ -9,9 +10,8 @@ import {expectNoAxeViolations} from './helpers';
  * Fictional data only.
  */
 
-/** The theme's brand purple and error colours, as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const ERROR_COLOURS = ['rgb(180, 42, 62)', 'rgb(196, 49, 74)', 'rgb(252, 232, 236)'];
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
 
 test('AC1: with something to do today, the count and the queue come first, most severe first, and only the first item\'s next step is primary', async ({page}) => {
   await page.goto('/');
@@ -19,8 +19,8 @@ test('AC1: with something to do today, the count and the queue come first, most 
   await expect(count).toBeVisible();
   const actions = page.getByRole('list', {name: 'Needs you today'}).getByRole('link', {name: /^(Review notice|Record decision)$/});
   const [countBox, firstItemBox] = [await count.boundingBox(), await actions.first().boundingBox()];
-  // [77] The count and the queue sit side by side (the mockup): the count leads, on the left, in reading order first.
-  expect(countBox!.x, 'the count leads the hero: left of the queue').toBeLessThan(firstItemBox!.x);
+  // [116] The count heads the hero and the queue follows below it (Figma 32:4382): first on screen and in reading order.
+  expect(countBox!.y + countBox!.height, 'the count sits above the queue').toBeLessThanOrEqual(firstItemBox!.y);
   expect(await count.evaluate((element) => Boolean(element.compareDocumentPosition(document.querySelector('[aria-label="Needs you today"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   // The hero is the first content: the setup checklist and every other section sit below it.
   for (const section of ['Get started', 'Coming up', 'Portfolio', 'Recently']) {
@@ -47,7 +47,7 @@ test('AC2: with applications and nothing to do today, the Overview says nothing 
   await expect(page.getByRole('heading', {level: 2, name: /^Nothing (needs you today|needs you today, but some data is out of date|open yet, but nothing has been checked)$/})).toBeVisible();
   await expect(page.getByRole('heading', {name: /^\d+ needs? you today$/})).toHaveCount(0);
   const red = await page.evaluate((colours) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     return [...main.querySelectorAll('*')]
       .filter((element) => {
         const style = getComputedStyle(element);

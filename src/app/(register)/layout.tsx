@@ -1,7 +1,7 @@
 import {redirect} from 'next/navigation';
 import {HTTP_STATUS, ROUTES} from '@/lib/constants';
 import {isCognitoSignIn} from '@/lib/auth-provider';
-import {ApiError, apiClient, type CurrentSession, type MyWorkspace, type SignedInUser} from '@/lib/ui/api-client';
+import {ApiError, apiClient, type CurrentSession, type MyInvitation, type MyWorkspace, type SignedInUser} from '@/lib/ui/api-client';
 import {openCount, todayQueue} from '@/lib/ui/notice-inbox';
 import {RegisterShell, type NavCounts} from './_components/RegisterShell';
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function RegisterLayout({children}: {children: React.ReactNode}) {
   const {user, workspace} = await signedInSession();
-  const workspaces = {current: workspace, mine: await myWorkspaces()};
+  const workspaces = {current: workspace, mine: await myWorkspaces(), invitations: await myInvitations()};
   return (
     <RegisterShell counts={await navCounts()} user={user} workspaces={workspaces} hasDemoData={await hasDemoData()} hasPasswordSignIn={!isCognitoSignIn()}>
       {children}
@@ -38,6 +38,18 @@ async function signedInSession(): Promise<{user: SignedInUser; workspace: Curren
 async function myWorkspaces(): Promise<MyWorkspace[]> {
   try {
     return await apiClient().listMyWorkspaces();
+  } catch {
+    return [];
+  }
+}
+
+/** [111] The person's open invitations, to join from the switcher: only with Cognito sign-in; none when the API cannot answer. */
+async function myInvitations(): Promise<MyInvitation[]> {
+  if (!isCognitoSignIn()) {
+    return [];
+  }
+  try {
+    return await apiClient().listMyInvitations();
   } catch {
     return [];
   }

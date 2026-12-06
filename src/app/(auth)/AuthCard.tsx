@@ -6,7 +6,11 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {PRODUCT_NAME} from '@/lib/constants';
 import {BrandMark} from '../(register)/_components/Brand';
 
-/** [37] The frame of the sign-in and setup pages: the brand, then one card with the form (from the login-card template). */
+/**
+ * [37] The frame of the sign-in, setup and create-a-workspace pages, outside the app shell: the brand, then one card with
+ * the form (from the login-card template). [123] Built to Figma 30:2438, 30:3814 and 30:5476 (dark) / 30:2469, 30:3832 and
+ * 30:5496 (light): a 420 wide column centred on the page background, large fields and button.
+ */
 export function AuthCard({title, subtitle, children}: {title: string; subtitle: string; children: React.ReactNode}) {
   return (
     <Center role="main" axis="both" padding={6} style={{minHeight: '100dvh', backgroundColor: 'var(--color-background-body)'}}>

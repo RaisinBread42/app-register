@@ -6,20 +6,21 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
+import {THEME} from './theme-colours';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-/** The brand purple as the browser reports it (docs/design/tokens.md), as in app-detail-hero.e2e.ts. */
-const ACCENT = 'rgb(97, 44, 204)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
 
 async function seededAppId(request: APIRequestContext, name: string): Promise<string> {
   const {apps} = (await (await request.get('/api/apps', {headers: API})).json()) as {apps: {id: string; name: string}[]};
   return apps.find((app) => app.name === name)!.id;
 }
 
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [71] AC3 test's method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [71] AC3 test's method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);
@@ -29,7 +30,7 @@ test('ADV71-E1 AC3: Northwind Portal has one primary button on the page on its H
   const shown: Record<string, string[]> = {};
   for (const tab of ['hosting', 'licence', 'relationships']) {
     await page.goto(`/applications/${id}?tab=${tab}`);
-    await expect(page.getByRole('heading', {level: 2, name: 'Needs attention'})).toBeVisible();
+    await expect(page.getByRole('heading', {level: 2, name: 'Open notices'})).toBeVisible();
     // [77] No Overview tab: the tab asked for is open, not the first one (Dependencies).
     await expect(page.getByRole('tab', {selected: true})).not.toHaveText(/^Dependencies/);
     shown[tab] = await primaries(page);
@@ -56,7 +57,7 @@ test('ADV71-E2 an archived application\'s hero does not point to the Notices inb
 
   await page.goto(`/applications/${app.id}`);
   await expect(page.getByText('Archived', {exact: true})).toBeVisible();
-  const hero = await page.getByRole('heading', {level: 2, name: 'Needs attention'}).locator('xpath=ancestor::*[.//*[normalize-space()="Critical 0"]][1]').innerText();
+  const hero = await page.getByRole('heading', {level: 2, name: 'Open notices'}).locator('xpath=ancestor::*[.//*[normalize-space()="Critical 0"]][1]').innerText();
   expect(hero, 'the inbox hides archived apps, so do not point there (ADV-E13)').not.toContain('are in the Notices inbox');
   await page.context().close();
 });

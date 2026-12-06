@@ -17,6 +17,8 @@ export E2E_ADMIN_PASSWORD="${E2E_ADMIN_PASSWORD:-e2e-$(node -e 'console.log(requ
 export CREDENTIALS_KEY="${CREDENTIALS_KEY:-$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64"))')}"
 # [35] The sender needs a from-address; the e2e server uses the test sink, so nothing is delivered.
 export EMAIL_FROM="${EMAIL_FROM:-alerts@example.test}"
+# [83] The pricing page's "Contact us to upgrade" mailbox: a fictional one in tests.
+export UPGRADE_CONTACT_EMAIL="${UPGRADE_CONTACT_EMAIL:-sales@example.test}"
 
 npm run --silent db:migrate
 npm run --silent db:seed

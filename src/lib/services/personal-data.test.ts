@@ -73,7 +73,7 @@ describe('[41] export, personal data and retention', () => {
     await updateApp(t.db, t.workspaceId, portal.id, {backupOwnerId: casey.id}, TODAY, ACTOR);
     const eventsBefore = (await t.db.select({n: count()}).from(schema.auditEvents))[0].n;
 
-    const removed = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
+    const {person: removed} = await removePersonalData(t.db, t.workspaceId, blake.id, ACTOR, TODAY);
     expect({name: removed.name, email: removed.email, status: removed.status}).toEqual({name: REMOVED_PERSON_NAME, email: `removed-${blake.id}@removed.invalid`, status: 'left'});
     expect((await t.db.select({n: count()}).from(schema.auditEvents))[0].n).toBe(eventsBefore + 1);
     const events = await listAuditEvents(t.db, t.workspaceId, {appId: portal.id});
@@ -93,7 +93,7 @@ describe('[41] export, personal data and retention', () => {
     await expect(removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).rejects.toThrow(/own or back up 1 active application/);
     expect((await getPerson(t.db, t.workspaceId, avery.id)).name).toBe('Avery Owner');
     await archiveApp(t.db, t.workspaceId, portal.id);
-    expect((await removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).name).toBe(REMOVED_PERSON_NAME);
+    expect((await removePersonalData(t.db, t.workspaceId, avery.id, ACTOR, TODAY)).person.name).toBe(REMOVED_PERSON_NAME);
   }, 60_000);
 
   it('AC3: retention removes only alert and digest deliveries older than two years; audit events stay', async () => {
@@ -106,15 +106,15 @@ describe('[41] export, personal data and retention', () => {
     ]);
     const eventsBefore = (await t.db.select({n: count()}).from(schema.auditEvents))[0].n;
     const result = await applyRetention(t.db, t.workspaceId, new Date('2026-11-29T05:00:00Z'));
-    expect(result).toEqual({before: '2024-11-29T05:00:00.000Z', alertDeliveries: 1, digestDeliveries: 1});
+    expect(result).toEqual({before: '2024-11-29T05:00:00.000Z', alertDeliveries: 1, digestDeliveries: 1, calendarReminders: 0});
     expect((await t.db.select({key: schema.alertDeliveries.deliveryKey}).from(schema.alertDeliveries)).map((row) => row.key)).toEqual(['young']);
     expect(await t.db.select().from(schema.digestDeliveries).where(and(eq(schema.digestDeliveries.workspaceId, t.workspaceId), eq(schema.digestDeliveries.weekStart, '2026-11-16')))).toHaveLength(1);
     expect((await t.db.select({n: count()}).from(schema.auditEvents))[0].n).toBe(eventsBefore);
     expect(await applyRetention(t.db, t.workspaceId, new Date('2026-11-29T05:00:00Z'))).toMatchObject({alertDeliveries: 0, digestDeliveries: 0});
   }, 60_000);
 
-  it('AC4: neither the product nor its docs claim a compliance certification', () => {
-    const CLAIM = /\b(SOC[- ]?[12]|ISO\/?(IEC )?[\s-]?27001|HIPAA|PCI[- ]?DSS|FedRAMP|Cyber Essentials)\b|\b(certified|certification|accredited|accreditation|audited)\b/i;
+  it('AC4: neither the product nor its docs claim a compliance certification ([93]: nor call an entity compliant or CIMA-approved)', () => {
+    const CLAIM = /\b(SOC[- ]?[12]|ISO\/?(IEC )?[\s-]?27001|HIPAA|PCI[- ]?DSS|FedRAMP|Cyber Essentials)\b|\b(certified|certification|accredited|accreditation|audited|compliant|endorsed|endorsement|CIMA[- ]approved)\b/i;
     // Saying that no certification is claimed is the point, not a claim: "does not claim", "never promise".
     const DISCLAIMER = /\b(?:does not|do not|never|not) (?:claim|promise)\b/i;
     // The spec is where the rule is written ("do not promise compliance certification"); research notes are sources.
@@ -126,9 +126,18 @@ describe('[41] export, personal data and retention', () => {
       });
     // ADV41 points its own run of this guard at a probe page outside docs/ (trust-claims-guard.adversarial.test.ts).
     const probe = process.env.TRUST_PROBE_DIR ? files(process.env.TRUST_PROBE_DIR) : [];
-    const offending = [...files('docs'), ...files('src'), 'README.md', ...probe]
-      .filter((path) => !allowed.some((part) => path.includes(part)))
-      .flatMap((path) => readFileSync(path, 'utf8').split('\n').filter((line) => CLAIM.test(line) && !DISCLAIMER.test(line)).map((line) => `${path}: ${line.trim()}`));
+    const claims = (path: string, isQuoted: (line: string) => boolean = () => false) =>
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => CLAIM.test(line) && !DISCLAIMER.test(line) && !isQuoted(line))
+        .map((line) => `${path}: ${line.trim()}`);
+    // [94] The CIMA pack's own mapping and its traceability matrix are product text too; the clause text quoted from CIMA is a source.
+    const QUOTED_CLAUSE = /^\s*"(clauseText|clauseHeading|docTitle)":/;
+    const offending = [
+      ...[...files('docs'), ...files('src'), 'README.md', ...probe].filter((path) => !allowed.some((part) => path.includes(part))).flatMap((path) => claims(path)),
+      ...claims('src/lib/cima/cima-cyber-2023.controls.json', (line) => QUOTED_CLAUSE.test(line)),
+      ...claims('docs/compliance/cima/traceability.csv'),
+    ];
     expect(offending).toEqual([]);
   });
 });

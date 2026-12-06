@@ -83,7 +83,7 @@ describe('[38] first run and demo data', () => {
   it('removing demo data when the workspace holds none removes nothing, so real data is never touched', async () => {
     const avery = await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
     await createApp(t.db, t.workspaceId, {name: 'Northwind Portal', kind: APP_KIND.inHouse, ownerId: avery.id});
-    expect((await removeDemoData(t.db, t.workspaceId)).removed).toEqual({apps: 0, people: 0, notices: 0});
+    expect((await removeDemoData(t.db, t.workspaceId)).removed).toEqual({apps: 0, people: 0, notices: 0, legalEntities: 0});
     expect(await t.db.select().from(apps)).toHaveLength(1);
   });
 

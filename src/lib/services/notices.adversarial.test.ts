@@ -127,7 +127,7 @@ describe('notices (adversarial review 76)', () => {
   it('F6 a whitespace-only OSV summary (stored as is) makes every sync throw, so the start-up backfill fails', async () => {
     const app = await newApp('Portal');
     await withAdvisory(app.id, 'left-pad', {id: 'GHSA-aaaa-bbbb-cccc', summary: ' '});
-    await expect(syncWorkspaceNotices(t.db, t.workspaceId, NOW, TODAY)).resolves.toBe(1);
+    await expect(syncWorkspaceNotices(t.db, t.workspaceId, NOW, TODAY)).resolves.toEqual({apps: 1, notRead: 0});
   });
 
   it('F7 advisory gone upstream, but an archived app still holds an open match: the notice is never resolved upstream', async () => {

@@ -1,0 +1,1 @@
+ALTER TABLE "legal_entities" ADD COLUMN "is_demo" boolean DEFAULT false NOT NULL;

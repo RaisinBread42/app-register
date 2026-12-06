@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {GITHUB_API_URL, SOURCE_TIMEOUT_MS} from '@/lib/constants';
+import {GITHUB_API_URL, SOURCE_TIMEOUT_MS, MANIFEST_READ_ORDER} from '@/lib/constants';
 import {readRepository} from './github';
 
 /**
@@ -81,7 +81,7 @@ describe('ADV42 GitHub reads have a time limit (adversarial)', () => {
     }
   }, SOURCE_TIMEOUT_MS + 20_000);
 
-  it('holds: names that could steer the URL never reach fetch, and nothing but the metadata and the two manifests is requested', async () => {
+  it('holds: names that could steer the URL never reach fetch, and nothing but the metadata and the agreed manifests is requested', async () => {
     const calls: string[] = [];
     const send = (async (input: string | URL) => {
       calls.push(String(input));
@@ -106,8 +106,7 @@ describe('ADV42 GitHub reads have a time limit (adversarial)', () => {
     await readRepository('octo-org', 'portal', TOKEN, send);
     expect(calls).toEqual([
       `${GITHUB_API_URL}/repos/octo-org/portal`,
-      `${GITHUB_API_URL}/repos/octo-org/portal/contents/package-lock.json?ref=main`,
-      `${GITHUB_API_URL}/repos/octo-org/portal/contents/package.json?ref=main`,
+      ...MANIFEST_READ_ORDER.map((file) => `${GITHUB_API_URL}/repos/octo-org/portal/contents/${file}?ref=main`),
     ]);
   });
 

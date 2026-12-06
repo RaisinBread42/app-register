@@ -1,5 +1,6 @@
 import {expect, test, type Page} from '@playwright/test';
 import {expectNoAxeViolations} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [70] Notices answers "What changed or is due, and what do I do about it?" (docs/design/screens.md): the inbox is
@@ -7,22 +8,22 @@ import {expectNoAxeViolations} from './helpers';
  * action. Runs on the seeded demo workspace. Fictional data only.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
-const TEXT_WARNING = 'rgb(143, 84, 7)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_ERROR = THEME.textError;
+const TEXT_WARNING = THEME.textWarning;
 
 const top = async (page: Page, text: RegExp) => (await page.getByRole('heading', {level: 2, name: text}).boundingBox())!.y;
 /** [77] On a wide screen (the default 1280 px) the open notice sits in a panel beside the list. */
 const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'});
 
-test('AC1: the inbox is grouped Act now, Due soon, To look at, each headed in its state\'s colour; the header counts what to act on now', async ({page}) => {
+test('AC1: the inbox is grouped High priority, Due soon, To look at, each headed in its state\'s colour; the header counts what to act on now', async ({page}) => {
   await page.goto('/notices');
-  await expect(page.getByText(/^\d+ open · \d+ to act on now · /)).toBeVisible();
+  await expect(page.getByText(/^\d+ open · \d+ high-priority notices? · /)).toBeVisible();
   await expect(page.getByRole('radio', {name: /^Open/, checked: true})).toBeVisible();
-  const [actNow, dueSoon, toLookAt] = [/^Act now · \d+$/, /^Due soon · \d+$/, /^To look at · \d+$/];
+  const [actNow, dueSoon, toLookAt] = [/^High priority · \d+$/, /^Due soon · \d+$/, /^To look at · \d+$/];
   const tops = [await top(page, actNow), await top(page, dueSoon), await top(page, toLookAt)];
-  expect(tops, 'Act now, then Due soon, then To look at').toEqual([...tops].sort((a, b) => a - b));
+  expect(tops, 'High priority, then Due soon, then To look at').toEqual([...tops].sort((a, b) => a - b));
   expect(await page.getByRole('heading', {level: 2, name: actNow}).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_ERROR);
   expect(await page.getByRole('heading', {level: 2, name: dueSoon}).evaluate((element) => getComputedStyle(element).color)).toBe(TEXT_WARNING);
   // The most severe notice leads the first group; the seeded deadlines are due soon.

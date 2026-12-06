@@ -33,6 +33,8 @@ The primary user is an IT manager or systems administrator who owns a mixed appl
 | Minimal upkeep and fast onboarding                     | Incident response, ticketing or SIEM       |
 | SaaS + internally developed application context        | Unsubstantiated AI magic or opaque scoring |
 
+**Owner addition, 5 Dec 2026:** the CIMA readiness module (Governance › CIMA) records incidents and the regulator-notification workflow for inspection readiness. It still does not detect or respond to incidents, and it is not a SIEM. See `docs/product/governance-board.md` and `docs/product/gap-analysis.md` C1–C9.
+
 ## 1.3 Research basis and uncertainty
 
 Customer discussions show recurring friction with manual renewal tracking, fragmented ownership and end-of-life monitoring; other administrators report that their existing CMDBs or calendars work fine. Competitors such as Metaport, Setyl, Hudu, Snipe-IT and Dependency-Track solve overlapping problems. The specific willingness to pay for one unified product is a hypothesis, not established demand. Prioritize measurable recurring value and small paid pilots over scope expansion.

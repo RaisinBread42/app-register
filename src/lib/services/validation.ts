@@ -31,6 +31,21 @@ export function atMost(text: string, max: number, label: string): string {
   return text;
 }
 
+/** Line breaks and other control characters: never part of a one-line value. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** [93] Optional one-line text (a name or label shown on pages and in reports): trimmed, empty becomes null, at most `max` characters, no line breaks. */
+export function optionalLine(value: unknown, label: string, max: number): string | null {
+  const text = optionalText(value, label);
+  if (text === null) {
+    return null;
+  }
+  if (CONTROL_CHARACTERS.test(text)) {
+    throw new ValidationError(`${label[0].toUpperCase()}${label.slice(1)} must be one line of text`);
+  }
+  return atMost(text, max, label);
+}
+
 /** Optional calendar date as YYYY-MM-DD. */
 export function optionalDate(value: unknown, label: string): string | null {
   const text = optionalText(value, label);

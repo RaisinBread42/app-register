@@ -5,6 +5,7 @@ import {
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
   APP_KIND,
+  DEPLOY_HISTORY_PAGE_DEFAULT,
   RELATIONSHIP_TARGET,
   RELATIONSHIP_VERIFICATION,
 } from '@/lib/constants';
@@ -139,8 +140,9 @@ Then tell your user which of these is true:
    If they change something, show the summary again.
 3. You act as your user, with fewer rights. You can add and update applications, owners, dependencies, hosting,
    contracts and relationships, and, when your user is an Admin, record who has access to an application. You **cannot
-   delete or archive anything**, mark access removed, hand a leaver's applications over, or change settings, users or
-   keys; App Register refuses those (403). Tell your user to do them themselves.
+   delete or archive anything**, mark access removed, hand a leaver's applications over, change settings, users or
+   keys, or accept or ignore a proposal (New this week, \`GET /api/changes\`: you may list it and tell your user what is
+   waiting, but the decision is theirs); App Register refuses those (403). Tell your user to do them themselves.
 4. **One project is one application.** Read the next section before you add anything.
 5. Never invent a value. Leave out what nobody knows; it can be added later.
 
@@ -237,6 +239,9 @@ The type of application:
 - \`${APP_KIND.citizenBuilt}\`: built by staff outside IT, for example spreadsheets or low-code apps;
 - \`${APP_KIND.vendorService}\`: a whole service a supplier runs for the company, for example outsourced payroll. Not a
   service that one of your user's applications calls: that is a relationship.
+- \`${APP_KIND.infrastructure}\`: servers, networks and cloud accounts the business runs on;
+- \`${APP_KIND.physical}\`: a physical asset, such as a laptop fleet or a firewall;
+- \`${APP_KIND.interface}\`: an interface between systems, such as a file transfer or a payment feed.
 
 ## Step 4: check your plan, show one summary, get a yes, save it all
 
@@ -273,7 +278,15 @@ The type of application:
       application use \`"targetKind": "${RELATIONSHIP_TARGET.app}"\` with its \`"targetAppId"\` instead of \`targetName\`.
 5. **Check what you saved:** read back \`GET ${origin}/api/apps/<appId>\`, its \`/hosting\`, \`/dependencies\` and
    \`/relationships\`, and \`GET ${origin}/api/apps\` to make sure no other application was added. If something was added
-   by mistake, tell your user: you cannot archive it, they can.
+   by mistake, tell your user: you cannot archive it, they can. To check its packages now, \`POST
+   ${origin}/api/apps/<appId>/dependencies/refresh\` (no body) reads its linked repository first, then answers \`read\` (what
+   was read, or why the read failed), \`changes\`, \`resolved\` (notices it closed), \`stillOpen\` (each package still at risk:
+   tell your user to upgrade it past those advisories, through the package that brings it in when \`isIndirect\`, mark them
+   Not affected on the application page if their version is fixed outside the registry, or record why the risk is
+   accepted) and \`storedVersions\` (where
+   the versions this read did not give came from). Say "nothing to do" only when \`stillOpen\` is empty and the answer
+   is complete: \`read.status\` is not \`failed\`, \`notChecked\`, \`indirectNotKnown\`, \`refresh.notFound\`,
+   \`refresh.invalidVersion\` and \`refresh.unavailable\` are 0, and \`notices\` is \`updated\`.
 6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
    missing, then ask whether there is another application to add.
 
@@ -297,6 +310,15 @@ leaves:
 4. **Check what you saved:** \`GET ${origin}/api/apps/<appId>/access\` lists who has access.
 5. Tell your user that when someone leaves, an Admin marks their access removed and hands their applications over
    on that person's page in App Register (Settings › People); you cannot do that for them.
+
+## Reading what was deployed
+
+When your user asks what was deployed: \`GET ${origin}/api/apps/<appId>/deploy-reports\` lists its deploy reports newest
+first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time. A production deploy has what it changed (packages added, removed and changed,
+and notices resolved). A deploy to another environment changed nothing: its counts are zero, and
+\`differencesFromProduction\` says what it ran differently from production. For older ones, call it again with
+\`?before=<nextCursor>\`. When it was last deployed: \`GET ${origin}/api/apps/<appId>/last-deployed\` gives the latest
+deploy of each environment, production first. Both only read.
 
 ## Worked example (fictional): a correct save
 

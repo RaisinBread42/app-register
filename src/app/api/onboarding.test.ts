@@ -52,7 +52,7 @@ describe('[38] onboarding and demo data API', () => {
     const removed = await callApi(admin, 'DELETE', '/api/demo-data');
     expect(removed.body.removed.apps).toBe(DEMO_APPS.length);
     expect((await callApi(admin, 'GET', '/api/apps')).body.apps).toEqual([]);
-    expect((await callApi(admin, 'DELETE', '/api/demo-data')).body.removed).toEqual({apps: 0, people: 0, notices: 0});
+    expect((await callApi(admin, 'DELETE', '/api/demo-data')).body.removed).toEqual({apps: 0, people: 0, notices: 0, legalEntities: 0});
   }, 60_000);
 
   it('a key scoped to the applications register may read the demo state but gets 403 from the writes; a full-access key may load demo data', async () => {

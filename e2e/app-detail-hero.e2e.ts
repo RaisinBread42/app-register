@@ -1,5 +1,6 @@
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
 import {expectNoAxeViolations} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [71] The application page answers "Is this application healthy, and why?" (docs/design/screens.md): its open notices
@@ -8,7 +9,7 @@ import {expectNoAxeViolations} from './helpers';
  */
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-const ACCENT = 'rgb(97, 44, 204)';
+const ACCENT = THEME.accent;
 const WORDS = '(critical of \\d+ open notices?|open notices?, none critical|open notices)';
 const HEADLINE = new RegExp(`^\\d+ ${WORDS}$`);
 /** The same headline inside a longer text, such as the whole hero's. */
@@ -27,7 +28,7 @@ test('AC1: the hero leads with the open notices as a count and a severity breakd
   for (const severity of ['Critical', 'High', 'Medium', 'Low and info']) {
     await expect(page.getByText(new RegExp(`^${severity} \\d+$`))).toBeVisible();
   }
-  const hero = page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+  const hero = page.getByRole('heading', {level: 2, name: /^Open notices/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(hero, 'the hero holds the count and the queue').toContainText(HEADLINE_IN);
   await expect(hero, 'no score in the hero').not.toContainText('/ 100');
   const scoreCard = page.getByRole('heading', {level: 2, name: 'Health score'});
@@ -39,7 +40,7 @@ test('AC2: the score shows in its own card, with its word and what lowers it', a
   await openApp(page, request, 'Northwind Portal');
   const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(card).toContainText('/ 100');
-  await expect(card).toContainText('What lowers it');
+  await expect(card).toContainText('Contributing findings');
   await expect(card).toContainText(/Needs attention|Critical|Healthy/);
   // [77] The full breakdown is behind "How the score works".
   await card.getByRole('button', {name: 'How the score works'}).click();
@@ -50,7 +51,7 @@ test('AC2: the score shows in its own card, with its word and what lowers it', a
 test('AC3: the page has one primary button, the first "Review notice"', async ({page, request}) => {
   await openApp(page, request, 'Northwind Portal');
   const primaries = await page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);

@@ -24,10 +24,13 @@ import {
   HISTORY_CHANGE,
   HISTORY_PERIOD,
   HISTORY_PERIODS,
+  APP_HEALTH_FILTER,
+  NOTICE_SEVERITY,
   ROUTES,
   UI_QUERY,
   type DecisionReason,
   type HistoryPeriod,
+  type NoticeSeverity,
 } from '@/lib/constants';
 import type {App, Leaver, MonitoringSource, Notice} from '@/lib/ui/api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_SEVERITY_LABEL} from '@/lib/ui/copy';
@@ -50,6 +53,7 @@ import {
   type DecisionItem,
   type Figure,
   type NamedLink,
+  type PortfolioFigure,
 } from '@/lib/ui/governance';
 import {DEFAULT_HISTORY_VIEW, HISTORY_PERIOD_LABEL, historyPageHref} from '@/lib/ui/governance-history';
 import {freshnessLine} from '@/lib/ui/overview';
@@ -58,7 +62,6 @@ import {formatDate} from '@/lib/ui/register-view';
 import {AppIcon} from '../_components/AppIdentity';
 import {CardLink, PanelCard} from '../_components/Cards';
 import {FreshnessMeta} from '../_components/FreshnessMeta';
-import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 
 /**
@@ -82,9 +85,28 @@ const REPORT_PERIOD_OPTIONS = HISTORY_PERIODS.filter((value) => value !== HISTOR
 const column = (share: number) => proportional(share, {minWidth: 72});
 /** [78] Score changes across the portfolio: History filtered to them. */
 const SCORE_HISTORY_LINK = historyPageHref({...DEFAULT_HISTORY_VIEW, change: HISTORY_CHANGE.score});
-/** The Overview's display number, for the one count that answers the page. */
-const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
 const NO_OWNER = 'No owner';
+/** Figma's decision rows: the reason badge sits in a column of its own, so every title starts at the same place. */
+const BADGE_COLUMN = '6.5rem';
+
+/**
+ * [120] A figure's number takes the warning or error colour when it counts something in that state (colour means
+ * state; the words say it too). Healthy and the rest stay secondary: green is for a small badge with its word (brand.md).
+ */
+const HEALTH_COLOUR: Record<PortfolioFigure, string> = {
+  [APP_HEALTH_FILTER.attention]: 'var(--color-text-warning)',
+  [APP_HEALTH_FILTER.critical]: 'var(--color-text-error)',
+  [APP_HEALTH_FILTER.stale]: 'var(--color-text-warning)',
+  [APP_HEALTH_FILTER.notMonitored]: 'var(--color-text-secondary)',
+  [APP_HEALTH_FILTER.healthy]: 'var(--color-text-secondary)',
+};
+const SEVERITY_COLOUR: Record<NoticeSeverity, string> = {
+  [NOTICE_SEVERITY.critical]: 'var(--color-text-error)',
+  [NOTICE_SEVERITY.high]: 'var(--color-text-error)',
+  [NOTICE_SEVERITY.medium]: 'var(--color-text-warning)',
+  [NOTICE_SEVERITY.low]: 'var(--color-text-secondary)',
+  [NOTICE_SEVERITY.unknown]: 'var(--color-text-secondary)',
+};
 
 /** [78] Each reason's word (never colour alone), how loud it reads, and the next step it asks for. */
 const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning' | 'info'; step: string}> = {
@@ -106,7 +128,7 @@ const REASON: Record<DecisionReason, {label: string; variant: 'error' | 'warning
  */
 export function GovernanceView({apps, activePersonIds, notices, leavers = [], sources, today, now, hasDemoData = false}: Props) {
   return (
-    <PageFrame crumbs={[{label: 'Governance'}]}>
+    <>
       <PageHeader title="Governance" description={<FreshnessMeta line={freshnessLine(sources, new Date(now))} />} />
       {apps === null || activePersonIds === null || notices === null || leavers === null ? (
         <Banner
@@ -119,7 +141,7 @@ export function GovernanceView({apps, activePersonIds, notices, leavers = [], so
         <Board apps={apps} activePersonIds={activePersonIds} notices={notices} leavers={leavers} sources={sources} today={today} now={now} />
       )}
       <Reports hasDemoData={hasDemoData} />
-    </PageFrame>
+    </>
   );
 }
 
@@ -135,7 +157,7 @@ function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {
   return (
     <>
       {apps.length === 0 ? (
-        <Card elevation="med">
+        <Card>
           <EmptyState
             title="Nothing to report yet"
             description="Governance figures come from the applications you register. Add the first one on Applications."
@@ -163,14 +185,20 @@ function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {
             title="Portfolio health"
             subtitle={`${health.coverage.checked} of ${health.coverage.total} applications have a health score`}
             action={<CardLink label="Score history" href={SCORE_HISTORY_LINK} />}>
-            <FigureRow noun="applications" figures={PORTFOLIO_FIGURES.map((filter) => ({label: PORTFOLIO_FIGURE_LABEL[filter], figure: health.figures[filter]}))} />
+            <FigureRow
+              noun="applications"
+              figures={PORTFOLIO_FIGURES.map((filter) => ({label: PORTFOLIO_FIGURE_LABEL[filter], figure: health.figures[filter], colour: HEALTH_COLOUR[filter]}))}
+            />
           </PanelCard>
 
           <PanelCard title="Outstanding risk" subtitle="Notices on active applications, and where remediation stands" action={<CardLink label="All notices" href={ROUTES.notices} />}>
             <VStack gap={4}>
               <VStack gap={2}>
                 <Heading level={3}>Open notices by severity</Heading>
-                <FigureRow noun="open notices" figures={severities.map((row) => ({label: NOTICE_SEVERITY_LABEL[row.severity], figure: row.open}))} />
+                <FigureRow
+                  noun="open notices"
+                  figures={severities.map((row) => ({label: NOTICE_SEVERITY_LABEL[row.severity], figure: row.open, colour: SEVERITY_COLOUR[row.severity]}))}
+                />
               </VStack>
               <Table
                 aria-label="Outstanding risk by kind"
@@ -223,8 +251,9 @@ function Board({apps, activePersonIds, notices, leavers, sources, today, now}: {
 }
 
 /**
- * The hero with decisions to make: the count in the display style (red when anything has no owner or has passed its
- * date), how many of each kind in words; beside it the items by owner, "No owner" first, each row with its one step.
+ * The hero with decisions to make (Figma "Decisions"): one flat panel. At its head the count in the display style (red
+ * when anything has no owner or has passed its date) and how many of each kind in words; below, the items by owner,
+ * "No owner" first, each row with its reason, what and why, and its one step (only the first is primary).
  */
 function DecisionHero({groups, icons}: {groups: DecisionGroup[]; icons: Record<string, string>}) {
   const isLoud = isDecisionLoud(groups);
@@ -240,53 +269,61 @@ function DecisionHero({groups, icons}: {groups: DecisionGroup[]; icons: Record<s
     `${counts[DECISION_REASON.accessToRemove]} ${counts[DECISION_REASON.accessToRemove] === 1 ? 'person' : 'people'} who left with access to remove`,
   ];
   return (
-    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
-      <HStack gap={0} wrap="wrap">
-        <VStack gap={2} padding={6} style={{flex: '1 1 16rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
-          <Heading level={2} style={{fontSize: 'var(--font-size-xl)'}}>
-            <Text type="display-1" display="block" hasTabularNumbers style={{fontSize: DISPLAY_SIZE, color: isLoud ? 'var(--color-text-error)' : undefined}}>
+    <Card padding={0}>
+      <VStack gap={0}>
+        <VStack gap={1} paddingInline={5} paddingBlock={4}>
+          <Heading level={2} style={{fontSize: 'var(--font-size-2xl)'}}>
+            <Text type="display-1" hasTabularNumbers style={{color: isLoud ? 'var(--color-text-error)' : undefined}}>
               {total}
             </Text>{' '}
             {total === 1 ? 'needs a decision' : 'need a decision'}
           </Heading>
           <Text color="secondary">{`Grouped by owner${groups[0].owner === null ? `, ${NO_OWNER.toLowerCase()} first` : ''}`}</Text>
-          <VStack gap={0.5} paddingBlockStart={2}>
+          <HStack gap={1} wrap="wrap" vAlign="center" paddingBlockStart={1}>
             <Text type="supporting" color="secondary">
               By reason (one item can have more than one):
             </Text>
-            {kinds.map((line) => (
-              <Text key={line} type="supporting" color="secondary">
-                {line}
-              </Text>
+            {kinds.map((line, index) => (
+              <HStack key={line} gap={1} vAlign="center" as="span">
+                <Text type="supporting" color="secondary">
+                  {line}
+                </Text>
+                {index < kinds.length - 1 && (
+                  <Text type="supporting" color="secondary" aria-hidden>
+                    ·
+                  </Text>
+                )}
+              </HStack>
             ))}
+          </HStack>
+        </VStack>
+        {groups.map((group, index) => (
+          <VStack key={group.owner?.id ?? NO_OWNER} gap={0}>
+            <Divider />
+            <List header={<GroupHeader group={group} />} hasDividers density="spacious">
+              {group.items.map((item, row) => (
+                <DecisionRow key={item.key} item={item} isPrimary={index === 0 && row === 0} icons={icons} />
+              ))}
+            </List>
           </VStack>
-        </VStack>
-        <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
-          {groups.map((group, index) => (
-            <VStack key={group.owner?.id ?? NO_OWNER} gap={0}>
-              {index > 0 && <Divider />}
-              <List header={<GroupHeader group={group} />} hasDividers density="spacious">
-                {group.items.map((item, row) => (
-                  <DecisionRow key={item.key} item={item} isPrimary={index === 0 && row === 0} icons={icons} />
-                ))}
-              </List>
-            </VStack>
-          ))}
-        </VStack>
-      </HStack>
+        ))}
+      </VStack>
     </Card>
   );
 }
 
-/** An owner's heading with its dot and count, in its loudest item's colour; "No owner" is always the error colour. */
+/**
+ * An owner's heading with its dot and count, in its loudest item's colour; "No owner" is always the error colour. It
+ * sits on the list's own surface, with no band behind it.
+ */
 function GroupHeader({group}: {group: DecisionGroup}) {
   const label = group.owner?.name ?? NO_OWNER;
   // "No owner" is always the error colour; any other owner takes its loudest item's (colour means state).
   const variant = group.owner === null ? 'error' : REASON[group.items[0].steps[0].reason].variant;
   return (
-    <HStack gap={2} vAlign="center" paddingInline={5} paddingBlockStart={4}>
+    <HStack gap={2} vAlign="center" paddingInline={5} paddingBlockStart={3}>
       <StatusDot variant={variant === 'info' ? 'accent' : variant} label={label} aria-hidden />
-      <Text size="sm" weight="semibold" style={{color: `var(--color-text-${variant})`}}>
+      <Text type="supporting" weight="semibold" style={{color: `var(--color-text-${variant})`}}>
         {`${label} · ${group.items.length}`}
       </Text>
     </HStack>
@@ -294,9 +331,9 @@ function GroupHeader({group}: {group: DecisionGroup}) {
 }
 
 /**
- * One item that needs a decision: its loudest reason as a badge, what it is (linked as on the board before) and which
- * application, why in words, and one step. The step is described by the row's title, so a screen reader can tell
- * the buttons apart (WCAG 2.4.4).
+ * One item that needs a decision (Figma "Governance review row"): its loudest reason as a badge in a column of its
+ * own, what it is (linked as before) and which application, why in words, and one step. The step is described by the
+ * row's title, so a screen reader can tell the buttons apart (WCAG 2.4.4).
  */
 function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: boolean; icons: Record<string, string>}) {
   const titleId = useId();
@@ -305,10 +342,14 @@ function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: b
   return (
     <ListItem
       align="start"
-      startContent={<Badge label={REASON[first.reason].label} variant={REASON[first.reason].variant} />}
+      startContent={
+        <HStack width={BADGE_COLUMN}>
+          <Badge label={REASON[first.reason].label} variant={REASON[first.reason].variant} />
+        </HStack>
+      }
       label={
-        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
-          <VStack gap={1} style={{flex: '1 1 16rem', minWidth: 0}}>
+        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+          <VStack gap={0.5} style={{flex: '1 1 16rem', minWidth: 0}}>
             <HStack gap={2} vAlign="center">
               {item.app && <AppIcon appId={item.app.id} name={item.app.name} version={icons[item.app.id] ?? null} size="xs" />}
               <Text id={titleId} weight="semibold">
@@ -316,9 +357,11 @@ function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: b
                 {item.appName && ` · ${item.appName}`}
               </Text>
             </HStack>
-            <Text color="secondary">{why}</Text>
+            <Text type="supporting" color="secondary">
+              {why}
+            </Text>
           </VStack>
-          <Button label={REASON[first.reason].step} aria-describedby={titleId} variant={isPrimary ? 'primary' : 'secondary'} href={first.href} />
+          <Button label={REASON[first.reason].step} aria-describedby={titleId} variant={isPrimary ? 'primary' : 'secondary'} size="sm" href={first.href} />
         </HStack>
       }
     />
@@ -328,35 +371,42 @@ function DecisionRow({item, isPrimary, icons}: {item: DecisionItem; isPrimary: b
 /** Nothing needs a decision: it says so in words, with no red and no primary button. */
 function CalmHero() {
   return (
-    <Card elevation="med" padding={6}>
+    <Card padding={5}>
       <VStack gap={2}>
-        <Heading level={2}>Nothing needs a decision</Heading>
+        <Heading level={2} style={{fontSize: 'var(--font-size-2xl)'}}>
+          Nothing needs a decision
+        </Heading>
         <Text color="secondary">Every application has an active owner and an active backup owner, every open notice has an owner, and nothing has passed its date while still open.</Text>
       </VStack>
     </Card>
   );
 }
 
-/** Last and quiet: History, the board as a PDF for a period, and the portfolio as a CSV (not while demo data is loaded). */
+/**
+ * Last and quiet (Figma "Reports and exports"): History on the left; the PDF's period, the PDF and the portfolio CSV
+ * (not while demo data is loaded) on the right, all secondary.
+ */
 function Reports({hasDemoData}: {hasDemoData: boolean}) {
   // [51] The period the PDF's "notable changes" covers; the rest of the report is the board as it is now.
   const [period, setPeriod] = useState<HistoryPeriod>(DEFAULT_HISTORY_PERIOD);
   /** A file download, not a page: loaded as a whole page so the server answers it once. */
   const reportUrl = `${ROUTES.governanceReport}?${new URLSearchParams({[UI_QUERY.period]: period})}`;
   return (
-    <VStack gap={2}>
-      <Heading level={2} color="secondary">
-        Reports and exports
-      </Heading>
-      <HStack gap={3} vAlign="center" wrap="wrap">
-        <Link href={ROUTES.governanceHistory} size="sm">
+    <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap">
+      <VStack gap={1}>
+        <Heading level={2} color="secondary" style={{fontSize: 'var(--text-heading-3-size)'}}>
+          Reports and exports
+        </Heading>
+        <Link href={ROUTES.governanceHistory} size="sm" weight="bold">
           History: what changed, and who did it
         </Link>
+      </VStack>
+      <HStack gap={2} vAlign="center" wrap="wrap">
         <Selector label="Report period" isLabelHidden options={REPORT_PERIOD_OPTIONS} value={period} onChange={(value) => setPeriod(value as HistoryPeriod)} width={160} size="sm" />
         {/* A plain page load, not a client navigation: the server builds the PDF once and the browser saves it. */}
         <Button
           label="Export PDF"
-          variant="ghost"
+          variant="secondary"
           size="sm"
           // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a file download: a client navigation fetched it twice
           onClick={() => window.location.assign(reportUrl)}
@@ -367,22 +417,33 @@ function Reports({hasDemoData}: {hasDemoData: boolean}) {
             Portfolio CSV is left out while demo data is loaded.
           </Text>
         ) : (
-          <Button label="Portfolio CSV" variant="ghost" size="sm" onClick={() => window.location.assign(ROUTES.governancePortfolio)} />
+          <Button label="Portfolio CSV" variant="secondary" size="sm" onClick={() => window.location.assign(ROUTES.governancePortfolio)} />
         )}
       </HStack>
-    </VStack>
+    </HStack>
   );
 }
 
-/** A row of numbers, each linking to the list behind it, with its words below (never colour alone). */
-function FigureRow({noun, figures}: {noun: string; figures: {label: string; figure: Figure}[]}) {
+/**
+ * A row of numbers (Figma "Portfolio at a glance"), each an underlined link to the list behind it (the link cue at
+ * rest), in its state's colour when it counts something, with its words below (never colour alone).
+ */
+function FigureRow({noun, figures}: {noun: string; figures: {label: string; figure: Figure; colour: string}[]}) {
   return (
     <Grid columns={{minWidth: 120, max: 5}} gap={4}>
-      {figures.map(({label, figure}) => (
+      {figures.map(({label, figure, colour}) => (
         <VStack key={label} gap={0.5}>
-          <Link href={figure.href} weight="bold" size="lg" label={`${figure.count} ${noun}: ${label}`}>
-            {String(figure.count)}
-          </Link>
+          <Text
+            weight="semibold"
+            hasTabularNumbers
+            style={{
+              fontSize: 'var(--text-heading-1-size)',
+              color: figure.count > 0 ? colour : 'var(--color-text-secondary)',
+            }}>
+            <Link href={figure.href} type="inherit" color="inherit" weight="bold" hasUnderline label={`${figure.count} ${noun}: ${label}`}>
+              {String(figure.count)}
+            </Link>
+          </Text>
           <Text type="supporting" color="secondary">
             {label}
           </Text>

@@ -1,19 +1,22 @@
-import {and, eq, isNull} from 'drizzle-orm';
+import {and, eq, isNotNull, isNull} from 'drizzle-orm';
 import {drizzle} from 'drizzle-orm/postgres-js';
 import {migrate} from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
-import {APP_KIND, REMOVED_PERSON_NAME, WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES} from '@/lib/constants';
+import {APP_KIND, LICENCE_TYPE, REMOVED_PERSON_NAME, WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES} from '@/lib/constants';
 import {MIGRATIONS_FOLDER, type AppDatabase} from '@/lib/db/client';
 import {newId} from '@/lib/db/ids';
 import * as schema from '@/lib/db/schema';
 import {createApp, updateApp} from './apps';
+import {approveSnapshot, generateSnapshot} from './cima-report-snapshots';
+import {createRisk} from './cima-risks';
+import {createLegalEntity} from './legal-entities';
 import {removePersonalData} from './personal-data';
 import {createPerson} from './people';
 import {exportWorkspaceStream} from './workspace-export';
 
 /**
- * ADV41 against real Postgres (PGlite runs one transaction at a time). Runs only with ADV41_PG_URL set to a throwaway
+ * ADV41 and [140] against real Postgres (PGlite runs one transaction at a time). Runs only with ADV41_PG_URL set to a throwaway
  * database. A third connection holds the leaver's row (FOR UPDATE) so the removal and an owner change queue on it in
  * a known order: the removal first. Fictional data only.
  */
@@ -85,6 +88,42 @@ describe.skipIf(!URL)('ADV41 real Postgres: removing personal data while someone
       .innerJoin(schema.people, eq(schema.people.id, schema.apps.ownerId))
       .where(and(eq(schema.apps.workspaceId, workspaceId), isNull(schema.apps.archivedAt), eq(schema.people.name, REMOVED_PERSON_NAME)));
     expect({removalOk: removed.ok, ownerChangeOk: changed.ok, activeAppsOwnedByRemovedPerson: owned}).toMatchObject({activeAppsOwnedByRemovedPerson: []});
+  }, 60_000);
+
+  it('[140] an approval and a removal at the same moment: the count the removal records includes every approved snapshot that keeps the name', async () => {
+    const user = async (name: string) => {
+      const id = newId();
+      await db.insert(schema.users).values({id, name, email: `${name.split(' ')[0].toLowerCase()}.${id}@example.test`, passwordHash: 'not-a-password-hash'});
+      return {name, keyId: null, userId: id};
+    };
+    const [casey, riley] = [await user('Casey Contributor'), await user('Riley Reviewer')];
+    const caller = {userId: null, isTenantAdmin: true};
+    const entity = await createLegalEntity(db, workspaceId, {legalName: 'Harbour Trust Ltd', licenceType: LICENCE_TYPE.corporateServices}, ACTOR, null);
+    const dana = await createPerson(db, workspaceId, {name: 'Dana Leaver', email: 'dana@example.test'});
+    await createRisk(db, workspaceId, entity.id, {title: 'Single hosting region', ownerId: dana.id}, casey, caller);
+    const draft = await generateSnapshot(db, workspaceId, entity.id, '', casey, caller);
+
+    // A third connection holds the draft's files, so the approval stops part-way, as a slow one would.
+    const holder = await admin.reserve();
+    await holder`begin`;
+    await holder`select id from cima_report_snapshot_files where snapshot_id = ${draft.id} for update`;
+    const approval = settle(approveSnapshot(connect(), workspaceId, entity.id, draft.id, riley, caller));
+    await waitForLockWaiters(1);
+    const removal = settle(removePersonalData(connect(), workspaceId, dana.id, ACTOR, TODAY));
+    await waitForLockWaiters(2);
+    await holder`commit`;
+    holder.release();
+    const [approved, removed] = await Promise.all([approval, removal]);
+
+    const keptNow = await db
+      .select({id: schema.cimaReportSnapshots.id})
+      .from(schema.cimaReportSnapshots)
+      .where(and(eq(schema.cimaReportSnapshots.workspaceId, workspaceId), isNotNull(schema.cimaReportSnapshots.approvedAt)));
+    expect({approved: approved.ok, recorded: removed.ok ? removed.value.approvedReportSnapshots : removed.error, approvedSnapshotsKept: keptNow.length}).toEqual({
+      approved: true,
+      recorded: 1,
+      approvedSnapshotsKept: 1,
+    });
   }, 60_000);
 
   it('ADV41-8b [55] on real Postgres: peak JS heap while streaming 60,000 audit events stays under the stated budget', async () => {

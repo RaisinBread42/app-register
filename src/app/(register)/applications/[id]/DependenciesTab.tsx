@@ -15,20 +15,24 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
-import type {AppDetail, Dependency, DependencyImport, Repository} from '@/lib/ui/api-client';
-import {isPackageAtRisk, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
+import type {AppDetail, Dependency, DependencyCheck, DependencyImport, Repository} from '@/lib/ui/api-client';
+import {IMPORT_MAX_FILES, importBody} from '@/lib/ui/package-import';
+import {isPackageAtRisk, latestNote, markableAdvisories, notAffectedNotes, packageFileWarnings, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
 import {dependencyToForm, type DependencyFormValues} from '@/lib/ui/forms';
 import type {InboxRow} from '@/lib/ui/notice-inbox';
-import {handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
-import {importDependenciesAction, refreshDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
+import {countingAdvisories, handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
+import {checkDependenciesAction, importDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
 import {CopyFixButton} from '../../_components/CopyFixButton';
 import {FootNote} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
+import {IndirectPackages} from './IndirectPackages';
 import {FormError} from '../../_components/FormError';
 import {CheckPill} from '../../_components/Health';
+import {NotAffectedButton, WithdrawNotAffectedButton} from '../../_components/NotAffected';
 import {useAction} from '../../_components/use-action';
+import {CheckResult} from './CheckResult';
 
 type Props = {
   app: AppDetail;
@@ -53,7 +57,7 @@ const ADVISORIES_SHOWN = 3;
 const PACKAGES_SHOWN = 5;
 
 const IMPORT_LABEL = 'Import package file';
-const PACKAGE_FILE_TYPES = '.json,application/json';
+const PACKAGE_FILE_TYPES = '.json,.yaml,.yml,.lock,application/json,application/yaml';
 
 /**
  * [77] The Dependencies tab, as the mockup shows it: how many packages, from where and how fresh, then the packages with
@@ -64,13 +68,15 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
   const [values, setValues] = useState<DependencyFormValues>(dependencyToForm());
   const [isImporting, setIsImporting] = useState(false);
   const [isShowingAll, setIsShowingAll] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [imported, setImported] = useState<DependencyImport | null>(null);
+  const [checked, setChecked] = useState<DependencyCheck | null>(null);
   const save = useAction();
   const remove = useAction();
   const importFile = useAction();
   const refresh = useAction();
   const confirm = useImperativeAlertDialog();
+  const warnings = packageFileWarnings(app.packageFile);
   const set = (key: keyof DependencyFormValues) => (value: string) => setValues((current) => ({...current, [key]: value}));
   const packages = riskiestPackagesFirst(app.dependencies);
   const shownCount = Math.max(PACKAGES_SHOWN, packages.filter((dependency) => isPackageAtRisk(dependency, rows)).length);
@@ -89,21 +95,29 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
 
   function openImport() {
     importFile.clearError();
-    setFile(null);
+    setFiles([]);
     setIsImporting(true);
   }
 
   function submitImport() {
-    if (!file) {
+    if (files.length === 0) {
       return;
     }
     importFile.run(
-      async () => importDependenciesAction(importKey, app.id, await file.text()),
+      async () => importDependenciesAction(importKey, app.id, importBody(await Promise.all(files.map(async (file) => ({name: file.name, text: await file.text()}))))),
       (result) => {
         setImported(result.summary ?? null);
         setIsImporting(false);
       },
     );
+  }
+
+  /** [131] A new check clears what earlier ones said, so the banner is only ever this check's answer or its error. */
+  function checkNow() {
+    setChecked(null);
+    setImported(null);
+    remove.clearError();
+    refresh.run(() => checkDependenciesAction(app.id), (result) => setChecked(result.check ?? null));
   }
 
   function askToRemove(dependency: Dependency) {
@@ -122,20 +136,30 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
     <VStack gap={0}>
       <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
         <Text size="sm" color="secondary">
-          {app.dependencies.length ? packagesLine(app.dependencies, repository, now) : 'No packages recorded yet'}
+          {app.dependencies.length ? packagesLine(app.dependencies, repository, app.packageFile, now) : 'No packages recorded yet'}
         </Text>
         {!isReadOnly && (
           <HStack gap={2} wrap="wrap">
-            {app.dependencies.length > 0 && (
-              <Button label="Check now" size="sm" variant="ghost" isLoading={refresh.isPending} onClick={() => refresh.run(() => refreshDependenciesAction(app.id))} />
+            {(app.dependencies.length > 0 || repository !== null) && (
+              <Button
+                label="Check now"
+                size="sm"
+                variant="ghost"
+                isLoading={refresh.isPending}
+                onClick={checkNow}
+              />
             )}
             <Button label="Add dependency" size="sm" variant="ghost" onClick={() => open(null)} />
             <Button label={IMPORT_LABEL} size="sm" onClick={openImport} />
           </HStack>
         )}
       </HStack>
-      {(imported || remove.error || refresh.error) && (
+      {(imported || checked || remove.error || refresh.error || warnings.length > 0) && (
         <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
+          {warnings.map((warning) => (
+            <Banner key={warning.title} status="warning" title={warning.title} description={warning.description} collapsible={false} />
+          ))}
+          {checked && <CheckResult check={checked} importLabel={IMPORT_LABEL} onImport={openImport} onDismiss={() => setChecked(null)} />}
           {imported && (
             <Banner
               status="success"
@@ -146,7 +170,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
               onDismiss={() => setImported(null)}
             />
           )}
-          <FormError error={remove.error ?? refresh.error} />
+          <FormError error={refresh.error ?? remove.error} />
         </VStack>
       )}
       <Table
@@ -157,15 +181,15 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         emptyState={
           <EmptyState
             title="No dependencies recorded"
-            description="Import this application's package.json or package-lock.json, or add packages by hand."
+            description="Import this application's package-lock.json, pnpm-lock.yaml or package.json, or add packages by hand."
             isCompact
           />
         }
         columns={[
           {key: 'name', header: 'Package', width: proportional(4, {minWidth: 180}), renderCell: (d: Dependency) => <NameCell dependency={d} />},
           {key: 'currentVersion', header: 'In use', width: column(2)},
-          {key: 'latestVersion', header: 'Latest', width: column(2), renderCell: (d: Dependency) => orDash(d.latestVersion)},
-          {key: 'status', header: 'Status', width: proportional(4, {minWidth: 160}), renderCell: (d: Dependency) => <StatusCell dependency={d} />},
+          {key: 'latestVersion', header: 'Latest', width: column(2), renderCell: (d: Dependency) => <LatestCell dependency={d} />},
+          {key: 'status', header: 'Status', width: proportional(4, {minWidth: 160}), renderCell: (d: Dependency) => <StatusCell appId={app.id} dependency={d} isReadOnly={isReadOnly} />},
           {
             key: 'actions',
             header: '',
@@ -186,6 +210,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
       <VStack paddingInline={5} paddingBlock={4}>
         <FootNote>Latest versions come from the npm registry and advisories from OSV.dev, checked daily and after every change.</FootNote>
       </VStack>
+      <IndirectPackages appId={app.id} summary={app.indirectPackages} now={now} isReadOnly={isReadOnly} />
       <EditDialog
         title={editing ? `Edit ${editing.name}` : 'Add dependency'}
         isOpen={editing !== undefined}
@@ -223,11 +248,13 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         saveLabel="Import">
         <FileInput
           label="Package file"
-          description="package-lock.json gives exact installed versions; package.json works too. Only direct dependencies are imported."
+          description="package-lock.json or pnpm-lock.yaml gives exact installed versions and the indirect packages; a yarn.lock goes with its package.json (choose both); package.json alone works too, for direct dependencies only."
           accept={PACKAGE_FILE_TYPES}
           maxSize={DEPENDENCY_IMPORT_MAX_BYTES}
-          value={file}
-          onChange={(picked) => setFile(Array.isArray(picked) ? (picked[0] ?? null) : picked)}
+          value={files}
+          onChange={(picked) => setFiles(Array.isArray(picked) ? picked : picked ? [picked] : [])}
+          isMultiple
+          maxFiles={IMPORT_MAX_FILES}
           mode="dropzone"
           isRequired
         />
@@ -258,11 +285,49 @@ function NameCell({dependency}: {dependency: Dependency}) {
   );
 }
 
+/** [129] The registry's latest; when the version in use is newer, a note says so, so it never reads as an upgrade target. */
+function LatestCell({dependency}: {dependency: Dependency}) {
+  const note = latestNote(dependency);
+  if (!note) {
+    return orDash(dependency.latestVersion);
+  }
+  return (
+    <VStack gap={0.5}>
+      <Text size="sm">{orDash(dependency.latestVersion)}</Text>
+      <Text type="supporting" color="secondary">
+        {note}
+      </Text>
+    </VStack>
+  );
+}
+
 /**
- * The package's status: the severity of each advisory monitoring found (worst first, linked to OSV and named by its id),
- * a count of the rest and ids recorded by hand; otherwise "Update available", "Up to date", or the status pill and why.
+ * [129] The package's status, then each Not affected record on its advisories: one in force is a neutral "Not affected"
+ * (never a severity colour) with its reason, who and when, and can be withdrawn; one for another version has lapsed.
  */
-function StatusCell({dependency}: {dependency: Dependency}) {
+function StatusCell({appId, dependency, isReadOnly}: {appId: string; dependency: Dependency; isReadOnly: boolean}) {
+  const notes = notAffectedNotes(dependency);
+  return (
+    <VStack gap={1}>
+      <PackageStatus dependency={dependency} />
+      {notes.map(({advisory, record, text}) => (
+        <HStack key={record.id} gap={1} vAlign="center" wrap="wrap">
+          {record.isApplying && <Badge label="Not affected" variant="neutral" />}
+          <Text type="supporting" color="secondary" maxLines={2}>
+            {text}
+          </Text>
+          {record.isApplying && !isReadOnly && <WithdrawNotAffectedButton appId={appId} dependency={dependency} advisory={advisory} />}
+        </HStack>
+      ))}
+    </VStack>
+  );
+}
+
+/**
+ * The package's status: the severity of each advisory that counts (worst first, linked to OSV and named by its id), a
+ * count of the rest and ids recorded by hand; otherwise "Update available", "Up to date", or the status pill and why.
+ */
+function PackageStatus({dependency}: {dependency: Dependency}) {
   const state = packageState(dependency);
   if (state === PACKAGE_STATE.updateAvailable) {
     return <Badge label="Update available" variant="blue" />;
@@ -283,8 +348,9 @@ function StatusCell({dependency}: {dependency: Dependency}) {
       </HStack>
     );
   }
-  const shown = worstAdvisoriesFirst(dependency.advisories).slice(0, ADVISORIES_SHOWN);
-  const hidden = dependency.advisories.length - shown.length;
+  const counting = countingAdvisories(dependency);
+  const shown = worstAdvisoriesFirst(counting).slice(0, ADVISORIES_SHOWN);
+  const hidden = counting.length - shown.length;
   return (
     <HStack gap={1} wrap="wrap">
       {shown.map((advisory) => (
@@ -308,9 +374,13 @@ function StatusCell({dependency}: {dependency: Dependency}) {
   );
 }
 
-/** A package at risk copies its own fix instructions (#119); editing and removing stay quiet beside it. */
+/**
+ * A package at risk copies its own fix instructions (#119); [129] one with an advisory monitoring found offers "Not
+ * affected…"; editing and removing stay quiet beside them.
+ */
 function RowActions({app, dependency, rows, isReadOnly, onEdit, onRemove}: {app: AppDetail; dependency: Dependency; rows: InboxRow[]; isReadOnly: boolean; onEdit: () => void; onRemove: () => void}) {
   const fixRows = packageFixRows(rows, dependency.name);
+  const markable = markableAdvisories(dependency);
   return (
     <HStack gap={1} hAlign="end" vAlign="center">
       {fixRows.length > 0 && (
@@ -322,6 +392,7 @@ function RowActions({app, dependency, rows, isReadOnly, onEdit, onRemove}: {app:
           markdown={() => fixInstructions({app, rows: fixRows, dependencies: app.dependencies})}
         />
       )}
+      {!isReadOnly && markable.length > 0 && <NotAffectedButton appId={app.id} dependency={dependency} advisories={markable} />}
       {!isReadOnly && <Button label="Edit" variant="ghost" size="sm" onClick={onEdit} />}
       {!isReadOnly && <Button label="Remove" variant="ghost" size="sm" onClick={onRemove} />}
     </HStack>

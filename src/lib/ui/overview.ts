@@ -69,7 +69,7 @@ export function isDeadlineAhead(app: Pick<App, 'contract' | 'noticeDeadline'>, t
   return app.contract ? !app.contract.isDeadlinePassed : app.noticeDeadline >= today;
 }
 
-/** [77] The hero's left panel is in the error colours when something in the queue is critical or a deadline in it has passed. */
+/** [77] The hero's count is in the error colour when something in the queue is critical or a deadline in it has passed. */
 export function isHeroLoud(queue: InboxRow[], today: string): boolean {
   return queue.some((row) => row.notice.severity === NOTICE_SEVERITY.critical || deadlineTag(row.notice, today)?.tone === COMING_UP_TONE.passed);
 }
@@ -80,7 +80,7 @@ export function isHeroLoud(queue: InboxRow[], today: string): boolean {
  */
 export function heroFoot(queue: InboxRow[], handledThisWeek: number): string {
   const inReview = queue.filter((row) => row.match.status === MATCH_STATUS.reviewing).length;
-  return ['Most severe first.', inReview ? `${inReview} in review.` : '', `${handledThisWeek} handled this week.`].filter(Boolean).join(' ');
+  return ['Most severe first', inReview ? `${inReview} in review` : '', `${handledThisWeek} handled this week`].filter(Boolean).join(' · ');
 }
 
 export type DateRowData = {appId: string; appName: string; date: string; kind: DateKind; isOverdue: boolean; isDecided: boolean; isAutoRenew: boolean};
@@ -137,6 +137,11 @@ export function upcomingDates(apps: App[], today: string, days = OVERVIEW_DATES_
     ];
   });
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.appName.localeCompare(b.appName) || a.kind.localeCompare(b.kind));
+}
+
+/** What a coming date is, in words: "notice deadline", "renewal, auto-renews" or "renewal". */
+export function dateKindWords(row: DateRowData): string {
+  return row.kind === DATE_KIND.notice ? 'notice deadline' : row.isAutoRenew ? 'renewal, auto-renews' : 'renewal';
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'});

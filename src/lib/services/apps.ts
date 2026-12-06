@@ -26,6 +26,8 @@ import {appDependencies, appEnvironments, appHosting, appIcons, appNoticeMatches
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {activeAppsIn} from './app-scope';
 import {listDependencies, type DependencyView} from './dependencies';
+import {getPackageFile, type PackageFileView} from './package-files';
+import {countedIndirectPackages, indirectReadingsByApp, indirectSummary, type IndirectSummary} from './indirect-packages';
 import {loadDependencies, type DependencyRecord} from './dependency-advisories';
 import {enteredNoticesByApp} from './entered-notices';
 import {isUniqueViolation, NotFoundError, ValidationError} from './errors';
@@ -46,6 +48,7 @@ import {syncAppNoticesSafely} from './notices';
 import {recordDriftBeforeEdit} from './score-history';
 import {assertActivePeople} from './people';
 import {getScoringVersion} from './scoring-settings';
+import {assertRoomForApps} from './plans';
 import {assertNoDemoData} from './workspaces';
 import {optionalDate, optionalHttpsUrl, optionalText, optionalWebUrl} from './validation';
 import {NO_ICON, type IconFacts} from './app-icons';
@@ -104,6 +107,10 @@ export type AppView = Omit<ValidAppInput, 'ownerId' | 'backupOwnerId'> & IconFac
 export type AppDetailView = AppView & {
   alerts: NoticeAlertView[];
   dependencies: DependencyView[];
+  /** [130] The indirect runtime packages a lockfile gave: when, how many, how many at risk, and every one with an advisory. */
+  indirectPackages: IndirectSummary;
+  /** [132] The package file the dependencies were last read from, when, and what that read left aside; null before any. */
+  packageFile: PackageFileView | null;
   hosting: HostingView[];
   /** [34] Every contract version and every decision, newest first. */
   contractHistory: ContractVersionView[];
@@ -128,6 +135,8 @@ export async function createApp(
 
   await withNameCheck(() =>
     db.transaction(async (tx) => {
+      // [83] First: it holds the workspace row, so two adds cannot both take the free plan's last place.
+      await assertRoomForApps(tx, workspaceId);
       await assertNoDemoData(tx, workspaceId);
       await assertActivePeople(tx, workspaceId, assignedPeople(values));
       await tx.insert(apps).values({id, workspaceId, ...values});
@@ -212,6 +221,8 @@ async function factsByApp(
 ): Promise<Map<string, HealthFacts>> {
   const appIds = rows.map((row) => row.app.id);
   const dependencies = await dependenciesByApp(db, workspaceId, appIds);
+  const indirect = await countedIndirectPackages(db, workspaceId, appIds);
+  const indirectReadings = await indirectReadingsByApp(db, workspaceId, appIds);
   const hosting = await hostingByApp(db, workspaceId, appIds);
   const environments = await environmentsByApp(db, workspaceId, appIds);
   const entered = await enteredNoticesByApp(db, workspaceId, appIds);
@@ -220,6 +231,8 @@ async function factsByApp(
       row.app.id,
       {
         dependencies: dependencies.get(row.app.id) ?? [],
+        indirect: indirect.get(row.app.id) ?? [],
+        indirectReadings: indirectReadings.get(row.app.id),
         hosting: hosting.get(row.app.id) ?? [],
         today,
         app: {criticality: row.app.criticality as AppCriticality | null, environments: environments.get(row.app.id) ?? []},
@@ -353,11 +366,15 @@ export async function getApp(
   const contract = (await contractSummaries(db, workspaceId, [id])).get(id) ?? null;
   const history = await contractHistory(db, workspaceId, id);
   const entered = (await enteredNoticesByApp(db, workspaceId, [id])).get(id) ?? [];
-  const facts: HealthFacts = {dependencies, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
+  const indirect = (await countedIndirectPackages(db, workspaceId, [id])).get(id) ?? [];
+  const indirectReadings = (await indirectReadingsByApp(db, workspaceId, [id])).get(id);
+  const facts: HealthFacts = {dependencies, indirect, indirectReadings, hosting, today, app, entered, deadline: deadlineFacts(contract, new Date())};
   return {
     ...toAppView(row, facts, await getScoringVersion(db, workspaceId), contract),
     alerts: await listAlertsForApp(db, workspaceId, id),
     dependencies,
+    indirectPackages: await indirectSummary(db, workspaceId, id),
+    packageFile: await getPackageFile(db, workspaceId, id),
     hosting,
     contractHistory: history.versions,
     contractDecisions: history.decisions,
@@ -499,6 +516,8 @@ export async function unarchiveApp(
         if (!current?.archivedAt) {
           return;
         }
+        // [83] Coming back is one more active app: decided from the row locked above, never from a read before.
+        await assertRoomForApps(tx, workspaceId);
         // [52] Owner must be active; refuse before restore. Inactive backup is cleared (same lock).
         await assertActivePeople(tx, workspaceId, [current.ownerId]);
         let backupOwnerId = current.backupOwnerId;

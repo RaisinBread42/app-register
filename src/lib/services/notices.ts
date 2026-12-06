@@ -17,8 +17,10 @@ import {
   NOTICE_SEVERITIES,
   NOTICE_SEVERITY,
   NOTICE_SOURCE,
+  NOT_AFFECTED_CLOSING_NOTE,
   NOTICE_STATE,
   NOTICE_STATES,
+  INDIRECT_VERSIONS_SEPARATOR,
   NOTICE_SUMMARY_MAX_LENGTH,
   NOTICE_TITLE_MAX_LENGTH,
   SCORE_CAUSE,
@@ -37,14 +39,16 @@ import {appDependencies, appHosting, appNoticeMatches, apps, notices, people, ty
 import {findRuntime, findService} from '@/lib/hosting-catalog';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {extractSummary} from '@/lib/notice-summary';
+import {timeLeft} from '@/lib/source-read';
 import {advisoryUrl} from './advisories';
 import {activeAppsIn} from './app-scope';
 import {areNoticeSummariesEnabled} from './notice-summary-settings';
 import {contractSummaries, deadlineSeverity, type ContractSummary} from './contracts';
 import {recordScoreChangeSafely} from './score-history';
-import {loadDependencies, type DependencyRecord} from './dependency-advisories';
+import {affectingAdvisories, findAdvisory, foundAdvisoryIds, loadDependencies, type DependencyRecord, type NotAffectedRecord} from './dependency-advisories';
 import {errorCode, NotFoundError, ValidationError} from './errors';
 import {loadHosting, type HostingRecord} from './hosting-incidents';
+import {countedIndirectPackages, indirectMarks, indirectVersionsOf, isCountedAdvisory, isIndirectMatch, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {SYSTEM_ACTOR} from './actor';
 import {effectiveStatus, recordMatchEvent, reopenBySource} from './notice-actions';
 
@@ -177,7 +181,8 @@ function deadlineNotices(app: {id: string; name: string}, contract: ContractSumm
 function dependencyNotices(app: {name: string}, dependency: DependencyRecord): DerivedNotice[] {
   const component = dependency.name;
   const version = dependency.currentVersion;
-  const found = dependency.advisories.map((advisory) => ({
+  // [129] An advisory a person marked Not affected for the version in use makes no notice: its match closes, as an upgrade would close it.
+  const found = affectingAdvisories(dependency).map((advisory) => ({
     dedupeKey: key(NOTICE_SOURCE.osv, advisory.id),
     category: NOTICE_CATEGORY.security,
     severity: advisory.severity,
@@ -198,7 +203,7 @@ function dependencyNotices(app: {name: string}, dependency: DependencyRecord): D
       confidence: MATCH_CONFIDENCE.high,
     },
   }));
-  const foundIds = new Set(dependency.advisories.flatMap((advisory) => [advisory.id, ...advisory.aliases]).map((id) => id.toUpperCase()));
+  const foundIds = foundAdvisoryIds(dependency);
   const byHand = dependency.vulnerabilities
     .filter((id) => !foundIds.has(id.toUpperCase()))
     .map((id) => ({
@@ -310,6 +315,58 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
 }
 
 /**
+ * [130] The notices of an app's indirect packages: one per counted advisory (Critical, High or unrated; Moderate and Low
+ * ones count nowhere, nor does one marked Not affected) and package name, under the same dedupe key as a direct package's, so an advisory is one notice whatever brings it
+ * in. The match names the direct packages that bring it in and the version that fixes it, or says OSV lists none, and
+ * the fix is to update those, or to mark the advisory Not affected. A notice a direct package already derives for the
+ * same component is left to it: counted once, as direct.
+ */
+export function indirectNotices(app: {name: string}, packages: IndirectPackageRecord[], derived: DerivedNotice[]): DerivedNotice[] {
+  const taken = new Set(derived.map((notice) => key(notice.dedupeKey, notice.match.component)));
+  const byNoticeAndName = new Map<string, {advisory: IndirectAdvisory; name: string; versions: string[]; via: string[]; fixes: string[]}>();
+  for (const row of packages) {
+    for (const advisory of row.advisories.filter(isCountedAdvisory)) {
+      const id = key(key(NOTICE_SOURCE.osv, advisory.id), row.name);
+      const group = byNoticeAndName.get(id) ?? {advisory, name: row.name, versions: [], via: [], fixes: []};
+      group.versions.push(row.version);
+      group.via.push(...row.via.filter((name) => !group.via.includes(name)));
+      if (advisory.fixedVersion) group.fixes.push(advisory.fixedVersion);
+      byNoticeAndName.set(id, group);
+    }
+  }
+  return [...byNoticeAndName.entries()]
+    .filter(([id]) => !taken.has(id))
+    .map(([, {advisory, name, versions, via, fixes}]) => {
+      const through = via.length ? via.join(', ') : 'another package';
+      const fix = fixes.length ? `It needs ${name} ${fixes.join(' or ')} or later` : `OSV lists no fixed version of ${name} yet`;
+      return {
+        dedupeKey: key(NOTICE_SOURCE.osv, advisory.id),
+        category: NOTICE_CATEGORY.security,
+        severity: advisory.severity,
+        title: titleOf(advisory.summary, advisory.id),
+        summary: cut(clean(`${advisory.id}${advisory.aliases.length ? ` (also ${advisory.aliases.join(', ')})` : ''}: ${advisory.summary}`), NOTICE_SUMMARY_MAX_LENGTH),
+        source: NOTICE_SOURCE.osv,
+        sourceName: SOURCE_NAME.osv,
+        sourceUrl: advisoryUrl(advisory.id),
+        externalId: advisory.id,
+        origin: NOTICE_ORIGIN.external,
+        publishedAt: null,
+        dueOn: null,
+        match: {
+          component: name,
+          version: versions.join(INDIRECT_VERSIONS_SEPARATOR),
+          region: null,
+          matchReason: `${app.name} uses ${name} ${versions.join(INDIRECT_VERSIONS_SEPARATOR)} as an indirect package, brought in by ${through}, which OSV lists as affected by ${advisory.id}. ${fix}: update ${through} to a version that brings in a fixed one, or mark the advisory Not affected.`,
+          confidence: MATCH_CONFIDENCE.high,
+        },
+      };
+    });
+}
+
+/** [85] A match a sync closed because the app no longer has what it matched (an archived app's are not counted). */
+export type ResolvedMatch = {noticeId: string; component: string};
+
+/**
  * Brings one app's notices in line with what is stored about it: new notices and
  * matches are added, existing ones updated (last seen, severity, wording), and matches
  * the app no longer has are marked resolved. An archived app has nothing left, so all
@@ -318,7 +375,7 @@ function incidentNotices(app: {name: string}, row: HostingRecord): DerivedNotice
  *
  * Syncs in one workspace run one at a time (a transaction-level advisory lock): notices
  * are shared between apps, so two at once could deadlock or both miss the last open match.
- * Runs in its own (sub)transaction, so a failure rolls back only the sync.
+ * Runs in its own (sub)transaction, so a failure rolls back only the sync. Answers the matches it resolved ([85]).
  */
 export async function syncAppNotices(
   db: AppDatabase,
@@ -326,26 +383,29 @@ export async function syncAppNotices(
   appId: string,
   now = new Date(),
   today = todayIso(),
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<ResolvedMatch[]> {
+  return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`notices:${workspaceId}`}))`);
     const [app] = await tx
       .select({id: apps.id, name: apps.name, archivedAt: apps.archivedAt})
       .from(apps)
       .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
     if (!app) {
-      return;
+      return [];
     }
-    const derived = app.archivedAt
+    const dependencies = app.archivedAt ? [] : await loadDependencies(tx, and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)));
+    const direct = app.archivedAt
       ? []
       : noticesForApp(
           app,
-          await loadDependencies(tx, and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId))),
+          dependencies,
           await loadHosting(tx, and(eq(appHosting.workspaceId, workspaceId), eq(appHosting.appId, appId))),
           today,
           (await contractSummaries(tx, workspaceId, [appId], now)).get(appId) ?? null,
           now,
         );
+    const indirect = app.archivedAt ? [] : indirectNotices(app, (await countedIndirectPackages(tx, workspaceId, [appId])).get(appId) ?? [], direct);
+    const derived = [...direct, ...indirect];
     // Handled matches the source had stopped reporting: if they come back, they reopen.
     const handledAndResolved = await tx
       .select()
@@ -396,23 +456,96 @@ export async function syncAppNotices(
           ),
         ),
       )
-      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
+      .returning({id: appNoticeMatches.id, noticeId: appNoticeMatches.noticeId, component: appNoticeMatches.component, version: appNoticeMatches.version, matchReason: appNoticeMatches.matchReason, severity: sql<string>`(select ${notices.severity} from ${notices} where ${notices.id} = ${appNoticeMatches.noticeId})`});
     // An archived app's notices close because of the archiving (its own event), not because a source stopped.
+    const closed = app.archivedAt || resolved.length === 0 ? [] : await tx.select().from(notices).where(inArray(notices.id, resolved.map((row) => row.noticeId)));
+    const indirectNow = closed.length === 0 ? null : await indirectState(tx, workspaceId, appId, resolved.map((row) => row.component));
     for (const row of app.archivedAt ? [] : resolved) {
-      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: null, toValue: row.severity, snoozedUntil: null, note: row.matchReason, now};
+      const notice = closed.find((candidate) => candidate.id === row.noticeId);
+      // [129] Why it closed, not why it opened; a notice other than a package's keeps its reason as before.
+      const why = notice ? closingReason(app.name, row, notice, dependencies, indirectNow) : null;
+      const event = {action: AUDIT_ACTION.noticeResolved, actor: SYSTEM_ACTOR, fromValue: why?.notAffectedId ?? null, toValue: row.severity, snoozedUntil: null, note: why?.note ?? row.matchReason, now};
       await recordMatchEvent(tx, workspaceId, {id: row.id, appId, noticeId: row.noticeId}, event);
     }
     await markResolvedUpstream(tx, workspaceId, [...new Set(resolved.map((row) => row.noticeId))], now);
+    return app.archivedAt ? [] : resolved.map(({noticeId, component}) => ({noticeId, component}));
   });
 }
 
 /**
- * The sync as a follow-up to a write or a check: a failure is logged (by name only) and
- * never fails the write or the check that triggered it; the next sync tries again.
+ * [129] Why a sync closed an app's match on a package's advisory, for its history: the package is gone, a person marked the
+ * advisory Not affected for the version in use (the mark is named by its id, `notAffectedId`, and who made it is read
+ * from the mark when the history is read, so personal-data removal holds; the reason's words are never copied), or the
+ * version in use is one the source does not list. That last is said only when the source answered for the version in use
+ * (checked, no check error); otherwise the version is "not yet checked". Null for any other notice, which keeps the
+ * reason it matched on.
  */
-export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<void> {
+function closingReason(
+  appName: string,
+  {component, version}: {component: string; version: string | null},
+  notice: {category: string; source: string; sourceName: string; externalId: string | null},
+  dependencies: DependencyRecord[],
+  indirect: IndirectState | null,
+): {note: string; notAffectedId: string | null} | null {
+  if (notice.category !== NOTICE_CATEGORY.security) {
+    return null;
+  }
+  const dependency = dependencies.find((row) => row.name.toLowerCase() === component.toLowerCase());
+  const indirectVersions = indirect?.versions.get(component.toLowerCase());
+  // [130] A name can be both a direct package and an indirect one at another version: the match's version says which.
+  if (!dependency || isIndirectMatch(version, dependency.currentVersion, indirectVersions)) {
+    return indirectClosingReason(appName, component, notice.externalId, indirect);
+  }
+  const record = notice.externalId ? findAdvisory(dependency, notice.externalId)?.notAffected : null;
+  if (record?.isApplying) {
+    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${record.decidedAt.toISOString().slice(0, 10)}`, notAffectedId: record.id};
+  }
+  if (notice.source === NOTICE_SOURCE.manual) {
+    return {note: `${appName}'s ${component} ${dependency.currentVersion} no longer lists ${notice.externalId}`, notAffectedId: null};
+  }
+  const isAnswered = dependency.checkedAt !== null && dependency.checkError === null;
+  const answer = isAnswered ? `which ${notice.sourceName} does not list as affected` : `not yet checked by ${notice.sourceName}`;
+  // [130] The version it matched is neither in use now, and the name is an indirect package too: say what each is now.
+  const alsoIndirect = indirectVersions !== undefined && version !== dependency.currentVersion ? `, and ${component} ${indirectVersions} as an indirect package` : '';
+  return {note: `${appName} now uses ${component} ${dependency.currentVersion}, ${answer}${alsoIndirect}`, notAffectedId: null};
+}
+
+/** [130] The app's indirect packages as a closing note needs them: the Not affected records in force, and the versions installed by name. */
+type IndirectState = {marks: NotAffectedRecord[]; versions: Map<string, string>};
+
+async function indirectState(tx: AppDatabase, workspaceId: string, appId: string, components: string[]): Promise<IndirectState> {
+  const marks = (await indirectMarks(tx, workspaceId, [appId])).map(({record}) => record);
+  return {marks, versions: await indirectVersionsOf(tx, workspaceId, appId, components)};
+}
+
+/**
+ * [130] Why a sync closed a match on a package that is not a direct dependency: gone, marked Not affected (AC8) on a
+ * version still installed, or now at another version.
+ */
+function indirectClosingReason(appName: string, component: string, advisoryId: string | null, indirect: IndirectState | null): {note: string; notAffectedId: string | null} {
+  const versions = indirect?.versions.get(component.toLowerCase());
+  if (!indirect || !versions) {
+    return {note: `${appName} no longer uses ${component}`, notAffectedId: null};
+  }
+  const installed = versions.split(INDIRECT_VERSIONS_SEPARATOR);
+  const mark = indirect.marks.find(
+    (record) => record.packageName.toLowerCase() === component.toLowerCase() && installed.includes(record.version) && record.advisoryId.toUpperCase() === advisoryId?.toUpperCase(),
+  );
+  if (mark) {
+    return {note: `${NOT_AFFECTED_CLOSING_NOTE} on ${mark.decidedAt.toISOString().slice(0, 10)}`, notAffectedId: mark.id};
+  }
+  return {note: `${appName} now uses ${component} ${versions} as an indirect package`, notAffectedId: null};
+}
+
+/**
+ * The sync as a follow-up to a write or a check: a failure is logged (by name only) and
+ * never fails the write or the check that triggered it; the next sync tries again. [131] It answers the matches it
+ * closed, or null when it failed, so a caller that reports on it (Check now) can say the notices were not updated.
+ */
+export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string, appId: string, cause: ScoreCause | null, now = new Date()): Promise<ResolvedMatch[] | null> {
+  let resolved: ResolvedMatch[] | null = null;
   try {
-    await syncAppNotices(db, workspaceId, appId, now);
+    resolved = await syncAppNotices(db, workspaceId, appId, now);
   } catch (error) {
     console.error('Notice sync failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
@@ -421,16 +554,31 @@ export async function syncAppNoticesSafely(db: AppDatabase, workspaceId: string,
   if (cause !== null) {
     await recordScoreChangeSafely(db, workspaceId, appId, cause, now);
   }
+  return resolved;
 }
 
-/** Syncs every active app in the workspace (the daily job), one app at a time; one bad app never stops the rest. */
-export async function syncWorkspaceNotices(db: AppDatabase, workspaceId: string, now = new Date(), today = todayIso()): Promise<number> {
+/**
+ * Syncs every active app in the workspace (the daily job), one app at a time; one bad app never stops the rest. `apps`
+ * counts the apps synced. [110] No app is started after the daily job call's `deadline`: `notRead` counts those, and
+ * the next call syncs the workspace again.
+ */
+export async function syncWorkspaceNotices(
+  db: AppDatabase,
+  workspaceId: string,
+  now = new Date(),
+  today = todayIso(),
+  deadline?: Date,
+): Promise<{apps: number; notRead: number}> {
   const rows = await db.select({id: apps.id}).from(apps).where(activeAppsIn(workspaceId));
-  let synced = 0;
-  for (const row of rows) {
+  const synced = {apps: 0, notRead: 0};
+  for (const [index, row] of rows.entries()) {
+    if (timeLeft(deadline) === 0) {
+      synced.notRead = rows.length - index;
+      break;
+    }
     try {
       await syncAppNotices(db, workspaceId, row.id, now, today);
-      synced += 1;
+      synced.apps += 1;
     } catch (error) {
       console.error('Notice sync failed for an app', {name: (error as Error | undefined)?.name, code: errorCode(error)});
     }

@@ -80,6 +80,7 @@ const app = (extra: Partial<AppDetail> = {}): AppDetail =>
     contract: null,
     contractHistory: [],
     contractDecisions: [],
+    indirectPackages: {readAt: null, count: 0, atRisk: 0, notChecked: 0, failed: 0, withAdvisories: []},
     alerts: [],
     dependencies: [
       dependency('xlsx', {currentVersion: '0.20.3', latestVersion: '0.18.5', status: HEALTH_STATUS.critical, advisories: [{id: 'GHSA-4r6h', aliases: [], severity: ADVISORY_SEVERITY.critical, summary: 'Prototype pollution', url: 'https://osv.dev/vulnerability/GHSA-4r6h'}]}),
@@ -183,14 +184,14 @@ describe('[77] one primary action in every state', () => {
   });
 });
 
-describe('[77] the hero and Needs attention', () => {
+describe('[77][119] the hero and its open notices', () => {
   it('leads with the count, what to fix first, and how much is checked and when', async () => {
     const text = textOf(await render({notices: [notice(NOTICE_SEVERITY.critical), notice(NOTICE_SEVERITY.medium)]}));
     expect(text).toContain('1 critical of 2 open notices');
     expect(text).toContain('Fix xlsx first');
     expect(text).toContain('8 of 8 items checked · checked 4 min ago');
     expect(text).toContain('In-house · Bookings · owner Avery Fictional · checked 4 min ago');
-    expect(text).toContain('Needs attention · 2');
+    expect(text).toContain('Open notices 2');
   });
 
   it('offers fix instructions for all and for each notice a code change fixes, named by what they copy (#119)', async () => {
@@ -220,12 +221,12 @@ describe('[77] the hero and Needs attention', () => {
   it('notices that could not be loaded: says so, with no count and nothing to copy', async () => {
     const text = textOf(await render({notices: null}));
     expect(text).toContain('Notices could not be loaded');
-    expect(text).not.toContain('Needs attention ·');
+    expect(text, 'no count beside the heading').not.toMatch(/Open notices \d/);
     expect(text).not.toContain('Copy fix instructions for all');
   });
 });
 
-describe('[77] identity, About and the score', () => {
+describe('[77][119] identity, Business context and the score', () => {
   it('Edit details and Archive (in "More actions") show only for an active app; an archived one offers Unarchive', async () => {
     const active = await render({notices: []});
     expect(textOf(active)).toContain('Edit details');
@@ -237,7 +238,7 @@ describe('[77] identity, About and the score', () => {
     expect(textOf(archived)).toContain('Unarchive');
   });
 
-  it('About shows label-above-value pairs, with "None: built in-house" as the contract of an in-house app', async () => {
+  it('Business context shows label-above-value pairs, with "None: built in-house" as the contract of an in-house app', async () => {
     const text = textOf(await render({notices: []}));
     for (const pair of ['Owner Avery Fictional', 'Backup owner Blake Fictional', 'Criticality High', 'Environments Production, staging', 'Runs on Vercel Hosting', 'Code git.example.test/acme/harbour-bookings', 'Contract None: built in-house']) {
       expect(text).toContain(pair);
@@ -247,7 +248,7 @@ describe('[77] identity, About and the score', () => {
   it('the score card: "48 / 100", its word, what lowers it, and "How the score works" closed until asked', async () => {
     const html = await render({notices: []});
     expect(textOf(html)).toContain('48 / 100');
-    expect(textOf(html)).toContain('What lowers it xlsx: critical advisory −40');
+    expect(textOf(html)).toContain('Contributing findings xlsx: critical advisory −40');
     expect(html).toMatch(/aria-expanded="false"[^>]*>[\s\S]{0,200}How the score works/);
     expect(textOf(html)).not.toContain('Starting score');
   });
@@ -268,6 +269,50 @@ describe('[77] the tabs', () => {
     const html = await render({notices: []});
     // Each tab draws its label twice (once hidden, to hold the width of the bold selected label).
     const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
-    expect(tabs).toEqual(['Dependencies Dependencies 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Activity Activity']);
+    expect(tabs).toEqual(['Dependencies · 1 at risk Dependencies · 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Deploys Deploys', 'Activity Activity']);
+  });
+});
+
+describe('[130] the Indirect section of the Dependencies tab', () => {
+  const advisory = (id: string, severity: AppDetail['dependencies'][number]['advisories'][number]['severity'], fixedVersion: string | null) => ({id, aliases: [], severity, summary: `Advisory ${id}`, url: `https://osv.dev/vulnerability/${id}`, fixedVersion});
+  const indirect = (name: string, version: string, via: string[], advisories: ReturnType<typeof advisory>[], viaCount = via.length) => ({
+    id: `i-${name}`,
+    name,
+    version,
+    via,
+    viaCount,
+    advisories,
+    checkedAt: CHECKED,
+    checkError: null,
+    isAtRisk: advisories.some((found) => found.severity === ADVISORY_SEVERITY.critical || found.severity === ADVISORY_SEVERITY.high),
+  });
+  const withIndirect = app({
+    indirectPackages: {
+      readAt: '2026-11-28T12:00:00.000Z',
+      count: 312,
+      atRisk: 1,
+      notChecked: 0,
+      failed: 0,
+      withAdvisories: [
+        indirect('body-parser', '1.20.3', ['express', 'next'], [advisory('GHSA-bdyp-2222-bbbb', ADVISORY_SEVERITY.high, '1.20.4')], 4),
+        indirect('ms', '2.0.0', ['express'], [advisory('GHSA-msms-3333-cccc', ADVISORY_SEVERITY.medium, null)]),
+      ],
+    },
+  });
+
+  it('AC6: the header gives the count read; packages at risk come first with version, advisories and "via"; the rest are behind "Show all N indirect packages"; the tab counts the indirect one at risk', async () => {
+    const html = await render({app: withIndirect, notices: []});
+    const text = textOf(html);
+    expect(text).toContain('Indirect packages 312 indirect packages read from the lockfile · read 2 days ago · 1 at risk');
+    expect(text).toMatch(/body-parser via express, next and 2 more 1\.20\.3 High fixed in 1\.20\.4[\s\S]*ms via express 2\.0\.0 Medium no fixed version listed/);
+    expect(text).toContain('Show all 312 indirect packages');
+    const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
+    expect(tabs[0], 'xlsx (direct) and body-parser (indirect, High)').toBe('Dependencies · 2 at risk Dependencies · 2 at risk');
+  });
+
+  it('AC12: with no lockfile read (a package.json, or a v1 lockfile refused), the section shows the gap, never "none"', async () => {
+    const text = textOf(await render({notices: []}));
+    expect(text).toContain('Indirect packages Indirect packages need a lockfile: package-lock.json (npm 7 or later), pnpm-lock.yaml or yarn.lock');
+    expect(text).not.toContain('Show all 0');
   });
 });

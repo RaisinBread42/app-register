@@ -1,4 +1,4 @@
-import {BOUGHT_APP_KINDS, SETUP_ITEM, type SetupItemKey} from '@/lib/constants';
+import {BOUGHT_APP_KINDS, NO_CODE_APP_KINDS, SETUP_ITEM, type SetupItemKey} from '@/lib/constants';
 import type {AppDetail} from './api-client';
 import {checkTimes} from './register-view';
 
@@ -14,12 +14,14 @@ export type SetupItem = {key: SetupItemKey; isDone: boolean};
 
 export function setupChecklist(app: Pick<AppDetail, 'kind' | 'vendor' | 'renewalDate' | 'noticeDeadline' | 'hosting' | 'dependencies' | 'repositoryUrl'>): SetupItem[] {
   const isBought = BOUGHT_APP_KINDS.includes(app.kind);
+  // [96] Infrastructure and physical assets are not software: there is no code to add.
+  const hasCode = !isBought && !NO_CODE_APP_KINDS.includes(app.kind);
   // A source answered for it (a complete dependency check, or a clean hosting check); a date typed by hand is not a check.
   const times = checkTimes(app);
   return [
     ...(isBought ? [{key: SETUP_ITEM.supplier, isDone: Boolean(app.vendor && (app.renewalDate || app.noticeDeadline))}] : []),
     {key: SETUP_ITEM.hosting, isDone: app.hosting.length > 0},
-    ...(isBought ? [] : [{key: SETUP_ITEM.code, isDone: app.dependencies.length > 0 || Boolean(app.repositoryUrl)}]),
+    ...(hasCode ? [{key: SETUP_ITEM.code, isDone: app.dependencies.length > 0 || Boolean(app.repositoryUrl)}] : []),
     {key: SETUP_ITEM.firstCheck, isDone: times.dependencies !== null || times.hosting !== null},
   ];
 }
