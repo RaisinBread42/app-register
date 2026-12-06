@@ -1,10 +1,21 @@
-import {CENTS_PER_UNIT, END_OF_SUPPORT_SOURCE} from '@/lib/constants';
+import {APP_FORM_SECTION, CENTS_PER_UNIT, END_OF_SUPPORT_SOURCE, type AppFormSection} from '@/lib/constants';
 import type {App, AppInput, Dependency, DependencyInput, Hosting, HostingInput} from './api-client';
 
 /**
  * Form values as the inputs hold them (text, or a number for cost), and the
  * plain mapping to and from the API's request shapes. Validation stays in the API.
  */
+
+/**
+ * [119] The edit form's sections in order: each heading's anchor and title. The form and the server-rendered "On this
+ * page" beside it both read this, so it lives in a plain module: a server component cannot read a value exported from a
+ * 'use client' file (it gets a client reference, not the array).
+ */
+export const APP_FORM_SECTIONS: readonly {id: AppFormSection; title: string}[] = [
+  {id: APP_FORM_SECTION.identity, title: 'Identity and ownership'},
+  {id: APP_FORM_SECTION.licence, title: 'Licence and dates'},
+  {id: APP_FORM_SECTION.runtime, title: 'Runtime'},
+];
 
 export type AppFormValues = {
   name: string;
