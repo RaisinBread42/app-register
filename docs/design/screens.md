@@ -49,6 +49,13 @@ Built from Figma 04 (30:2696 dark, 30:2833 light) and 05 (30:2970 dark, 30:3133 
 - **Tabs** in one card: "Dependencies · 1 at risk" (the at-risk count in the label), "Hosting · 1", Licences, Relationships, People with access, Activity. The Dependencies tab is flush: its meta line and actions, the packages table, the source footnote, then the Source repository panel.
 - **Edit application:** the page title "Edit {name}" with one line on what changing a date does; the form in a card (Identity and ownership, Licence and dates, Runtime; "Save changes" is the one primary, then Cancel); beside it (below it on phones) "On this page": a link to each section, then "Before changing contract dates" (the notice deadline is not the renewal date; work it out on the Licences tab; a new deadline reschedules its reminders).
 
+## Entry screens, in detail
+
+Built to their Figma frames in [123] (Setup 30:2438 / 30:2469, Create a workspace 30:3814 / 30:3832, Sign in 30:5476 / 30:5496, Page not found 30:5442 / 30:5459).
+
+- **Setup, Sign in, Create a workspace** (outside the shell): on the page background, centred, one 420 wide column: the brand tile and "App Register", then one card with the title, a one-line subtitle in supporting text, the form with large (36px) fields, and the one primary button across the card. Setup ends with its quiet "This page works once" note; Create a workspace with the "Back to the register" link. The Cognito sign-in and the no-workspace states use the same card.
+- **Page not found** (inside the shell): the page header "Page not found" with why, then one card with "Nothing here" and "Back to applications" as the one primary.
+
 ## Figma frames
 
 The look of every screen is in the Figma file `RcXNz6ovdKsPabDUqUkXk1`, section "Recommended redesign" (30:2437); ignore the "Current ·" frames. Figma wins for the look; this page and [redesign-handoff.md](redesign-handoff.md) win for intent and scope. [115] built the theme (light and dark) and the shell; each screen body is restyled to its frame from [116] on. Where a screen has only one mode in Figma, the other follows from the theme.

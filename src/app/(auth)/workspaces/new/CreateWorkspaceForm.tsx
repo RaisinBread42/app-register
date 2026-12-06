@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
+import {ENTRY_CONTROL_SIZE} from '@/lib/ui/forms';
 import {WORKSPACE_NAME_MAX_LENGTH} from '@/lib/constants';
 import type {ActionResult} from '@/lib/ui/action-result';
 import {FormError} from '../../../(register)/_components/FormError';
@@ -36,9 +37,9 @@ export function CreateWorkspaceForm({
         onEnter={submit}
         description={`For example the client's company name. At most ${WORKSPACE_NAME_MAX_LENGTH} characters.`}
         isRequired
-        size="lg"
+        size={ENTRY_CONTROL_SIZE}
       />
-      <Button label="Create" variant={isPrimary ? 'primary' : 'secondary'} size="lg" isLoading={action.isPending} isDisabled={name.trim() === ''} onClick={submit} />
+      <Button label="Create" variant={isPrimary ? 'primary' : 'secondary'} size={ENTRY_CONTROL_SIZE} isLoading={action.isPending} isDisabled={name.trim() === ''} onClick={submit} />
       {children}
     </VStack>
   );
