@@ -158,6 +158,10 @@ const REQUIRED_ACTION: Record<string, EntityAction | null> = {
   'POST /api/cima/entities/{id}/exercises/{exerciseId}/result': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/arrangements/{arrangementId}/exit-tasks': ENTITY_ACTION.record,
   'POST /api/cima/entities/{id}/exit-tasks/{taskId}/complete': ENTITY_ACTION.record,
+  // [106] Reports: a contributor generates a snapshot, a reviewer approves it, anyone with a role asks for a download link.
+  'POST /api/cima/entities/{id}/report-snapshots': ENTITY_ACTION.record,
+  'POST /api/cima/entities/{id}/report-snapshots/{snapshotId}/approve': ENTITY_ACTION.approve,
+  'POST /api/cima/entities/{id}/report-links': ENTITY_ACTION.read,
 };
 
 type Holder = 'owner' | 'contributor' | 'reviewer' | 'auditor';

@@ -1,0 +1,435 @@
+import {and, eq} from 'drizzle-orm';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  API_HEADER,
+  APP_CRITICALITY,
+  APP_KIND,
+  ARRANGEMENT_GAP,
+  AUDIT_ACTION,
+  AUDIT_SUBJECT,
+  CIMA_REPORT_KIND,
+  CIMA_REPORT_KINDS,
+  CONTROL_STATUS,
+  DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_ROLE,
+  FINDING_GAP,
+  FINDING_SEVERITY,
+  LICENCE_TYPE,
+  MATERIALITY,
+  MEMBER_ROLE,
+  PACK_KEY,
+  REDACTED,
+  REMOVED_PERSON_NAME,
+  REPORT_BUNDLE_FILE,
+  REPORT_COLUMN,
+  REPORT_EXPORT_RATE_LIMIT,
+  REPORT_FORMAT,
+  REPORT_MANIFEST_COLUMNS,
+  REPORT_STATUS,
+  SCAN_STATUS,
+} from '@/lib/constants';
+import {callApi} from '@/lib/api/test/client';
+import {todayIn} from '@/lib/contract-dates';
+import {parseCsv, unescapeFormula} from '@/lib/csv';
+import {auditEvents, cimaReportDownloadLinks, evidenceVersions, findings} from '@/lib/db/schema';
+import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {sha256Hex} from '@/lib/hash';
+import {addDaysIso} from '@/lib/notice-alerts';
+import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {createApiKey} from '@/lib/services/api-keys';
+import {createPerson} from '@/lib/services/people';
+import {removePersonalData} from '@/lib/services/personal-data';
+import {signIn} from '@/lib/services/sessions';
+import {addUser, createFirstAdmin} from '@/lib/services/users';
+import {ARRANGEMENT_GAP_LABEL} from '@/lib/ui/cima-providers';
+import {FINDING_GAP_LABEL} from '@/lib/ui/cima-evidence';
+import {INSPECTION_AID_LABEL, REPORT_DEFINITION} from '@/lib/ui/cima-reports';
+import {CONTROL_STATUS_LABEL} from '@/lib/ui/cima';
+import {readStoredZip} from '@/lib/zip';
+
+let t: TestDb;
+
+vi.mock('@/lib/db/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/db/client')>()),
+  getDb: () => t.db,
+}));
+vi.mock('next/cache', () => ({revalidatePath: vi.fn()}));
+vi.mock('next/headers', () => ({cookies: async () => ({get: () => undefined, set: vi.fn(), delete: vi.fn()})}));
+
+/** [106] CIMA reports, snapshots and the inspection bundle through the routes (PGlite), checked against the OpenAPI spec. Fictional names and example.test addresses only. */
+
+const SETUP = 'the-old-shared-ui-password';
+const PASSWORD = 'a long enough password';
+const REVIEW_NOTE = 'Checked every clause against the April 2023 PDFs.';
+const VERDICTS = /compliant|certified|CIMA-approved/i;
+const RESTORE_NOTES = Buffer.from('Restore of the client portal finished in 3 hours on the standby site.\n');
+
+type Who = 'owner' | 'contributor' | 'reviewer' | 'auditor' | 'outsider';
+type Link = {format: string; kind?: string; snapshotId?: string; isRedacted?: boolean};
+
+const rowsOf = (csv: string) => parseCsv(csv).map((cells) => cells.map(unescapeFormula));
+
+describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
+  let tokens: Record<Who, string>;
+  let workspaceA: string;
+  let keyA: string;
+  let entity: string;
+  let otherEntity: string;
+  let today: string;
+  let findingId: string;
+  let crmAsset: string;
+  let evidenceId: string;
+
+  const base = (id = entity) => `/api/cima/entities/${id}`;
+  const as = (who: Who, method: string, url: string, body?: unknown) => callApi(tokens[who], method, url, {body});
+  const generate = async (who: Who = 'contributor') => {
+    const call = await as(who, 'POST', `${base()}/report-snapshots`);
+    expect(call.status, JSON.stringify(call.body)).toBe(201);
+    return call.body.snapshot;
+  };
+  const link = (who: Who, body: Link) => as(who, 'POST', `${base()}/report-links`, body);
+  const download = async (who: Who, body: Link) => {
+    const made = await link(who, body);
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const call = await as(who, 'GET', made.body.link.url);
+    expect(call.status, String(call.body)).toBe(200);
+    return call;
+  };
+  const csvOf = async (kind: string, extra: Partial<Link> = {}) => rowsOf(String((await download('auditor', {format: REPORT_FORMAT.csv, kind, ...extra})).body));
+  const bundle = async (extra: Partial<Link> = {}) => readStoredZip((await download('auditor', {format: REPORT_FORMAT.zip, ...extra})).body as Buffer);
+  const preview = async (kind: string, query = '') => (await as('auditor', 'GET', `${base()}/reports/${kind}${query}`)).body;
+  const coverValue = (report: {cover: {label: string; value: string}[]}, label: string) => report.cover.find((line) => line.label === label)?.value;
+
+  beforeEach(async () => {
+    t = await createTestDb();
+    today = todayIn(DEFAULT_ENTITY_TIME_ZONE, new Date());
+    const {workspaceId, userId: adminId} = await createFirstAdmin(t.db, {setupPassword: SETUP, name: 'Morgan Admin', email: 'morgan@example.test', password: PASSWORD}, SETUP);
+    workspaceA = workspaceId;
+    const member = (name: string, email: string) => addUser(t.db, workspaceId, {name, email, password: PASSWORD, role: MEMBER_ROLE.member}, SYSTEM_ACTOR);
+    const ids = {
+      contributor: await member('Casey Contributor', 'casey@example.test'),
+      reviewer: await member('Riley Reviewer', 'riley@example.test'),
+      auditor: await member('Ada Auditor', 'ada@example.test'),
+    };
+    await member('Owen Outsider', 'owen@example.test');
+    const token = async (email: string) => (await signIn(t.db, {email, password: PASSWORD})).token;
+    tokens = {
+      owner: await token('morgan@example.test'),
+      contributor: await token('casey@example.test'),
+      reviewer: await token('riley@example.test'),
+      auditor: await token('ada@example.test'),
+      outsider: await token('owen@example.test'),
+    };
+    keyA = (await createApiKey(t.db, workspaceId, 'Harbour scripts')).key;
+    entity = (await as('owner', 'POST', '/api/cima/entities', {legalName: 'Harbour Trust Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: adminId})).body.entity.id;
+    otherEntity = (await as('owner', 'POST', '/api/cima/entities', {legalName: 'Lagoon Funds Ltd', licenceType: LICENCE_TYPE.corporateServices, complianceOwnerUserId: adminId})).body.entity.id;
+    for (const [userId, role] of [
+      [ids.contributor, ENTITY_ROLE.contributor],
+      [ids.reviewer, ENTITY_ROLE.independentReviewer],
+      [ids.auditor, ENTITY_ROLE.readOnlyAuditor],
+    ] as const) {
+      expect((await as('owner', 'POST', `${base()}/roles`, {userId, role})).status).toBe(201);
+    }
+
+    // The active pack: every obligation applicable, none evidenced yet.
+    const packId = (await as('owner', 'POST', `${base()}/packs`, {packKey: PACK_KEY.cimaCyber2023})).body.pack.id;
+    expect((await as('owner', 'POST', `${base()}/packs/${packId}/review`, {note: REVIEW_NOTE})).status).toBe(200);
+    expect((await as('owner', 'POST', `${base()}/packs/${packId}/publish`, {markObligationsApplicable: true})).status).toBe(200);
+
+    // Two apps on the entity, one archived since; a provider with an open and a terminated arrangement.
+    const ownerId = (await createPerson(t.db, workspaceId, {name: 'Priya Natarajan', email: 'priya@example.test'})).id;
+    for (const name of ['Harbour CRM', 'Old Fax Gateway']) {
+      const appId = (await as('owner', 'POST', '/api/apps', {name, kind: APP_KIND.saas, ownerId, criticality: APP_CRITICALITY.critical})).body.app.id;
+      const asset = await as('contributor', 'POST', `${base()}/assets`, {appId, businessFunction: 'Client onboarding and KYC files'});
+      expect(asset.status, JSON.stringify(asset.body)).toBe(201);
+      if (name === 'Harbour CRM') {
+        crmAsset = asset.body.asset.id;
+      }
+      if (name === 'Old Fax Gateway') {
+        expect((await as('owner', 'POST', `/api/apps/${appId}/archive`)).status).toBe(200);
+      }
+    }
+    const northwind = (await as('contributor', 'POST', `${base()}/providers`, {legalName: 'Northwind Cloud Ltd', services: 'Hosting'})).body.provider.id;
+    for (const service of ['Cloud hosting of the client portal', 'Fax relay']) {
+      const arrangement = (await as('contributor', 'POST', `${base()}/providers/${northwind}/arrangements`, {service, materiality: MATERIALITY.material, materialityRationale: 'Client data', ownerId})).body.arrangement;
+      if (service === 'Fax relay') {
+        expect((await as('contributor', 'POST', `${base()}/arrangements/${arrangement.id}/terminate`, {terminatedOn: today, exitEvidence: 'Exit memo', dataReturnEvidence: 'Return letter'})).status).toBe(200);
+      }
+    }
+    expect((await as('contributor', 'POST', `${base()}/risks`, {title: 'Single hosting region'})).status).toBe(201);
+    // A finding past its due date: an overdue task.
+    findingId = (await as('contributor', 'POST', `${base()}/findings`, {title: 'Restore took longer than the RTO', severity: FINDING_SEVERITY.high, source: 'Internal audit', dueOn: today})).body.finding.id;
+    await t.db.update(findings).set({dueOn: addDaysIso(today, -10), createdAt: new Date(Date.now() - 20 * 86_400_000)}).where(eq(findings.id, findingId));
+    // An evidence file, clean, for the bundle's attachments.
+    const evidence = await as('contributor', 'POST', `${base()}/evidence`, {
+      title: 'Standby site restore notes',
+      collectedOn: today,
+      expiresOn: addDaysIso(today, 365),
+      assetIds: [crmAsset],
+      file: {name: 'restore-notes.txt', contentBase64: RESTORE_NOTES.toString('base64')},
+    });
+    expect(evidence.status, JSON.stringify(evidence.body)).toBe(201);
+    evidenceId = evidence.body.evidence.id;
+    await t.db.update(evidenceVersions).set({scanStatus: SCAN_STATUS.clean}).where(eq(evidenceVersions.evidenceId, evidenceId));
+    // Another entity's record, which no report of Harbour may carry.
+    expect((await as('owner', 'POST', `${base(otherEntity)}/providers`, {legalName: 'Contoso Lagoon Hosting', services: 'Hosting'})).status).toBe(201);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('AC1, T12: the seeded entity exports all nine reports, as a snapshot and in the bundle, each as PDF and CSV', async () => {
+    const summaries = (await as('auditor', 'GET', `${base()}/reports`)).body;
+    expect(summaries.reports.map((report: {kind: string}) => report.kind)).toEqual(CIMA_REPORT_KINDS);
+    expect(summaries.reports.map((report: {title: string}) => report.title)).toEqual([
+      'Outsourcing and critical provider register',
+      'Asset inventory',
+      'Risk register',
+      'Contract obligations and renewal schedule',
+      'Control assessment and gaps',
+      'Board oversight pack',
+      'Audit findings and remediation',
+      'Continuity and testing',
+      'Incident chronology and notification history',
+    ]);
+    const snapshot = await generate();
+    expect(snapshot).toMatchObject({status: REPORT_STATUS.draft, generatedByName: 'Casey Contributor', asOf: today});
+    expect(snapshot.files.map((file: {kind: string}) => file.kind)).toEqual(CIMA_REPORT_KINDS);
+
+    const names = (await bundle({snapshotId: snapshot.id})).map((entry) => entry.name);
+    CIMA_REPORT_KINDS.forEach((kind, index) => {
+      const stem = `${REPORT_BUNDLE_FILE.reports}/${String(index + 1).padStart(2, '0')}-${kind}`;
+      expect(names).toEqual(expect.arrayContaining([`${stem}.pdf`, `${stem}.csv`]));
+    });
+    const pdf = await download('auditor', {format: REPORT_FORMAT.pdf, kind: CIMA_REPORT_KIND.risks, snapshotId: snapshot.id});
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('AC2: each report carries the legal entity, as-of date, pack version, scope, owner, approval status, source clauses, exclusions, unresolved gaps and evidence references, labelled an inspection aid', async () => {
+    for (const kind of CIMA_REPORT_KINDS) {
+      const {report, status} = await preview(kind);
+      expect(status).toBe(REPORT_STATUS.draft);
+      expect(Object.fromEntries(report.cover.map((line: {label: string; value: string}) => [line.label, line.value]))).toMatchObject({
+        'Legal entity': 'Harbour Trust Ltd',
+        Report: REPORT_DEFINITION[kind as keyof typeof REPORT_DEFINITION].title,
+        'As of': today,
+        'Control pack': expect.stringMatching(/version 1$/),
+        Scope: REPORT_DEFINITION[kind as keyof typeof REPORT_DEFINITION].scope,
+        Owner: 'Morgan Admin',
+        'Approval status': 'Draft: not approved',
+        'This document': INSPECTION_AID_LABEL,
+      });
+      expect(report.sections.map((section: {title: string}) => section.title)).toEqual(['Register', 'Unresolved gaps', 'Evidence references', 'Source clauses', 'Exclusions']);
+      expect(JSON.stringify(report)).not.toMatch(VERDICTS);
+    }
+    // The clauses come from the active pack, by the report's feature; the controls report cites each control's own clause.
+    const clauses = (await preview(CIMA_REPORT_KIND.controls)).report.sections[3].blocks[0].lines;
+    expect(clauses.length).toBeGreaterThan(0);
+    expect((await preview(CIMA_REPORT_KIND.assets)).report.sections[4].blocks[0].lines).toContain('Archived applications are left out.');
+    // The evidence reference: its id, version, state and SHA-256; its title is the detail.
+    const assets = await csvOf(CIMA_REPORT_KIND.assets);
+    const crm = assets.find((row) => row[0] === crmAsset)!;
+    expect(crm[assets[0].indexOf(REPORT_COLUMN.evidence)]).toBe(`${evidenceId} v1 (current) SHA-256 ${sha256Hex(RESTORE_NOTES)}`);
+    expect(crm[assets[0].indexOf(REPORT_COLUMN.evidenceDetail)]).toBe('Standby site restore notes');
+    expect((await preview(CIMA_REPORT_KIND.assets)).report.sections[2].blocks[0].table.rows).toEqual([['Harbour CRM', expect.stringContaining(evidenceId), 'Standby site restore notes']]);
+  });
+
+  it('T12: CSV row counts match the filtered register: open arrangements only, archived apps left out, every risk and finding', async () => {
+    const providers = (await as('auditor', 'GET', `${base()}/providers`)).body.providers;
+    const openArrangements = providers.flatMap((provider: {arrangements: {status: string; terminatedOn: string | null}[]}) => provider.arrangements).filter((arrangement: {terminatedOn: string | null}) => !arrangement.terminatedOn);
+    const assets = (await as('auditor', 'GET', `${base()}/assets`)).body.assets.filter((asset: {app: {archivedAt: string | null}}) => asset.app.archivedAt === null);
+    const risks = (await as('auditor', 'GET', `${base()}/risks`)).body.risks;
+    const findingRows = (await as('auditor', 'GET', `${base()}/findings`)).body.findings;
+    const expected: Record<string, number> = {
+      [CIMA_REPORT_KIND.providers]: openArrangements.length,
+      [CIMA_REPORT_KIND.assets]: assets.length,
+      [CIMA_REPORT_KIND.risks]: risks.length,
+      [CIMA_REPORT_KIND.findings]: findingRows.length,
+    };
+    expect(expected).toEqual({providers: 1, assets: 1, risks: 1, findings: 1});
+    const summaries = (await as('auditor', 'GET', `${base()}/reports`)).body.reports;
+    for (const [kind, count] of Object.entries(expected)) {
+      const rows = await csvOf(kind);
+      expect(rows.length - 1, kind).toBe(count);
+      expect(summaries.find((summary: {kind: string}) => summary.kind === kind).rowCount).toBe(count);
+    }
+    expect((await csvOf(CIMA_REPORT_KIND.assets)).flat()).not.toContain('Old Fax Gateway');
+    expect((await csvOf(CIMA_REPORT_KIND.providers)).flat()).not.toContain('Fax relay');
+  });
+
+  it('T12, AC4: the ZIP manifest lists every file with its SHA-256, size and record ids, every hash verifies, and it holds no secret and no other entity’s records', async () => {
+    const snapshot = await generate();
+    const entries = await bundle({snapshotId: snapshot.id});
+    const manifest = entries.find((entry) => entry.name === REPORT_BUNDLE_FILE.manifest);
+    const [header, ...lines] = rowsOf(String(manifest?.content));
+    expect(header).toEqual([...REPORT_MANIFEST_COLUMNS]);
+    const listed = new Map(lines.map(([file, sha256, size, records, recordIds]) => [file, {sha256, size, records, recordIds}]));
+    expect(listed.size).toBe(entries.length - 1);
+    for (const entry of entries.filter((item) => item.name !== REPORT_BUNDLE_FILE.manifest)) {
+      const bytes = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content);
+      expect(listed.get(entry.name), entry.name).toMatchObject({sha256: sha256Hex(bytes), size: String(bytes.length)});
+    }
+    // Each report's record ids are its CSV's, and its CSV is the snapshot's frozen one.
+    const risks = listed.get(`${REPORT_BUNDLE_FILE.reports}/03-risks.csv`);
+    expect(risks?.sha256).toBe(snapshot.files.find((file: {kind: string}) => file.kind === CIMA_REPORT_KIND.risks).csvSha256);
+    const riskIds = (await as('auditor', 'GET', `${base()}/risks`)).body.risks.map((risk: {id: string}) => risk.id);
+    expect(risks?.recordIds).toBe(riskIds.join(' '));
+    // The clean evidence file is attached, under its id.
+    const attachment = entries.find((entry) => entry.name.startsWith(`${REPORT_BUNDLE_FILE.attachments}/`));
+    expect(attachment?.name).toMatch(/-v1-restore-notes\.txt$/);
+    expect(Buffer.from(attachment!.content as Buffer).equals(RESTORE_NOTES)).toBe(true);
+    // No token hash, no key, no other entity's provider.
+    const everything = entries.map((entry) => Buffer.from(entry.content as Buffer).toString('latin1')).join('\n');
+    const hashes = (await t.db.select({tokenHash: cimaReportDownloadLinks.tokenHash}).from(cimaReportDownloadLinks)).map((row) => row.tokenHash);
+    expect(hashes.length).toBeGreaterThan(0);
+    for (const secret of [...hashes, keyA, 'Contoso Lagoon Hosting', 'Lagoon Funds Ltd']) {
+      expect(everything).not.toContain(secret);
+    }
+  });
+
+  it('T12, AC4: a report made before an edit stays unchanged; the current state is exported separately; an approved snapshot never changes', async () => {
+    const snapshot = await generate();
+    const frozen = await csvOf(CIMA_REPORT_KIND.risks, {snapshotId: snapshot.id});
+    expect((await as('contributor', 'POST', `${base()}/risks`, {title: 'Key person dependency'})).status).toBe(201);
+    expect(await csvOf(CIMA_REPORT_KIND.risks, {snapshotId: snapshot.id})).toEqual(frozen);
+    expect(await csvOf(CIMA_REPORT_KIND.risks)).toHaveLength(frozen.length + 1);
+
+    expect((await as('reviewer', 'POST', `${base()}/report-snapshots/${snapshot.id}/approve`)).status).toBe(200);
+    const approved = (await as('auditor', 'GET', `${base()}/report-snapshots`)).body.snapshots[0];
+    const pdf = approved.files.find((file: {kind: string}) => file.kind === CIMA_REPORT_KIND.risks);
+    expect(pdf.pdfSha256).toMatch(/^[0-9a-f]{64}$/);
+    const first = (await download('auditor', {format: REPORT_FORMAT.pdf, kind: CIMA_REPORT_KIND.risks, snapshotId: snapshot.id})).body as Buffer;
+    expect(sha256Hex(first)).toBe(pdf.pdfSha256);
+    // The database refuses any change to it, its files or a delete.
+    await expect(t.client.query(`update cima_report_snapshots set as_of = '2020-01-01' where id = '${snapshot.id}'`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`update cima_report_snapshot_files set row_count = 0 where snapshot_id = '${snapshot.id}'`)).rejects.toThrow(/never changed/);
+    await expect(t.client.query(`delete from cima_report_snapshots where id = '${snapshot.id}'`)).rejects.toThrow(/never changed/);
+  });
+
+  it('T12: an unapproved report says Draft; only someone other than its generator approves it, signed in, once', async () => {
+    const snapshot = await generate('owner');
+    expect(coverValue((await preview(CIMA_REPORT_KIND.risks, `?snapshot=${snapshot.id}`)).report, 'Approval status')).toBe('Draft: not approved');
+    const approve = (who: Who | 'key') => callApi(who === 'key' ? keyA : tokens[who], 'POST', `${base()}/report-snapshots/${snapshot.id}/approve`);
+    const own = await approve('owner');
+    expect(own.status).toBe(403);
+    expect(own.body.error).toMatch(/someone else must approve it/);
+    expect((await approve('key')).status).toBe(403);
+    expect((await approve('contributor')).status).toBe(403);
+    expect((await approve('reviewer')).status).toBe(200);
+    expect((await approve('reviewer')).status).toBe(400);
+    const approved = await preview(CIMA_REPORT_KIND.risks, `?snapshot=${snapshot.id}`);
+    expect(approved.status).toBe(REPORT_STATUS.approved);
+    expect(coverValue(approved.report, 'Approval status')).toMatch(/^Approved by Riley Reviewer on \d{4}-\d{2}-\d{2}$/);
+    // The current state is never approved.
+    expect(coverValue((await preview(CIMA_REPORT_KIND.risks)).report, 'Approval status')).toBe('Draft: not approved');
+    expect((await t.db.select().from(auditEvents).where(eq(auditEvents.subjectId, snapshot.id))).map((event) => event.action).sort()).toEqual(
+      [AUDIT_ACTION.reportSnapshotApproved, AUDIT_ACTION.reportSnapshotGenerated].sort(),
+    );
+  });
+
+  it('security: removing a person’s data renames them on their draft snapshots; an approved snapshot is a frozen record', async () => {
+    const approved = await generate('contributor');
+    expect((await callApi(tokens.reviewer, 'POST', `${base()}/report-snapshots/${approved.id}/approve`)).status).toBe(200);
+    const draft = await generate('contributor');
+    const person = await createPerson(t.db, workspaceA, {name: 'Casey Contributor', email: 'casey@example.test'});
+    await removePersonalData(t.db, workspaceA, person.id, SYSTEM_ACTOR);
+    const listed = (await callApi(tokens.owner, 'GET', `${base()}/report-snapshots`)).body.snapshots as {id: string; generatedByName: string}[];
+    expect(listed.find((snapshot) => snapshot.id === draft.id)?.generatedByName).toBe(REMOVED_PERSON_NAME);
+    expect(coverValue((await preview(CIMA_REPORT_KIND.risks, `?snapshot=${draft.id}`)).report, 'Generated')).not.toContain('Casey');
+    expect(listed.find((snapshot) => snapshot.id === approved.id)?.generatedByName).toBe('Casey Contributor');
+  });
+
+  it('T12: missing evidence and overdue tasks appear as unresolved gaps', async () => {
+    const controls = await csvOf(CIMA_REPORT_KIND.controls);
+    const gapsAt = controls[0].indexOf(REPORT_COLUMN.gaps);
+    expect(controls.slice(1).some((row) => row[gapsAt].includes(CONTROL_STATUS_LABEL[CONTROL_STATUS.missingEvidence]))).toBe(true);
+    const findingRows = await csvOf(CIMA_REPORT_KIND.findings);
+    expect(findingRows[1][0]).toBe(findingId);
+    expect(findingRows[1][findingRows[0].indexOf(REPORT_COLUMN.gaps)]).toContain(FINDING_GAP_LABEL[FINDING_GAP.overdue]);
+    const gaps = (await preview(CIMA_REPORT_KIND.findings)).report.sections[1].blocks[0].table.rows;
+    expect(gaps).toEqual([['Restore took longer than the RTO', expect.stringContaining(FINDING_GAP_LABEL[FINDING_GAP.overdue])]]);
+    // A provider's unknown facts are gaps too, never a pass.
+    const providers = await csvOf(CIMA_REPORT_KIND.providers);
+    expect(providers[1][providers[0].indexOf(REPORT_COLUMN.gaps)]).toContain(ARRANGEMENT_GAP_LABEL[ARRANGEMENT_GAP.contractMissing]);
+  });
+
+  it('T12: a redacted export leaves out sensitive values and attachments', async () => {
+    const snapshot = await generate();
+    const redacted = await csvOf(CIMA_REPORT_KIND.assets, {snapshotId: snapshot.id, isRedacted: true});
+    const plain = await csvOf(CIMA_REPORT_KIND.assets, {snapshotId: snapshot.id});
+    expect(plain.flat()).toEqual(expect.arrayContaining(['Client onboarding and KYC files', 'Priya Natarajan']));
+    expect(redacted.flat()).not.toEqual(expect.arrayContaining(['Client onboarding and KYC files']));
+    expect(redacted.flat()).not.toContain('Priya Natarajan');
+    expect(redacted[1]).toContain(REDACTED);
+    expect(redacted[1][0]).toBe(plain[1][0]);
+    const entries = await bundle({snapshotId: snapshot.id, isRedacted: true});
+    expect(entries.some((entry) => entry.name.startsWith(`${REPORT_BUNDLE_FILE.attachments}/`))).toBe(false);
+    const everything = entries.map((entry) => Buffer.from(entry.content as Buffer).toString('latin1')).join('\n');
+    for (const sensitive of ['Priya Natarajan', 'Morgan Admin', 'Casey Contributor', 'Client onboarding and KYC files', 'Standby site restore notes', 'Restore took longer']) {
+      expect(everything).not.toContain(sensitive);
+    }
+    const cover = (await preview(CIMA_REPORT_KIND.assets, `?snapshot=${snapshot.id}&redacted=true`)).report;
+    expect(coverValue(cover, 'Owner')).toBe(REDACTED);
+  });
+
+  it('T12, S02: an unauthorised user is refused: no role reads nothing, an auditor or a key cannot generate, and a link works only for who asked', async () => {
+    for (const url of [`${base()}/reports`, `${base()}/reports/${CIMA_REPORT_KIND.risks}`, `${base()}/report-snapshots`]) {
+      expect((await as('outsider', 'GET', url)).status).toBe(404);
+    }
+    expect((await link('outsider', {format: REPORT_FORMAT.zip})).status).toBe(404);
+    expect((await as('auditor', 'POST', `${base()}/report-snapshots`)).status).toBe(403);
+    const byKey = await callApi(keyA, 'POST', `${base()}/report-snapshots`);
+    expect(byKey.status).toBe(403);
+    expect(byKey.body.error).toMatch(/signed in/);
+    const made = (await link('auditor', {format: REPORT_FORMAT.csv, kind: CIMA_REPORT_KIND.risks})).body.link;
+    expect((await as('contributor', 'GET', made.url)).status).toBe(404);
+    expect((await as('auditor', 'GET', made.url)).status).toBe(200);
+  });
+
+  it('AC4: a download link is short-lived and works once; each export is an audit event naming the file and its SHA-256', async () => {
+    const made = (await link('auditor', {format: REPORT_FORMAT.csv, kind: CIMA_REPORT_KIND.providers})).body.link;
+    expect(new Date(made.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+    const first = await as('auditor', 'GET', made.url);
+    expect(first.headers.get(API_HEADER.contentDisposition)).toBe(`attachment; filename="${made.fileName}"`);
+    expect(first.headers.get(API_HEADER.contentTypeOptions)).toBe('nosniff');
+    expect((await as('auditor', 'GET', made.url)).status).toBe(404);
+    const [event] = await t.db.select().from(auditEvents).where(and(eq(auditEvents.action, AUDIT_ACTION.reportExported), eq(auditEvents.subjectId, entity)));
+    // The file's bytes start with the byte order mark, which reading the answer as text drops.
+    expect(event).toMatchObject({subjectKind: AUDIT_SUBJECT.legalEntity, note: made.fileName, toValue: sha256Hex(Buffer.from(`\uFEFF${String(first.body)}`))});
+    // An expired link is refused.
+    const late = (await link('auditor', {format: REPORT_FORMAT.zip})).body.link;
+    await t.db.update(cimaReportDownloadLinks).set({expiresAt: new Date(Date.now() - 1000)});
+    expect((await as('auditor', 'GET', late.url)).status).toBe(404);
+  });
+
+  it('AC4: download links are rate-limited per person, counted before the request is checked', async () => {
+    for (let index = 0; index < REPORT_EXPORT_RATE_LIMIT; index++) {
+      expect((await link('reviewer', {format: 'docx'})).status).toBe(400);
+    }
+    const refused = await link('reviewer', {format: REPORT_FORMAT.zip});
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get(API_HEADER.retryAfter)).toMatch(/^\d+$/);
+    expect((await link('auditor', {format: REPORT_FORMAT.zip})).status).toBe(200);
+  });
+
+  it('edge: an entity with nothing recorded says so in every report, never a pass, and names the missing pack as a gap', async () => {
+    const empty = await preview(CIMA_REPORT_KIND.risks, '');
+    expect(empty.rowCount).toBe(1);
+    const lagoon = (await callApi(tokens.owner, 'GET', `${base(otherEntity)}/reports/${CIMA_REPORT_KIND.risks}`)).body;
+    expect(lagoon.rowCount).toBe(0);
+    expect(coverValue(lagoon.report, 'Control pack')).toBe('No active control pack: a gap');
+    expect(lagoon.report.sections[0].blocks[0]).toMatchObject({table: {rows: []}, empty: expect.stringMatching(/not that nothing is needed/)});
+    expect(lagoon.report.sections[3].blocks[0].empty).toMatch(/No clause is cited/);
+  });
+
+  it('edge: a bundle or a report is asked for in the right shape; a snapshot of another entity is not found', async () => {
+    expect((await link('auditor', {format: REPORT_FORMAT.zip, kind: CIMA_REPORT_KIND.risks})).status).toBe(400);
+    expect((await link('auditor', {format: REPORT_FORMAT.pdf})).status).toBe(400);
+    expect((await link('auditor', {format: REPORT_FORMAT.pdf, kind: 'payroll'})).status).toBe(404);
+    const snapshot = await generate();
+    const elsewhere = await callApi(tokens.owner, 'POST', `${base(otherEntity)}/report-links`, {body: {format: REPORT_FORMAT.zip, snapshotId: snapshot.id}});
+    expect(elsewhere.status).toBe(404);
+    expect((await callApi(tokens.owner, 'GET', `${base(otherEntity)}/reports/${CIMA_REPORT_KIND.risks}?snapshot=${snapshot.id}`)).status).toBe(404);
+  });
+});

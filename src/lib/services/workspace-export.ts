@@ -12,8 +12,8 @@ import {actorColumns, type Actor} from './actor';
  * [41] Everything the workspace holds, as a ZIP of CSV files (spec §9: user-visible export): one file per table, every
  * row of this workspace, every column under its database name. Secrets never leave: password, key and session token
  * hashes are left out, and so are sessions, AI agent connection requests ([59]), stored Idempotency-Keys and [95] evidence
- * download links (operational, not the workspace's data; approving and disconnecting an agent, and each download, are in
- * the audit trail). [95] Evidence files are withheld too (WITHHELD_COLUMNS).
+ * and [106] report download links (operational, not the workspace's data; approving and disconnecting an agent, and each
+ * download, are in the audit trail). [95] Evidence files and [106] report snapshot bytes are withheld too (WITHHELD_COLUMNS).
  * Users come from their memberships of this workspace. Cells are escaped against spreadsheet formulas, like every
  * CSV export here.
  */
@@ -135,14 +135,20 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.securityTasks,
   schema.securityTaskEvidence,
   schema.securityResults,
+  // [106] Report snapshots: who generated and approved each, the compliance owners it names, and each report's row count
+  // and SHA-256 checksums (the frozen CSV and PDF bytes are withheld: WITHHELD_COLUMNS).
+  schema.cimaReportSnapshots,
+  schema.cimaReportSnapshotOwners,
+  schema.cimaReportSnapshotFiles,
 ];
 
 /**
  * [95] Evidence files never leave in an export: one may still wait for its malware scan or be quarantined, a clean one
  * is downloaded from the vault (a short-lived link, an audit event), and at up to 4 MB each they would swell the ZIP,
- * which is built in memory. Its name, size and checksum are exported.
+ * which is built in memory. Its name, size and checksum are exported. [106] So are a report snapshot's frozen CSV and PDF
+ * bytes: they are downloaded from the Reports tab (a short-lived link, an audit event); their SHA-256 checksums go out.
  */
-const WITHHELD_COLUMNS = new Set<unknown>([schema.evidenceVersions.bytes]);
+const WITHHELD_COLUMNS = new Set<unknown>([schema.evidenceVersions.bytes, schema.cimaReportSnapshotFiles.csv, schema.cimaReportSnapshotFiles.pdf]);
 
 /** Columns that are secrets: never exported. */
 const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
@@ -199,6 +205,8 @@ const readme = (exportedAt: Date) =>
     'Evidence files are not in it either: evidence_versions lists every version with its name, size, SHA-256 checksum',
     'and malware scan result; download each from the evidence vault. Evidence download links are left out: each',
     'download is in the audit trail.',
+    'Report snapshots list each report with its row count and SHA-256 checksums; download the reports from the Reports',
+    'tab of the legal entity. Report download links are left out: each export is in the audit trail.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 

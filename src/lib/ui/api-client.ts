@@ -151,6 +151,8 @@ import {
   type ObligationStatus,
   type RenewalType,
 } from '@/lib/constants';
+import {REPORT_DOWNLOAD_PARAM, type CimaReportKind, type ReportFormat, type ReportStatus} from '@/lib/constants';
+import type {GovernanceReport} from '@/lib/ui/governance-report';
 
 /**
  * The one way the UI talks to the JSON API: server side only, over HTTP, with the
@@ -1139,6 +1141,25 @@ export type ExitTask = {
 /** [104] An app or provider no plan covers; `isUnknown`: its criticality or materiality was never recorded. */
 export type UncoveredRef = PersonRef & {isUnknown: boolean};
 export type ContinuityRegister = {plans: ContinuityPlan[]; exitTasks: ExitTask[]; uncoveredApps: UncoveredRef[]; uncoveredProviders: UncoveredRef[]};
+
+/** [106] The nine inspection reports of the current state, with their record and gap counts. */
+export type ReportSummaries = {asOf: string; reports: {kind: CimaReportKind; title: string; rowCount: number; gapCount: number}[]};
+/** [106] A snapshot of the nine reports: a draft until someone other than its generator approves it. */
+export type ReportSnapshot = {
+  id: string;
+  asOf: string;
+  packVersion: number | null;
+  status: ReportStatus;
+  generatedByUserId: string | null;
+  generatedByName: string;
+  generatedAt: string;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  files: {kind: CimaReportKind; rowCount: number; csvSha256: string; pdfSha256: string | null}[];
+};
+/** [106] One report as it will download: its cover and sections, as the PDF draws them. */
+export type ReportPreview = {kind: CimaReportKind; status: ReportStatus; rowCount: number; report: GovernanceReport};
+export type ReportLinkInput = {format: ReportFormat; kind?: CimaReportKind | null; snapshotId?: string | null; isRedacted?: boolean};
 /** [104] What adding or changing a plan sends; a field left out keeps its value. The id lists replace the plan's. */
 export type ContinuityPlanInput = {title?: string; scope?: string | null; ownerUserId?: string | null; planEvidenceId?: string | null; backups?: string | null; backupEvidenceId?: string | null; assetIds?: string[]; providerIds?: string[]};
 export type PlanProviderInput = {alternative?: string | null; recoveryEvidenceId?: string | null; exitPlanEvidenceId?: string | null};
@@ -1991,6 +2012,35 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return (await patch<{reminders: ContractReminders}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.contractReminders}`, idempotencyKey, {offsetDays})).reminders;
     },
     /** [104] A legal entity's continuity plans, the exit tasks of its arrangements, and the critical apps and providers no plan covers. */
+    /** [106] The nine inspection reports of the entity's current state. */
+    async getReportSummaries(id: string): Promise<ReportSummaries> {
+      return get<ReportSummaries>(cimaEntityPath(id, API_SUB_ROUTE.reports));
+    },
+    /** [106] One report as it will download: of the current state, or of a snapshot. */
+    async previewReport(id: string, kind: CimaReportKind, snapshotId: string | null): Promise<ReportPreview> {
+      const query = snapshotId ? `?${new URLSearchParams({[REPORT_DOWNLOAD_PARAM.snapshot]: snapshotId})}` : '';
+      return get<ReportPreview>(`${cimaEntityPath(id, API_SUB_ROUTE.reports, segment(kind))}${query}`);
+    },
+    async listReportSnapshots(id: string): Promise<ReportSnapshot[]> {
+      return (await get<{snapshots: ReportSnapshot[]}>(cimaEntityPath(id, API_SUB_ROUTE.reportSnapshots))).snapshots;
+    },
+    async generateReportSnapshot(idempotencyKey: string, id: string): Promise<ReportSnapshot> {
+      return (await post<{snapshot: ReportSnapshot}>(cimaEntityPath(id, API_SUB_ROUTE.reportSnapshots), idempotencyKey)).snapshot;
+    },
+    async approveReportSnapshot(idempotencyKey: string, id: string, snapshotId: string): Promise<ReportSnapshot> {
+      return (await post<{snapshot: ReportSnapshot}>(cimaEntityPath(id, API_SUB_ROUTE.reportSnapshots, segment(snapshotId), API_SUB_ROUTE.approve), idempotencyKey)).snapshot;
+    },
+    /** [106] A single-use link to one report or the bundle, for the signed-in person only. */
+    async createReportLink(id: string, input: ReportLinkInput): Promise<{url: string; expiresAt: string; fileName: string}> {
+      return (await post<{link: {url: string; expiresAt: string; fileName: string}}>(cimaEntityPath(id, API_SUB_ROUTE.reportLinks), crypto.randomUUID(), input)).link;
+    },
+    /** [106] The file behind a report download link, passed on as it was answered, headers included. */
+    async downloadReport(url: string): Promise<Response> {
+      if (!url.startsWith(`${API_ROUTES.cimaEntities}/`)) {
+        throw new ApiError(HTTP_STATUS.notFound, 'Not found');
+      }
+      return request<Response>(HTTP_METHOD.get, url, {isRawAnswer: true});
+    },
     async getContinuityRegister(id: string): Promise<ContinuityRegister> {
       return get<ContinuityRegister>(cimaEntityPath(id, API_SUB_ROUTE.continuityPlans));
     },

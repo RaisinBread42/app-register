@@ -19,6 +19,7 @@ import {
   cimaIncidentCorrections,
   cimaIncidentNotifications,
   cimaDueDiligenceExceptions,
+  cimaReportSnapshots,
   cimaRisks,
   controlPacks,
   digestDeliveries,
@@ -179,6 +180,9 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(securityTasks).set({cadenceSetByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceSetByUserId, user.id)));
   await tx.update(securityTasks).set({cadenceApprovedByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceApprovedByUserId, user.id)));
   await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
+  // [106] Who generated a draft report snapshot. An approved snapshot is a frozen record: the database refuses any change.
+  const drafts = and(eq(cimaReportSnapshots.workspaceId, workspaceId), isNull(cimaReportSnapshots.approvedAt));
+  await tx.update(cimaReportSnapshots).set({generatedByName: REMOVED_PERSON_NAME}).where(and(drafts, eq(cimaReportSnapshots.generatedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number};

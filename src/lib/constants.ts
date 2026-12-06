@@ -598,6 +598,14 @@ export const API_SUB_ROUTE = {
   exercises: 'exercises',
   result: 'result',
   exitTasks: 'exit-tasks',
+  /**
+   * [106] `/api/cima/entities/:id/reports` (and `/:kind`, a preview), `/report-snapshots` (and `/:snapshotId/approve`),
+   * `/report-links` and `/report-downloads/:token`.
+   */
+  reports: 'reports',
+  reportSnapshots: 'report-snapshots',
+  reportLinks: 'report-links',
+  reportDownloads: 'report-downloads',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -1064,6 +1072,14 @@ export const AUDIT_ACTION = {
   /** [104] An exit task of an arrangement (subject: the task): added (to: its kind; by a person, or on termination) and completed (to: done; note: the disposal method). */
   exitTaskAdded: 'cima.exit_task_added',
   exitTaskCompleted: 'cima.exit_task_completed',
+  /**
+   * [106] Inspection reports: a snapshot of the nine generated (subject: the snapshot; to: its as-of date) and approved
+   * (subject: the snapshot), and every report or bundle downloaded (subject: the snapshot, or the entity for its current
+   * state; note: the file's name; to: its SHA-256).
+   */
+  reportSnapshotGenerated: 'cima.report_snapshot_generated',
+  reportSnapshotApproved: 'cima.report_snapshot_approved',
+  reportExported: 'cima.report_exported',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1110,6 +1126,8 @@ export const AUDIT_SUBJECT = {
   continuityPlan: 'continuity_plan',
   recoveryExercise: 'recovery_exercise',
   exitTask: 'exit_task',
+  /** [106] A snapshot of a legal entity's nine inspection reports. */
+  reportSnapshot: 'cima_report_snapshot',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1831,6 +1849,8 @@ export const RESOURCE_KIND = {
   continuityPlan: 'continuity_plan',
   recoveryExercise: 'recovery_exercise',
   exitTask: 'exit_task',
+  /** [106] A snapshot of a legal entity's inspection reports: generating and approving it answer with it. */
+  reportSnapshot: 'cima_report_snapshot',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
@@ -2481,6 +2501,8 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   AUDIT_SUBJECT.continuityPlan,
   AUDIT_SUBJECT.recoveryExercise,
   AUDIT_SUBJECT.exitTask,
+  // [106]
+  AUDIT_SUBJECT.reportSnapshot,
 ];
 
 /** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
@@ -3315,3 +3337,63 @@ export const EXIT_TASK_PROMPT = {
   dataDisposal: 'Return or destroy the entity’s data',
   exitPlan: 'Carry out the exit plan',
 } as const;
+
+// [106] CIMA reports, snapshots and the inspection bundle (spec F12, T12)
+/** The nine inspection reports, in the order the bundle and the Reports tab list them. */
+export const CIMA_REPORT_KIND = {
+  providers: 'providers',
+  assets: 'assets',
+  risks: 'risks',
+  contracts: 'contracts',
+  controls: 'controls',
+  board: 'board',
+  findings: 'findings',
+  continuity: 'continuity',
+  incidents: 'incidents',
+} as const;
+export const CIMA_REPORT_KINDS = Object.values(CIMA_REPORT_KIND);
+export type CimaReportKind = (typeof CIMA_REPORT_KINDS)[number];
+/** A snapshot is a draft until someone other than who generated it approves it; approved means it never changes. */
+export const REPORT_STATUS = {draft: 'draft', approved: 'approved'} as const;
+export const REPORT_STATUSES = Object.values(REPORT_STATUS);
+export type ReportStatus = (typeof REPORT_STATUSES)[number];
+/** What a download link gives: one report as PDF or CSV, or every report with the manifest as a ZIP. */
+export const REPORT_FORMAT = {pdf: 'pdf', csv: 'csv', zip: 'zip'} as const;
+export const REPORT_FORMATS = Object.values(REPORT_FORMAT);
+export type ReportFormat = (typeof REPORT_FORMATS)[number];
+/** A report download link works once, for this long, for the person or key that asked for it. */
+export const REPORT_DOWNLOAD_LINK_MS = 5 * 60_000;
+/** Snapshots generated and download links asked for, per person (or API key) in each window, kept in this server's memory. */
+export const REPORT_EXPORT_RATE_LIMIT = 30;
+export const REPORT_RATE_WINDOW_MS = 10 * 60_000;
+/** The most register rows a report's PDF and its preview show; the CSV always holds every row. */
+export const REPORT_PDF_ROWS_MAX = 200;
+/** The most evidence file bytes one bundle carries; the files past it are listed as left out, to download from the vault. */
+export const REPORT_BUNDLE_ATTACHMENTS_MAX_BYTES = 40 * BYTES_PER_KB * BYTES_PER_KB;
+/** The columns every report's CSV starts and ends with: the record's id, then its unresolved gaps and evidence. */
+export const REPORT_COLUMN = {recordId: 'Record id', gaps: 'Gaps', evidence: 'Evidence', evidenceDetail: 'Evidence detail'} as const;
+/** What a redacted export writes in place of a sensitive value. */
+export const REDACTED = '[redacted]';
+/** The page's download of a report or the bundle: `/governance/cima/:id/reports/download?snapshot=&kind=&format=&redacted=`. */
+export const REPORT_DOWNLOAD_SEGMENT = 'download';
+export const REPORT_DOWNLOAD_PARAM = {snapshot: 'snapshot', kind: 'kind', format: 'format', redacted: 'redacted'} as const;
+export const REPORT_PREVIEW_PARAM = 'preview';
+/** A query flag that is on: `?redacted=true`. */
+export const REPORT_FLAG_ON = 'true';
+/** The page's download of one report (PDF or CSV) or the bundle (ZIP), of a snapshot or of the current state. */
+export function cimaReportDownloadRoute(entityId: string, link: {format: ReportFormat; kind?: CimaReportKind | null; snapshotId?: string | null; isRedacted?: boolean}): string {
+  const query = new URLSearchParams({[REPORT_DOWNLOAD_PARAM.format]: link.format});
+  if (link.kind) query.set(REPORT_DOWNLOAD_PARAM.kind, link.kind);
+  if (link.snapshotId) query.set(REPORT_DOWNLOAD_PARAM.snapshot, link.snapshotId);
+  if (link.isRedacted) query.set(REPORT_DOWNLOAD_PARAM.redacted, REPORT_FLAG_ON);
+  return `${cimaEntityRoute(entityId, CIMA_TAB.reports)}/${REPORT_DOWNLOAD_SEGMENT}?${query}`;
+}
+/** The Reports tab with one report's preview open beside it. */
+export function cimaReportPreviewRoute(entityId: string, kind: CimaReportKind, snapshotId?: string | null): string {
+  const query = new URLSearchParams({[REPORT_PREVIEW_PARAM]: kind});
+  if (snapshotId) query.set(REPORT_DOWNLOAD_PARAM.snapshot, snapshotId);
+  return `${cimaEntityRoute(entityId, CIMA_TAB.reports)}?${query}`;
+}
+/** The bundle's own files beside the reports. */
+export const REPORT_BUNDLE_FILE = {readme: 'README.txt', manifest: 'manifest.csv', reports: 'reports', attachments: 'attachments'} as const;
+export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records', 'record_ids'] as const;

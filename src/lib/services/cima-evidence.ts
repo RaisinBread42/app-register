@@ -881,6 +881,43 @@ export async function downloadEvidence(db: AppDatabase, workspaceId: string, ent
   });
 }
 
+/** [106] An evidence file in the inspection bundle: the current version of a record, with its checksum. */
+export type BundledEvidenceFile = {evidenceId: string; version: number; fileName: string; sha256: string; bytes: Uint8Array};
+
+/**
+ * [106] The files the inspection bundle carries: the current version of each evidence record of the entity that is not
+ * archived, only a clean file whose bytes are kept (never one waiting for its scan or quarantined), oldest record first,
+ * up to `maxBytes` in all. The files past it are named in `leftOut`, to download from the vault.
+ */
+export async function bundleEvidenceFiles(db: AppDatabase, workspaceId: string, entityId: string, maxBytes: number): Promise<{files: BundledEvidenceFile[]; leftOut: Omit<BundledEvidenceFile, 'bytes'>[]}> {
+  const items = await db
+    .select({id: evidenceItems.id})
+    .from(evidenceItems)
+    .where(and(eq(evidenceItems.workspaceId, workspaceId), eq(evidenceItems.entityId, entityId), isNull(evidenceItems.archivedAt)))
+    .orderBy(asc(evidenceItems.createdAt), asc(evidenceItems.id));
+  const versions = await versionsOf(db, workspaceId, items.map((item) => item.id));
+  const files: BundledEvidenceFile[] = [];
+  const leftOut: Omit<BundledEvidenceFile, 'bytes'>[] = [];
+  let total = 0;
+  for (const item of items) {
+    const current = versions.find((version) => version.evidenceId === item.id);
+    if (!current || notDownloadable(current) || !current.fileName || !current.sha256) {
+      continue;
+    }
+    const described = {evidenceId: item.id, version: current.version, fileName: current.fileName, sha256: current.sha256};
+    if (total + (current.sizeBytes ?? 0) > maxBytes) {
+      leftOut.push(described);
+      continue;
+    }
+    const [stored] = await db.select({bytes: evidenceVersions.bytes}).from(evidenceVersions).where(eq(evidenceVersions.id, current.id));
+    if (stored?.bytes) {
+      files.push({...described, bytes: stored.bytes});
+      total += stored.bytes.length;
+    }
+  }
+  return {files, leftOut};
+}
+
 export type ScanRun = {isScannerSetUp: boolean; scanned: number; clean: number; infected: number; failed: number; waiting: number};
 
 /**

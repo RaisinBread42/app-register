@@ -643,7 +643,8 @@ async function providerViews(db: AppDatabase, workspaceId: string, entityId: str
   }));
 }
 
-const isOpen = (arrangement: ArrangementView) => arrangement.status !== ARRANGEMENT_STATUS.terminated;
+/** An arrangement that is not terminated: the registers, counts and reports list only these. */
+export const isOpen = (arrangement: ArrangementView) => arrangement.status !== ARRANGEMENT_STATUS.terminated;
 
 /**
  * AC3, T03: every provider with its open (not terminated) arrangements and the active apps that share it (none yet still

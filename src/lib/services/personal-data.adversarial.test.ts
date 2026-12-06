@@ -77,10 +77,12 @@ describe('ADV41 personal data, retention and export', () => {
        order by c.table_name, c.ordinal_position`,
     );
     // [95] evidence_download_links: single-use, five-minute download tokens, transient like sessions; each download is in audit_events.
-    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections', 'evidence_download_links']);
+    // [106] cima_report_download_links: the same, for report downloads; each export is in audit_events.
+    const documentedExclusions = new Set(['user_sessions', 'idempotency_keys', 'memberships', 'agent_connections', 'evidence_download_links', 'cima_report_download_links']);
     const secret = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
     // [95] Evidence file bytes: a file may be unscanned or infected, and up to 4 MB each would sit in the in-memory ZIP; name, size and SHA-256 are exported.
-    const withheld = new Set(['evidence_versions.bytes']);
+    // [106] A report snapshot's frozen CSV and PDF bytes: downloaded from the Reports tab; row counts and SHA-256 are exported.
+    const withheld = new Set(['evidence_versions.bytes', 'cima_report_snapshot_files.csv', 'cima_report_snapshot_files.pdf']);
     const missing: string[] = [];
     for (const {table_name, column_name} of catalogue.rows) {
       if (documentedExclusions.has(table_name) || secret.has(column_name) || withheld.has(`${table_name}.${column_name}`)) {
