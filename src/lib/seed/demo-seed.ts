@@ -5,6 +5,8 @@ import {
   APP_CRITICALITY,
   APP_ENVIRONMENT,
   APP_KIND,
+  DEMO_SECOND_TENANT_NAME,
+  DEMO_SECOND_TENANT_SLUG,
   INCIDENT_IMPACT,
   INCIDENT_SCOPE,
   PERSON_STATUS,
@@ -15,7 +17,8 @@ import {
   type AppKind,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
-import {appDependencies, appHosting, apps, people} from '@/lib/db/schema';
+import {newId} from '@/lib/db/ids';
+import {appDependencies, appHosting, apps, people, workspaces} from '@/lib/db/schema';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
 import {createApp} from '@/lib/services/apps';
 import {addDependency} from '@/lib/services/dependencies';
@@ -26,13 +29,15 @@ import {replaceIncidents} from '@/lib/services/hosting-incidents';
 import {syncAppNotices} from '@/lib/services/notices';
 import {recordScoreChange} from '@/lib/services/score-history';
 import {createPerson, updatePerson} from '@/lib/services/people';
+import {DEMO_CIMA_APPS, seedCimaDemoData} from './cima-demo-seed';
 
 /**
  * Fictional demo data for local runs and end-to-end tests. Every name is made
  * up, emails use the reserved `example.test` domain, and advisory ids start with
  * DEMO- so they can't be mistaken for real ones. Seeding is additive and
  * idempotent, and it refuses a workspace that holds any app it didn't create,
- * so it can never mix into real data (UAT holds real data).
+ * so it can never mix into real data (UAT holds real data). [107] It ends with the
+ * fictional CIMA demo (cima-demo-seed.ts), whose entities use these apps and people.
  */
 
 type SeedPerson = {key: string; name: string; email: string};
@@ -133,6 +138,11 @@ export const DEMO_APPS: SeedApp[] = [
     renewalInDays: 200, noticeInDays: 140, runtime: null, dependencies: [], hosting: [],
   },
   {
+    // [107] The CIMA demo entity's second critical app, hosted by its cloud provider; renewal far enough out to raise no notice.
+    name: DEMO_CIMA_APPS.vault, criticality: APP_CRITICALITY.critical, environments: [APP_ENVIRONMENT.production], kind: APP_KIND.saas, category: 'Compliance', vendor: 'Stratus Cloud Services Ltd', owner: PERSON.avery, backup: PERSON.sam,
+    renewalInDays: 300, noticeInDays: 210, runtime: null, dependencies: [], hosting: [],
+  },
+  {
     name: 'Room Booker', criticality: null, environments: [], kind: APP_KIND.saas, category: 'Facilities', vendor: 'Roomly', owner: PERSON.sam, backup: PERSON.avery,
     renewalInDays: null, noticeInDays: null, runtime: null, dependencies: [], hosting: [],
   },
@@ -140,13 +150,13 @@ export const DEMO_APPS: SeedApp[] = [
 
 export const DEMO_APP_NAMES = DEMO_APPS.map((app) => app.name);
 
-export type SeedResult = {peopleCreated: number; appsCreated: number; appsSkipped: number};
+export type SeedResult = {peopleCreated: number; appsCreated: number; appsSkipped: number; entitiesCreated: number};
 
 /**
  * Loads the demo data into `workspaceId`, all in one transaction: an interrupted
  * run leaves nothing behind. Safe to run again: it only adds what is missing.
  */
-export async function seedDemoData(db: AppDatabase, workspaceId: string, today = todayIso()): Promise<SeedResult> {
+export async function seedDemoData(db: AppDatabase, workspaceId: string, today = todayIso(), now = new Date()): Promise<SeedResult> {
   return db.transaction(async (tx) => {
     await assertOnlyDemoData(tx, workspaceId);
     const {ids, created} = await ensurePeople(tx, workspaceId);
@@ -160,8 +170,25 @@ export async function seedDemoData(db: AppDatabase, workspaceId: string, today =
       appsCreated += 1;
     }
     await markLeaver(tx, workspaceId, ids, today);
-    return {peopleCreated: created, appsCreated, appsSkipped: DEMO_APPS.length - appsCreated};
+    const cima = await seedCimaDemoData(tx, workspaceId, {appIds: await demoAppIds(tx, workspaceId), ownerId: personId(ids, PERSON.sam), contactId: personId(ids, PERSON.avery)}, now);
+    return {peopleCreated: created, appsCreated, appsSkipped: DEMO_APPS.length - appsCreated, entitiesCreated: cima.entitiesCreated};
   });
+}
+
+/** [107] The second tenant of the local and e2e seed, made once: a workspace of its own for tenant isolation checks (S01). */
+export async function ensureDemoSecondTenant(db: AppDatabase): Promise<string> {
+  await db.insert(workspaces).values({id: newId(), name: DEMO_SECOND_TENANT_NAME, slug: DEMO_SECOND_TENANT_SLUG}).onConflictDoNothing({target: workspaces.slug});
+  const [row] = await db.select({id: workspaces.id}).from(workspaces).where(eq(workspaces.slug, DEMO_SECOND_TENANT_SLUG));
+  return row.id;
+}
+
+/** The active demo apps' ids by name. */
+async function demoAppIds(db: AppDatabase, workspaceId: string): Promise<Map<string, string>> {
+  const rows = await db
+    .select({id: apps.id, name: apps.name})
+    .from(apps)
+    .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), inArray(apps.name, DEMO_APP_NAMES)));
+  return new Map(rows.map((row) => [row.name, row.id]));
 }
 
 /**

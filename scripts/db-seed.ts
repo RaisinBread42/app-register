@@ -1,10 +1,11 @@
-// Load the fictional demo data into the default workspace (local and e2e only).
+// Load the fictional demo data into the default workspace (local and e2e only), and [107] the same demo into a second
+// tenant, so tenant isolation can be checked against real-looking records (S01).
 //   npm run db:seed
 // It refuses a workspace that already holds apps it did not create, so it never mixes into real data.
 import {drizzle} from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from '../src/lib/db/schema';
-import {seedDemoData} from '../src/lib/seed/demo-seed';
+import {ensureDemoSecondTenant, seedDemoData} from '../src/lib/seed/demo-seed';
 import {ensureDefaultWorkspace} from '../src/lib/services/workspaces';
 
 async function main(): Promise<void> {
@@ -16,8 +17,10 @@ async function main(): Promise<void> {
   try {
     const db = drizzle(client, {schema});
     const workspaceId = await ensureDefaultWorkspace(db);
-    const result = await seedDemoData(db, workspaceId);
-    console.log(`Seeded demo data: ${result.peopleCreated} people and ${result.appsCreated} apps added, ${result.appsSkipped} apps already there.`);
+    for (const id of [workspaceId, await ensureDemoSecondTenant(db)]) {
+      const result = await seedDemoData(db, id);
+      console.log(`Seeded demo data: ${result.peopleCreated} people, ${result.appsCreated} apps and ${result.entitiesCreated} legal entities added, ${result.appsSkipped} apps already there.`);
+    }
   } finally {
     await client.end();
   }

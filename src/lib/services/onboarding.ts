@@ -1,7 +1,7 @@
 import {and, count, eq, isNull, or, sql} from 'drizzle-orm';
 import {ONBOARDING_STEP, ONBOARDING_STEPS, type OnboardingStep} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
-import {appDependencies, appHosting, apps, notices, people, workspaces} from '@/lib/db/schema';
+import {appDependencies, appHosting, apps, legalEntities, notices, people, workspaces} from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {seedDemoData} from '@/lib/seed/demo-seed';
 import {ValidationError} from './errors';
@@ -11,7 +11,9 @@ import {ValidationError} from './errors';
  * (decision D14). Demo data can be loaded only into a workspace with no applications and no people. While it is
  * there, no new application or person can be added and nothing is exported or emailed (see assertNoDemoData and
  * hasDemoData), and every page says so. What people add to the demo records or change in them is part of the demo:
- * removing it deletes every application, person and notice in one transaction. The audit trail is append-only, so
+ * removing it deletes every application, person and notice in one transaction. [107] The demo includes CIMA legal
+ * entities, so loading it also needs a workspace with no legal entity, no new entity can be added while it is there, and
+ * removing it deletes every legal entity with everything recorded on it. The audit trail is append-only, so
  * events about removed applications and notices stay stored, hidden wherever events are listed; workspace events
  * (settings changed, a dry run) are what real people did, and stay.
  */
@@ -24,9 +26,9 @@ export type Onboarding = {
   demoLoadedAt: Date | null;
 };
 
-export type DemoRemoval = {apps: number; people: number; notices: number};
+export type DemoRemoval = {apps: number; people: number; notices: number; legalEntities: number};
 
-const NOT_EMPTY = 'Demo data can only be loaded into a workspace with no applications and no people.';
+const NOT_EMPTY = 'Demo data can only be loaded into a workspace with no applications and no people (and no legal entities).';
 
 async function countOf(db: AppDatabase, query: Promise<{n: number}[]>): Promise<number> {
   return (await query)[0]?.n ?? 0;
@@ -81,8 +83,8 @@ async function lockWorkspace(tx: AppDatabase, workspaceId: string): Promise<Date
 }
 
 /**
- * Loads the fictional demo data. Refused unless the workspace has no applications (archived ones included) and
- * no people. Safe to repeat: when demo data is already loaded it changes nothing.
+ * Loads the fictional demo data. Refused unless the workspace has no applications (archived ones included), no
+ * people and no legal entities. Safe to repeat: when demo data is already loaded it changes nothing.
  */
 export async function loadDemoData(db: AppDatabase, workspaceId: string, today = todayIso()): Promise<Onboarding> {
   await db.transaction(async (tx) => {
@@ -91,7 +93,8 @@ export async function loadDemoData(db: AppDatabase, workspaceId: string, today =
     }
     const appCount = await countOf(tx, tx.select({n: count()}).from(apps).where(eq(apps.workspaceId, workspaceId)));
     const peopleCount = await countOf(tx, tx.select({n: count()}).from(people).where(eq(people.workspaceId, workspaceId)));
-    if (appCount > 0 || peopleCount > 0) {
+    const entityCount = await countOf(tx, tx.select({n: count()}).from(legalEntities).where(eq(legalEntities.workspaceId, workspaceId)));
+    if (appCount > 0 || peopleCount > 0 || entityCount > 0) {
       throw new ValidationError(NOT_EMPTY);
     }
     await seedDemoData(tx, workspaceId, today);
@@ -101,20 +104,22 @@ export async function loadDemoData(db: AppDatabase, workspaceId: string, today =
 }
 
 /**
- * Removes the demo data in one transaction: every notice, application (with everything recorded on it) and
- * person in the workspace, which while demo data is loaded are all demo. Does nothing when the workspace holds
+ * Removes the demo data in one transaction: every legal entity, notice, application (each with everything recorded on
+ * it) and person in the workspace, which while demo data is loaded are all demo. Does nothing when the workspace holds
  * no demo data, so it can never remove real data. Settings, users and API keys stay.
  */
 export async function removeDemoData(db: AppDatabase, workspaceId: string): Promise<{onboarding: Onboarding; removed: DemoRemoval}> {
   const removed = await db.transaction(async (tx): Promise<DemoRemoval> => {
     if (!(await lockWorkspace(tx, workspaceId))) {
-      return {apps: 0, people: 0, notices: 0};
+      return {apps: 0, people: 0, notices: 0, legalEntities: 0};
     }
+    // Entities first: their records name demo apps and people.
+    const deletedEntities = await tx.delete(legalEntities).where(eq(legalEntities.workspaceId, workspaceId)).returning({id: legalEntities.id});
     const deletedNotices = await tx.delete(notices).where(eq(notices.workspaceId, workspaceId)).returning({id: notices.id});
     const deletedApps = await tx.delete(apps).where(eq(apps.workspaceId, workspaceId)).returning({id: apps.id});
     const deletedPeople = await tx.delete(people).where(eq(people.workspaceId, workspaceId)).returning({id: people.id});
     await tx.update(workspaces).set({demoLoadedAt: null}).where(eq(workspaces.id, workspaceId));
-    return {apps: deletedApps.length, people: deletedPeople.length, notices: deletedNotices.length};
+    return {apps: deletedApps.length, people: deletedPeople.length, notices: deletedNotices.length, legalEntities: deletedEntities.length};
   });
   return {onboarding: await getOnboarding(db, workspaceId), removed};
 }

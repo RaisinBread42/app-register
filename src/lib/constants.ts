@@ -1146,6 +1146,8 @@ export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
 export const ACTOR_SYSTEM_NAME = 'System';
 /** [83] Who switched a workspace's plan with `scripts/set-plan.ts`: the service's operator, not a member. */
 export const ACTOR_OPERATOR_NAME = 'Operator';
+/** [107] Who recorded the fictional demo data's CIMA records: the seed, not a member. */
+export const ACTOR_DEMO_NAME = 'Demo data';
 /** [83] The longest `--by` label set-plan records with the operator (who asked, or the ticket). */
 export const OPERATOR_LABEL_MAX_LENGTH = 100;
 /** [83] set-plan's required argument naming who switched the plan. */
@@ -1399,6 +1401,9 @@ export type IconFailure = (typeof ICON_FAILURES)[number];
 /** The one workspace every request uses until sign-in exists. */
 export const DEFAULT_WORKSPACE_SLUG = 'default';
 export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
+/** [107] The second tenant the local and e2e seed (scripts/db-seed.ts) adds beside the default workspace, for tenant isolation checks. */
+export const DEMO_SECOND_TENANT_SLUG = 'lagoon-demo-tenant';
+export const DEMO_SECOND_TENANT_NAME = 'Lagoon Demo Tenant';
 /** [81] The longest workspace name. */
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */

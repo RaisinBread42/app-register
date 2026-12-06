@@ -1,4 +1,4 @@
-import {ACTOR_OPERATOR_NAME, ACTOR_SYSTEM_NAME, OPERATOR_LABEL_MAX_LENGTH} from '@/lib/constants';
+import {ACTOR_DEMO_NAME, ACTOR_OPERATOR_NAME, ACTOR_SYSTEM_NAME, OPERATOR_LABEL_MAX_LENGTH} from '@/lib/constants';
 import {atMost, requiredText} from './validation';
 
 /**
@@ -12,6 +12,9 @@ export const SYSTEM_ACTOR: Actor = {name: ACTOR_SYSTEM_NAME, keyId: null};
 
 /** [83] The service's operator, running a script such as `scripts/set-plan.ts`. */
 export const OPERATOR_ACTOR: Actor = {name: ACTOR_OPERATOR_NAME, keyId: null};
+
+/** [107] The demo seed, recording the fictional CIMA demo (src/lib/seed/cima-demo-seed.ts). */
+export const DEMO_ACTOR: Actor = {name: ACTOR_DEMO_NAME, keyId: null};
 
 /** [83] The operator, with the label they gave (`set-plan --by`, e.g. a ticket or team), as the audit trail shows it. */
 export function operatorActor(label: unknown): Actor {
