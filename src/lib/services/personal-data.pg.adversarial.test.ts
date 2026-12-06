@@ -1,3 +1,5 @@
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {and, eq, isNotNull, isNull} from 'drizzle-orm';
 import {drizzle} from 'drizzle-orm/postgres-js';
 import {migrate} from 'drizzle-orm/postgres-js/migrator';
@@ -126,20 +128,27 @@ describe.skipIf(!URL)('ADV41 real Postgres: removing personal data while someone
     });
   }, 60_000);
 
-  it('ADV41-8b [55] on real Postgres: peak JS heap while streaming 60,000 audit events stays under the stated budget', async () => {
+  it('ADV41-8b [55] on real Postgres: memory the export retains (heap plus buffers, after collection) while streaming 60,000 audit events stays under the budget and under half the archive', async () => {
     const owner = await createPerson(db, workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
     const app = await createApp(db, workspaceId, {name: 'Northwind Portal', kind: APP_KIND.saas, ownerId: owner.id});
     await admin.unsafe(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id, app_id, from_value, to_value, note)
       select gen_random_uuid(), '${workspaceId}', now(), 'System', 'app.score_changed', 'app', '${app.id}', '${app.id}', '80', '75', 'Dependencies: 2 known advisories (lodash, minimist); hosting: end of support in 60 days'
       from generate_series(1, 60000)`);
-    globalThis.gc?.();
-    const start = process.memoryUsage();
+    // Collect before each sample so only what the export still holds counts, not garbage; Buffers live outside heapUsed.
+    v8.setFlagsFromString('--expose_gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const retained = () => {
+      gc();
+      const usage = process.memoryUsage();
+      return usage.heapUsed + usage.arrayBuffers;
+    };
+    const baseline = retained();
     let peak = 0;
     let bytes = 0;
+    let reads = 0;
     const sample = () => {
-      peak = Math.max(peak, process.memoryUsage().heapUsed - start.heapUsed);
+      peak = Math.max(peak, retained() - baseline);
     };
-    const timer = setInterval(sample, 5);
     const reader = exportWorkspaceStream(db, workspaceId, {name: 'Morgan Admin', keyId: null}).getReader();
     for (;;) {
       const {done, value} = await reader.read();
@@ -147,12 +156,17 @@ describe.skipIf(!URL)('ADV41 real Postgres: removing personal data while someone
         break;
       }
       bytes += value.byteLength;
-      sample();
+      reads += 1;
+      if (reads % 16 === 0) {
+        sample();
+      }
     }
-    clearInterval(timer);
     sample();
-    console.info(`ADV41-8b streamed ${(bytes / 1e6).toFixed(1)} MB; peak JS heap ${(peak / 1e6).toFixed(0)} MB (budget ${(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES / 1e6).toFixed(0)} MB)`);
+    console.info(
+      `ADV41-8b streamed ${(bytes / 1e6).toFixed(1)} MB; retained peak (heap plus buffers, after gc) ${(peak / 1e6).toFixed(1)} MB (budget ${(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES / 1e6).toFixed(0)} MB, half the archive ${(bytes / 2e6).toFixed(1)} MB)`,
+    );
     expect(bytes).toBeGreaterThan(0);
     expect(peak).toBeLessThan(WORKSPACE_EXPORT_MEMORY_BUDGET_BYTES);
+    expect(peak).toBeLessThan(bytes / 2);
   }, 120_000);
 });
