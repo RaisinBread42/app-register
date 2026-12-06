@@ -6,8 +6,11 @@
 input="$(cat)"
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
-# Nothing changed (e.g. Claude only answered a question): nothing to check.
-if [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+# Nothing the gate checks changed (Claude only answered a question, or touched docs, Markdown, a local database file
+# or the preview config): nothing to check. Lint, types and tests don't read those, so the gate would prove nothing.
+changed="$(git status --porcelain --untracked-files=all 2>/dev/null | cut -c4- | sed -E 's/^.* -> //' \
+  | grep -vE '^docs/|\.md$|^data/|^\.claude/launch\.json$')"
+if [ -z "$changed" ]; then
   exit 0
 fi
 

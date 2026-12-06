@@ -1,4 +1,4 @@
-import {and, count, eq, isNull} from 'drizzle-orm';
+import {and, asc, count, eq, isNull} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -19,7 +19,7 @@ import {apps, auditEvents, entraApps, entraConnections, proposals} from '@/lib/d
 import {countEntraSignIns, entraToken, isGuid, listEntraApps, type EntraApp} from '@/lib/entra';
 import {cleanText} from '@/lib/monitoring/feed-values';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
-import {SourceReadError} from '@/lib/source-read';
+import {DeadlinePassedError, SourceReadError} from '@/lib/source-read';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {ignoreOpenProposals, propose, proposedSubjects, recordFacts, updateOpenProposalDetail, type FactInput} from './change-log';
@@ -147,7 +147,19 @@ export async function connectEntra(db: AppDatabase, workspaceId: string, input: 
   const secret = validSecret(input.clientSecret);
   const sealed = sealSecret(secret);
   await db.transaction(async (tx) => {
-    const [before] = await tx.select({tenantId: entraConnections.tenantId, disconnectedAt: entraConnections.disconnectedAt}).from(entraConnections).where(eq(entraConnections.workspaceId, workspaceId));
+    // LOCK ORDER (change-log.ts): the connection row, then the open SaaS proposals by id (another tenant ignores them),
+    // then the workspace row for the plan check, as an accept holds its proposal while it waits for the workspace row.
+    const [before] = await tx
+      .select({tenantId: entraConnections.tenantId, disconnectedAt: entraConnections.disconnectedAt})
+      .from(entraConnections)
+      .where(eq(entraConnections.workspaceId, workspaceId))
+      .for('no key update');
+    await tx
+      .select({id: proposals.id})
+      .from(proposals)
+      .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, PROPOSAL_KIND.saasApp), eq(proposals.status, PROPOSAL_STATUS.open)))
+      .orderBy(asc(proposals.id))
+      .for('no key update');
     // [83] A new connection is a connected source; replacing the secret of a live one adds nothing.
     if (!before || before.disconnectedAt) {
       await assertRoomForSource(tx, workspaceId);
@@ -240,6 +252,10 @@ export async function syncEntra(db: AppDatabase, workspaceId: string, send: type
       signInsError = error.message;
     }
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline before a page: nothing is written, and the caller answers it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     return fail(safeMessage(error));
   }
   try {
@@ -270,6 +286,8 @@ async function writeRead(
     .select({id: proposals.id})
     .from(proposals)
     .where(and(eq(proposals.workspaceId, workspaceId), eq(proposals.kind, PROPOSAL_KIND.saasApp), eq(proposals.status, PROPOSAL_STATUS.open)))
+    // By id, as every other lock on proposals (LOCK ORDER in change-log.ts).
+    .orderBy(asc(proposals.id))
     .for('update');
   const known = new Map((await tx.select().from(entraApps).where(eq(entraApps.workspaceId, workspaceId)).for('update')).map((row) => [row.entraAppId, row]));
   const asked = await proposedSubjects(tx, workspaceId, PROPOSAL_KIND.saasApp);

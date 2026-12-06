@@ -24,19 +24,20 @@ function LineIcon({ children, ...props }: IconProps) {
   );
 }
 
+/** [115] The nav icons follow the redesign (Figma 30:2598), drawn on its 16px grid and scaled to this 24px one. */
 export const OverviewIcon = (props: IconProps) => (
   <LineIcon {...props}>
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="M7 14l3-4 3 3 4-6" />
+    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    <rect x="14" y="14" width="7" height="7" rx="1.5" />
   </LineIcon>
 );
 
 export const AppsIcon = (props: IconProps) => (
   <LineIcon {...props}>
-    <rect x="3" y="3" width="7" height="7" rx="1" />
-    <rect x="14" y="3" width="7" height="7" rx="1" />
-    <rect x="3" y="14" width="7" height="7" rx="1" />
-    <rect x="14" y="14" width="7" height="7" rx="1" />
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <path d="M3 9h18M9 9v12" />
   </LineIcon>
 );
 
@@ -56,16 +57,15 @@ export const NoticesIcon = (props: IconProps) => (
 
 export const GovernanceIcon = (props: IconProps) => (
   <LineIcon {...props}>
-    <path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1Z" />
-    <path d="M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2" />
-    <path d="m9 13 2 2 4-4" />
+    <path d="m12 22 5-3c3-2 4-5 4-8V5l-9-3-9 3v6c0 3 1 6 4 8l5 3Z" />
+    <path d="m9 12 2 2 4-4" />
   </LineIcon>
 );
 
 export const SettingsIcon = (props: IconProps) => (
   <LineIcon {...props}>
     <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.9l-1.8 1.8a1.7 1.7 0 0 0-1.9-.34 1.7 1.7 0 0 0-1 1.58H9a1.7 1.7 0 0 0-1-1.58 1.7 1.7 0 0 0-1.9.34l-1.8-1.8A1.7 1.7 0 0 0 4.6 15 1.7 1.7 0 0 0 3 14v-4a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.34-1.9l1.8-1.8a1.7 1.7 0 0 0 1.9.34A1.7 1.7 0 0 0 9 4h6a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.34l1.8 1.8a1.7 1.7 0 0 0-.34 1.9A1.7 1.7 0 0 0 21 10v4a1.7 1.7 0 0 0-1.6 1Z" />
+    <path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" />
   </LineIcon>
 );
 

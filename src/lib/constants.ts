@@ -48,6 +48,11 @@ export const ROUTES = {
   pricing: '/pricing',
   /** [90] A public, read-only summary of a workspace (`/share/:token`): open without a session, for that path only. */
   share: '/share',
+  /** [84] "Where are your apps?": connect the sources, then review what they found and add it in one go. */
+  getStarted: '/get-started',
+  getStartedReview: '/get-started/review',
+  /** [93] Governance › CIMA: the legal entities the person can see; each entity's tabs are under `/governance/cima/:id`. */
+  governanceCima: '/governance/cima',
 } as const;
 /** [37] UI paths anyone may open without a session. [82] And the two steps of signing in with Cognito. */
 export const PUBLIC_UI_ROUTES: readonly string[] = [ROUTES.signIn, ROUTES.setup, ROUTES.cognitoSignIn, ROUTES.authCallback];
@@ -240,9 +245,15 @@ export type AuthProvider = (typeof AUTH_PROVIDER)[keyof typeof AUTH_PROVIDER];
  */
 export const COGNITO_FLOW_COOKIE = 'app_register_cognito_flow';
 export const COGNITO_FLOW_MINUTES = 10;
-/** [82] Who signed in with Cognito but is in no workspace yet: their email, for the sign-in page to name, for a few minutes. */
-export const COGNITO_SIGNED_IN_AS_COOKIE = 'app_register_signed_in_as';
+/**
+ * [82][111] Who signed in with Cognito but is in no workspace yet, for a few minutes: a sealed reference (their user id
+ * and when it ends), so the sign-in page asks the API for their email and every open invitation each time it renders.
+ * No invitation and no email in any cookie.
+ */
+export const COGNITO_SIGN_IN_REFERENCE_COOKIE = 'app_register_sign_in_reference';
 export const COGNITO_SIGNED_IN_AS_MINUTES = 5;
+/** [111] What a sign-in reference is for, sealed inside it, so nothing else sealed with the same key reads as one. */
+export const SIGN_IN_REFERENCE_PURPOSE = 'cognito-sign-in-reference';
 export const COGNITO_SCOPES = 'openid email profile';
 export const COGNITO_RESPONSE_TYPE = 'code';
 export const COGNITO_GRANT_TYPE = 'authorization_code';
@@ -279,7 +290,8 @@ export const FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded';
 /**
  * [82] Why signing in with Cognito did not work, as `?error=` on the sign-in page (the words are on that page), and as
  * the API's `code` on a 403: an unverified email, an account linked to a different sign-in, an email that belongs to
- * another account, or a person in no workspace yet (sign-up is open; access needs an invitation).
+ * another account, or a person in no workspace yet ([111]: they can start their own). [111] Too many workspaces were
+ * started from one address or by one person in the last hour (the API's 429).
  */
 export const SIGN_IN_ERROR = {
   notConfigured: 'not-configured',
@@ -289,6 +301,8 @@ export const SIGN_IN_ERROR = {
   linkedElsewhere: 'linked-elsewhere',
   emailTaken: 'email-taken',
   noWorkspace: 'no-workspace',
+  tooManyWorkspaces: 'too-many-workspaces',
+  invitationClosed: 'invitation-closed',
 } as const;
 export const SIGN_IN_ERRORS = Object.values(SIGN_IN_ERROR);
 export type SignInError = (typeof SIGN_IN_ERRORS)[number];
@@ -318,6 +332,8 @@ export const API_ROUTES = {
   stackChecks: `${API_PATH_PREFIX}/stack-checks`,
   /** [82] `POST` (no token) finishes signing in with Cognito: the code, its PKCE verifier and the nonce → a session. */
   cognitoSessions: `${API_PATH_PREFIX}/sessions/cognito`,
+  /** [111] `POST` (no token) with the sign-in reference: the email and open invitations of someone in no workspace yet. */
+  cognitoSignInInvitations: `${API_PATH_PREFIX}/sessions/cognito/invitations`,
   /** [37] The workspace's users and their roles (Admin only). */
   users: `${API_PATH_PREFIX}/users`,
   apps: `${API_PATH_PREFIX}/apps`,
@@ -392,9 +408,22 @@ export const API_ROUTES = {
   workspacePlan: `${API_PATH_PREFIX}/workspace/plan`,
   /** [81] Pending invitations of the current workspace: list and invite; `…/:id/revoke` (Admin only). */
   workspaceInvitations: `${API_PATH_PREFIX}/workspace/invitations`,
+  /** [111] The signed-in person's own open invitations; `POST …/:id/accept` joins that workspace. */
+  invitations: `${API_PATH_PREFIX}/invitations`,
   /** [90] An Admin's share links, and the public summary a link opens (`/api/shared/:token`, no token needed). */
   shareLinks: `${API_PATH_PREFIX}/share-links`,
   shared: `${API_PATH_PREFIX}/shared`,
+  /** [84] `GET` the sources and the applications they found; `POST …/find` reads the sources; `POST …/add` adds the ticked ones. */
+  discovery: `${API_PATH_PREFIX}/discovery`,
+  discoveryFind: `${API_PATH_PREFIX}/discovery/find`,
+  discoveryAdd: `${API_PATH_PREFIX}/discovery/add`,
+  /** [84] `POST …/candidates/:id/link`: links a candidate to the application of its name already in the register. */
+  discoveryCandidates: `${API_PATH_PREFIX}/discovery/candidates`,
+  /**
+   * [93] CIMA legal entities: `GET` those the caller can see, `POST` adds one (Admin only). Everything about one entity
+   * is under `/:id` (`/archive`, `/roles`, `/roles/:roleId/remove`), so every route can check the caller's entity role.
+   */
+  cimaEntities: `${API_PATH_PREFIX}/cima/entities`,
 } as const;
 
 /** [41] Alert and digest deliveries are kept this long, then removed (D10); audit events and score history are kept. */
@@ -418,6 +447,8 @@ export const API_SUB_ROUTE = {
   requests: 'requests',
   /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
   repository: 'repository',
+  /** [113] `GET /api/settings/source-credentials/:id/repositories`: the repositories a token can see. */
+  repositories: 'repositories',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
   relationships: 'relationships',
   /** [85] `POST /api/apps/:id/deploy-reports`, and `POST /api/proposals/:id/decision`. */
@@ -456,6 +487,8 @@ export const API_SUB_ROUTE = {
   disconnect: 'disconnect',
   /** [81] `POST /api/workspaces/:id/switch` */
   switch: 'switch',
+  /** [111] `POST /api/invitations/:id/accept` */
+  accept: 'accept',
   /** `POST /api/notice-alerts/dry-run` and `POST /api/notice-alerts/deliveries/:id/retry` ([35]) */
   dryRun: 'dry-run',
   deliveries: 'deliveries',
@@ -467,6 +500,8 @@ export const API_SUB_ROUTE = {
   /** [80] `GET /api/apps/:id/icon` serves the stored icon; `POST .../icon/refresh` fetches it again; `POST .../icon/initials` clears it. */
   icon: 'icon',
   initials: 'initials',
+  /** [93] `/api/cima/entities/:id/roles` (and `/:roleId/remove`). */
+  roles: 'roles',
 } as const;
 
 /** `POST` here re-checks every active app's dependencies. */
@@ -552,6 +587,7 @@ export const WEB_PROTOCOLS: readonly string[] = [HTTP_PROTOCOL, HTTPS_PROTOCOL];
 
 export const MS_PER_DAY = 86_400_000;
 export const MS_PER_HOUR = 3_600_000;
+export const MS_PER_SECOND = 1000;
 export const HOURS_PER_DAY = 24;
 /**
  * A source that last answered longer ago than this is treated as out of date, so no
@@ -780,6 +816,15 @@ export const AUDIT_ACTION = {
   /** [90] An Admin made a read-only share link to the workspace summary (to: its expiry date), or revoked one; never the token. */
   shareLinkCreated: 'share_link.created',
   shareLinkRevoked: 'share_link.revoked',
+  /** [84] An application was added from what a source found (to: the source; the note names what it found there). */
+  appAddedFromSource: 'app.added_from_source',
+  /** [93] A CIMA legal entity was added (to: its licence type), its profile changed (the note names the fields), or it was archived. */
+  entityCreated: 'cima.entity_created',
+  entityChanged: 'cima.entity_changed',
+  entityArchived: 'cima.entity_archived',
+  /** [93] Someone was given a role on a legal entity (to: the role), or it was removed (from: the role). The subject is the role row, never a name. */
+  entityRoleGranted: 'cima.role_granted',
+  entityRoleRemoved: 'cima.role_removed',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -795,6 +840,9 @@ export const AUDIT_SUBJECT = {
   invitation: 'workspace_invitation',
   /** [90] A read-only share link to the workspace summary. */
   shareLink: 'share_link',
+  /** [93] A CIMA legal entity, and someone's role on one. */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const AUDIT_SUBJECTS = Object.values(AUDIT_SUBJECT);
 export type AuditSubject = (typeof AUDIT_SUBJECTS)[number];
@@ -1057,6 +1105,12 @@ export const DEFAULT_WORKSPACE_NAME = 'Default workspace';
 export const WORKSPACE_NAME_MAX_LENGTH = 80;
 /** [81] An invitation not accepted within this many days expires: it is never accepted after, and shows as expired. */
 export const INVITATION_DAYS = 14;
+/**
+ * [111] Sign-up is open, so anyone can be an Admin and invite: each person (or, for an API key, each workspace's keys)
+ * sends at most this many invitations per window, counted from the invitations themselves.
+ */
+export const INVITATION_RATE_LIMIT = 20;
+export const INVITATION_RATE_WINDOW_MS = MS_PER_HOUR;
 /** [90] How long a read-only share link works: 14 days unless the Admin picks another length, never more than 90. */
 export const SHARE_LINK_DEFAULT_DAYS = 14;
 export const SHARE_LINK_MAX_DAYS = 90;
@@ -1070,6 +1124,19 @@ export const SHARE_VIEW_RATE_WINDOW_MS = 60_000;
 export const WORKSPACE_CHANNEL = 'app-register-workspace';
 /** [81] The slug of a workspace whose name has no letters or digits to make one from. */
 export const WORKSPACE_SLUG_FALLBACK = 'workspace';
+/**
+ * [111] Sign-up is open, so workspace creation is limited: at most this many new workspaces per person, and as many per
+ * visitor address (an IPv6 /64 counts as one), in each window; and against bulk sign-up, a sign-up (a workspace started
+ * by someone in no workspace) only while everyone together made fewer than WORKSPACE_CREATE_RATE_LIMIT_TOTAL in the
+ * window (as [91] caps everyone's checks). People already in a workspace are never held up by that cap.
+ */
+export const WORKSPACE_CREATE_RATE_LIMIT = 10;
+export const WORKSPACE_CREATE_RATE_LIMIT_TOTAL = 100;
+export const WORKSPACE_CREATE_RATE_WINDOW_MS = MS_PER_HOUR;
+/** [111] What a request's address is counted as when it cannot be read: all such requests share one count. */
+export const WORKSPACE_CREATE_UNKNOWN_ADDRESS = 'unknown';
+/** [111] The advisory lock sign-ups take in turn, so a burst of them never counts past WORKSPACE_CREATE_RATE_LIMIT_TOTAL. */
+export const WORKSPACE_SIGN_UP_LOCK = 'workspace-sign-ups';
 
 export const PERSON_STATUS = {
   active: 'active',
@@ -1170,6 +1237,9 @@ export const API_QUERY = {
   /** [39] CSV import: what to do with duplicates, and the dry run's plan the commit must still match. */
   onDuplicate: 'onDuplicate',
   planHash: 'planHash',
+  /** [113] The organisation (and Azure DevOps project) whose repositories a token without one lists. */
+  organization: 'organization',
+  project: 'project',
 } as const;
 
 /** Postgres error codes the services translate into user errors. */
@@ -1241,6 +1311,32 @@ export const GENERATED_SUMMARY_MAX_CHARS = 240;
 export const SETTING_STATE = {on: 'on', off: 'off'} as const;
 export const PDF_CONTENT_TYPE = 'application/pdf';
 export const NO_STORE = 'no-store';
+
+/**
+ * [110] What a daily job call covered, in its answer: `all` when the operator's job credential ran it for every workspace.
+ * An answer without `scope` covered the caller's own workspace only, as before.
+ */
+export const DAILY_JOB_SCOPE = {all: 'all'} as const;
+/**
+ * [110] How long one daily job call keeps starting work: workspaces, and their outbound reads (each repository, each
+ * Azure and Entra ID call, each package and hosting lookup). A read already started is cut off at it. The job waits
+ * 280 s per call (infra/main.bicep): 240 s of reads + 40 s for the database writes of the workspace in progress = 280 s.
+ */
+export const DAILY_JOB_CALL_DEADLINE_MS = 240_000;
+/**
+ * [110] How long one workspace's package checks may take in a daily job call, never past the call's deadline. Then the
+ * call moves on to that workspace's other work and the next workspace, so no workspace's packages use the whole call.
+ */
+export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
+/** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
+export const DAILY_JOB_NOT_REACHED = 'NotReached';
+/**
+ * [110] A source the daily job call's deadline stopped before its read could start or go on: it keeps what it had.
+ * Also the name of an answer's count of such sources or rows.
+ */
+export const SOURCE_NOT_READ = 'notRead';
+/** [110] Postgres' time before every other: in the daily job's order, a source never read or checked counts as the oldest. */
+export const NEVER_DONE_TIME = '-infinity';
 
 /** HTTP status codes the API answers with and the UI reacts to. */
 export const HTTP_STATUS = {
@@ -1427,11 +1523,16 @@ export const RESOURCE_KIND = {
   shareLink: 'share_link',
   /** [86] The workspace's Azure connection (connected or its secret replaced); a replay never shows the secret. */
   azureConnection: 'azure_connection',
+  /** [84] "Add N applications": replayed from its counts, with the apps still added without their repository. */
+  discoveryAdd: 'discovery_add',
+  /** [93] A CIMA legal entity (added, changed or archived), and a role on one (given or removed). */
+  legalEntity: 'legal_entity',
+  entityRole: 'entity_role',
 } as const;
 export const RESOURCE_KINDS = Object.values(RESOURCE_KIND);
 export type ResourceKind = (typeof RESOURCE_KINDS)[number];
 /** Resource kinds whose replay is the counts stored with the key, not a row read again. */
-export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport] as const;
+export const COUNTED_RESOURCE_KINDS = [RESOURCE_KIND.dependencyImport, RESOURCE_KIND.appImport, RESOURCE_KIND.accessImport, RESOURCE_KIND.discoveryAdd] as const;
 export type CountedResourceKind = (typeof COUNTED_RESOURCE_KINDS)[number];
 export function isCounted(kind: string): kind is CountedResourceKind {
   return (COUNTED_RESOURCE_KINDS as readonly string[]).includes(kind);
@@ -1701,6 +1802,12 @@ export const HOSTING_FEED_MAX_RESPONSE_BYTES = 4 * BYTES_PER_MB;
  * Whatever is not checked by then stays unchecked until the next refresh.
  */
 export const MONITORING_FOLLOW_UP_BUDGET_MS = 15_000;
+/**
+ * [110] How many of an app's packages a check asks npm, then OSV, about before it writes their answers and goes on to
+ * the next slice, in least recently tried order. A check cut short keeps every slice it finished, so an app too big for
+ * one check is checked through over a few.
+ */
+export const DEPENDENCY_CHECK_SLICE = 200;
 /** Limits on what is stored of one advisory; anything longer is cut (or, for an id, dropped). */
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
@@ -1759,6 +1866,10 @@ export const PROPOSAL_KIND = {
   azureLink: 'azure_link',
   /** [86] The same, in an environment the app does not list yet: add it as that environment of the app? */
   azureEnvironment: 'azure_environment',
+  /** [84] A repository of a connected GitHub organisation or Azure DevOps project: accepting adds an in-house app linked to it. */
+  repositoryApp: 'repository_app',
+  /** [84] An Azure resource no tag links that matches no app: accepting adds an in-house app linked to it. */
+  azureApp: 'azure_resource_app',
 } as const;
 export const PROPOSAL_KINDS = Object.values(PROPOSAL_KIND);
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
@@ -1789,6 +1900,40 @@ export const DEPLOYS_ARE_TRUTH_DAYS = 30;
 export const DIGEST_CHANGES_PER_APP = 10;
 /** How far back "New this week" reads facts and resolved notices. */
 export const CHANGES_WINDOW_DAYS = 7;
+// [84] Connect sources and bulk review
+/** The proposals that are a new application ("candidates"): what the bulk review lists and adds. */
+export const CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.saasApp, PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/**
+ * [84] Candidates whose accepting links a source to the new app (a repository, an Azure resource): only an Admin with
+ * full rights decides them (D18), and they wait in the bulk review instead of New this week (a source can find hundreds).
+ */
+export const LINKING_CANDIDATE_KINDS: readonly ProposalKind[] = [PROPOSAL_KIND.repositoryApp, PROPOSAL_KIND.azureApp];
+/**
+ * Most repositories one organisation or project is read for (one page of the code host's list): each costs 3 to 4 calls
+ * inside the find request. Past it the find and the review say "Read the first 100 of N repositories".
+ */
+export const DISCOVERY_MAX_REPOSITORIES = 100;
+/** Longest repository description kept; a longer one is cut. */
+export const REPOSITORY_DESCRIPTION_MAX_LENGTH = 200;
+/** Most candidates one "Add N applications" adds. */
+export const DISCOVERY_MAX_ADD = DISCOVERY_MAX_REPOSITORIES + 200;
+/** Why a candidate starts unticked: it does not look like an application. */
+export const LEFT_OUT_REASON = {archived: 'archived', fork: 'fork', test: 'test'} as const;
+export const LEFT_OUT_REASONS = Object.values(LEFT_OUT_REASON);
+export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number];
+/**
+ * [84] Why a candidate starts unticked in the review: a repository's stored reason, an Azure group of databases only, an
+ * active application of its name already in the register (`inRegister`: Link to it instead), or that application already
+ * holding another repository (`appHasRepository`). None of these but the stored reason is kept in the database.
+ */
+export const CANDIDATE_LEFT_OUT_REASON = {...LEFT_OUT_REASON, onlyDatabases: 'only_databases', inRegister: 'in_register', appHasRepository: 'app_has_repository'} as const;
+export type CandidateLeftOutReason = (typeof CANDIDATE_LEFT_OUT_REASON)[keyof typeof CANDIDATE_LEFT_OUT_REASON];
+/** A repository name that reads as tests or a sandbox: one of these words between separators. */
+export const TEST_REPOSITORY_PATTERN = /(^|[-_. ])(test|tests|testing|sandbox)([-_. ]|$)/i;
+/** The sources "Where are your apps?" offers. [86] Azure subscriptions joins when it is built: until then it is not listed. */
+export const DISCOVERY_SOURCE = {github: 'github', azureDevOps: 'azure_devops', azure: 'azure', entraId: 'entra_id', csv: 'csv', aiAgent: 'ai_agent'} as const;
+export const DISCOVERY_SOURCES = Object.values(DISCOVERY_SOURCE);
+export type DiscoverySource = (typeof DISCOVERY_SOURCES)[number];
 // [91] The free public stack check
 /** Largest pasted package.json, or one read from a public GitHub repository. */
 export const STACK_CHECK_INPUT_MAX_BYTES = 256 * BYTES_PER_KB;
@@ -1879,7 +2024,7 @@ export const AZURE_APP_TAG = 'app-register';
 export const AZURE_ENVIRONMENT_TAGS = ['environment', 'env'] as const;
 /** Most tags a resource can have in Azure; a bag with more is not one Azure could answer, and none of it is used. */
 export const AZURE_TAGS_MAX = 50;
-/** The whole read, every call included, fits well inside the daily job's time per call; past it, nothing is written. */
+/** One workspace's whole Azure read, every call included; past it, nothing is written. [110] In a daily job call each call is also cut off at the call's deadline (DAILY_JOB_CALL_DEADLINE_MS). */
 export const AZURE_READ_DEADLINE_MS = 120_000;
 /** What App Register reads from Azure. */
 export const AZURE_RESOURCE_KIND = {appService: 'app_service', functionApp: 'function_app', containerApp: 'container_app', database: 'database'} as const;
@@ -1943,3 +2088,89 @@ export const DEPLOY_KEY_SECRET = 'APP_REGISTER_DEPLOY_KEY';
 export const EXAMPLE_REGISTER_URL = 'https://register.example.com';
 /** [88] Where "Connect a source" takes an Admin on Sources and syncing: the heading above the connector cards. */
 export const CONNECT_A_SOURCE_ANCHOR = 'connect-a-source';
+
+// [93] CIMA readiness: legal entities and entity roles (spec F01, §4 and §5; decisions C1, C2 and C9)
+/** The licence a legal entity holds. An investment fund is a mutual fund or a private fund: R1 3.1 footnote 1 treats them apart. */
+export const LICENCE_TYPE = {
+  corporateServices: 'corporate_services',
+  banking: 'banking',
+  mutualFund: 'mutual_fund',
+  privateFund: 'private_fund',
+  insurance: 'insurance',
+  vasp: 'vasp',
+  other: 'other',
+} as const;
+export const LICENCE_TYPES = Object.values(LICENCE_TYPE);
+export type LicenceType = (typeof LICENCE_TYPES)[number];
+/** Whether CIMA regulates the entity. Null until someone records it, and then it shows as a gap. */
+export const REGULATED_STATUS = {regulated: 'regulated', applying: 'applying', notRegulated: 'not_regulated'} as const;
+export const REGULATED_STATUSES = Object.values(REGULATED_STATUS);
+export type RegulatedStatus = (typeof REGULATED_STATUSES)[number];
+/** The entity's own risk profile. Null until someone records it, and then it shows as a gap. */
+export const ENTITY_RISK_PROFILE = {low: 'low', medium: 'medium', high: 'high'} as const;
+export const ENTITY_RISK_PROFILES = Object.values(ENTITY_RISK_PROFILE);
+export type EntityRiskProfile = (typeof ENTITY_RISK_PROFILES)[number];
+/** C9: a new legal entity's time zone. */
+export const DEFAULT_ENTITY_TIME_ZONE = 'America/Cayman';
+export const LEGAL_NAME_MAX_LENGTH = 200;
+export const GOVERNING_BODY_MAX_LENGTH = 200;
+/** Most reporting contacts one entity names. */
+export const ENTITY_CONTACTS_MAX = 20;
+
+/** C2: the roles a signed-in person can have on one legal entity. A workspace Admin is the tenant admin of every entity (C1). */
+export const ENTITY_ROLE = {
+  complianceOwner: 'compliance_owner',
+  contributor: 'contributor',
+  independentReviewer: 'independent_reviewer',
+  readOnlyAuditor: 'read_only_auditor',
+} as const;
+export const ENTITY_ROLES = Object.values(ENTITY_ROLE);
+export type EntityRole = (typeof ENTITY_ROLES)[number];
+
+/**
+ * [93] S02: what a CIMA route does to a legal entity's records. Every CIMA route names one in `handle()` (`entity`), and
+ * the server checks the caller's role against ENTITY_ACTION_ROLES. `manage` is the compliance owner's alone: changing the
+ * entity's profile and settings, and publishing control packs. What only a tenant admin may do (add or archive an entity,
+ * give or remove roles) is `isAdminOnly` as well.
+ */
+export const ENTITY_ACTION = {read: 'read', record: 'record', approve: 'approve', manage: 'manage'} as const;
+export const ENTITY_ACTIONS = Object.values(ENTITY_ACTION);
+export type EntityAction = (typeof ENTITY_ACTIONS)[number];
+/** Which entity roles may do each action. A read-only auditor only reads; a contributor records but never approves or publishes. */
+export const ENTITY_ACTION_ROLES: Record<EntityAction, readonly EntityRole[]> = {
+  [ENTITY_ACTION.read]: ENTITY_ROLES,
+  [ENTITY_ACTION.record]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.contributor],
+  [ENTITY_ACTION.approve]: [ENTITY_ROLE.complianceOwner, ENTITY_ROLE.independentReviewer],
+  [ENTITY_ACTION.manage]: [ENTITY_ROLE.complianceOwner],
+};
+/** Whether a tenant admin, or someone with `role` on the entity (null: none), may do `action`. The server and the pages share it. */
+export function mayOnEntity(action: EntityAction, role: EntityRole | null, isTenantAdmin: boolean): boolean {
+  return isTenantAdmin || (role !== null && ENTITY_ACTION_ROLES[action].includes(role));
+}
+/**
+ * [93] Audit subjects of CIMA records. Their events are read only behind the entity's role check, never in the
+ * register's activity (`GET /api/audit-events`) or Governance › History, which every member of the workspace reads.
+ */
+export const CIMA_AUDIT_SUBJECTS: readonly string[] = [AUDIT_SUBJECT.legalEntity, AUDIT_SUBJECT.entityRole];
+
+/** [93] The tabs of Governance › CIMA for one legal entity (spec §4), in order. Overview is the entity's own page. */
+export const CIMA_TAB = {
+  overview: 'overview',
+  controls: 'controls',
+  assets: 'assets',
+  providers: 'providers',
+  contracts: 'contracts',
+  risks: 'risks',
+  calendar: 'calendar',
+  incidents: 'incidents',
+  evidence: 'evidence',
+  reports: 'reports',
+  settings: 'settings',
+} as const;
+export const CIMA_TABS = Object.values(CIMA_TAB);
+export type CimaTab = (typeof CIMA_TABS)[number];
+/** `/governance/cima/:id` (Overview) or `/governance/cima/:id/:tab`; the id is encoded so it can never leave its path segment. */
+export function cimaEntityRoute(id: string, tab: CimaTab = CIMA_TAB.overview): string {
+  const entity = `${ROUTES.governanceCima}/${encodeURIComponent(id)}`;
+  return tab === CIMA_TAB.overview ? entity : `${entity}/${tab}`;
+}

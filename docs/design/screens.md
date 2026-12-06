@@ -9,6 +9,7 @@ Each screen answers one question. The table says what comes first, second and th
 | Application detail | Is this application healthy, and why? | Its open notices as a count ("1 critical of 2 open notices") with a severity breakdown, and its "Needs attention" findings with next steps | Owner, type, environments, contract dates; the health score in its own card with what lowers it | Tabs for dependencies, hosting, licences, relationships and activity |
 | Notices | What changed or is due, and what do I do about it? | The inbox grouped by urgency (Act now, Due soon, To look at), with the selected notice open beside it: "What to do" and its actions before the evidence | The view switch and filters; keyboard shortcuts as quiet text | Snoozed and handled notices, behind the view switch |
 | Governance | Are we on top of ownership and reviews? | Items that need a decision, by owner | The board's summary and score history | Reports and exports |
+| Governance › CIMA ([93], `/governance/cima`) | Which legal entities do we keep CIMA records for, and what is missing from each? | The entities as rows, each with how many profile details are missing and your role; on an entity, its Overview opens on what is missing from the profile | The tabs, one per area, each saying what goes there while it is empty | Settings: the profile, the roles and archiving; Add legal entity (Admin) is the list's one primary |
 | New this week ([85], `/changes`) | What did our sources find, and what needs my OK? | The count of proposals that "need your OK" and the proposals beside it, each with why and its source; the first one's add button is the one primary | Recorded automatically: facts from builds and re-reads, one row per deploy | Notices resolved by a deploy |
 | Settings | Where does data come from, and who can do what? | Sources that are failing or stale, each with how to fix it | Users, keys and AI agents | Notifications, scoring and data options |
 
@@ -28,3 +29,59 @@ Each screen answers one question. The table says what comes first, second and th
   - **Portfolio** on a muted surface, with "Open Applications": three quiet figures in the Applications list's own groups (Healthy in the success colour, Need attention, Not monitored), and a footnote ("24 applications · OSV.dev and endoflife.date checked in the last hour") built from the sources in use. No charts unless a comparison over time changes a decision.
 - **Source freshness:** a warning banner when sources are out of date, below Coming up and Portfolio, never above the hero.
 - **Recently:** a plain section (no card), the latest few events as quiet lines, each ending in how long ago.
+
+## Figma frames
+
+The look of every screen is in the Figma file `RcXNz6ovdKsPabDUqUkXk1`, section "Recommended redesign" (30:2437); ignore the "Current ·" frames. Figma wins for the look; this page and [redesign-handoff.md](redesign-handoff.md) win for intent and scope. [115] built the theme (light and dark) and the shell; each screen body is restyled to its frame from [116] on. Where a screen has only one mode in Figma, the other follows from the theme.
+
+| # | Screen | Route | Dark | Light |
+| --- | --- | --- | --- | --- |
+| 01 | Setup (first-run, outside the shell) | `/setup` | [30:2438](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2438) | [30:2469](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2469) |
+| 02 | Overview | `/` | [32:4382](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4382) | — |
+| 03 | Applications | `/applications` | [30:2500](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2500) | [30:2598](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2598) |
+| 04 | Application detail | `/applications/:id` | [30:2696](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2696) | [30:2833](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2833) |
+| 05 | Application edit | `/applications/:id/edit` | [30:2970](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2970) | [30:3133](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3133) |
+| 06 | Notices | `/notices` | [30:3296](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3296) | [30:3388](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3388) |
+| 07 | New this week | `/changes` | [30:3480](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3480) | [30:3508](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3508) |
+| 08 | Governance | `/governance` | [32:4490](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4490) | — |
+| 09 | Governance history | `/governance/history` | [30:3536](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3536) | [30:3616](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3616) |
+| 10 | Connect an AI agent | `/connect` | [30:3696](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3696) | [30:3716](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3716) |
+| 11 | Plans | `/pricing` | [30:3736](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3736) | [30:3775](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3775) |
+| 12 | Create a workspace | `/workspaces/new` | [30:3814](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3814) | [30:3832](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3832) |
+| 13 | Settings › Sources | `/settings?section=sources` | [32:4668](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4668) | — |
+| 14 | Settings › People | `/settings?section=people` | [30:3850](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3850) | [30:3964](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-3964) |
+| 15 | Settings › API keys | `/settings?section=api-keys` | [30:4078](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4078) | [30:4125](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4125) |
+| 16 | Settings › AI agents | `/settings?section=ai-agents` | [30:4172](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4172) | [30:4231](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4231) |
+| 17 | Settings › Scoring | `/settings?section=scoring` | [30:4290](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4290) | [30:4481](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4481) |
+| 18 | Settings › Notifications | `/settings?section=notifications` | [32:4785](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4785) | — |
+| 19 | Settings › Users | `/settings?section=users` | [30:4672](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4672) | [30:4742](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4742) |
+| 20 | Settings › Data | `/settings?section=data` | [30:4812](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4812) | [30:4882](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4882) |
+| 21 | Settings › Workspace | `/settings?section=workspace` | [30:4952](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-4952) | [30:5049](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5049) |
+| 22 | Settings › Sharing | `/settings?section=sharing` | [30:5146](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5146) | [30:5204](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5204) |
+| 23 | Person detail | `/settings/people/:id` | [30:5262](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5262) | [30:5352](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5352) |
+| 24 | Page not found | any unknown path | [30:5442](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5442) | [30:5459](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5459) |
+| 25 | Free stack check (public) | `/check` | [32:4895](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4895) | — |
+| 26 | Sign in (outside the shell) | `/sign-in` | [30:5476](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5476) | [30:5496](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-5496) |
+
+Reusable parts:
+
+| Part | Dark | Light |
+| --- | --- | --- |
+| Shell: side nav and top bar ([115], built) | [32:4382](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4382) (on Overview) | [30:2598](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=30-2598) (on Applications) |
+| Settings navigation | [34:4855](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-4855) | [34:5079](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=34-5079) |
+| Governance tabs (both modes in one range) | [51:5445](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=51-5445) to [51:5513](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=51-5513) | same range |
+| Priority row (Overview queue) | [32:4377](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4377) | [32:4940](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=32-4940) |
+| Flat inventory row (Applications) | [40:5181](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=40-5181) | [40:5362](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=40-5362) |
+
+### Designed, not built yet
+
+In the Figma file but not in the app; each needs a feature issue before it is built.
+
+| Design | Dark | Light |
+| --- | --- | --- |
+| CIMA readiness | [35:5090](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5090) | [35:5330](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5330) |
+| Mobile Overview | [35:5205](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5205) | [35:5445](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5445) |
+| Mobile Notices | [35:5247](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5247) | [35:5487](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5487) |
+| Mobile Notice detail | [35:5296](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5296) | [35:5536](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=35-5536) |
+| Contract workflow (Ledgerline) | [46:5540](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=46-5540) | [46:5656](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=46-5656) |
+| Contract notice | [47:5309](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=47-5309) | [47:5410](https://www.figma.com/design/RcXNz6ovdKsPabDUqUkXk1/App-Register?node-id=47-5410) |

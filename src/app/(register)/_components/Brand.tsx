@@ -9,59 +9,40 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DiamondIcon} from '@/lib/ui/icons';
 
-/** The prototype's purple gradient tile with the diamond mark. */
+/** [115] The brand tile: flat brand colour, white mark (Figma 30:2469 and 30:2598). */
+const TILE_STYLE = {borderRadius: 'var(--radius-element)', color: 'var(--color-on-accent)', background: 'var(--color-accent)'};
+
+/** The mark on the sign-in, setup and public pages: the white diamond on the brand tile. */
 export function BrandMark() {
   return (
-    <HStack
-      width={42}
-      height={42}
-      hAlign="center"
-      vAlign="center"
-      style={{
-        borderRadius: 'var(--radius-element)',
-        color: 'var(--color-on-dark)',
-        background:
-          'linear-gradient(135deg, color-mix(in srgb, var(--color-accent), var(--color-on-dark) 25%), var(--color-accent) 60%, color-mix(in srgb, var(--color-accent), var(--color-on-light) 45%))',
-        boxShadow: 'var(--shadow-med)',
-      }}>
+    <HStack width={42} height={42} hAlign="center" vAlign="center" style={TILE_STYLE}>
       <Icon icon={DiamondIcon} size="md" />
     </HStack>
   );
 }
 
-/** The workspace card at the foot of the sidebar: the workspace ([81] the one this session works in), and who is signed in with their role ([37]). */
-export function WorkspaceCard({name, subtitle}: {name: string; subtitle: string}) {
+/** [115] The sidebar's mark: the product's initials on the brand tile; hidden from screen readers, which read the product name beside it. */
+export function ShellMark() {
   return (
-    <HStack
-      gap={2}
-      padding={3}
-      vAlign="center"
-      style={{
-        color: 'var(--color-on-dark)',
-        borderRadius: 'var(--radius-container)',
-        border: 'var(--border-width) solid color-mix(in srgb, var(--color-on-dark) 18%, transparent)',
-        background: 'color-mix(in srgb, var(--color-on-dark) 7%, transparent)',
-      }}>
-      <Avatar name={name} size={32} shape="rounded" tooltip={false} />
-      <VStack gap={0}>
-        <Text weight="bold" color="inherit">
-          {name}
-        </Text>
-        <Text type="supporting" color="inherit">
-          {subtitle}
-        </Text>
-      </VStack>
+    <HStack width={30} height={30} hAlign="center" vAlign="center" style={TILE_STYLE}>
+      <Text type="supporting" weight="bold" color="inherit" aria-hidden>
+        AR
+      </Text>
     </HStack>
   );
 }
 
-/** The thin line between sidebar groups (prototype `.nav-sep`), dim on the dark sidebar. */
-export function SidebarRule() {
+/** The foot of the sidebar: the workspace ([81] the one this session works in), and who is signed in with their role ([37]). */
+export function WorkspaceCard({name, subtitle}: {name: string; subtitle: string}) {
   return (
-    <HStack
-      height={1}
-      paddingInline={2}
-      style={{flex: 'none', backgroundClip: 'content-box', background: 'color-mix(in srgb, var(--color-on-dark) 14%, transparent) content-box'}}
-    />
+    <HStack gap={2} paddingInline={2} paddingBlock={2} vAlign="center">
+      <Avatar name={name} size={32} tooltip={false} />
+      <VStack gap={0}>
+        <Text weight="medium">{name}</Text>
+        <Text type="supporting" color="secondary">
+          {subtitle}
+        </Text>
+      </VStack>
+    </HStack>
   );
 }

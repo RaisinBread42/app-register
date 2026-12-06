@@ -287,8 +287,8 @@ export function nameKey(name: string): string {
   return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
-/** A resource's name without a naming-convention prefix or an environment suffix ("func-quay-tracker-prod" → "quaytracker"). */
-export function resourceNameKey(name: string): string {
+/** A resource's name without a naming-convention prefix or an environment suffix ("func-quay-tracker-prod" → "quay-tracker"). */
+export function resourceBaseName(name: string): string {
   const parts = name.toLowerCase().split(/[-_.]/).filter(Boolean);
   if (parts.length > 1 && ENVIRONMENT_WORDS.has(parts[parts.length - 1])) {
     parts.pop();
@@ -296,7 +296,12 @@ export function resourceNameKey(name: string): string {
   if (parts.length > 1 && NAME_PREFIXES.includes(parts[0])) {
     parts.shift();
   }
-  return nameKey(parts.join(''));
+  return parts.join('-');
+}
+
+/** The key a resource's name is matched on: its base name as letters and digits ("func-quay-tracker-prod" → "quaytracker"). */
+export function resourceNameKey(name: string): string {
+  return nameKey(resourceBaseName(name));
 }
 
 function environmentOf(environmentTag: string | null, name: string): AppEnvironment | null {

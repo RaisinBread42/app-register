@@ -1,17 +1,19 @@
 'use client';
 
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Selector} from '@astryxdesign/core/Selector';
 import {Text} from '@astryxdesign/core/Text';
 import {TextInput} from '@astryxdesign/core/TextInput';
+import {createStaticSource, Typeahead, TypeaheadItem} from '@astryxdesign/core/Typeahead';
 import {VStack} from '@astryxdesign/core/VStack';
 import {MEMBER_ROLE, SOURCE_PROVIDER, SOURCE_PROVIDERS, type SourceProvider} from '@/lib/constants';
-import type {Repository, SourceCredential} from '@/lib/ui/api-client';
+import type {Repository, RepositoryChoices, SourceCredential} from '@/lib/ui/api-client';
+import {repositoryChoiceItems, repositoryListNote, repositoryNameHints, repositoryToLink, type RepositoryChoiceItem} from '@/lib/ui/app-detail';
 import {formatDateTime} from '@/lib/ui/register-view';
-import {linkRepositoryAction, syncRepositoryAction, unlinkRepositoryAction} from '../../actions';
+import {linkRepositoryAction, listRepositoryChoicesAction, syncRepositoryAction, unlinkRepositoryAction} from '../../actions';
 import {FootNote, PanelCard} from '../../_components/Cards';
 import {useCurrentUser} from '../../_components/current-user';
 import {FormError} from '../../_components/FormError';
@@ -21,7 +23,10 @@ const HOST_LABEL: Record<SourceProvider, string> = {[SOURCE_PROVIDER.github]: 'G
 
 /**
  * [42][43] The GitHub or Azure DevOps repository an application's dependencies come from: what was last read (metadata and which manifest
- * file), Sync now, and for an Admin, linking or unlinking with one of the workspace's read-only tokens.
+ * file), Sync now, and for an Admin, linking or unlinking with one of the workspace's read-only tokens. [113] The
+ * Repository field offers the repositories the chosen token can see, read only when the Admin picks a token or asks
+ * (List repositories, then Refresh), and still takes a typed name, which is what it falls back to when the list cannot
+ * be read.
  */
 export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {appId: string; repository: Repository | null; credentials: SourceCredential[]; isReadOnly: boolean}) {
   const isAdmin = useCurrentUser()?.role === MEMBER_ROLE.admin;
@@ -29,14 +34,55 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
   const [repo, setRepo] = useState('');
   const tokens = credentials.filter((credential) => credential.provider === provider);
   const [credentialId, setCredentialId] = useState(tokens[0]?.id ?? '');
+  // [113] The list read for the chosen token, the repository picked from it, and where to look for a token that names no organisation.
+  const [choices, setChoices] = useState<RepositoryChoices | null>(null);
+  const [picked, setPicked] = useState<RepositoryChoiceItem | null>(null);
+  const [organization, setOrganization] = useState('');
+  const [project, setProject] = useState('');
   const link = useAction();
+  const list = useAction();
   const sync = useAction();
   const unlink = useAction();
   const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
-  // GitHub: owner/repository. Azure DevOps: organization/project/repository.
-  const parts = repo.split('/').map((part) => part.trim());
-  const [owner, project, name] = isAzure ? parts : [parts[0], undefined, parts[1]];
-  const isComplete = Boolean(owner && name && (!isAzure || project)) && parts.length === (isAzure ? 3 : 2);
+  const target = repositoryToLink(provider, picked?.auxiliaryData ?? null, repo);
+  const token = credentials.find((credential) => credential.id === credentialId);
+  const needsScope = token !== undefined && !token.organization;
+  const hasScope = Boolean(organization.trim() && (!isAzure || project.trim()));
+  const items = useMemo(() => repositoryChoiceItems(choices?.repositories ?? []), [choices]);
+  const source = useMemo(() => createStaticSource(items), [items]);
+  const capNote = choices ? repositoryListNote(choices) : null;
+  const nameHints = repositoryNameHints(provider, repo, choices !== null);
+  // Why the list is missing or short: said on the field and above it, never as "no repositories". A name can always be typed.
+  const listWarning = list.error
+    ? {title: 'Could not list the repositories: type the name instead', description: list.error}
+    : capNote
+      ? {title: 'Not every repository is listed', description: capNote}
+      : null;
+
+  const forgetList = () => {
+    setChoices(null);
+    setPicked(null);
+    list.clearError();
+  };
+  /** Reads the list now: the token's own organisation, or the one named here for a token that names none. */
+  const listRepositories = (id: string, scope: {organization?: string; project?: string}) => {
+    forgetList();
+    list.run(() => listRepositoryChoicesAction(id, scope), (result) => setChoices(result.choices ?? null));
+  };
+  /**
+   * Picking a token (or a code host, which picks its first token) reads its list at once, unless it names no
+   * organisation: then the Admin names one first. What was named for the token before is forgotten.
+   */
+  const pickToken = (id: string) => {
+    setCredentialId(id);
+    setOrganization('');
+    setProject('');
+    if (credentials.find((credential) => credential.id === id)?.organization) {
+      listRepositories(id, {});
+    } else {
+      forgetList();
+    }
+  };
 
   if (!repository) {
     return (
@@ -48,6 +94,11 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
         ) : (
           <VStack gap={3}>
             <FormError error={link.error} />
+            {listWarning && (
+              <VStack role="status">
+                <Banner status="warning" title={listWarning.title} description={listWarning.description} collapsible={false} />
+              </VStack>
+            )}
             <HStack gap={3} wrap="wrap" vAlign="end">
               <Selector
                 label="Code host"
@@ -56,22 +107,70 @@ export function RepositoryPanel({appId, repository, credentials, isReadOnly}: {a
                 onChange={(value) => {
                   const next = (value as SourceProvider | null) ?? SOURCE_PROVIDER.github;
                   setProvider(next);
-                  setCredentialId(credentials.find((credential) => credential.provider === next)?.id ?? '');
+                  pickToken(credentials.find((credential) => credential.provider === next)?.id ?? '');
                 }}
                 width={180}
+                isDisabled={list.isPending}
               />
-              <TextInput label="Repository" placeholder={isAzure ? 'contoso/Portal/portal-web' : 'octo-org/portal'} value={repo} onChange={(value) => setRepo(value ?? '')} width={260} isDisabled={isReadOnly} />
-              <Selector label="Token" options={tokens.map((credential) => ({value: credential.id, label: `${credential.label} (…${credential.hint})`}))} value={credentialId} onChange={(value) => setCredentialId(value ?? '')} width={260} />
+              <Typeahead
+                label="Repository"
+                searchSource={source}
+                value={picked}
+                onChange={setPicked}
+                onChangeQuery={setRepo}
+                placeholder={choices ? `Search ${choices.repositories.length} repositories` : isAzure ? 'contoso/Portal/portal-web' : 'octo-org/portal'}
+                description={nameHints.description}
+                emptySearchText={nameHints.emptyText}
+                renderItem={(item: RepositoryChoiceItem) => <TypeaheadItem item={item} description={item.auxiliaryData.isArchived ? 'Archived or disabled' : undefined} />}
+                status={listWarning ? {type: 'warning'} : undefined}
+                hasEntriesOnFocus
+                width={260}
+                isDisabled={isReadOnly}
+              />
+              <Selector label="Token" options={tokens.map((credential) => ({value: credential.id, label: `${credential.label} (…${credential.hint})`}))} value={credentialId} onChange={(value) => pickToken(value ?? '')} width={260} isDisabled={list.isPending} />
+              {needsScope && (
+                <TextInput
+                  label={isAzure ? 'Organization' : 'Organisation'}
+                  value={organization}
+                  onChange={(value) => {
+                    setOrganization(value ?? '');
+                    forgetList();
+                  }}
+                  placeholder={isAzure ? 'contoso' : 'octo-org'}
+                  width={180}
+                  isDisabled={list.isPending}
+                />
+              )}
+              {needsScope && isAzure && (
+                <TextInput
+                  label="Project"
+                  value={project}
+                  onChange={(value) => {
+                    setProject(value ?? '');
+                    forgetList();
+                  }}
+                  placeholder="Portal"
+                  width={180}
+                  isDisabled={list.isPending}
+                />
+              )}
+              <Button
+                label={choices ? 'Refresh' : 'List repositories'}
+                variant="ghost"
+                isDisabled={isReadOnly || !credentialId || (needsScope && !hasScope)}
+                isLoading={list.isPending}
+                onClick={() => listRepositories(credentialId, !needsScope ? {} : isAzure ? {organization, project} : {organization})}
+              />
               <Button
                 label="Link and read"
                 // [77] Secondary: on the Dependencies tab the page's one primary is the hero's first next step.
                 variant="secondary"
-                isDisabled={isReadOnly || !isComplete || !credentialId}
+                isDisabled={isReadOnly || !target || !credentialId}
                 isLoading={link.isPending}
-                onClick={() => link.run(() => linkRepositoryAction(appId, {provider, owner, project, name, credentialId}))}
+                onClick={() => target && link.run(() => linkRepositoryAction(appId, {provider, ...target, credentialId}))}
               />
             </HStack>
-            <FootNote>Only the repository&apos;s metadata and its package-lock.json or package.json are read.</FootNote>
+            <FootNote>Listing reads only the list of repositories the token can see, and keeps none of it. Linking reads only the repository&apos;s metadata and its package-lock.json or package.json.</FootNote>
           </VStack>
         )}
       </PanelCard>

@@ -1,17 +1,18 @@
-import {and, asc, count, eq, isNull} from 'drizzle-orm';
-import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
+import {and, asc, count, eq, isNull, sql} from 'drizzle-orm';
+import {AUDIT_ACTION, AUDIT_SUBJECT, DELIVERY_ERROR_MAX_LENGTH, SOURCE_NAME_MAX_LENGTH, SOURCE_NOT_READ, SOURCE_PROVIDER, SOURCE_PROVIDERS, SYNC_SOURCE_OF_PROVIDER, type ManifestFile, type SourceProvider} from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {appRepositories, apps, auditEvents, sourceCredentials} from '@/lib/db/schema';
-import {isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
-import {isRepositoryName, readRepository} from '@/lib/github';
-import {SourceReadError, type RepositoryRead} from '@/lib/source-read';
+import {appRepositories, apps, auditEvents, azureConnections, entraConnections, sourceCredentials} from '@/lib/db/schema';
+import {isAzureProjectName, isAzureRepositoryName, readAzureRepository} from '@/lib/azure-devops';
+import {isOrganizationName, isRepositoryName, readRepository} from '@/lib/github';
+import {DeadlinePassedError, SourceReadError, unlessOutOfTime, type RepositoryRead} from '@/lib/source-read';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
 import {actorColumns, type Actor} from './actor';
 import {importDependencies} from './dependency-import';
 import {hasRecentProductionDeploy} from './deploy-reports';
 import {assertRoomForSource} from './plans';
 import {errorCode, NotFoundError, ValidationError} from './errors';
+import {listWorkspaceIdsStalestFirst} from './workspaces';
 
 /**
  * [42][43] Read-only sync from GitHub and Azure DevOps (spec §3 P1, §9). A token is stored only encrypted, shown by its last four characters,
@@ -20,7 +21,19 @@ import {errorCode, NotFoundError, ValidationError} from './errors';
  * by the daily job. Nothing else from the repository is stored. A failed read keeps what was read before and says why.
  */
 
-export type CredentialView = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: Date; updatedAt: Date};
+/** [84] `organization` (and, for Azure DevOps, `project`): where "Find my applications" looks; null for a token that only links repositories. */
+export type CredentialView = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  organization: string | null;
+  project: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
 export type RepositoryView = {
   appId: string;
   provider: SourceProvider;
@@ -111,27 +124,60 @@ export async function listCredentials(db: AppDatabase, workspaceId: string): Pro
     hint: row.secretHint,
     isRevoked: row.revokedAt !== null,
     repositories: usesOf.get(row.id) ?? 0,
+    organization: row.organization,
+    project: row.project,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }));
 }
 
+/**
+ * [84] Where a token finds applications: a GitHub organisation, or an Azure DevOps organization and project. Both left
+ * out (or blank): the token only links repositories, as before. [113] Also checks the organisation an Admin names to
+ * list the repositories of a token that names none.
+ */
+export function validScope(provider: SourceProvider, input: {organization?: unknown; project?: unknown}): {organization: string | null; project: string | null} {
+  const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+  if (blank(input.organization) && blank(input.project)) {
+    return {organization: null, project: null};
+  }
+  const organization = validText(input.organization, 'organization');
+  if (provider === SOURCE_PROVIDER.github) {
+    if (!blank(input.project) || !isOrganizationName(organization)) {
+      throw new ValidationError('organization: a GitHub organisation name, such as octo-org (no project)');
+    }
+    return {organization, project: null};
+  }
+  const project = validText(input.project, 'project');
+  if (!isAzureProjectName(organization, project)) {
+    throw new ValidationError('organization and project: an Azure DevOps organization and project, such as contoso / Portal');
+  }
+  return {organization, project};
+}
+
 /** Stores a token, encrypted; only its last four characters are ever shown again. [83] Refused past the free plan's connected sources. */
-export async function addCredential(db: AppDatabase, workspaceId: string, input: {provider?: unknown; label?: unknown; token?: unknown}, actor: Actor): Promise<CredentialView> {
+export async function addCredential(
+  db: AppDatabase,
+  workspaceId: string,
+  input: {provider?: unknown; label?: unknown; token?: unknown; organization?: unknown; project?: unknown},
+  actor: Actor,
+): Promise<CredentialView> {
   const provider = validProvider(input.provider ?? SOURCE_PROVIDER.github);
   const label = validText(input.label, 'label');
+  const scope = validScope(provider, input);
   const token = validToken(input.token);
   const sealed = sealToken(token);
   const id = newId();
   await db.transaction(async (tx) => {
     await assertRoomForSource(tx, workspaceId);
-    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
+    await tx.insert(sourceCredentials).values({id, workspaceId, provider, label, ...scope, secretCiphertext: sealed.ciphertext, secretIv: sealed.iv, secretTag: sealed.tag, secretHint: token.slice(-HINT_LENGTH)});
     await recordCredentialEvent(tx, workspaceId, id, 'added', label, actor);
   });
   return (await listCredentials(db, workspaceId)).find((credential) => credential.id === id)!;
 }
 
-async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
+/** The workspace's token with this id (revoked or not), or a 404: another workspace's id reads as unknown. */
+export async function findCredential(db: AppDatabase, workspaceId: string, id: string) {
   const [row] = isUuid(id) ? await db.select().from(sourceCredentials).where(and(eq(sourceCredentials.workspaceId, workspaceId), eq(sourceCredentials.id, id))) : [];
   if (!row) {
     throw new NotFoundError('Token not found');
@@ -311,6 +357,10 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
     }
     return {appId, isOk: true, manifestFile: read.manifest?.file ?? null, error: message};
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline: nothing is written, and the caller counts it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     if (error instanceof SourceReadError || error instanceof ValidationError) {
       return fail(error.message);
     }
@@ -322,18 +372,50 @@ export async function syncRepository(db: AppDatabase, workspaceId: string, appId
   }
 }
 
-/** The daily job: syncs every linked repository of an active application, one after another. */
-export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number}> {
+/**
+ * [110] When a repository was last read, null when never: its row is written on every read, so once it has a result (a
+ * sync time or an error) its updated_at is its last read.
+ */
+const repositoryLastRead = sql`case when ${appRepositories.syncedAt} is null and ${appRepositories.syncError} is null then null else ${appRepositories.updatedAt} end`;
+
+/**
+ * [110] The order the daily job's sources sync takes the workspaces in: least recently read source first, over the
+ * repositories of active apps, the Azure connection and a connected Entra ID. A workspace with none has nothing to do
+ * in this call, so it goes last.
+ */
+export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<string[]> {
+  return listWorkspaceIdsStalestFirst(
+    db,
+    sql`select ${appRepositories.workspaceId} as workspace_id, ${repositoryLastRead} as done_at
+        from ${appRepositories} join ${apps} on ${apps.id} = ${appRepositories.appId} and ${apps.archivedAt} is null
+        union all
+        select ${azureConnections.workspaceId}, ${azureConnections.lastAttemptAt} from ${azureConnections}
+        union all
+        select ${entraConnections.workspaceId}, ${entraConnections.lastAttemptAt} from ${entraConnections} where ${entraConnections.disconnectedAt} is null`,
+    {isEmptyFirst: false},
+  );
+}
+
+/**
+ * The daily job: syncs every linked repository of an active application, one after another. [110] With a `send` bound
+ * to the call's deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read.
+ * Never read first, then least recently read, so a call the deadline cut short continues where it stopped.
+ */
+export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
   const linked = await db
     .select({appId: appRepositories.appId})
     .from(appRepositories)
     .innerJoin(apps, and(eq(apps.id, appRepositories.appId), eq(apps.workspaceId, appRepositories.workspaceId)))
     .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
-    .orderBy(asc(appRepositories.createdAt));
-  const result = {synced: 0, failed: 0};
+    .orderBy(sql`${repositoryLastRead} asc nulls first`, asc(appRepositories.createdAt), asc(appRepositories.id));
+  const result = {synced: 0, failed: 0, notRead: 0};
   for (const {appId} of linked) {
-    const outcome = await syncRepository(db, workspaceId, appId, send);
-    result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));
+    if (outcome === SOURCE_NOT_READ) {
+      result.notRead += 1;
+    } else {
+      result[outcome.isOk ? 'synced' : 'failed'] += 1;
+    }
   }
   return result;
 }

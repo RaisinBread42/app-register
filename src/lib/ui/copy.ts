@@ -147,6 +147,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.noticeReopened]: "reopened",
   [AUDIT_ACTION.appArchived]: "archived",
   [AUDIT_ACTION.appUnarchived]: "unarchived",
+  [AUDIT_ACTION.appAddedFromSource]: "added from what a source found:",
   [AUDIT_ACTION.scoringChanged]: "switched the health scoring of",
   [AUDIT_ACTION.noticeSummariesChanged]: "turned generated notice summaries",
   [AUDIT_ACTION.contractDecided]: "recorded a decision on the contract of",
@@ -186,6 +187,11 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   [AUDIT_ACTION.invitationAccepted]: "accepted an invitation to",
   [AUDIT_ACTION.shareLinkCreated]: "made a read-only share link to",
   [AUDIT_ACTION.shareLinkRevoked]: "revoked a share link to",
+  [AUDIT_ACTION.entityCreated]: "added the legal entity",
+  [AUDIT_ACTION.entityChanged]: "changed the profile of",
+  [AUDIT_ACTION.entityArchived]: "archived the legal entity",
+  [AUDIT_ACTION.entityRoleGranted]: "gave someone a role on",
+  [AUDIT_ACTION.entityRoleRemoved]: "removed someone's role on",
 };
 
 /** [34] What was decided at a cancellation deadline. */

@@ -45,6 +45,7 @@ import * as sessionsRoute from '@/app/api/sessions/route';
 import * as currentSession from '@/app/api/sessions/current/route';
 import * as currentPassword from '@/app/api/sessions/current/password/route';
 import * as cognitoSessions from '@/app/api/sessions/cognito/route';
+import * as cognitoSignInInvitations from '@/app/api/sessions/cognito/invitations/route';
 import * as setupRoute from '@/app/api/setup/route';
 import * as stackChecksRoute from '@/app/api/stack-checks/route';
 import * as stackCheckRoute from '@/app/api/stack-checks/[token]/route';
@@ -68,6 +69,7 @@ import * as removePersonalDataRoute from '@/app/api/people/[id]/remove-personal-
 import * as sourceCredentialsRoute from '@/app/api/settings/source-credentials/route';
 import * as sourceCredentialRotateRoute from '@/app/api/settings/source-credentials/[id]/rotate/route';
 import * as sourceCredentialRevokeRoute from '@/app/api/settings/source-credentials/[id]/revoke/route';
+import * as sourceCredentialRepositoriesRoute from '@/app/api/settings/source-credentials/[id]/repositories/route';
 import * as appRepositoryRoute from '@/app/api/apps/[id]/repository/route';
 import * as appRepositorySyncRoute from '@/app/api/apps/[id]/repository/sync/route';
 import * as sourcesSyncRoute from '@/app/api/sources/sync/route';
@@ -82,6 +84,10 @@ import * as appRelationshipRoute from '@/app/api/apps/[id]/relationships/[relati
 import * as appDeployReportsRoute from '@/app/api/apps/[id]/deploy-reports/route';
 import * as changesRoute from '@/app/api/changes/route';
 import * as proposalDecisionRoute from '@/app/api/proposals/[id]/decision/route';
+import * as discoveryRoute from '@/app/api/discovery/route';
+import * as discoveryFindRoute from '@/app/api/discovery/find/route';
+import * as discoveryAddRoute from '@/app/api/discovery/add/route';
+import * as discoveryCandidateLinkRoute from '@/app/api/discovery/candidates/[id]/link/route';
 import * as appAccessRoute from '@/app/api/apps/[id]/access/route';
 import * as appAccessRemoveRoute from '@/app/api/apps/[id]/access/[accessId]/remove/route';
 import * as accessImportRoute from '@/app/api/access/import/route';
@@ -98,6 +104,8 @@ import * as agentRequest from '@/app/api/agent-connections/requests/[code]/route
 import * as agentRequestDecision from '@/app/api/agent-connections/requests/[code]/decision/route';
 import * as workspacesRoute from '@/app/api/workspaces/route';
 import * as workspaceSwitchRoute from '@/app/api/workspaces/[id]/switch/route';
+import * as invitationsRoute from '@/app/api/invitations/route';
+import * as invitationAcceptRoute from '@/app/api/invitations/[id]/accept/route';
 import * as workspaceRoute from '@/app/api/workspace/route';
 import * as mcpRoute from '@/app/api/mcp/route';
 import * as workspacePlanRoute from '@/app/api/workspace/plan/route';
@@ -106,6 +114,11 @@ import * as workspaceInvitationRevokeRoute from '@/app/api/workspace/invitations
 import * as shareLinksRoute from '@/app/api/share-links/route';
 import * as shareLinkRevokeRoute from '@/app/api/share-links/[id]/revoke/route';
 import * as sharedRoute from '@/app/api/shared/[token]/route';
+import * as cimaEntitiesRoute from '@/app/api/cima/entities/route';
+import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
+import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
+import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
+import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
 import {API_HEADER, BEARER_PREFIX, IDEMPOTENT_METHODS, JSON_CONTENT_TYPE, ZIP_CONTENT_TYPE} from '@/lib/constants';
 import {openApiSpec} from '../openapi';
 
@@ -177,13 +190,21 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/share-links': shareLinksRoute,
   '/api/share-links/{id}/revoke': shareLinkRevokeRoute,
   '/api/shared/{token}': sharedRoute,
+  '/api/cima/entities': cimaEntitiesRoute,
+  '/api/cima/entities/{id}': cimaEntityRoute,
+  '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
+  '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
+  '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
   '/api/workspaces': workspacesRoute,
   '/api/workspaces/{id}/switch': workspaceSwitchRoute,
+  '/api/invitations': invitationsRoute,
+  '/api/invitations/{id}/accept': invitationAcceptRoute,
   '/api/retention/apply': retentionRoute,
   '/api/people/{id}/remove-personal-data': removePersonalDataRoute,
   '/api/settings/source-credentials': sourceCredentialsRoute,
   '/api/settings/source-credentials/{id}/rotate': sourceCredentialRotateRoute,
   '/api/settings/source-credentials/{id}/revoke': sourceCredentialRevokeRoute,
+  '/api/settings/source-credentials/{id}/repositories': sourceCredentialRepositoriesRoute,
   '/api/apps/{id}/repository': appRepositoryRoute,
   '/api/apps/{id}/repository/sync': appRepositorySyncRoute,
   '/api/sources/sync': sourcesSyncRoute,
@@ -198,6 +219,10 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/apps/{id}/deploy-reports': appDeployReportsRoute,
   '/api/changes': changesRoute,
   '/api/proposals/{id}/decision': proposalDecisionRoute,
+  '/api/discovery': discoveryRoute,
+  '/api/discovery/find': discoveryFindRoute,
+  '/api/discovery/add': discoveryAddRoute,
+  '/api/discovery/candidates/{id}/link': discoveryCandidateLinkRoute,
   '/api/apps/{id}/access': appAccessRoute,
   '/api/apps/{id}/access/{accessId}/remove': appAccessRemoveRoute,
   '/api/access/import/dry-run': accessImportDryRunRoute,
@@ -216,6 +241,7 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/sessions/current': currentSession,
   '/api/sessions/current/password': currentPassword,
   '/api/sessions/cognito': cognitoSessions,
+  '/api/sessions/cognito/invitations': cognitoSignInInvitations,
   '/api/setup': setupRoute,
   '/api/stack-checks': stackChecksRoute,
   '/api/stack-checks/{token}': stackCheckRoute,

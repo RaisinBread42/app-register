@@ -1,19 +1,72 @@
-import {DEPENDENCY_IMPORT_MAX_BYTES, SOURCE_TIMEOUT_MS, type ManifestFile} from '@/lib/constants';
+import {DEPENDENCY_IMPORT_MAX_BYTES, SOURCE_NOT_READ, SOURCE_TIMEOUT_MS, type ManifestFile} from '@/lib/constants';
 import {readTextUpTo} from '@/lib/capped-body';
 import type {Fetch} from '@/lib/services/package-sources';
 
 /**
  * [42][43] What GitHub and Azure DevOps reads share: the result of reading one repository, the error whose message is safe
  * to store and show (never the token), and one time-limited call whose body is read under the same limit.
+ * [110] And the daily job call's deadline, which no read starts after.
  */
 
 /** `pushedAt` undefined: the last push could not be read this time, so the one stored before is kept. */
 export type RepositoryRead = {defaultBranch: string; pushedAt: string | null | undefined; isArchived: boolean; manifest: {file: ManifestFile; text: string} | null};
 
+/** [84] One repository as a code host lists it: name and description unchecked (outside data), the flags as booleans. */
+export type ListedRepository = {name: unknown; description: unknown; isArchived: boolean; isFork: boolean};
+
+/**
+ * [84] A code host's list of repositories (at most DISCOVERY_MAX_REPOSITORIES), whether more were left unread, and how
+ * many there are in all when the host says (null: GitHub only says that another page follows).
+ */
+export type RepositoryList = {repositories: ListedRepository[]; isCapped: boolean; total: number | null};
+
 export class SourceReadError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SourceReadError';
+  }
+}
+
+/** [110] The daily job call's deadline passed before this call could start: its read stops, and nothing of it is written. */
+export class DeadlinePassedError extends Error {
+  constructor() {
+    super('The daily job call reached its deadline before this read');
+    this.name = 'DeadlinePassedError';
+  }
+}
+
+/** [110] Milliseconds left before `deadline`, never below 0; undefined when there is no deadline. */
+export function timeLeft(deadline: Date | undefined): number | undefined {
+  return deadline === undefined ? undefined : Math.max(0, deadline.getTime() - Date.now());
+}
+
+/**
+ * [110] `send` inside a daily job call's deadline: a call that would start after it throws DeadlinePassedError instead,
+ * and a call that starts is cut off at it, so its own time limit is capped at the time left.
+ */
+export function sendBefore(deadline: Date | undefined, send: typeof fetch): typeof fetch {
+  if (deadline === undefined) {
+    return send;
+  }
+  return async (input, init) => {
+    const left = deadline.getTime() - Date.now();
+    if (left <= 0) {
+      throw new DeadlinePassedError();
+    }
+    const cutOff = AbortSignal.timeout(left);
+    return send(input, {...init, signal: init?.signal ? AbortSignal.any([init.signal, cutOff]) : cutOff});
+  };
+}
+
+/** [110] One source's read, or SOURCE_NOT_READ when the deadline stopped it before one of its calls. */
+export async function unlessOutOfTime<T>(read: () => Promise<T>): Promise<T | typeof SOURCE_NOT_READ> {
+  try {
+    return await read();
+  } catch (error: unknown) {
+    if (error instanceof DeadlinePassedError) {
+      return SOURCE_NOT_READ;
+    }
+    throw error;
   }
 }
 
@@ -52,7 +105,7 @@ export async function timedRequest(
     };
     return {response, body};
   } catch (error: unknown) {
-    throw error instanceof SourceReadError ? error : timedOut;
+    throw error instanceof SourceReadError || error instanceof DeadlinePassedError ? error : timedOut;
   }
 }
 

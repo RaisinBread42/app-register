@@ -9,12 +9,17 @@ import {
   API_KEY_SCOPES,
   API_KEY_STATUSES,
   API_QUERY,
+  DISCOVERY_MAX_REPOSITORIES,
   MCP_ACCEPT,
   MCP_PATH,
   MCP_REQUEST_MAX_BYTES,
   MCP_TOOL,
   ONBOARDING_STEPS,
   DELIVERY_RETENTION_YEARS,
+  WORKSPACE_CREATE_RATE_LIMIT,
+  WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
+  INVITATION_RATE_LIMIT,
+  COGNITO_SIGNED_IN_AS_MINUTES,
   WORKSPACE_NAME_MAX_LENGTH,
   INVITATION_DAYS,
   ZIP_CONTENT_TYPE,
@@ -24,6 +29,9 @@ import {
   SVG_ICON_CSP,
   WEBSITE_URL_MAX_LENGTH,
   SOURCE_PROVIDERS,
+  DISCOVERY_MAX_ADD,
+  DISCOVERY_SOURCES,
+  CANDIDATE_LEFT_OUT_REASON,
   ENTRA_SECRET_MAX_LENGTH,
   ENTRA_SIGN_IN_WINDOW_DAYS,
   MANIFEST_FILES,
@@ -132,6 +140,9 @@ import {
   PROPOSAL_STATUSES,
   SYNC_SOURCES,
   BYTES_PER_KB,
+  DAILY_JOB_NOT_REACHED,
+  DAILY_JOB_SCOPE,
+  SOURCE_NOT_READ,
   STACK_CHECK_DAILY_LIMIT_PER_ADDRESS,
   STACK_CHECK_FINDINGS,
   STACK_CHECK_INPUT_MAX_BYTES,
@@ -142,6 +153,14 @@ import {
   SHARE_LINK_DEFAULT_DAYS,
   SHARE_LINK_MAX_DAYS,
   SHARE_VIEW_RATE_LIMIT,
+  DEFAULT_ENTITY_TIME_ZONE,
+  ENTITY_CONTACTS_MAX,
+  ENTITY_RISK_PROFILES,
+  ENTITY_ROLES,
+  GOVERNING_BODY_MAX_LENGTH,
+  LEGAL_NAME_MAX_LENGTH,
+  LICENCE_TYPES,
+  REGULATED_STATUSES,
 } from '@/lib/constants';
 
 /**
@@ -197,6 +216,46 @@ const planLimited = json(
   `API key not scoped for this action, or the free plan's limit is reached (${FREE_PLAN_LIMIT.apps} active applications, ${FREE_PLAN_LIMIT.sources} connected source): code says which; nothing was written`,
 );
 const errorsAtPlanLimit = {...errors, 403: planLimited};
+
+/** [110] A source the daily job call's deadline stopped: it keeps what it had. */
+const notRead = {const: SOURCE_NOT_READ, description: 'The call\'s deadline stopped this read; it keeps what it had'};
+
+/**
+ * [110] A daily job call's 200 and 500: the route's own answer for the caller's workspace; or, for the operator's job
+ * credential (the bearer equal to the server's APP_REGISTER_API_KEY), `scope: all` and every workspace's answer by id
+ * only, and 500 when any workspace failed (the others still ran) or was not reached before the call's deadline.
+ */
+function dailyJob(answer: Schema, description: string) {
+  const everyWorkspace = strict({
+    scope: {const: DAILY_JOB_SCOPE.all, description: 'Ran for every workspace. An answer without scope ran for the caller\'s own workspace only'},
+    workspaceCount: {...count, description: 'How many workspaces it ran for'},
+    workspaces: {
+      type: 'array',
+      description:
+        'One entry per workspace, by id only, in the order the call took them: for the sources sync and the health refresh, least recently read or checked first (never first; nothing to read last in the sync, nothing to check first in the health refresh); oldest first otherwise',
+      items: {
+        oneOf: [
+          strict({workspaceId: id, isOk: {const: true}, answer}),
+          strict({
+            workspaceId: id,
+            isOk: {const: false},
+            status: {type: 'integer', description: 'The status this workspace\'s own call would have answered; 503 when it was not reached'},
+            error: {
+              ...text,
+              description: `The error's name, logged with the workspace id and error code; ${DAILY_JOB_NOT_REACHED} when the call's deadline came before this workspace's turn or stopped part of its work`,
+            },
+            message: {...text, description: 'What this workspace\'s own call would have answered as `error` (Internal error for an unexpected one), or what the deadline stopped'},
+          }),
+        ],
+      },
+    },
+  });
+  return {
+    200: json({oneOf: [answer, everyWorkspace]}, `${description}; the operator's job credential gets every workspace's answer`),
+    500: json({oneOf: [ref('Error'), everyWorkspace]}, 'Unexpected error; for the operator\'s job credential, a workspace failed or was not reached, and the others still ran'),
+  };
+}
+
 const mcpMessage = ref('McpMessage');
 
 const pathId = (name: string, description: string) => ({
@@ -259,6 +318,23 @@ const changeFactProperties: Record<string, Schema> = {
 const environments: Schema = {type: 'array', items: {type: 'string', enum: [...APP_ENVIRONMENTS]}, uniqueItems: true};
 
 const personRef = strict({id, name: text});
+
+/** [93] A legal entity's profile fields, as a request sends them. */
+const entityProfileInput = {
+  legalName: {type: 'string', minLength: 1, maxLength: LEGAL_NAME_MAX_LENGTH},
+  licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+  regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null (or left out) until known: shown as a gap'},
+  timeZone: {...text, description: `An IANA time zone; ${DEFAULT_ENTITY_TIME_ZONE} when left out`},
+  riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null (or left out) until known: shown as a gap'},
+  governingBody: {...nullable('string', {maxLength: GOVERNING_BODY_MAX_LENGTH}), description: 'One line, such as "Board of directors"'},
+  reportingContactIds: {type: 'array', items: id, maxItems: ENTITY_CONTACTS_MAX, description: 'Active people from People'},
+};
+/** [93] A route about one legal entity: anyone with a role that allows it, or a tenant admin; no role reads as an unknown id. */
+const entityErrors = {
+  ...errors,
+  403: json(ref('Error'), 'Your role on this legal entity does not allow that, an Admin-only change by a Member, an AI agent, or a restricted API key'),
+  404: json(ref('Error'), 'Unknown id, an id from another workspace, or a legal entity you hold no role on'),
+};
 
 const appProperties = {
   id,
@@ -359,7 +435,7 @@ const dependencyMonitoring = {
 const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
-  unavailable: {...count, description: 'A source gave no usable answer; the previous result was kept'},
+  unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
   advisories: {...count, description: 'Advisories now known across the checked dependencies'},
 };
 
@@ -580,6 +656,13 @@ const schemas = {
     sources: strict({used: {type: 'integer', description: 'Connected sources: code-host tokens not revoked'}, limit: {...nullable('integer'), description: 'null: no limit'}}),
   }),
   MyWorkspace: strict({id, name: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}),
+  MyInvitation: strict({
+    id,
+    workspaceName: text,
+    role: {type: 'string', enum: [...MEMBER_ROLES]},
+    invitedBy: {...nullable('string'), description: 'Who invited them, by name; null when an API key did'},
+    inviterDomain: {...nullable('string'), description: "The domain of the inviter's email, verified by Cognito (never the address), in ASCII as browsers show it (a non-ASCII domain as xn--…); null when an API key did, or when it cannot be written in ASCII"},
+  }),
   Invitation: strict({
     id,
     email: {type: 'string', format: 'email'},
@@ -599,6 +682,28 @@ const schemas = {
     token: {...nullable('string'), description: 'Only in the answer that made the link; stored only as its SHA-256 hash, so it can never be shown again'},
     url: {...nullable('string'), description: 'The public page the link opens; only in the answer that made it'},
   }, ['token', 'url']),
+  LegalEntity: strict({
+    id,
+    legalName: text,
+    licenceType: {type: 'string', enum: [...LICENCE_TYPES]},
+    regulatedStatus: {type: ['string', 'null'], enum: [...REGULATED_STATUSES, null], description: 'Null until recorded: a gap'},
+    timeZone: {...text, description: `IANA time zone, ${DEFAULT_ENTITY_TIME_ZONE} by default`},
+    riskProfile: {type: ['string', 'null'], enum: [...ENTITY_RISK_PROFILES, null], description: 'Null until recorded: a gap'},
+    governingBody: {...nullable('string'), description: 'Null until recorded: a gap'},
+    reportingContacts: {type: 'array', items: personRef, description: 'From People, by name only'},
+    complianceOwners: {type: 'array', items: personRef, description: 'The people holding the compliance owner role, by name only; none is a gap'},
+    myRole: {type: ['string', 'null'], enum: [...ENTITY_ROLES, null], description: "The caller's role on the entity; null for a tenant admin (a workspace Admin or an API key) without one"},
+    archivedAt: nullable('string', {format: 'date-time'}),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  EntityRole: strict({
+    id,
+    user: {...personRef, description: 'The member of the workspace who holds it, by name only'},
+    role: {type: 'string', enum: [...ENTITY_ROLES]},
+    createdAt: timestamp,
+    removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped granting anything; null while active'},
+  }),
   SharedSummary: strict({
     workspaceName: text,
     sharedBy: {...text, description: 'The only person named: owners are initials, and no email is ever included'},
@@ -685,7 +790,11 @@ const schemas = {
     removed: {...count, description: 'Imported earlier and no longer in the file'},
   }),
   DependencyRefresh: strict(refreshCounts),
-  WorkspaceDependencyRefresh: strict({apps: {...count, description: 'Active apps with dependencies'}, ...refreshCounts}),
+  WorkspaceDependencyRefresh: strict({
+    apps: {...count, description: 'Active apps with dependencies'},
+    ...refreshCounts,
+    notRead: {...count, description: '[110] Apps the daily job call\'s deadline stopped before every package was asked: they keep what they had'},
+  }),
   PackageFile: {
     type: 'object',
     description:
@@ -716,6 +825,7 @@ const schemas = {
     apps: {...count, description: 'Active apps a hosting answer was stored for'},
     hosting: {...count, description: 'Hosting rows an answer was stored on'},
     failedSources: {type: 'array', items: text, description: 'Sources that could not be read, each named once'},
+    notRead: {...count, description: '[110] Hosting rows the daily job call\'s deadline left unchecked: they keep what they had'},
   }),
   HostingCatalog: strict({
     providers: {
@@ -892,6 +1002,42 @@ const schemas = {
     isCounted: {type: 'boolean', description: 'Whether sign-ins were counted this time'},
     error: {...nullable('string'), description: 'Why the read failed, or why sign-ins could not be counted'},
   }),
+  DiscoveryOutcome: strict({
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    name: {...nullable('string'), description: 'The organisation (and project) read; null for Microsoft Entra ID'},
+    isOk: {type: 'boolean'},
+    found: {type: 'integer', minimum: 0},
+    proposed: {type: 'integer', minimum: 0, description: 'New candidates; one already proposed (or ignored) is not proposed again'},
+    isCapped: {type: 'boolean', description: 'The read stopped at the most repositories one organisation or project is read for, with more left unread'},
+    total: {...nullable('integer'), description: 'How many repositories the organisation or project has in all, when the code host says; null: not known (GitHub says only that more follow)'},
+    error: {...nullable('string'), description: 'Why it could not be read: never read as "nothing found"'},
+  }),
+  DiscoverySource: strict({
+    source: {type: 'string', enum: [...DISCOVERY_SOURCES]},
+    connections: {type: 'array', items: strict({name: nullable('string'), found: {...nullable('integer'), description: 'Repositories listed by the last read, or the SaaS apps or Azure resources found; null before the first read'}, isCapped: {type: 'boolean', description: 'The last read stopped at the cap with more left unread'}, total: {...nullable('integer'), description: 'How many repositories in all, when the code host says'}})},
+  }),
+  AddedWithoutRepository: strict({
+    appId: {type: 'string', format: 'uuid'},
+    app: {type: 'string'},
+    repository: {type: 'string', description: 'organisation[/project]/name: link it from the app'},
+  }),
+  Candidate: strict({
+    id: {...id, description: 'The proposal id'},
+    name: text,
+    kind: {type: 'string', enum: [...APP_KINDS]},
+    source: {type: 'string', enum: [...SYNC_SOURCES]},
+    sourceLabel: text,
+    location: {...nullable('string'), description: 'The organisation (and project) a repository was found in; the subscription and resource group of an Azure group'},
+    description: nullable('string'),
+    leftOutReason: {...nullable('string'), enum: [...Object.values(CANDIDATE_LEFT_OUT_REASON), null], description: 'Why it starts unticked'},
+    guessedOwner: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'The active person whose email exactly matched the latest commit or push; null: no owner yet'},
+    packageCount: {...nullable('integer'), description: 'Packages its manifest declares; null: none, or see readError'},
+    detail: {...nullable('string'), description: 'A SaaS app: how many people signed in; an Azure group: the kinds of its resources'},
+    readError: {...nullable('string'), description: 'Why its packages or owner could not be read'},
+    resources: {type: 'array', items: strict({name: text, kind: text, environment: nullable('string')}), description: 'An Azure group: its resources, added as one application; empty for any other'},
+    registerApp: {oneOf: [strict({id, name: text}), {type: 'null'}], description: 'A repository or Azure group: the active application of its name already in the register, to link it to (see leftOutReason)'},
+    foundAt: timestamp,
+  }),
   SourceCredential: strict({
     id,
     provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
@@ -899,6 +1045,8 @@ const schemas = {
     hint: {...text, description: 'The last four characters of the token; the token itself is never answered'},
     isRevoked: {type: 'boolean'},
     repositories: {type: 'integer', description: 'How many linked repositories use it'},
+    organization: {...nullable('string'), description: '[84] The GitHub organisation or Azure DevOps organization whose repositories "Find my applications" reads; null: a token for linking only'},
+    project: {...nullable('string'), description: '[84] Azure DevOps: the project whose repositories are read; null for GitHub'},
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
@@ -963,6 +1111,12 @@ const schemas = {
     verification: {type: 'string', enum: [...RELATIONSHIP_VERIFICATIONS], description: 'How it is known: entered by a person, or imported from a source. Nothing unverified is stored'},
     verifiedBy: {...text, description: 'Who entered it, or the source it was imported from'},
     createdAt: timestamp,
+  }),
+  RepositoryChoice: strict({
+    owner: {...text, description: 'GitHub: the organisation. Azure DevOps: the organization. What linking it sends as owner'},
+    project: {...nullable('string'), description: 'Azure DevOps: the project; null for GitHub'},
+    name: text,
+    isArchived: {type: 'boolean', description: 'Archived on GitHub (or disabled there), or disabled on Azure DevOps'},
   }),
   RepositorySync: strict({appId: id, isOk: {type: 'boolean'}, manifestFile: nullable('string', {enum: [...MANIFEST_FILES, null]}), error: nullable('string')}),
   NotificationSettingsView: strict({
@@ -1181,7 +1335,8 @@ export const openApiSpec = {
       'Register of bought SaaS and in-house apps. Every request except this document needs ' +
       '`Authorization: Bearer <API key>`; the key decides the workspace. Keys created in Settings ' +
       'are scoped to the applications register (apps, dependencies, hosting); keys from ' +
-      '`npm run api-key:create` (including APP_REGISTER_API_KEY) have full access. Expired and ' +
+      '`npm run api-key:create` (including APP_REGISTER_API_KEY) have full access. [110] On the daily job\'s five calls, ' +
+      'the bearer equal to the server\'s own APP_REGISTER_API_KEY runs the work for every workspace. Expired and ' +
       'revoked keys get 401; a scoped key on an out-of-scope route gets 403. POST and PATCH need an ' +
       '`Idempotency-Key` header (except the refresh endpoints, which are safe to repeat). Dates are YYYY-MM-DD; timestamps are ISO 8601 UTC.',
   },
@@ -1294,10 +1449,7 @@ export const openApiSpec = {
         responses: {
           200: {description: 'The icon', content: Object.fromEntries(ICON_TYPES.map((type) => [type, {schema: {type: 'string', format: 'binary'}}]))},
           401: errors[401],
-          403: json(
-            strict({error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text}, ['email']),
-            'Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, or no workspace yet (email: the one they signed in with)',
-          ),
+          403: errors[403],
           404: errors[404],
           500: errors[500],
         },
@@ -1426,14 +1578,42 @@ export const openApiSpec = {
     '/api/sessions/cognito': {
       post: {
         summary:
-          '[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created; pending invitations are accepted, and someone in no workspace gets one of their own. 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified',
+          `[82] Finish signing in with AWS Cognito (no token needed): the code, its PKCE verifier and the nonce. The ID token is verified (RS256, issuer, audience, token_use, expiry, nonce, verified email); the person is matched by Cognito subject, then by verified email, else created. [111] No invitation is accepted by signing in alone. Someone in no workspace gets a 403 with code no-workspace, their open invitations and a sealed, short-lived reference (for POST /api/sessions/cognito/invitations), unless they chose one to join (invitationId: only that one, still open and theirs, else a 403 with code invitation-closed) or named a workspace to start (workspaceName): then it is made with them as its Admin, on the free plan, and the session starts there. At most ${WORKSPACE_CREATE_RATE_LIMIT} workspaces an hour per person and per visitor address, and none while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour (429). 404 unless AUTH_PROVIDER is cognito; 403 when the email is not verified`,
         security: [],
-        requestBody: {required: true, content: {'application/json': {schema: input({code: text, codeVerifier: text, nonce: text}, ['code', 'codeVerifier', 'nonce'])}}},
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input({code: text, codeVerifier: text, nonce: text, invitationId: id, workspaceName: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['code', 'codeVerifier', 'nonce']),
+            },
+          },
+        },
         responses: {
           201: json(strict({token: text, expiresAt: timestamp, workspace: strict({id, name: text})}), 'Signed in'),
           400: errors[400],
           401: errors[401],
-          403: errors[403],
+          403: json(
+            strict(
+              {error: text, code: {type: 'string', enum: [...SIGN_IN_ERRORS]}, email: text, invitations: {type: 'array', items: ref('MyInvitation')}, reference: nullable('string')},
+              ['email', 'invitations', 'reference'],
+            ),
+            `Refused for a reason the person can act on: an unverified email, an account linked to a different sign-in, an email another account has, an invitation no longer open, or no workspace yet, with none chosen to join or named to start (email: the one they signed in with; invitations: their open ones, to join; reference: lists them again for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes, null when the server has no CREDENTIALS_KEY)`,
+          ),
+          404: errors[404],
+          429: json(ref('Error'), 'Too many workspaces started by this person, from this address or by everyone: try again after Retry-After seconds'),
+          500: errors[500],
+        },
+      },
+    },
+    '/api/sessions/cognito/invitations': {
+      post: {
+        summary: `[111] For the sign-in page, each time it shows someone in no workspace yet (no token needed): the reference from the no-workspace 403 of POST /api/sessions/cognito gives their email and every open invitation, newest first, for ${COGNITO_SIGNED_IN_AS_MINUTES} minutes. A missing, changed, made-up or ended reference is a 401, and so is one whose person has since joined or started a workspace. 404 unless AUTH_PROVIDER is cognito`,
+        security: [],
+        requestBody: {required: true, content: {'application/json': {schema: input({reference: text}, ['reference'])}}},
+        responses: {
+          200: json(strict({email: text, invitations: {type: 'array', items: ref('MyInvitation')}}), 'The person and their open invitations'),
+          400: errors[400],
+          401: errors[401],
           404: errors[404],
           500: errors[500],
         },
@@ -1708,9 +1888,16 @@ export const openApiSpec = {
         summary: 'Run both checks for every active app: dependencies, then hosting (the daily scheduled job calls this)',
         description: 'Safe to repeat, so it needs no Idempotency-Key.',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
-              refresh: strict({dependencies: ref('WorkspaceDependencyRefresh'), hosting: ref('WorkspaceHostingRefresh')}),
+              refresh: strict({
+                dependencies: ref('WorkspaceDependencyRefresh'),
+                hosting: {oneOf: [ref('WorkspaceHostingRefresh'), notRead], description: '[110] "notRead" when the call\'s deadline came before the hosting check and there were hosting rows to check'},
+                notices: strict({
+                  apps: {...count, description: 'Active apps whose notices and daily score were brought up to date'},
+                  notRead: {...count, description: '[110] Active apps the daily job call\'s deadline came before: the next call syncs the workspace again'},
+                }),
+              }),
             }),
             'Checked',
           ),
@@ -1767,7 +1954,7 @@ export const openApiSpec = {
           'checks each again just before sending, sends it, and retries failed ones with backoff. ' +
           'Each delivery is recorded and never sent twice, so it is safe to repeat and needs no Idempotency-Key.',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               send: strict({
                 isSendingEnabled: {type: 'boolean'},
@@ -1862,7 +2049,7 @@ export const openApiSpec = {
         summary:
           '[40] The daily job sends each recipient the digest of the last complete week (Monday to Sunday in the digest time zone), once per person and week (Admin only). Does nothing while the digest is off or the workspace holds demo data; safe to repeat, no Idempotency-Key',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               digest: strict({
                 isSendingEnabled: {type: 'boolean'},
@@ -1890,7 +2077,16 @@ export const openApiSpec = {
         summary:
           '[42][53] Add a fine-grained, read-only token; it is encrypted before it is stored and never answered again (Admin only). 400 when CREDENTIALS_KEY is not set. Needs an Idempotency-Key: a repeat answers with the first credential (never the secret)',
         parameters: [idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: strict({provider: {type: 'string', enum: [...SOURCE_PROVIDERS]}, label: text, token: text}, ['label', 'token'])}}},
+        requestBody: {required: true, content: {'application/json': {schema: strict(
+                {
+                  provider: {type: 'string', enum: [...SOURCE_PROVIDERS]},
+                  label: text,
+                  token: text,
+                  organization: {...nullable('string'), description: '[84] Optional: the organisation whose repositories are found as applications'},
+                  project: {...nullable('string'), description: '[84] Azure DevOps, with organization: the project'},
+                },
+                ['label', 'token'],
+              )}}},
         responses: {201: json(strict({credential: ref('SourceCredential')}), 'Added'), 400: errors[400], 401: errors[401], 403: planLimited, 422: errors[422], 500: errors[500]},
       },
     },
@@ -1908,6 +2104,36 @@ export const openApiSpec = {
           '[42][53] Revoke a token for good (Admin only): its secret is wiped and repositories that used it stop syncing. Needs an Idempotency-Key; a service-level repeat changes nothing',
         parameters: [pathId('id', 'Token id'), idempotencyKey],
         responses: {200: json(strict({credential: ref('SourceCredential')}), 'Revoked'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 422: errors[422], 500: errors[500]},
+      },
+    },
+    '/api/settings/source-credentials/{id}/repositories': {
+      get: {
+        summary: '[113] The repositories this token can see, read from the code host now for the Repository field (Admin only). Nothing is stored and the token is never answered',
+        description:
+          `[84]'s list: a GitHub organisation's repositories, or an Azure DevOps project's, at most ${DISCOVERY_MAX_REPOSITORIES} (isCapped says more were left unread; total says how many in all when the code host does). ` +
+          'Only the list is read. organization (and project for Azure DevOps) names where to look for a token that names none, checked as when a token is added; a token that names none and no organization is 400, so is an organization or project for a token that names its own (it lists only that one), and so is a revoked token. ' +
+          '503 with the reason when the code host cannot be read (the token refused, the code host down): never an empty list on an error.',
+        parameters: [
+          pathId('id', 'Token id'),
+          {name: API_QUERY.organization, in: 'query', description: 'Only for a token that names no organisation (400 for one that does): the GitHub organisation, or the Azure DevOps organization', schema: text},
+          {name: API_QUERY.project, in: 'query', description: 'Azure DevOps, with organization: the project', schema: text},
+        ],
+        responses: {
+          200: json(
+            strict({
+              repositories: {type: 'array', maxItems: DISCOVERY_MAX_REPOSITORIES, items: ref('RepositoryChoice'), description: 'By name'},
+              isCapped: {type: 'boolean', description: `The code host has more than ${DISCOVERY_MAX_REPOSITORIES}: only the first are listed`},
+              total: {...nullable('integer'), description: 'How many in all, when the code host says (Azure DevOps does; GitHub only says that more follow)'},
+            }),
+            'Repositories',
+          ),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          500: errors[500],
+          503: json(ref('Error'), 'The code host could not be read: the token refused, or the code host down or too slow'),
+        },
       },
     },
     '/api/apps/{id}/repository': {
@@ -2026,6 +2252,54 @@ export const openApiSpec = {
         },
       },
     },
+    '/api/discovery': {
+      get: {
+        summary: '[84] Where are your apps: the sources offered and what each has connected, and the applications they found that wait to be added',
+        responses: {
+          200: json(
+            strict({sources: {type: 'array', items: ref('DiscoverySource')}, candidates: {type: 'array', items: ref('Candidate')}}),
+            'Sources and candidates',
+          ), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/find': {
+      post: {
+        summary: '[84] Find my applications: reads every connected source and adds what it finds as candidates (Admin only). Safe to repeat',
+        responses: {200: json(strict({outcomes: {type: 'array', items: ref('DiscoveryOutcome')}}), 'What each connection found, or why not'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/discovery/add': {
+      post: {
+        summary: '[84] Add the ticked candidates in one go (Admin only); all or nothing, within the free plan\'s limit',
+        description:
+          'Each item is owned by `ownerId`, else the guessed owner; a row with neither is a 400 and nothing is added. More new applications than the free plan ' +
+          'has room for is a 403 and nothing is added. `added` are the candidates accepted, `unchanged` those already added. Needs an Idempotency-Key.',
+        parameters: [idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({items: {type: 'array', minItems: 1, maxItems: DISCOVERY_MAX_ADD, items: input({id, ownerId: {...nullable('string'), description: 'Who owns it; defaults to the guessed owner'}}, ['id'])}}, ['items'])}},
+        },
+        responses: {200: json(strict({import: ref('DependencyImport'), withoutRepository: {type: 'array', items: ref('AddedWithoutRepository')}}), 'Added'), ...errorsAtPlanLimit},
+      },
+    },
+    '/api/discovery/candidates/{id}/link': {
+      post: {
+        summary: '[84] Link to ‹App›: links a found repository or Azure group to the active application of its name already in the register (Admin only), and takes it off the review. Safe to repeat',
+        description:
+          'The name is checked again under the application\'s row lock, so a rename meanwhile is a 409, never a link to an app of another name. A repository is never linked to an app that holds another one (409). An application of another workspace, or archived, is a 404. Each Azure resource linked is an audit event, as Link to… in Settings. Then the app\'s repository is read and it is scored, as a single accept does.',
+        parameters: [pathId('id', 'Candidate id (as the review lists it)')],
+        requestBody: {required: true, content: {'application/json': {schema: input({appId: {...id, description: 'The application the review names (registerApp)'}}, ['appId'])}}},
+        responses: {
+          200: json(strict({appId: id}), 'Linked'),
+          400: errors[400],
+          401: errors[401],
+          403: errors[403],
+          404: errors[404],
+          409: conflict,
+          500: errors[500],
+        },
+      },
+    },
     '/api/proposals/{id}/decision': {
       post: {
         summary: '[85] Accept or ignore a proposal: accepting records it (a third-party service becomes a relationship of the app); who decided and when are kept',
@@ -2123,17 +2397,20 @@ export const openApiSpec = {
       post: {
         summary: '[42] The daily job reads every linked repository of an active application, then [86] Azure and [87] Microsoft Entra ID (Admin only). Safe to repeat',
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
-              sync: strict({synced: {type: 'integer'}, failed: {type: 'integer'}}),
-              azure: {oneOf: [ref('AzureSync'), {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
-              entra: {oneOf: [ref('EntraSync'), {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
+              sync: strict({
+                synced: {type: 'integer'},
+                failed: {type: 'integer'},
+                notRead: {...count, description: '[110] Repositories the call\'s deadline stopped before or during their read: they keep what they had'},
+              }),
+              azure: {oneOf: [ref('AzureSync'), notRead, {type: 'null'}], description: '[86] The Azure read; null when Azure is not connected'},
+              entra: {oneOf: [ref('EntraSync'), notRead, {type: 'null'}], description: '[87] Null when Entra ID is not connected'},
             }),
             'Synced',
           ),
           401: errors[401],
           403: errors[403],
-          500: errors[500],
         },
       },
     },
@@ -2248,10 +2525,14 @@ export const openApiSpec = {
       },
       post: {
         summary:
-          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when an account with that email, verified by Cognito, signs in, within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email`,
+          `[81] Invite an email with a role (Admin only). Always an invitation, whether or not the email has an account, and the answer is the same either way. It becomes a membership only when the person with that email, verified by Cognito, joins it ([111]: their own click, never signing in alone), within ${INVITATION_DAYS} days. With password sign-in it is a 400: nothing there checks the email. [111] At most ${INVITATION_RATE_LIMIT} invitations an hour per inviting person, in all their workspaces (an API key: per workspace's keys); 429 with Retry-After`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({email: text, role: {type: 'string', enum: [...MEMBER_ROLES]}}, ['email', 'role'])}}},
-        responses: {201: json(strict({invitation: ref('Invitation')}), 'Invited'), ...errors},
+        responses: {
+          201: json(strict({invitation: ref('Invitation')}), 'Invited'),
+          ...errors,
+          429: json(ref('Error'), 'Too many invitations sent by this person in the last hour: try again after Retry-After seconds'),
+        },
       },
     },
     '/api/workspace/invitations/{id}/revoke': {
@@ -2293,6 +2574,58 @@ export const openApiSpec = {
         },
       },
     },
+    '/api/cima/entities': {
+      get: {
+        summary: '[93] The CIMA legal entities the caller can see, active first: every one for a workspace Admin (the tenant admin) or an API key, else only those the caller holds a role on. Never an AI agent or a restricted key',
+        responses: {200: json(strict({entities: {type: 'array', items: ref('LegalEntity')}}), 'Legal entities'), 401: errors[401], 403: entityErrors[403], 500: errors[500]},
+      },
+      post: {
+        summary: `[93] Add a legal entity (Admin only); an audit event. The time zone is ${DEFAULT_ENTITY_TIME_ZONE} unless given; complianceOwnerUserId, a member of the workspace, gets the compliance owner role. Nothing is switched on because the entity is in Cayman`,
+        parameters: [idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...entityProfileInput, complianceOwnerUserId: id}, ['legalName', 'licenceType'])}}},
+        responses: {201: json(strict({entity: ref('LegalEntity')}), 'Added'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}': {
+      get: {
+        summary: '[93] One legal entity: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Legal entity'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: "[93] Change the entity's profile (its compliance owner or a tenant admin); only the fields sent change. An audit event naming the fields; an archived entity is a 400",
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(entityProfileInput)}}},
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/archive': {
+      post: {
+        summary: '[93] Archive the legal entity (Admin only): it stays, read-only, with its history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        responses: {200: json(strict({entity: ref('LegalEntity')}), 'Archived'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles': {
+      get: {
+        summary: '[93] Who holds which role on the legal entity, by name: anyone with a role on it, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({roles: {type: 'array', items: ref('EntityRole')}}), 'Roles'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[93] Give a member of the workspace a role on the legal entity (Admin only); an audit event. One active role per person: remove it first to change it',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({userId: id, role: {type: 'string', enum: [...ENTITY_ROLES]}}, ['userId', 'role'])}}},
+        responses: {201: json(strict({role: ref('EntityRole')}), 'Given'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/roles/{roleId}/remove': {
+      post: {
+        summary: '[93] Remove a role (Admin only): it stops granting anything at once and stays as history; an audit event. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), pathId('roleId', 'Role id'), idempotencyKey],
+        responses: {200: json(strict({role: ref('EntityRole')}), 'Removed'), ...entityErrors},
+      },
+    },
     '/api/workspaces': {
       get: {
         summary: '[81] Every workspace the signed-in person belongs to, with their role in each. A person signed in themselves only (not an AI agent, not an API key)',
@@ -2300,10 +2633,28 @@ export const openApiSpec = {
       },
       post: {
         summary:
-          '[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key',
+          `[81] Create a workspace: the signed-in person becomes its Admin, and their next session starts in it. Move this session there with POST /api/workspaces/{id}/switch. Never an AI agent or an API key. [111] At most ${WORKSPACE_CREATE_RATE_LIMIT} an hour per person and per visitor address (429); a refused name or a repeat does not count. Someone in no workspace who starts one (a sign-up) also waits while everyone together made ${WORKSPACE_CREATE_RATE_LIMIT_TOTAL} in the hour`,
         parameters: [idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input({name: {type: 'string', minLength: 1, maxLength: WORKSPACE_NAME_MAX_LENGTH}}, ['name'])}}},
-        responses: {201: json(strict({workspace: ref('Workspace')}), 'Created'), ...errors},
+        responses: {
+          201: json(strict({workspace: ref('Workspace')}), 'Created'),
+          ...errors,
+          429: json(ref('Error'), 'Too many workspaces created by this person, from this address, or (for a sign-up) by everyone: try again after Retry-After seconds'),
+        },
+      },
+    },
+    '/api/invitations': {
+      get: {
+        summary: `[111] Every open invitation to the signed-in person, newest first: each workspace's name, the role, the inviter's name and their email's domain (never the address), to join. Only for an email verified by Cognito; none with password sign-in. A person signed in themselves only (not an AI agent, not an API key)`,
+        responses: {200: json(strict({invitations: {type: 'array', items: ref('MyInvitation')}}), 'Invitations'), 401: errors[401], 403: errors[403], 500: errors[500]},
+      },
+    },
+    '/api/invitations/{id}/accept': {
+      post: {
+        summary:
+          "[111] Join the workspace of one of the signed-in person's own open invitations, with its role (an audit event); move the session there with POST /api/workspaces/{id}/switch. Only an open, unexpired invitation to their email, verified by Cognito: anyone else's, a used, revoked, expired or unknown one is the same 404, and so is a repeat. 400 with password sign-in. Never an AI agent or an API key",
+        parameters: [pathId('id', 'Invitation id')],
+        responses: {200: json(strict({workspace: ref('Workspace')}), 'Joined'), 400: errors[400], 401: errors[401], 403: errors[403], 404: errors[404], 500: errors[500]},
       },
     },
     '/api/workspaces/{id}/switch': {
@@ -2324,7 +2675,7 @@ export const openApiSpec = {
       post: {
         summary: `[41] Removes alert and digest deliveries created more than ${DELIVERY_RETENTION_YEARS} years ago, and the free stack check's expired results and earlier days' rate-limit counts and salts ([91]); nothing else (Admin only). The daily job calls it; safe to repeat`,
         responses: {
-          200: json(
+          ...dailyJob(
             strict({
               retention: strict({
                 before: timestamp,
@@ -2337,7 +2688,6 @@ export const openApiSpec = {
           ),
           401: errors[401],
           403: errors[403],
-          500: errors[500],
         },
       },
     },

@@ -40,6 +40,8 @@ import {
   type OnboardingStep,
   type SourceProvider,
   type AzureResourceKind,
+  type DiscoverySource,
+  type CandidateLeftOutReason,
   type RelationshipTarget,
   type RelationshipVerification,
   type AccessSource,
@@ -73,6 +75,10 @@ import {
   type ProposalStatus,
   type SyncSource,
   type StackCheckFinding,
+  type EntityRiskProfile,
+  type EntityRole,
+  type LicenceType,
+  type RegulatedStatus,
 } from '@/lib/constants';
 
 /**
@@ -500,7 +506,46 @@ export type AzureConnection = {
   linkedCount: number;
   unlinked: {id: string; name: string; kind: AzureResourceKind; place: string; subscriptionName: string | null}[];
 };
-export type SourceCredential = {id: string; provider: SourceProvider; label: string; hint: string; isRevoked: boolean; repositories: number; createdAt: string; updatedAt: string};
+export type SourceCredential = {
+  id: string;
+  provider: SourceProvider;
+  label: string;
+  hint: string;
+  isRevoked: boolean;
+  repositories: number;
+  /** [84] Where "Find my applications" looks; null: a token for linking only. */
+  organization: string | null;
+  project: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [84] "Where are your apps?", as `GET /api/discovery` answers it. */
+export type DiscoverySourceView = {source: DiscoverySource; connections: {name: string | null; found: number | null; isCapped: boolean; total: number | null}[]};
+/** [84] An app an add created from a found repository that is not linked to it. */
+export type AddedWithoutRepository = {appId: string; app: string; repository: string};
+export type Candidate = {
+  id: string;
+  name: string;
+  kind: AppKind;
+  source: SyncSource;
+  sourceLabel: string;
+  location: string | null;
+  description: string | null;
+  leftOutReason: CandidateLeftOutReason | null;
+  guessedOwner: {id: string; name: string} | null;
+  packageCount: number | null;
+  detail: string | null;
+  readError: string | null;
+  resources: {name: string; kind: string; environment: string | null}[];
+  /** [84] The application of its name already in the register: "Link to ‹App›" (unless it holds another repository). */
+  registerApp: {id: string; name: string} | null;
+  foundAt: string;
+};
+export type Discovery = {sources: DiscoverySourceView[]; candidates: Candidate[]};
+export type DiscoveryOutcome = {source: SyncSource; name: string | null; isOk: boolean; found: number; proposed: number; isCapped: boolean; total: number | null; error: string | null};
+/** [113] A repository a token can see, as `GET /api/settings/source-credentials/:id/repositories` answers it (never the token). */
+export type RepositoryChoice = {owner: string; project: string | null; name: string; isArchived: boolean};
+export type RepositoryChoices = {repositories: RepositoryChoice[]; isCapped: boolean; total: number | null};
 export type Repository = {appId: string; provider: SourceProvider; owner: string; project: string | null; name: string; credentialId: string; defaultBranch: string | null; lastPushAt: string | null; isArchived: boolean | null; manifestFile: string | null; syncedAt: string | null; syncError: string | null};
 
 /** [44] A verified relationship, and both directions for one app. */
@@ -605,13 +650,17 @@ export type HistoryPage = {
 /** [50] The history filters as the API takes them; empty ones are left out. */
 export type HistoryApiQuery = {period?: string; from?: string; to?: string; appId?: string; ownerId?: string; change?: string; before?: string};
 
-/** A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code` and `email`: a refused Cognito sign-in's. */
+/**
+ * A non-2xx answer from the API; `message` is the API's `{ error }` text. [82] `code`: a refused Cognito sign-in's;
+ * [111] `reference`: for someone it signed in who is in no workspace yet, what the sign-in page lists their invitations
+ * with.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly code: string | null = null,
-    readonly email: string | null = null,
+    readonly reference: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -658,6 +707,8 @@ export type StackCheck = {
 export type SessionStart = {token: string; expiresAt: string; user: SignedInUser; workspace: {id: string; name: string}};
 /** [82] After a Cognito sign-in: the session, in the person's starting workspace. */
 export type CognitoSessionStart = {token: string; expiresAt: string; workspace: {id: string; name: string}};
+/** [111] What the callback sends: the code, its verifier and nonce, and what the person chose (join or start). */
+export type CognitoSignInRequest = {code: string; codeVerifier: string; nonce: string; invitationId?: string; workspaceName?: string};
 export type WorkspaceUser = {id: string; name: string; email: string; role: MemberRole; createdAt: string};
 export type NewUserInput = {name: string; email: string; password: string; role: MemberRole};
 /** [81] A workspace, one the signed-in person belongs to (with their role there), and an invitation to join one. */
@@ -665,6 +716,41 @@ export type Workspace = {id: string; name: string};
 export type MyWorkspace = Workspace & {role: MemberRole};
 export type Invitation = {id: string; email: string; role: MemberRole; invitedBy: string | null; createdAt: string; expiresAt: string; acceptedAt: string | null; revokedAt: string | null};
 export type InviteInput = {email: string; role: MemberRole};
+/**
+ * [111] One of the person's own open invitations: which workspace, as what, and who invited them: a name and their
+ * email's domain, both null when an API key did.
+ */
+export type MyInvitation = {id: string; workspaceName: string; role: MemberRole; invitedBy: string | null; inviterDomain: string | null};
+/** [111] Someone Cognito signed in who is in no workspace yet: their email and every open invitation, for the sign-in page. */
+export type WaitingForWorkspace = {email: string; invitations: MyInvitation[]};
+/** [93] A CIMA legal entity, as `LegalEntity` in the OpenAPI spec. A null value is a gap nobody has recorded yet. */
+export type LegalEntity = {
+  id: string;
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContacts: PersonRef[];
+  complianceOwners: PersonRef[];
+  myRole: EntityRole | null;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+/** [93] What a form sends for a legal entity's profile; a new one may also name its compliance owner. */
+export type LegalEntityInput = {
+  legalName: string;
+  licenceType: LicenceType;
+  regulatedStatus: RegulatedStatus | null;
+  timeZone: string;
+  riskProfile: EntityRiskProfile | null;
+  governingBody: string | null;
+  reportingContactIds: string[];
+  complianceOwnerUserId?: string | null;
+};
+export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
 /** [90] A read-only share link; `token` and `url` only in the answer that made it. */
 export type ShareLink = {id: string; createdBy: string; createdAt: string; expiresAt: string; revokedAt: string | null; token?: string | null; url?: string | null};
 export type {SharedSummary};
@@ -679,6 +765,8 @@ function segment(id: string): string {
   return id;
 }
 const appPath = (id: string) => `${API_ROUTES.apps}/${segment(id)}`;
+/** [90] The visitor's address, passed on to the API for a rate limit only; none when it could not be read. */
+const visitorHeaders = (visitor: string | null): Record<string, string> => (visitor ? {[API_HEADER.forwardedFor]: visitor} : {});
 /** [91] A share token is base64url: letters, digits, `-` and `_`, and nothing that could step into another path. */
 const TOKEN_SEGMENT = /^[A-Za-z0-9_-]+$/;
 const stackCheckPath = (token: string) => {
@@ -731,7 +819,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     }
     if (!response.ok) {
       const text = (value: unknown) => (typeof value === 'string' ? value : null);
-      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.email));
+      throw new ApiError(response.status, text(json.error) ?? response.statusText, text(json.code), text(json.reference));
     }
     return json as T;
   }
@@ -749,9 +837,16 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async signIn(email: string, password: string): Promise<SessionStart> {
       return request<SessionStart>(HTTP_METHOD.post, API_ROUTES.sessions, {body: {email, password}});
     },
-    /** [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. */
-    async signInWithCognito(input: {code: string; codeVerifier: string; nonce: string}): Promise<CognitoSessionStart> {
-      return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input});
+    /**
+     * [82] Finishes signing in with Cognito: the API exchanges the code and verifies the ID token. [111] `workspaceName`
+     * starts the person's own workspace if they are in none; the visitor's address goes along for its rate limit only.
+     */
+    async signInWithCognito(input: CognitoSignInRequest, visitor: string | null = null): Promise<CognitoSessionStart> {
+      return request<CognitoSessionStart>(HTTP_METHOD.post, API_ROUTES.cognitoSessions, {body: input, headers: visitorHeaders(visitor)});
+    },
+    /** [111] The email and every open invitation of someone in no workspace yet, by the reference their sign-in gave (no token). */
+    async waitingForWorkspace(reference: string): Promise<WaitingForWorkspace> {
+      return request<WaitingForWorkspace>(HTTP_METHOD.post, API_ROUTES.cognitoSignInInvitations, {body: {reference}});
     },
     /** [91] The free stack check (no token): the visitor's address goes along for the rate limit only. */
     async runStackCheck(input: string, visitorAddress: string): Promise<{token: string; check: StackCheck}> {
@@ -913,8 +1008,17 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async listMyWorkspaces(): Promise<MyWorkspace[]> {
       return (await get<{workspaces: MyWorkspace[]}>(API_ROUTES.workspaces)).workspaces;
     },
-    async createWorkspace(idempotencyKey: string, name: string): Promise<Workspace> {
-      return (await post<{workspace: Workspace}>(API_ROUTES.workspaces, idempotencyKey, {name})).workspace;
+    /** [111] The visitor's address goes along for the rate limit only. */
+    async createWorkspace(idempotencyKey: string, name: string, visitor: string | null = null): Promise<Workspace> {
+      return (await request<{workspace: Workspace}>(HTTP_METHOD.post, API_ROUTES.workspaces, {idempotencyKey, body: {name}, headers: visitorHeaders(visitor)})).workspace;
+    },
+    /** [111] The signed-in person's own open invitations, to join. */
+    async listMyInvitations(): Promise<MyInvitation[]> {
+      return (await get<{invitations: MyInvitation[]}>(API_ROUTES.invitations)).invitations;
+    },
+    /** [111] Joins the workspace of one of the person's own open invitations; a repeat is a 404, so no Idempotency-Key. */
+    async acceptInvitation(id: string): Promise<Workspace> {
+      return (await request<{workspace: Workspace}>(HTTP_METHOD.post, `${API_ROUTES.invitations}/${segment(id)}/${API_SUB_ROUTE.accept}`)).workspace;
     },
     /** [81] Moves this session to another of the person's workspaces; safe to repeat, so no Idempotency-Key. */
     async switchWorkspace(id: string): Promise<Workspace> {
@@ -931,6 +1035,31 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     async getPlan(): Promise<PlanUsage> {
       return (await get<{plan: PlanUsage}>(API_ROUTES.workspacePlan)).plan;
     },
+    /** [93] The CIMA legal entities the signed-in person can see (every one for an Admin). */
+    async listLegalEntities(): Promise<LegalEntity[]> {
+      return (await get<{entities: LegalEntity[]}>(API_ROUTES.cimaEntities)).entities;
+    },
+    async getLegalEntity(id: string): Promise<LegalEntity> {
+      return (await get<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`)).entity;
+    },
+    async createLegalEntity(idempotencyKey: string, input: LegalEntityInput): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(API_ROUTES.cimaEntities, idempotencyKey, input)).entity;
+    },
+    async updateLegalEntity(idempotencyKey: string, id: string, input: Omit<LegalEntityInput, 'complianceOwnerUserId'>): Promise<LegalEntity> {
+      return (await patch<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}`, idempotencyKey, input)).entity;
+    },
+    async archiveLegalEntity(idempotencyKey: string, id: string): Promise<LegalEntity> {
+      return (await post<{entity: LegalEntity}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.archive}`, idempotencyKey)).entity;
+    },
+    async listEntityRoles(id: string): Promise<EntityRoleGrant[]> {
+      return (await get<{roles: EntityRoleGrant[]}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`)).roles;
+    },
+    async grantEntityRole(idempotencyKey: string, id: string, input: {userId: string; role: EntityRole}): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}`, idempotencyKey, input)).role;
+    },
+    async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
+      return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
     /** [90] The read-only share links that still work (Admin only). */
     async listShareLinks(): Promise<ShareLink[]> {
       return (await get<{shareLinks: ShareLink[]}>(API_ROUTES.shareLinks)).shareLinks;
@@ -943,8 +1072,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     /** [90] The summary a share link opens, with no token; the visitor's address is passed on for the rate limit. */
     async sharedSummary(token: string, visitor: string | null): Promise<SharedSummary> {
-      const headers: Record<string, string> = visitor ? {[API_HEADER.forwardedFor]: visitor} : {};
-      return (await request<{summary: SharedSummary}>(HTTP_METHOD.get, `${API_ROUTES.shared}/${encodeURIComponent(token)}`, {headers})).summary;
+      return (await request<{summary: SharedSummary}>(HTTP_METHOD.get, `${API_ROUTES.shared}/${encodeURIComponent(token)}`, {headers: visitorHeaders(visitor)})).summary;
     },
     async listInvitations(): Promise<Invitation[]> {
       return (await get<{invitations: Invitation[]}>(API_ROUTES.workspaceInvitations)).invitations;
@@ -1002,7 +1130,7 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
       return get(API_ROUTES.sourceCredentials);
     },
     /** [42][53] Needs an Idempotency-Key: a repeat answers with the first credential (never the secret). */
-    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string}): Promise<SourceCredential> {
+    async addSourceCredential(idempotencyKey: string, input: {provider: SourceProvider; label: string; token: string; organization?: string; project?: string}): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(API_ROUTES.sourceCredentials, idempotencyKey, input)).credential;
     },
     async rotateSourceCredential(idempotencyKey: string, id: string, token: string): Promise<SourceCredential> {
@@ -1010,6 +1138,12 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async revokeSourceCredential(idempotencyKey: string, id: string): Promise<SourceCredential> {
       return (await post<{credential: SourceCredential}>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.revoke}`, idempotencyKey)).credential;
+    },
+    /** [113] Read from the code host now, Admin only; `organization` (and `project`) only for a token that names none. */
+    async listRepositoryChoices(id: string, scope: {organization?: string; project?: string} = {}): Promise<RepositoryChoices> {
+      const search = new URLSearchParams(Object.entries({[API_QUERY.organization]: scope.organization, [API_QUERY.project]: scope.project}).filter((entry): entry is [string, string] => Boolean(entry[1])));
+      const suffix = search.size ? `?${search}` : '';
+      return get<RepositoryChoices>(`${API_ROUTES.sourceCredentials}/${segment(id)}/${API_SUB_ROUTE.repositories}${suffix}`);
     },
     async getEntraConnection(): Promise<{connection: EntraConnection | null; isKeySet: boolean}> {
       return get(API_ROUTES.entraConnection);
@@ -1020,6 +1154,22 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async disconnectEntra(idempotencyKey: string): Promise<EntraConnection> {
       return (await post<{connection: EntraConnection}>(`${API_ROUTES.entraConnection}/${API_SUB_ROUTE.disconnect}`, idempotencyKey)).connection;
+    },
+    /** [84] The sources "Where are your apps?" offers, and the applications they found that wait to be added. */
+    async getDiscovery(): Promise<Discovery> {
+      return get<Discovery>(API_ROUTES.discovery);
+    },
+    /** [84] Reads every connected source; safe to repeat, so no Idempotency-Key. */
+    async findApplications(): Promise<DiscoveryOutcome[]> {
+      return (await request<{outcomes: DiscoveryOutcome[]}>(HTTP_METHOD.post, API_ROUTES.discoveryFind)).outcomes;
+    },
+    /** [84] Adds the ticked candidates in one go: all or nothing. */
+    async addCandidates(idempotencyKey: string, items: {id: string; ownerId?: string}[]): Promise<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}> {
+      return post<{import: AppImportCounts; withoutRepository: AddedWithoutRepository[]}>(API_ROUTES.discoveryAdd, idempotencyKey, {items});
+    },
+    /** [84] Safe to repeat, so no Idempotency-Key. */
+    async linkCandidate(candidateId: string, appId: string): Promise<void> {
+      await request(HTTP_METHOD.post, `${API_ROUTES.discoveryCandidates}/${encodeURIComponent(candidateId)}/link`, {body: {appId}});
     },
     /** [87] Safe to repeat, so no Idempotency-Key. */
     async syncEntra(): Promise<EntraSync | null> {

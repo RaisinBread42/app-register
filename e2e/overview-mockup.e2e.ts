@@ -5,6 +5,7 @@ import {E2E, VIEWPORTS} from './e2e-config';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 import {todayRows} from './overview-helpers';
+import {ERROR_COLOURS, THEME} from './theme-colours';
 
 /**
  * [77] The Overview matches its approved mockup (docs/design/screens.md): the freshness line, the hero with what needs
@@ -12,9 +13,8 @@ import {todayRows} from './overview-helpers';
  * workspace (e2e/fresh-workspace.ts), so the counts are known. Fictional data only.
  */
 
-/** The theme's brand purple and error colours, as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const ERROR_COLOURS = ['rgb(180, 42, 62)', 'rgb(196, 49, 74)', 'rgb(252, 232, 236)'];
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
 
 const isoDay = (offsetDays: number) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const shortDay = (offsetDays: number) => new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'}).format(new Date(`${isoDay(offsetDays)}T00:00:00Z`));
@@ -67,7 +67,7 @@ async function mockupWorkspace(browser: Browser) {
 /** Texts of everything in main drawn in the theme's error colours. */
 const redOn = (page: Page) =>
   page.evaluate((colours) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     return [...main.querySelectorAll('*')]
       .filter((element) => colours.includes(getComputedStyle(element).color) || colours.includes(getComputedStyle(element).backgroundColor))
       .map((element) => element.textContent?.trim().slice(0, 40));
@@ -76,7 +76,7 @@ const redOn = (page: Page) =>
 /** The labels of the filled (primary) buttons and links in main. */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);
@@ -97,7 +97,7 @@ test('AC2 hero: the count of what needs you today and what kind lead; the queue 
   await expect(page.getByText('1 licensing notice · 1 pricing change · 1 renewal decision', {exact: true})).toBeVisible();
   await expect(page.getByText('Most severe first. 0 handled this week.', {exact: true})).toBeVisible();
   // Something critical: the count is in the error colour.
-  expect(await count.locator('span').first().evaluate((element) => getComputedStyle(element).color)).toBe('rgb(180, 42, 62)');
+  expect(await count.locator('span').first().evaluate((element) => getComputedStyle(element).color)).toBe(THEME.textError);
 
   // Most severe first: critical, high, then the deadline due in 6 days; the open medium notice is not urgent.
   await expect(todayRows(page)).toHaveCount(3);
@@ -216,7 +216,7 @@ test('AC8 Portfolio and Recently: three quiet figures in the Applications list\'
   await expect(portfolio.getByRole('link', {name: 'Open Applications'})).toHaveAttribute('href', '/applications');
   // Healthy: Staff Wiki; need attention: the three with open notices; not monitored: Room Booker (nothing checked).
   await expect(portfolio).toContainText(/1\s*Healthy\s*3\s*Need attention\s*1\s*Not monitored/);
-  await expect(portfolio.getByText('Healthy', {exact: true})).toHaveCSS('color', 'rgb(19, 112, 63)');
+  await expect(portfolio.getByText('Healthy', {exact: true})).toHaveCSS('color', THEME.textSuccess);
   await expect(portfolio.getByText('5 applications · npm registry and OSV.dev checked in the last hour', {exact: true})).toBeVisible();
 
   const recently = page.getByRole('heading', {level: 2, name: 'Recently'}).locator('xpath=..');

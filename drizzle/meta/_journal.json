@@ -281,6 +281,20 @@
       "when": 1796478722772,
       "tag": "0039_entra_connector",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796481025701,
+      "tag": "0040_discovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796503828383,
+      "tag": "0041_cima_entities",
+      "breakpoints": true
     }
   ]
 }
