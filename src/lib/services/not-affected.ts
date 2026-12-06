@@ -20,9 +20,9 @@ import {requiredText} from './validation';
 
 export type NotAffectedInput = {advisoryId?: unknown; reason?: unknown};
 
-const NOT_ON_PACKAGE = 'That advisory is not on this package';
+export const NOT_ON_PACKAGE = 'That advisory is not on this package';
 const REASON_FIELD = 'reason';
-const REASON_LENGTH = `The reason must be ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters: say why this version is not affected`;
+export const REASON_LENGTH = `The reason must be ${NOT_AFFECTED_REASON_MIN_LENGTH} to ${NOT_AFFECTED_REASON_MAX_LENGTH} characters: say why this version is not affected`;
 
 /** Marks the advisory Not affected for the version in use now, with the person's reason. */
 export async function markNotAffected(

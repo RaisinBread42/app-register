@@ -87,12 +87,16 @@ function resolvedLines({resolved}: DependencyCheck): string[] {
 /**
  * What to do about one package still at risk, as the notice inbox says it: the register knows no fixed version, so upgrade past
  * its advisories, mark them Not affected ([129]) if the version is fixed outside the registry, or record why the risk is accepted.
+ * [130] An indirect package is updated through the package that brings it in, as its notice says.
  */
 function stillOpenLines({stillOpen}: DependencyCheck): string[] {
   return capped(
-    stillOpen.map(({name, currentVersion, notices}) => {
+    stillOpen.map(({name, currentVersion, isIndirect, notices}) => {
       const names = notices.map(noticeName).join(', ');
-      return `${name} ${currentVersion}: ${names}. Upgrade to a version without ${itOrThem(notices.length)}, mark ${notices.length === 1 ? 'it' : 'each'} Not affected if your version is fixed outside the registry, or record why the risk is accepted.`;
+      const each = notices.length === 1 ? 'it' : 'each';
+      return isIndirect
+        ? `${name} ${currentVersion} (indirect): ${names}. Update the package that brings it in to a version that brings in a fixed one, mark ${each} Not affected, or record why the risk is accepted.`
+        : `${name} ${currentVersion}: ${names}. Upgrade to a version without ${itOrThem(notices.length)}, mark ${each} Not affected if your version is fixed outside the registry, or record why the risk is accepted.`;
     }),
   );
 }
@@ -104,12 +108,13 @@ const NOTICES_NOT_KNOWN: Record<CheckNoticesStatus, string[]> = {
 };
 
 /** What this check could not find out; empty when its answer is complete. */
-function notKnownLines({refresh, notChecked, notices}: DependencyCheck): string[] {
+function notKnownLines({refresh, notChecked, indirectNotKnown, notices}: DependencyCheck): string[] {
   return [
     ...(refresh.notFound > 0 ? [`${plural(refresh.notFound, 'package')} not on the public npm registry, so OSV was not asked about ${itOrThem(refresh.notFound)}: advisories are not known.`] : []),
     ...(refresh.invalidVersion > 0 ? [`${plural(refresh.invalidVersion, 'package')} with a version that is not exact, so OSV cannot be asked about ${itOrThem(refresh.invalidVersion)}: import package-lock.json for exact versions.`] : []),
     ...(refresh.unavailable > 0 ? [`${plural(refresh.unavailable, 'package')} could not be checked: a source did not answer in time. Their last reading is kept.`] : []),
     ...(notChecked > 0 ? [`${plural(notChecked, 'package')} not checked: Check now ran out of time, or the version changed while it checked. Check now again to check them.`] : []),
+    ...(indirectNotKnown > 0 ? [`${plural(indirectNotKnown, 'indirect package')} with advisories not known: this check got no answer from OSV for ${itOrThem(indirectNotKnown)} (it ran out of time, or OSV did not answer). Check now again to check ${itOrThem(indirectNotKnown)}.`] : []),
     ...NOTICES_NOT_KNOWN[notices],
   ];
 }
@@ -124,7 +129,8 @@ function titleOf(check: DependencyCheck, open: number, isComplete: boolean): str
 
 /**
  * "Nothing to do" only when nothing is open and the answer is complete: the read worked or no repository is linked (and
- * the first section says so), OSV answered for every package's current version, and the notices were updated. Otherwise
+ * the first section says so), OSV answered for every package's current version and [130] every indirect package, and the
+ * notices were updated. Otherwise
  * it says what is not known.
  */
 export function checkResultView(check: DependencyCheck): CheckResultView {

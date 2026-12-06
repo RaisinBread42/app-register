@@ -33,6 +33,7 @@ import {
   type PlannedEmail,
   type DependencyCheck,
   type DependencyImport,
+  type IndirectPackage,
   type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
@@ -170,6 +171,20 @@ export async function markNotAffectedAction(idempotencyKey: string, appId: strin
 /** [129] Withdraws the Not affected record that applies to an advisory. */
 export async function withdrawNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().withdrawNotAffected(idempotencyKey, appId, dependencyId, advisoryId));
+  refreshApps();
+  return result;
+}
+
+/** [130] AC8: marks an advisory Not affected on an indirect package's installed version. */
+export async function markIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markIndirectNotAffected(idempotencyKey, appId, packageId, {advisoryId, reason}));
+  refreshApps();
+  return result;
+}
+
+/** [130] AC8: withdraws the Not affected record that applies to an indirect package's advisory. */
+export async function withdrawIndirectNotAffectedAction(idempotencyKey: string, appId: string, packageId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawIndirectNotAffected(idempotencyKey, appId, packageId, advisoryId));
   refreshApps();
   return result;
 }
@@ -690,6 +705,15 @@ export async function listRepositoryChoicesAction(credentialId: string, scope: {
     choices = await apiClient().listRepositoryChoices(credentialId, scope);
   });
   return {...result, choices};
+}
+
+/** [130] Every indirect package of an application, for "Show all N indirect packages"; read only, so nothing is refreshed. */
+export async function listIndirectPackagesAction(appId: string): Promise<ActionResult & {packages?: IndirectPackage[]}> {
+  let packages: IndirectPackage[] | undefined;
+  const result = await runAction(async () => {
+    packages = await apiClient().listIndirectPackages(appId);
+  });
+  return {...result, packages};
 }
 
 export async function unlinkRepositoryAction(appId: string): Promise<ActionResult> {

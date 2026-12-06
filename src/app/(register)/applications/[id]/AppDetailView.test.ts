@@ -80,6 +80,7 @@ const app = (extra: Partial<AppDetail> = {}): AppDetail =>
     contract: null,
     contractHistory: [],
     contractDecisions: [],
+    indirectPackages: {readAt: null, count: 0, atRisk: 0, notChecked: 0, failed: 0, withAdvisories: []},
     alerts: [],
     dependencies: [
       dependency('xlsx', {currentVersion: '0.20.3', latestVersion: '0.18.5', status: HEALTH_STATUS.critical, advisories: [{id: 'GHSA-4r6h', aliases: [], severity: ADVISORY_SEVERITY.critical, summary: 'Prototype pollution', url: 'https://osv.dev/vulnerability/GHSA-4r6h'}]}),
@@ -269,5 +270,49 @@ describe('[77] the tabs', () => {
     // Each tab draws its label twice (once hidden, to hold the width of the bold selected label).
     const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
     expect(tabs).toEqual(['Dependencies · 1 at risk Dependencies · 1 at risk', 'Hosting · 1 Hosting · 1', 'Licences Licences', 'Relationships Relationships', 'People with access People with access', 'Deploys Deploys', 'Activity Activity']);
+  });
+});
+
+describe('[130] the Indirect section of the Dependencies tab', () => {
+  const advisory = (id: string, severity: AppDetail['dependencies'][number]['advisories'][number]['severity'], fixedVersion: string | null) => ({id, aliases: [], severity, summary: `Advisory ${id}`, url: `https://osv.dev/vulnerability/${id}`, fixedVersion});
+  const indirect = (name: string, version: string, via: string[], advisories: ReturnType<typeof advisory>[], viaCount = via.length) => ({
+    id: `i-${name}`,
+    name,
+    version,
+    via,
+    viaCount,
+    advisories,
+    checkedAt: CHECKED,
+    checkError: null,
+    isAtRisk: advisories.some((found) => found.severity === ADVISORY_SEVERITY.critical || found.severity === ADVISORY_SEVERITY.high),
+  });
+  const withIndirect = app({
+    indirectPackages: {
+      readAt: '2026-11-28T12:00:00.000Z',
+      count: 312,
+      atRisk: 1,
+      notChecked: 0,
+      failed: 0,
+      withAdvisories: [
+        indirect('body-parser', '1.20.3', ['express', 'next'], [advisory('GHSA-bdyp-2222-bbbb', ADVISORY_SEVERITY.high, '1.20.4')], 4),
+        indirect('ms', '2.0.0', ['express'], [advisory('GHSA-msms-3333-cccc', ADVISORY_SEVERITY.medium, null)]),
+      ],
+    },
+  });
+
+  it('AC6: the header gives the count read; packages at risk come first with version, advisories and "via"; the rest are behind "Show all N indirect packages"; the tab counts the indirect one at risk', async () => {
+    const html = await render({app: withIndirect, notices: []});
+    const text = textOf(html);
+    expect(text).toContain('Indirect packages 312 indirect packages read from the lockfile · read 2 days ago · 1 at risk');
+    expect(text).toMatch(/body-parser via express, next and 2 more 1\.20\.3 High fixed in 1\.20\.4[\s\S]*ms via express 2\.0\.0 Medium no fixed version listed/);
+    expect(text).toContain('Show all 312 indirect packages');
+    const tabs = (html.match(/role="tab"[\s\S]*?<\/button>/g) ?? []).map((tab) => textOf(`<${tab}`).trim());
+    expect(tabs[0], 'xlsx (direct) and body-parser (indirect, High)').toBe('Dependencies · 2 at risk Dependencies · 2 at risk');
+  });
+
+  it('AC12: with no lockfile read (a package.json, or a v1 lockfile refused), the section shows the gap, never "none"', async () => {
+    const text = textOf(await render({notices: []}));
+    expect(text).toContain('Indirect packages Indirect packages need a package-lock.json (npm 7 or later)');
+    expect(text).not.toContain('Show all 0');
   });
 });

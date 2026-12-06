@@ -225,6 +225,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     };
     return template
       .replace('{dependencyId}', a.dependency)
+      .replace('{packageId}', newId())
       .replace('{hostingId}', a.hosting)
       .replace('{roleId}', a.entityRole)
       .replace('{providerId}', a.provider)
@@ -319,16 +320,22 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     expect(session.body).toMatchObject({user: {name: 'Riley Member', role: MEMBER_ROLE.member}});
   });
 
-  it('[129] AC5: only a signed-in person marks an advisory Not affected or withdraws it: API keys and AI agents get 403', async () => {
+  it('[129] AC5 and [130] AC8: only a signed-in person marks an advisory Not affected or withdraws it, on a direct or an indirect package: API keys and AI agents get 403', async () => {
     const agent = `${SESSION_TOKEN_PREFIX}agent-for-not-affected-test`;
     await t.db.insert(userSessions).values({id: newId(), workspaceId: (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, userId: a.admin, tokenHash: sha256Hex(agent), expiresAt: new Date(Date.now() + 3_600_000), agentName: 'Claude'});
     const restricted = (await createApiKey(t.db, (await t.db.select().from(apps).where(eq(apps.id, a.app)))[0].workspaceId, 'A dependency writer', {scopes: [API_KEY_SCOPE.dependenciesWrite]})).key;
     const body = {advisoryId: 'GHSA-4r6h-8v6p-xvw6', reason: 'Fixed outside the registry in this version.'};
-    for (const template of ['/api/apps/{id}/dependencies/{dependencyId}/not-affected', '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw']) {
+    const templates = [
+      '/api/apps/{id}/dependencies/{dependencyId}/not-affected',
+      '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw',
+      '/api/apps/{id}/indirect-packages/{packageId}/not-affected',
+      '/api/apps/{id}/indirect-packages/{packageId}/not-affected/withdraw',
+    ];
+    for (const template of templates) {
       for (const token of [keyA, restricted, agent]) {
         expect((await callApi(token, 'POST', pathFor(template), {body})).status, `${template} as ${token.slice(0, 4)}`).toBe(403);
       }
-      // A person is let through to the rule itself: left-pad has no such advisory.
+      // A person is let through to the rule itself: left-pad has no such advisory, and the app no such indirect package.
       expect((await callApi(tokens.memberA, 'POST', pathFor(template), {body})).status).toBe(404);
     }
   });

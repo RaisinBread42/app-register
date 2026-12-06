@@ -1,8 +1,10 @@
 import {randomBytes} from 'node:crypto';
-import {eq} from 'drizzle-orm';
+import {and, eq} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/pglite';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   APP_KIND,
+  AUDIT_ACTION,
   CHANGE_KIND,
   DEPENDENCY_SOURCE,
   DEPLOY_REPORT_MAX_PACKAGES,
@@ -11,11 +13,14 @@ import {
   PROPOSAL_STATUS,
   SYNC_SOURCE,
 } from '@/lib/constants';
-import {appDependencies, appNoticeMatches, changeLogEntries, deployReports, proposals} from '@/lib/db/schema';
+import type {AppDatabase} from '@/lib/db/client';
+import * as schema from '@/lib/db/schema';
+import {appDependencies, appNoticeMatches, auditEvents, changeLogEntries, deployReports, proposals} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {createApp} from './apps';
 import {decideProposal, listChanges} from './change-log';
 import {checkDeployedVersions, receiveDeployReport} from './deploy-reports';
+import {listIndirectPackages} from './indirect-packages';
 import {createPerson} from './people';
 import {listRelationships} from './relationships';
 import {fakeRegistry} from './test/fake-registry';
@@ -200,4 +205,135 @@ describe('[85] sync engine', () => {
   }, 60_000);
 
   afterEach(() => vi.unstubAllEnvs());
+});
+
+describe('[130] deploy reports and indirect packages', () => {
+  let t: TestDb;
+  let appId: string;
+
+  beforeEach(async () => {
+    t = await createTestDb();
+    const avery = await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'});
+    appId = (await createApp(t.db, t.workspaceId, {name: 'Harbour Bookings', kind: APP_KIND.inHouse, ownerId: avery.id})).id;
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const indirect = (name: string, version: string, via = ['express']) => ({...npm(name, version), via, viaCount: via.length});
+  const withIndirect = (buildId: string, packages: unknown[], environment = 'production') => ({...report(buildId, [npm('express', '4.21.2')]), environment, indirectPackages: packages});
+  const indirectNow = async () => (await listIndirectPackages(t.db, t.workspaceId, appId)).map((row) => `${row.name}@${row.version}`).sort();
+  const factsOf = async (buildId: string) =>
+    (await t.db.select({kind: changeLogEntries.kind, subject: changeLogEntries.subject, from: changeLogEntries.fromValue, to: changeLogEntries.toValue}).from(changeLogEntries).where(eq(changeLogEntries.buildId, buildId))).sort((a, b) =>
+      `${a.kind}${a.subject}`.localeCompare(`${b.kind}${b.subject}`),
+    );
+
+  it('AC9: the optional indirect list changes indirect packages on a production report only; a report without it, or for another environment, leaves them as they are', async () => {
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('411', [indirect('body-parser', '1.20.3'), indirect('debug', '2.6.9')]), {now: NOW});
+    expect(await indirectNow()).toEqual(['body-parser@1.20.3', 'debug@2.6.9']);
+
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('412', [indirect('body-parser', '1.20.4')], 'staging'), {now: NOW});
+    expect(await factsOf('412'), 'staging is compared, as one fact, and changes nothing').toEqual([{kind: CHANGE_KIND.indirectPackagesChanged, subject: 'indirect packages', from: null, to: '2'}]);
+    // An action pinned before [130] sends no indirect list: the body is accepted as it always was.
+    await receiveDeployReport(t.db, t.workspaceId, appId, report('413', [npm('express', '4.21.2')]), {now: NOW});
+    expect(await indirectNow()).toEqual(['body-parser@1.20.3', 'debug@2.6.9']);
+
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('414', [indirect('body-parser', '1.20.4'), indirect('debug', '2.6.9')]), {now: NOW});
+    expect(await indirectNow()).toEqual(['body-parser@1.20.4', 'debug@2.6.9']);
+  }, 60_000);
+
+  it('AC10: a production deploy records one summary fact, plus a fact for each counted advisory (Critical, High or unrated) on an indirect package it closed or newly found', async () => {
+    vi.stubGlobal(
+      'fetch',
+      fakeRegistry({
+        latest: {express: '4.21.2'},
+        advisories: {
+          'body-parser@1.20.3': [{id: 'GHSA-bdyp-2222-bbbb', severity: 'CRITICAL', summary: 'Prototype pollution in body-parser'}],
+          'qs@6.11.0': [{id: 'GHSA-qsqs-4444-dddd', severity: 'HIGH', summary: 'Prototype pollution in qs'}],
+          'ms@2.0.0': [{id: 'GHSA-msms-3333-cccc', severity: 'MODERATE', summary: 'Inefficient parsing in ms'}],
+        },
+      }).fetch,
+    );
+    const first = await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('411', [indirect('body-parser', '1.20.3'), indirect('ms', '2.0.0')]), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, first.report.id);
+
+    const next = await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('412', [indirect('body-parser', '1.20.4'), indirect('qs', '6.11.0'), indirect('ms', '2.0.0')]), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, next.report.id);
+    expect(await factsOf('412')).toEqual([
+      {kind: CHANGE_KIND.advisoryFound, subject: 'qs', from: '6.11.0', to: 'GHSA-qsqs-4444-dddd'},
+      {kind: CHANGE_KIND.indirectPackagesChanged, subject: 'indirect packages', from: null, to: '2'},
+      {kind: CHANGE_KIND.noticeResolved, subject: 'body-parser', from: '1.20.3', to: '1.20.4'},
+    ]);
+  }, 60_000);
+
+  it('edge: a direct package the deploy removed is recorded resolved once, as a direct one, while an indirect package it removed outright still records its advisory closed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      fakeRegistry({
+        latest: {express: '4.21.2', 'old-lodash': '4.17.21'},
+        advisories: {
+          'old-lodash@4.17.20': [{id: 'GHSA-lodh-5555-eeee', severity: 'CRITICAL', summary: 'Prototype pollution in old-lodash'}],
+          'body-parser@1.20.3': [{id: 'GHSA-bdyp-2222-bbbb', severity: 'CRITICAL', summary: 'Prototype pollution in body-parser'}],
+        },
+      }).fetch,
+    );
+    const first = await receiveDeployReport(t.db, t.workspaceId, appId, {...withIndirect('411', [indirect('body-parser', '1.20.3'), indirect('debug', '2.6.9')]), packages: [npm('express', '4.21.2'), npm('old-lodash', '4.17.20')]}, {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, first.report.id);
+
+    // The next build drops old-lodash, and body-parser with it.
+    const next = await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('412', [indirect('debug', '2.6.9')]), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, next.report.id);
+    expect((await factsOf('412')).filter((fact) => fact.kind === CHANGE_KIND.noticeResolved)).toEqual([
+      {kind: CHANGE_KIND.noticeResolved, subject: 'body-parser', from: '1.20.3', to: null},
+      {kind: CHANGE_KIND.noticeResolved, subject: 'old-lodash', from: '4.17.20', to: null},
+    ]);
+  }, 60_000);
+
+  it('edge: a deploy that fixes an indirect package whose name is also a direct package at another version records the advisory closed, once, and its note names both versions in use', async () => {
+    const DEBUG_ADVISORY = {id: 'GHSA-dbug-2222-bbbb', severity: 'HIGH', summary: 'ReDoS in debug'};
+    vi.stubGlobal('fetch', fakeRegistry({latest: {express: '4.21.2', debug: '4.3.4'}, advisories: {'debug@2.6.9': [DEBUG_ADVISORY]}}).fetch);
+    // The app uses debug 4.3.4 itself; express brings in debug 2.6.9.
+    const build = (buildId: string, debug: string) => ({...withIndirect(buildId, [indirect('debug', debug)]), packages: [npm('express', '4.21.2'), npm('debug', '4.3.4')]});
+    const first = await receiveDeployReport(t.db, t.workspaceId, appId, build('501', '2.6.9'), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, first.report.id);
+    expect((await factsOf('501')).filter((fact) => fact.kind === CHANGE_KIND.advisoryFound)).toEqual([{kind: CHANGE_KIND.advisoryFound, subject: 'debug', from: '2.6.9', to: DEBUG_ADVISORY.id}]);
+
+    const next = await receiveDeployReport(t.db, t.workspaceId, appId, build('502', '2.6.10'), {now: NOW});
+    await checkDeployedVersions(t.db, t.workspaceId, next.report.id);
+
+    expect(await factsOf('502')).toEqual([
+      {kind: CHANGE_KIND.indirectPackagesChanged, subject: 'indirect packages', from: null, to: '1'},
+      {kind: CHANGE_KIND.noticeResolved, subject: 'debug', from: '2.6.9', to: '2.6.10'},
+    ]);
+    const [closed] = await t.db.select({note: auditEvents.note}).from(auditEvents).where(and(eq(auditEvents.appId, appId), eq(auditEvents.action, AUDIT_ACTION.noticeResolved)));
+    expect(closed.note).toContain('now uses debug 4.3.4, which OSV does not list as affected, and debug 2.6.10 as an indirect package');
+  }, 60_000);
+
+  it('edge: a production report whose 3,000 kept indirect packages each change how many packages bring them in is applied in a few statements, never one per package or per count', async () => {
+    const list = (shift: number) => Array.from({length: 3000}, (_, n) => ({...indirect(`harbor-lib-${n}`, '1.0.0'), viaCount: 1 + ((n + shift) % 3000)}));
+    await receiveDeployReport(t.db, t.workspaceId, appId, withIndirect('601', list(0)), {now: NOW});
+    let statements = 0;
+    const counted = drizzle(t.client, {schema, logger: {logQuery: () => statements++}}) as unknown as AppDatabase;
+
+    await receiveDeployReport(counted, t.workspaceId, appId, withIndirect('602', list(1)), {now: NOW});
+
+    expect(statements).toBeLessThan(100);
+    const viaCounts = (await listIndirectPackages(t.db, t.workspaceId, appId)).filter((row) => ['harbor-lib-0', 'harbor-lib-2999'].includes(row.name)).map((row) => [row.name, row.viaCount]);
+    expect(viaCounts.sort()).toEqual([['harbor-lib-0', 2], ['harbor-lib-2999', 1]]);
+  }, 120_000);
+
+  it('edge: an indirect list that is not a list, is over the cap, names a package twice or has a bad "brought in by" is refused whole, and nothing changes', async () => {
+    const huge = Array.from({length: DEPLOY_REPORT_MAX_PACKAGES + 1}, (_, index) => indirect(`pkg-${index}`, '1.0.0'));
+    const refused = [
+      {...report('96', [npm('express', '4.21.2')]), indirectPackages: {'body-parser': '1.20.3'}},
+      withIndirect('97', huge),
+      withIndirect('98', [indirect('debug', '2.6.9'), indirect('Debug', '2.6.9')]),
+      withIndirect('99', [{...indirect('debug', '2.6.9'), via: ['not a package name']}]),
+      withIndirect('100', [{...indirect('debug', '2.6.9', ['express', 'pg']), viaCount: 1}]),
+    ];
+    for (const body of refused) {
+      await expect(receiveDeployReport(t.db, t.workspaceId, appId, body, {now: NOW})).rejects.toThrow(/indirectPackages|twice|via|viaCount/);
+    }
+    expect(await t.db.select({buildId: deployReports.buildId}).from(deployReports)).toEqual([]);
+    expect(await indirectNow()).toEqual([]);
+  }, 60_000);
 });

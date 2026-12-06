@@ -18,6 +18,7 @@ const READ: DependencyCheck['read'] = {
 const check = (overrides: Partial<DependencyCheck> = {}): DependencyCheck => ({
   refresh: {checked: 2, notFound: 0, unavailable: 0, invalidVersion: 0, advisories: 1},
   notChecked: 0,
+  indirectNotKnown: 0,
   notices: CHECK_NOTICES.updated,
   read: READ,
   changes: [],
@@ -41,7 +42,7 @@ describe('[131] the Check now result', () => {
       check({
         changes: [{kind: CHANGE_KIND.packageChanged, name: 'left-pad', from: '1.1.0', to: '1.3.0'}],
         resolved: [{noticeId: 'n1', component: 'left-pad', title: 'left-pad pads too far', externalId: 'GHSA-lp00-0001-0001', severity: 'high'}],
-        stillOpen: [{name: 'quill-forms', currentVersion: '3.9.0', notices: [{noticeId: 'n2', title: 'quill-forms trusts its input', externalId: 'GHSA-qf00-0002-0002', severity: 'medium'}]}],
+        stillOpen: [{name: 'quill-forms', currentVersion: '3.9.0', isIndirect: false, notices: [{noticeId: 'n2', title: 'quill-forms trusts its input', externalId: 'GHSA-qf00-0002-0002', severity: 'medium'}]}],
       }),
     );
 
@@ -66,6 +67,7 @@ describe('[131] the Check now result', () => {
     ['a package npm does not know, so OSV was never asked', {refresh: {checked: 2, notFound: 2, unavailable: 0, invalidVersion: 0, advisories: 0}}, '2 packages not on the public npm registry, so OSV was not asked about them: advisories are not known.'],
     ['a version that is not exact, so OSV cannot be asked', {refresh: {checked: 2, notFound: 0, unavailable: 0, invalidVersion: 1, advisories: 0}}, '1 package with a version that is not exact, so OSV cannot be asked about it: import package-lock.json for exact versions.'],
     ['packages this check did not answer', {notChecked: 3}, '3 packages not checked: Check now ran out of time, or the version changed while it checked. Check now again to check them.'],
+    ['[130] indirect packages OSV has not answered for', {indirectNotKnown: 2}, '2 indirect packages with advisories not known: this check got no answer from OSV for them (it ran out of time, or OSV did not answer). Check now again to check them.'],
     ['notices that could not be updated', {notices: CHECK_NOTICES.failed}, 'The notices could not be updated, so this result is incomplete: what was resolved and what is still open may be out of date.'],
     ['notices the deadline left no time to check', {notices: CHECK_NOTICES.notChecked}, 'The notices were not checked: Check now ran out of time before the check, so what was resolved and what is still open may be out of date.'],
   ])('"Nothing to do" only when the answer is complete: with %s it says what is not known instead', (_, overrides, notKnown) => {

@@ -10,12 +10,13 @@ import {NOT_AFFECTED_REASON_MAX_LENGTH, NOT_AFFECTED_REASON_MIN_LENGTH} from '@/
 import type {Advisory, Dependency} from '@/lib/ui/api-client';
 import {reasonLength} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL} from '@/lib/ui/copy';
-import {markNotAffectedAction, withdrawNotAffectedAction} from '../actions';
+import {markIndirectNotAffectedAction, markNotAffectedAction, withdrawIndirectNotAffectedAction, withdrawNotAffectedAction} from '../actions';
 import {EditDialog} from './EditDialog';
 import {FormError} from './FormError';
 import {useAction} from './use-action';
 
-type Package = Pick<Dependency, 'id' | 'name' | 'currentVersion'>;
+/** A direct package, or ([130] AC8, `isIndirect`) an indirect one with its installed version as `currentVersion`. */
+type Package = Pick<Dependency, 'id' | 'name' | 'currentVersion'> & {isIndirect?: boolean};
 
 const advisoryLabel = (advisory: Advisory) => `${advisory.id} (${ADVISORY_SEVERITY_LABEL[advisory.severity]})`;
 
@@ -44,7 +45,8 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
 
   function save() {
     if (advisoryId) {
-      mark.run(() => markNotAffectedAction(key, appId, dependency.id, advisoryId, reason.trim()), () => setIsOpen(false));
+      const action = dependency.isIndirect ? markIndirectNotAffectedAction : markNotAffectedAction;
+      mark.run(() => action(key, appId, dependency.id, advisoryId, reason.trim()), () => setIsOpen(false));
     }
   }
 
@@ -91,7 +93,8 @@ export function WithdrawNotAffectedButton({appId, dependency, advisory}: {appId:
       actionLabel: 'Withdraw',
       onAction: () => {
         confirm.hide();
-        withdraw.run(() => withdrawNotAffectedAction(crypto.randomUUID(), appId, dependency.id, advisory.id));
+        const action = dependency.isIndirect ? withdrawIndirectNotAffectedAction : withdrawNotAffectedAction;
+        withdraw.run(() => action(crypto.randomUUID(), appId, dependency.id, advisory.id));
       },
     });
   }
