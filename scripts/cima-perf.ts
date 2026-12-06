@@ -35,6 +35,7 @@ const PERCENTILE = 0.95;
 const PROGRESS_EVERY = 1000;
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
 const PASSWORD = 'a long enough password for the S07 run';
+const REASON_MAX_LENGTH = 300;
 
 type Setup = {db: AppDatabase; workspaceId: string; entityId: string; admin: Actor; adminCaller: EntityCaller; reviewer: Actor; reviewerCaller: EntityCaller};
 
@@ -58,6 +59,7 @@ function percentile(samples: number[], share: number): number {
 }
 
 const ms = (value: number) => `${Math.round(value).toLocaleString('en-GB')} ms`;
+const verdict = (isMet: boolean) => (isMet ? 'met' : 'MISSED');
 
 async function setUp(db: AppDatabase): Promise<Setup> {
   const stamp = Date.now().toString(36);
@@ -146,16 +148,49 @@ async function measureLists(setup: Setup): Promise<{name: string; p50: number; p
   return results;
 }
 
-async function measureReportJob(setup: Setup): Promise<{generate: number; approve: number; bundle: number}> {
+type JobStep = {name: string; ms: number; failure: string | null};
+
+/** The database's own reason for a failure, not the failed statement, which can carry thousands of parameters. */
+function reasonOf(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  const code = (cause as {code?: unknown}).code;
+  const message = cause instanceof Error ? cause.message : String(cause);
+  const prefix = typeof code === 'string' && !message.startsWith(code) ? `${code}: ` : '';
+  return `${prefix}${message}`.slice(0, REASON_MAX_LENGTH);
+}
+
+/** One step of the report job, timed to its end or to its failure. */
+async function step(name: string, work: () => Promise<unknown>): Promise<JobStep> {
+  const started = performance.now();
+  try {
+    JSON.stringify(await work());
+    return {name, ms: performance.now() - started, failure: null};
+  } catch (error) {
+    return {name, ms: performance.now() - started, failure: reasonOf(error)};
+  }
+}
+
+/** Generate, approve and bundle, stopping at the first step that fails: a failure is reported, not thrown. */
+async function measureReportJob(setup: Setup): Promise<JobStep[]> {
   const {db, workspaceId, entityId, admin, adminCaller, reviewer, reviewerCaller} = setup;
   let snapshotId = '';
-  const generate = await timed(async () => (snapshotId = (await generateSnapshot(db, workspaceId, entityId, '{}', admin, adminCaller)).id));
-  const approve = await timed(() => approveSnapshot(db, workspaceId, entityId, snapshotId, reviewer, reviewerCaller));
-  const bundle = await timed(async () => {
-    const link = await createReportLink(db, workspaceId, entityId, JSON.stringify({format: REPORT_FORMAT.zip, snapshotId}), reviewer);
-    return (await downloadReport(db, workspaceId, entityId, link.token, reviewer)).bytes.length;
-  });
-  return {generate, approve, bundle};
+  const work: [string, () => Promise<unknown>][] = [
+    ['Generate the snapshot (nine reports, frozen CSVs)', async () => (snapshotId = (await generateSnapshot(db, workspaceId, entityId, '{}', admin, adminCaller)).id)],
+    ['Approve it (nine PDFs drawn and stored)', () => approveSnapshot(db, workspaceId, entityId, snapshotId, reviewer, reviewerCaller)],
+    [
+      'Build its inspection bundle (ZIP)',
+      async () => {
+        const link = await createReportLink(db, workspaceId, entityId, JSON.stringify({format: REPORT_FORMAT.zip, snapshotId}), reviewer);
+        return (await downloadReport(db, workspaceId, entityId, link.token, reviewer)).bytes.length;
+      },
+    ],
+  ];
+  const steps: JobStep[] = [];
+  for (const [name, run] of work) {
+    steps.push(await step(name, run));
+    if (steps.at(-1)!.failure) break;
+  }
+  return steps;
 }
 
 async function main(): Promise<void> {
@@ -179,14 +214,18 @@ async function main(): Promise<void> {
     for (const list of await measureLists(setup)) {
       const met = list.p95 < TARGET_MS.listP95;
       isMet &&= met;
-      console.log(`| ${list.name} | ${ms(list.p50)} | ${ms(list.p95)} | ${ms(list.max)} | ${met ? 'met' : 'MISSED'} |`);
+      console.log(`| ${list.name} | ${ms(list.p50)} | ${ms(list.p95)} | ${ms(list.max)} | ${verdict(met)} |`);
     }
     const job = await measureReportJob(setup);
-    const total = job.generate + job.approve + job.bundle;
-    isMet &&= total < TARGET_MS.reportJob;
+    const failure = job.find((jobStep) => jobStep.failure)?.failure ?? null;
+    const total = job.reduce((sum, jobStep) => sum + jobStep.ms, 0);
+    const isJobMet = failure === null && total < TARGET_MS.reportJob;
+    isMet &&= isJobMet;
     console.log(`\n| Report job step | Time |\n| --- | --- |`);
-    console.log(`| Generate the snapshot (nine reports, frozen CSVs) | ${ms(job.generate)} |\n| Approve it (nine PDFs drawn and stored) | ${ms(job.approve)} |\n| Build its inspection bundle (ZIP) | ${ms(job.bundle)} |`);
-    console.log(`| Total, target < ${ms(TARGET_MS.reportJob)} | ${ms(total)} (${total < TARGET_MS.reportJob ? 'met' : 'MISSED'}) |`);
+    for (const jobStep of job) {
+      console.log(`| ${jobStep.name} | ${ms(jobStep.ms)}${jobStep.failure ? `, then failed: ${jobStep.failure}` : ''} |`);
+    }
+    console.log(`| Total, target < ${ms(TARGET_MS.reportJob)} | ${ms(total)} (${failure ? 'failed' : verdict(isJobMet)}) |`);
     console.log(isMet ? '\nS07 targets met.' : '\nS07 target missed: see the rows marked MISSED.');
     process.exitCode = isMet ? 0 : 1;
   } finally {
@@ -195,6 +234,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(reasonOf(error));
   process.exit(1);
 });

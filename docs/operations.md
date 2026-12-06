@@ -55,3 +55,7 @@ Each needs an action group with the team's email, so it needs a human's decision
 
 - Every create or change in the API takes an `Idempotency-Key`. A repeat answers the first result and runs nothing again (`docs/api.md`).
 - Reminder sends are claimed before sending, so two runs at once never send twice ([35]). A failed one waits for Retry.
+
+## CIMA module ([107])
+
+Loading and removing the CIMA demo, backing up and checking a restore of evidence and report files (`scripts/cima-restore-check.ts`), the on-demand performance run, and the sample inspection bundle: [docs/compliance/cima/operator-guide.md](compliance/cima/operator-guide.md). Migrations and recovery: [migration-notes.md](compliance/cima/migration-notes.md). What was tested: [test-report.md](compliance/cima/test-report.md).

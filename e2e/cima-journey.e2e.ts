@@ -45,9 +45,14 @@ async function choose(page: Page, dialog: Locator, label: string, option: string
   await page.getByRole('option', {name: option, exact: true}).click();
 }
 
+/** The green readiness level: never shown while a gap is open, and every step of the journey leaves gaps open. */
+const FULLY_READY = /every applicable control verified/i;
+
 /** No readiness verdict anywhere on the page: what is missing is said as a gap. */
 async function expectNoClaim(page: Page): Promise<void> {
-  await expect(page.getByRole('main')).not.toHaveText(CLAIM);
+  const main = page.getByRole('main');
+  await expect(main).not.toHaveText(CLAIM);
+  await expect(main).not.toHaveText(FULLY_READY);
 }
 
 /** A downloaded bundle: every file its manifest lists as attached is in the ZIP with that SHA-256. Answers the manifest's rows. */
