@@ -7,7 +7,6 @@ import {
   CONTROL_COVERAGE,
   CONTROL_RATIONALE_MAX_LENGTH,
   ENTITY_ACTION,
-  EVIDENCE_STATE,
   PACK_CHANGE,
   PACK_KEYS,
   PACK_REVIEW_NOTE_MAX_LENGTH,
@@ -18,6 +17,7 @@ import {
   type ControlCoverage,
   type ControlStatus,
   type EntityAction,
+  type EvidenceState,
   type ObligationType,
   type PackChange,
   type PackKey,
@@ -25,11 +25,13 @@ import {
   type SourceClassification,
 } from '@/lib/constants';
 import {PACKS, type PackControlDefinition, type PackDefinition} from '@/lib/cima/packs';
+import {todayIn} from '@/lib/contract-dates';
 import {controlStatus, hasSourceMetadata, hasTests, readiness, type Readiness} from '@/lib/cima/readiness';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, controlPacks, entityControls, legalEntities, memberships, packChanges, packControls, users} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
+import {controlSignals, NO_SIGNALS, type ControlSignals, type LinkedEvidence, type LinkedFinding} from './cima-control-signals';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
 import {assertEntityAccess, type EntityCaller} from './legal-entities';
 import {atMost, optionalText} from './validation';
@@ -92,8 +94,11 @@ export type ControlView = {
   decidedByName: string | null;
   approvedByName: string | null;
   owner: {id: string; name: string} | null;
-  /** No evidence is recorded against controls yet: it reads as missing, never as a pass. */
-  evidence: typeof EVIDENCE_STATE.missing;
+  /** [95] The best state of its evidence's current versions: none, or none usable, reads as missing, never as a pass. */
+  evidence: EvidenceState;
+  /** [95] The evidence records linked to it, and the open findings about it (any one makes it failed). */
+  linkedEvidence: LinkedEvidence[];
+  openFindings: LinkedFinding[];
   status: ControlStatus;
 };
 
@@ -181,8 +186,13 @@ export function changeSummaryText(changes: {change: PackChange}[], controlCount:
   return parts.length ? parts.join(', ') : 'No control changed';
 }
 
-/** A control's status from the entity's decision on it and the state of its pack version. */
-function statusOf(control: ControlRow, pack: PackRow, decision: DecisionRow | undefined): Pick<ControlView, 'applicability' | 'rationale' | 'isRationaleApproved' | 'decidedByUserId' | 'decidedByName' | 'approvedByName' | 'status'> {
+/** A control's status from the entity's decision on it, the state of its pack version, and [95] its evidence and findings. */
+function statusOf(
+  control: ControlRow,
+  pack: PackRow,
+  decision: DecisionRow | undefined,
+  signals: ControlSignals,
+): Pick<ControlView, 'applicability' | 'rationale' | 'isRationaleApproved' | 'decidedByUserId' | 'decidedByName' | 'approvedByName' | 'evidence' | 'linkedEvidence' | 'openFindings' | 'status'> {
   const isPackReviewed = pack.status !== PACK_STATUS.unreviewed;
   // A row that only names an owner holds no decision: applicability is still undecided.
   const decided = decision?.decidedAt ? decision : undefined;
@@ -197,7 +207,10 @@ function statusOf(control: ControlRow, pack: PackRow, decision: DecisionRow | un
     decidedByUserId: isNoObligation ? null : (decided?.decidedByUserId ?? null),
     decidedByName: isNoObligation ? null : (decided?.decidedByName ?? null),
     approvedByName: isNoObligation ? (isPackReviewed ? pack.reviewedByName : null) : (decided?.approvedByName ?? null),
-    status: controlStatus({applicability, isRationaleApproved, isFailed: false, isOverdue: false, evidence: EVIDENCE_STATE.missing, isReviewed: false}),
+    evidence: signals.evidence,
+    linkedEvidence: signals.linkedEvidence,
+    openFindings: signals.openFindings,
+    status: controlStatus({applicability, isRationaleApproved, isFailed: signals.isFailed, isOverdue: false, evidence: signals.evidence, isReviewed: signals.isReviewed}),
   };
 }
 
@@ -221,7 +234,7 @@ function shownVersions(packs: PackRow[], excludedKeys: string[]): PackRow[] {
  * pack with their source and status, the readiness of the active in-force controls, and the packs that can be loaded.
  * Callers check read access first (`handle()`'s `entity` option).
  */
-export async function listEntityControls(db: AppDatabase, workspaceId: string, entityId: string, definitions: Record<string, PackDefinition> = PACKS): Promise<EntityControlsView> {
+export async function listEntityControls(db: AppDatabase, workspaceId: string, entityId: string, definitions: Record<string, PackDefinition> = PACKS, now = new Date()): Promise<EntityControlsView> {
   const [entity] = isUuid(entityId) ? await db.select().from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId))) : [];
   if (!entity) {
     throw new NotFoundError('Legal entity not found');
@@ -236,7 +249,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
     .map((definition) => definition.key);
   const shown = shownVersions(packs, excludedKeys);
   const ids = packs.map((pack) => pack.id);
-  const [controls, changes, decisions] = await Promise.all([
+  const [controls, changes, decisions, signals] = await Promise.all([
     ids.length ? db.select().from(packControls).where(and(eq(packControls.workspaceId, workspaceId), inArray(packControls.packId, ids))) : [],
     ids.length ? db.select().from(packChanges).where(and(eq(packChanges.workspaceId, workspaceId), inArray(packChanges.packId, ids))).orderBy(asc(packChanges.controlRef)) : [],
     db
@@ -244,6 +257,7 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
       .from(entityControls)
       .leftJoin(users, eq(users.id, entityControls.ownerUserId))
       .where(and(eq(entityControls.workspaceId, workspaceId), eq(entityControls.entityId, entityId))),
+    controlSignals(db, workspaceId, entityId, todayIn(entity.timeZone, now)),
   ]);
   const byRef = new Map(decisions.map((row) => [row.decision.controlRef, row]));
   const shownIds = new Set(shown.map((pack) => pack.id));
@@ -259,9 +273,8 @@ export async function listEntityControls(db: AppDatabase, workspaceId: string, e
         id, packId, controlRef, sourceId, docTitle, docVersion, sourceUrl, retrievedOn, effectiveDate, clauseRef, clauseHeading, clauseText, classification, obligationType, featureId, cadence, cadenceBasis, requiredEvidence, coverage,
         packVersion: pack.version,
         isPreview: pack.isPreview,
-        ...statusOf(control, pack, row?.decision),
+        ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS),
         owner: row?.decision.ownerUserId && row.ownerName ? {id: row.decision.ownerUserId, name: row.ownerName} : null,
-        evidence: EVIDENCE_STATE.missing,
       };
     });
   const counted = views.filter((view) => !view.isPreview && packOf.get(view.packId)!.status === PACK_STATUS.active);
@@ -507,9 +520,11 @@ async function controlRow(db: AppDatabase, workspaceId: string, entityId: string
 }
 
 /** One control as the Controls tab shows it, in the version it belongs to. */
-export async function getEntityControl(db: AppDatabase, workspaceId: string, entityId: string, controlId: string): Promise<ControlView> {
+export async function getEntityControl(db: AppDatabase, workspaceId: string, entityId: string, controlId: string, now = new Date()): Promise<ControlView> {
   const control = await controlRow(db, workspaceId, entityId, controlId);
   const [pack] = await db.select().from(controlPacks).where(eq(controlPacks.id, control.packId));
+  const [entity] = await db.select({timeZone: legalEntities.timeZone}).from(legalEntities).where(eq(legalEntities.id, entityId));
+  const signals = await controlSignals(db, workspaceId, entityId, todayIn(entity.timeZone, now));
   const [row] = await db
     .select({decision: entityControls, ownerName: users.name})
     .from(entityControls)
@@ -520,9 +535,8 @@ export async function getEntityControl(db: AppDatabase, workspaceId: string, ent
     id, packId, controlRef, sourceId, docTitle, docVersion, sourceUrl, retrievedOn, effectiveDate, clauseRef, clauseHeading, clauseText, classification, obligationType, featureId, cadence, cadenceBasis, requiredEvidence, coverage,
     packVersion: pack.version,
     isPreview: pack.isPreview,
-    ...statusOf(control, pack, row?.decision),
+    ...statusOf(control, pack, row?.decision, signals.get(control.controlRef) ?? NO_SIGNALS),
     owner: row?.decision.ownerUserId && row.ownerName ? {id: row.decision.ownerUserId, name: row.ownerName} : null,
-    evidence: EVIDENCE_STATE.missing,
   };
 }
 

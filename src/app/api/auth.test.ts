@@ -30,6 +30,8 @@ const SETUP = 'the-old-shared-ui-password';
 const PASSWORD = 'a long enough password';
 const METHODS = ['GET', 'POST', 'PATCH', 'DELETE'] as const;
 const PUBLIC_ROUTES = ['/api/openapi.json', '/api/sessions', '/api/setup', '/api/hosting/catalog', '/api/agent-connections/token', '/api/sessions/cognito'];
+/** [95] A download link's token: B is refused before any token is looked at. */
+const DOWNLOAD_TOKEN = 'ab'.repeat(32);
 /** The caller's own session: nothing of another workspace to reach, and signing out would end the test's session. */
 const SELF_ROUTES = ['/api/sessions/current', '/api/sessions/current/password'];
 
@@ -103,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; agreement: string; clause: string; obligation: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -141,6 +143,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [100] An incident on it, with a drafted notification.
     const incident = (await api('POST', `/api/cima/entities/${entity.id}/incidents`, {title: 'Contoso phishing', discoveredAt: '2026-12-01T10:00'})).body.incident;
     const notification = (await api('POST', `/api/cima/entities/${entity.id}/incidents/${incident.id}/notifications`, {})).body.incident.notifications[0];
+    // [95] Evidence linked to its control (added by A's Admin, signed in: an API key cannot add evidence), and a finding about it.
+    const evidence = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/evidence`, {body: {title: 'Contoso access review', collectedOn: '2026-11-02', expiresOn: '2027-11-02', url: 'https://evidence.example.test/review', controlIds: [control.id]}})).body.evidence;
+    const finding = (await api('POST', `/api/cima/entities/${entity.id}/findings`, {title: 'Contoso stale accounts', severity: 'high', source: 'Internal audit', controlIds: [control.id]})).body.finding;
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
@@ -163,6 +168,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       notification: notification.id,
       provider: provider.id,
       arrangement: arrangement.id,
+      evidence: evidence.id,
+      finding: finding.id,
       agreement: agreement.id,
       clause: agreement.current.clauses[0].id,
       obligation: obligation.id,
@@ -193,6 +200,9 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{assetId}', a.asset)
       .replace('{incidentId}', a.incident)
       .replace('{notificationId}', a.notification)
+      .replace('{evidenceId}', a.evidence)
+      .replace('{findingId}', a.finding)
+      .replace('{token}', DOWNLOAD_TOKEN)
       .replace('{agreementId}', a.agreement)
       .replace('{clauseId}', a.clause)
       .replace('{obligationId}', a.obligation)

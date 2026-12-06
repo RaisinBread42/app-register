@@ -245,6 +245,11 @@ export const ENV = {
   cognitoDomain: 'COGNITO_DOMAIN',
   /** [83] Where "Contact us to upgrade" on the pricing page writes to: a team mailbox, never a person's own email. */
   upgradeContactEmail: 'UPGRADE_CONTACT_EMAIL',
+  /**
+   * [95] C5: where clamd (ClamAV) listens, as host:port (`localhost:3310` beside the app). Unset: no scanner, so every
+   * evidence file waits for its scan and cannot be downloaded.
+   */
+  clamavAddress: 'CLAMAV_ADDRESS',
 } as const;
 
 /** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
@@ -533,11 +538,25 @@ export const API_SUB_ROUTE = {
   assets: 'assets',
   evidence: 'evidence',
   /**
+   * [95] `/api/cima/entities/:id/evidence/:evidenceId` (`/versions`, `/review`, `/archive`, `/legal-hold`, `/delete-files`,
+   * `/download-links`), `/evidence-downloads/:token`, `/evidence-scans`, `/evidence-retention`, and `/findings`
+   * (`/:findingId`, `/:findingId/retests`, `/:findingId/close`).
+   */
+  versions: 'versions',
+  legalHold: 'legal-hold',
+  deleteFiles: 'delete-files',
+  downloadLinks: 'download-links',
+  evidenceDownloads: 'evidence-downloads',
+  evidenceScans: 'evidence-scans',
+  evidenceRetention: 'evidence-retention',
+  findings: 'findings',
+  retests: 'retests',
+  close: 'close',
+  /**
    * [98] `/api/cima/entities/:id/agreements` (and `/:agreementId`, `/:agreementId/versions`, `/:agreementId/obligations`),
    * `/api/cima/entities/:id/clauses/:clauseId` (and `/approve`), `/obligations/:obligationId` and `/contract-reminders`.
    */
   agreements: 'agreements',
-  versions: 'versions',
   obligations: 'obligations',
   clauses: 'clauses',
   contractReminders: 'contract-reminders',
@@ -913,6 +932,31 @@ export const AUDIT_ACTION = {
   notificationExported: 'cima.notification_exported',
   notificationApproved: 'cima.notification_approved',
   notificationSent: 'cima.notification_sent',
+  /**
+   * [95] Evidence of a legal entity (subject: the evidence). Added (to: its kind), a field changed (one event per field:
+   * note the field, from and to its values; free text by field name only), replaced (from and to: the version numbers),
+   * its version reviewed (to: the version), archived, put on or taken off legal hold (from and to: on or off), its files
+   * deleted (to: how many versions), scanned for malware (to: clean or infected), and each download (to: the version).
+   */
+  evidenceAdded: 'cima.evidence_added',
+  evidenceChanged: 'cima.evidence_changed',
+  evidenceReplaced: 'cima.evidence_replaced',
+  evidenceReviewed: 'cima.evidence_reviewed',
+  evidenceArchived: 'cima.evidence_archived',
+  evidenceHoldChanged: 'cima.evidence_hold_changed',
+  evidenceFilesDeleted: 'cima.evidence_files_deleted',
+  evidenceScanned: 'cima.evidence_scanned',
+  evidenceDownloaded: 'cima.evidence_downloaded',
+  /** [95] An entity's evidence retention for one measure was set (subject: the entity; note: the measure; from and to: months). */
+  evidenceRetentionChanged: 'cima.evidence_retention_changed',
+  /**
+   * [95] A finding (subject: the finding): opened (to: its severity), a field changed (as for evidence), a retest
+   * recorded (to: pass or fail), and closed (to: what it was closed on, a passing retest or an approved rationale).
+   */
+  findingOpened: 'cima.finding_opened',
+  findingChanged: 'cima.finding_changed',
+  findingRetested: 'cima.finding_retested',
+  findingClosed: 'cima.finding_closed',
   /** [98] A contract agreement was added, changed (one event per field: from, to; notes by name), or given a new version (to: its number). */
   agreementAdded: 'cima.agreement_added',
   agreementChanged: 'cima.agreement_changed',
@@ -953,6 +997,9 @@ export const AUDIT_SUBJECT = {
   /** [100] A CIMA incident, and a regulator notification drafted for one. */
   cimaIncident: 'cima_incident',
   incidentNotification: 'incident_notification',
+  /** [95] An evidence record of a legal entity, and a finding. */
+  evidence: 'cima_evidence',
+  finding: 'cima_finding',
   /** [98] A contract agreement with a provider, one clause of a version's checklist, and one obligation. */
   cimaAgreement: 'cima_agreement',
   agreementClause: 'agreement_clause',
@@ -1657,6 +1704,11 @@ export const RESOURCE_KIND = {
   entityAsset: 'entity_asset',
   /** [100] A CIMA incident: every incident write answers with the incident as it is now. */
   cimaIncident: 'cima_incident',
+  /** [95] An evidence record of a legal entity, and a finding. */
+  evidence: 'cima_evidence',
+  finding: 'cima_finding',
+  /** [95] A legal entity's evidence retention periods (its id is the entity's). */
+  evidenceRetention: 'cima_evidence_retention',
   /** [98] A contract agreement: every write to it, its versions, clauses and obligations answers with it. And an entity's contract reminders. */
   cimaAgreement: 'cima_agreement',
   contractReminders: 'contract_reminders',
@@ -2293,6 +2345,9 @@ export const CIMA_AUDIT_SUBJECTS: readonly string[] = [
   // [97]
   AUDIT_SUBJECT.cimaProvider,
   AUDIT_SUBJECT.cimaArrangement,
+  // [95]
+  AUDIT_SUBJECT.evidence,
+  AUDIT_SUBJECT.finding,
   // [98]
   AUDIT_SUBJECT.cimaAgreement,
   AUDIT_SUBJECT.agreementClause,
@@ -2712,3 +2767,122 @@ export const TEXT_CONTENT_TYPE = 'text/plain; charset=utf-8';
 /** [100] The dialogs on one incident's page. */
 export const CIMA_INCIDENT_DIALOG = {details: 'details', checks: 'checks', chronology: 'chronology', correction: 'correction', close: 'close'} as const;
 export type CimaIncidentDialog = (typeof CIMA_INCIDENT_DIALOG)[keyof typeof CIMA_INCIDENT_DIALOG];
+
+// [95] CIMA evidence vault and findings (spec F10, T10, S03; decisions C5 and C9)
+/** An evidence record's version is a file kept in the database (C5, like an app's icon) or a link to evidence kept elsewhere. */
+export const EVIDENCE_KIND = {file: 'file', link: 'link'} as const;
+export const EVIDENCE_KINDS = Object.values(EVIDENCE_KIND);
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
+/**
+ * C5: a stored file's malware scan (ClamAV). Pending until the scanner answers, and never downloadable until it is
+ * clean; an infected file stays quarantined and is never served. A link has no file to scan (null).
+ */
+export const SCAN_STATUS = {pending: 'pending', clean: 'clean', infected: 'infected'} as const;
+export const SCAN_STATUSES = Object.values(SCAN_STATUS);
+export type ScanStatus = (typeof SCAN_STATUSES)[number];
+/** S03: the largest evidence file kept, in bytes. A page's upload goes through a server action, which accepts 6 MB of base64 text. */
+export const EVIDENCE_FILE_MAX_BYTES = 4 * BYTES_PER_MB;
+/** The largest upload request: the file as base64 (4 characters per 3 bytes), with room for the other fields. */
+export const EVIDENCE_UPLOAD_MAX_BODY_BYTES = Math.ceil((EVIDENCE_FILE_MAX_BYTES * 4) / 3) + 64 * BYTES_PER_KB;
+/** S03: the evidence files accepted, by file name extension; each is checked against the file's own first bytes. */
+export const EVIDENCE_FILE_EXTENSION = {pdf: 'pdf', png: 'png', jpg: 'jpg', jpeg: 'jpeg', docx: 'docx', xlsx: 'xlsx', csv: 'csv', txt: 'txt'} as const;
+export const EVIDENCE_FILE_EXTENSIONS = Object.values(EVIDENCE_FILE_EXTENSION);
+export type EvidenceFileExtension = (typeof EVIDENCE_FILE_EXTENSIONS)[number];
+/** The content type kept for each accepted extension; a download is always served as an attachment of OCTET_STREAM. */
+export const EVIDENCE_CONTENT_TYPE: Record<EvidenceFileExtension, string> = {
+  [EVIDENCE_FILE_EXTENSION.pdf]: 'application/pdf',
+  [EVIDENCE_FILE_EXTENSION.png]: 'image/png',
+  [EVIDENCE_FILE_EXTENSION.jpg]: 'image/jpeg',
+  [EVIDENCE_FILE_EXTENSION.jpeg]: 'image/jpeg',
+  [EVIDENCE_FILE_EXTENSION.docx]: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  [EVIDENCE_FILE_EXTENSION.xlsx]: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  [EVIDENCE_FILE_EXTENSION.csv]: 'text/csv',
+  [EVIDENCE_FILE_EXTENSION.txt]: 'text/plain',
+};
+export const EVIDENCE_CONTENT_TYPES = [...new Set(Object.values(EVIDENCE_CONTENT_TYPE))];
+export const OCTET_STREAM = 'application/octet-stream';
+/** [95] A downloaded file can run nothing and load nothing, even if a browser were to open it. */
+export const DOWNLOAD_CSP = "default-src 'none'; sandbox";
+/** The longest evidence file name kept, after it is cleaned. */
+export const EVIDENCE_FILE_NAME_MAX_LENGTH = 120;
+/** The name kept for a file whose own name cleans down to nothing (one in another script, say): `evidence.pdf`. */
+export const EVIDENCE_FALLBACK_FILE_STEM = 'evidence';
+/** The part every Office Open XML file (DOCX, XLSX) has: a ZIP without it is not one. */
+export const OOXML_CONTENT_TYPES_PART = '[Content_Types].xml';
+export const EVIDENCE_TITLE_MAX_LENGTH = 200;
+export const EVIDENCE_TEXT_MAX_LENGTH = 1000;
+/** Most controls, or assets, one evidence record or finding links to. */
+export const EVIDENCE_LINKS_MAX = 50;
+/** AC4: a download link works once, for this long, for the person who asked for it. */
+export const EVIDENCE_DOWNLOAD_LINK_MS = 5 * 60_000;
+/** AC8: uploads and downloads per person (or API key) in each window, kept in this server's memory. */
+export const EVIDENCE_UPLOAD_RATE_LIMIT = 20;
+export const EVIDENCE_DOWNLOAD_RATE_LIMIT = 60;
+export const EVIDENCE_RATE_WINDOW_MS = 10 * 60_000;
+/** C5: clamd's INSTREAM: chunks of this size, the whole scan within the time limit, and its answer read up to this size. */
+export const CLAMAV_CHUNK_BYTES = 64 * BYTES_PER_KB;
+export const CLAMAV_TIMEOUT_MS = 30_000;
+export const CLAMAV_REPLY_MAX_BYTES = 1024;
+/** Most files one scan request scans; the rest wait for the next one. */
+export const EVIDENCE_SCAN_BATCH = 20;
+/**
+ * AC7: the measures an entity sets evidence retention for (the Rule and the Statement of Guidance, by their catalog
+ * source id). A control's measure is the one its source id starts with. No retention period is assumed for any of them.
+ */
+export const RETENTION_MEASURES = [CIMA_SOURCE.rule, CIMA_SOURCE.guidance] as const;
+export type RetentionMeasure = (typeof RETENTION_MEASURES)[number];
+/** The longest retention that can be set, in months: a century. */
+export const RETENTION_MONTHS_MAX = 1200;
+/** [95] A finding's severity. */
+export const FINDING_SEVERITY = {low: 'low', medium: 'medium', high: 'high', critical: 'critical'} as const;
+export const FINDING_SEVERITIES = Object.values(FINDING_SEVERITY);
+export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
+/** [95] Open until someone with the approve role closes it, on a passing retest or an approved rationale. Closed means closed. */
+export const FINDING_STATUS = {open: 'open', closed: 'closed'} as const;
+export const FINDING_STATUSES = Object.values(FINDING_STATUS);
+export type FindingStatus = (typeof FINDING_STATUSES)[number];
+export const RETEST_RESULT = {pass: 'pass', fail: 'fail'} as const;
+export const RETEST_RESULTS = Object.values(RETEST_RESULT);
+export type RetestResult = (typeof RETEST_RESULTS)[number];
+/** What a finding was closed on: its latest retest passed, or a rationale someone other than its writer approved. */
+export const FINDING_CLOSURE = {retest: 'retest', rationale: 'rationale'} as const;
+export const FINDING_CLOSURES = Object.values(FINDING_CLOSURE);
+export type FindingClosure = (typeof FINDING_CLOSURES)[number];
+/** The history's value for a legal hold put on or taken off. */
+export const HOLD_STATE = {on: 'on', off: 'off'} as const;
+/** [95] What an evidence record still lacks. Each is shown as a gap; nothing unknown is shown as done. */
+export const EVIDENCE_GAP = {
+  /** Nobody accountable: no owner, or one who is no longer a member of the workspace. */
+  owner: 'owner',
+  source: 'source',
+  scope: 'scope',
+  classification: 'classification',
+  /** Its current version is not reviewed by a person. */
+  review: 'review',
+  /** Its current version has expired. */
+  expired: 'expired',
+  /** Its current file has not been scanned for malware yet. */
+  scan: 'scan',
+  /** Its current file failed the malware scan. */
+  infected: 'infected',
+} as const;
+export const EVIDENCE_GAPS = Object.values(EVIDENCE_GAP);
+export type EvidenceGap = (typeof EVIDENCE_GAPS)[number];
+/** [95] What a finding still lacks while it is open. */
+export const FINDING_GAP = {owner: 'owner', action: 'action', dueDate: 'due_date', overdue: 'overdue'} as const;
+export const FINDING_GAPS = Object.values(FINDING_GAP);
+export type FindingGap = (typeof FINDING_GAPS)[number];
+/** [95] The page's download of one version's file, which asks the API for a single-use link and passes the file on. */
+export const EVIDENCE_DOWNLOAD_SEGMENT = 'download';
+export const EVIDENCE_VERSION_PARAM = 'version';
+/** `/governance/cima/:id/evidence/:evidenceId/download?version=N`; the ids are encoded so they can never leave their path segment. */
+export function cimaEvidenceDownloadRoute(entityId: string, evidenceId: string, version: number): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}/${encodeURIComponent(evidenceId)}/${EVIDENCE_DOWNLOAD_SEGMENT}?${EVIDENCE_VERSION_PARAM}=${version}`;
+}
+/** [95] The query that opens one evidence record or finding beside the Evidence & Findings list. */
+export const EVIDENCE_TAB_PARAM = {evidence: 'evidence', finding: 'finding'} as const;
+export type EvidenceTabParam = (typeof EVIDENCE_TAB_PARAM)[keyof typeof EVIDENCE_TAB_PARAM];
+/** `/governance/cima/:id/evidence?evidence=:evidenceId` (or `?finding=:findingId`). */
+export function cimaEvidenceItemRoute(entityId: string, param: EvidenceTabParam, id: string): string {
+  return `${cimaEntityRoute(entityId, CIMA_TAB.evidence)}?${param}=${encodeURIComponent(id)}`;
+}

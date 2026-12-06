@@ -1,5 +1,5 @@
 {
-  "id": "ee175dfb-aa64-43b9-a079-909064162e24",
+  "id": "73d3f027-08f8-46ea-93fe-5e227479e8e1",
   "prevId": "47748939-ed23-489b-8155-d5f2d3881130",
   "version": "7",
   "dialect": "postgresql",
@@ -2858,11 +2858,11 @@
       "checkConstraints": {
         "audit_events_action_allowed": {
           "name": "audit_events_action_allowed",
-          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'workspace.notice_summaries_changed', 'contract.decided', 'app.score_changed', 'workspace.notifications_changed', 'notice.entered', 'notice.linked', 'user.added', 'user.role_changed', 'user.removed', 'user.sign_in_linked', 'user.signed_up', 'user.email_change_refused', 'agent.approved', 'agent.revoked', 'agent.changed', 'person.data_removed', 'workspace.exported', 'source.credential_changed', 'source.azure_changed', 'notice_alert.acknowledged', 'notice_alert.retried', 'workspace.alerts_dry_run', 'app.owner_changed', 'app.backup_owner_changed', 'app.relationship_added', 'app.relationship_removed', 'app.access_added', 'app.access_removed', 'notice.opened', 'notice.resolved', 'workspace.created', 'workspace.renamed', 'workspace.invitation_created', 'workspace.invitation_revoked', 'workspace.invitation_accepted', 'workspace.plan_changed', 'share_link.created', 'share_link.revoked', 'app.added_from_source', 'cima.entity_created', 'cima.entity_changed', 'cima.entity_archived', 'cima.role_granted', 'cima.role_removed', 'cima.provider_added', 'cima.provider_changed', 'cima.provider_app_linked', 'cima.arrangement_added', 'cima.arrangement_changed', 'cima.arrangement_terminated', 'cima.pack_loaded', 'cima.pack_reviewed', 'cima.pack_published', 'cima.control_changed', 'cima.control_approved', 'cima.asset_linked', 'cima.asset_changed', 'cima.asset_removed', 'cima.asset_evidence_added', 'cima.assets_imported', 'cima.incident_recorded', 'cima.incident_changed', 'cima.incident_classified', 'cima.incident_closed', 'cima.incident_alerted', 'cima.incident_corrected', 'cima.incident_chronology_added', 'cima.notification_drafted', 'cima.notification_exported', 'cima.notification_approved', 'cima.notification_sent', 'cima.agreement_added', 'cima.agreement_changed', 'cima.agreement_version_added', 'cima.clause_recorded', 'cima.clause_approved', 'cima.obligation_added', 'cima.obligation_changed', 'cima.obligation_met', 'cima.contract_reminders_changed')"
+          "value": "\"audit_events\".\"action\" in ('notice.status_changed', 'notice.assigned', 'notice.status_undone', 'notice.assignment_undone', 'notice.snooze_ended', 'notice.reopened', 'app.archived', 'app.unarchived', 'workspace.scoring_changed', 'workspace.notice_summaries_changed', 'contract.decided', 'app.score_changed', 'workspace.notifications_changed', 'notice.entered', 'notice.linked', 'user.added', 'user.role_changed', 'user.removed', 'user.sign_in_linked', 'user.signed_up', 'user.email_change_refused', 'agent.approved', 'agent.revoked', 'agent.changed', 'person.data_removed', 'workspace.exported', 'source.credential_changed', 'source.azure_changed', 'notice_alert.acknowledged', 'notice_alert.retried', 'workspace.alerts_dry_run', 'app.owner_changed', 'app.backup_owner_changed', 'app.relationship_added', 'app.relationship_removed', 'app.access_added', 'app.access_removed', 'notice.opened', 'notice.resolved', 'workspace.created', 'workspace.renamed', 'workspace.invitation_created', 'workspace.invitation_revoked', 'workspace.invitation_accepted', 'workspace.plan_changed', 'share_link.created', 'share_link.revoked', 'app.added_from_source', 'cima.entity_created', 'cima.entity_changed', 'cima.entity_archived', 'cima.role_granted', 'cima.role_removed', 'cima.provider_added', 'cima.provider_changed', 'cima.provider_app_linked', 'cima.arrangement_added', 'cima.arrangement_changed', 'cima.arrangement_terminated', 'cima.pack_loaded', 'cima.pack_reviewed', 'cima.pack_published', 'cima.control_changed', 'cima.control_approved', 'cima.asset_linked', 'cima.asset_changed', 'cima.asset_removed', 'cima.asset_evidence_added', 'cima.assets_imported', 'cima.incident_recorded', 'cima.incident_changed', 'cima.incident_classified', 'cima.incident_closed', 'cima.incident_alerted', 'cima.incident_corrected', 'cima.incident_chronology_added', 'cima.notification_drafted', 'cima.notification_exported', 'cima.notification_approved', 'cima.notification_sent', 'cima.evidence_added', 'cima.evidence_changed', 'cima.evidence_replaced', 'cima.evidence_reviewed', 'cima.evidence_archived', 'cima.evidence_hold_changed', 'cima.evidence_files_deleted', 'cima.evidence_scanned', 'cima.evidence_downloaded', 'cima.evidence_retention_changed', 'cima.finding_opened', 'cima.finding_changed', 'cima.finding_retested', 'cima.finding_closed')"
         },
         "audit_events_subject_kind_allowed": {
           "name": "audit_events_subject_kind_allowed",
-          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app', 'workspace', 'user', 'person', 'workspace_invitation', 'share_link', 'legal_entity', 'entity_role', 'cima_provider', 'cima_arrangement', 'control_pack', 'entity_control', 'cima_incident', 'incident_notification', 'cima_agreement', 'agreement_clause', 'agreement_obligation')"
+          "value": "\"audit_events\".\"subject_kind\" in ('notice_match', 'app', 'workspace', 'user', 'person', 'workspace_invitation', 'share_link', 'legal_entity', 'entity_role', 'cima_provider', 'cima_arrangement', 'control_pack', 'entity_control', 'cima_incident', 'incident_notification', 'cima_evidence', 'cima_finding')"
         }
       },
       "isRLSEnabled": false
@@ -3363,899 +3363,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.cima_agreement_arrangements": {
-      "name": "cima_agreement_arrangements",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agreement_id": {
-          "name": "agreement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "arrangement_id": {
-          "name": "arrangement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "cima_agreement_arrangements_arrangement_idx": {
-          "name": "cima_agreement_arrangements_arrangement_idx",
-          "columns": [
-            {
-              "expression": "arrangement_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "cima_agreement_arrangements_workspace_id_workspaces_id_fk": {
-          "name": "cima_agreement_arrangements_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_agreement_arrangements",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_arrangements_agreement_fk": {
-          "name": "cima_agreement_arrangements_agreement_fk",
-          "tableFrom": "cima_agreement_arrangements",
-          "tableTo": "cima_agreements",
-          "columnsFrom": [
-            "agreement_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_arrangements_arrangement_fk": {
-          "name": "cima_agreement_arrangements_arrangement_fk",
-          "tableFrom": "cima_agreement_arrangements",
-          "tableTo": "cima_arrangements",
-          "columnsFrom": [
-            "arrangement_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_agreement_arrangements_unique": {
-          "name": "cima_agreement_arrangements_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "agreement_id",
-            "arrangement_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.cima_agreement_clauses": {
-      "name": "cima_agreement_clauses",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version_id": {
-          "name": "version_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "clause": {
-          "name": "clause",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "page_reference": {
-          "name": "page_reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "evidence": {
-          "name": "evidence",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recorded_by": {
-          "name": "recorded_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recorded_by_user_id": {
-          "name": "recorded_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "recorded_at": {
-          "name": "recorded_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_by_user_id": {
-          "name": "approved_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_at": {
-          "name": "approved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "cima_agreement_clauses_workspace_id_workspaces_id_fk": {
-          "name": "cima_agreement_clauses_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_agreement_clauses",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_clauses_recorded_by_user_id_users_id_fk": {
-          "name": "cima_agreement_clauses_recorded_by_user_id_users_id_fk",
-          "tableFrom": "cima_agreement_clauses",
-          "tableTo": "users",
-          "columnsFrom": [
-            "recorded_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_clauses_approved_by_user_id_users_id_fk": {
-          "name": "cima_agreement_clauses_approved_by_user_id_users_id_fk",
-          "tableFrom": "cima_agreement_clauses",
-          "tableTo": "users",
-          "columnsFrom": [
-            "approved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_clauses_version_fk": {
-          "name": "cima_agreement_clauses_version_fk",
-          "tableFrom": "cima_agreement_clauses",
-          "tableTo": "cima_agreement_versions",
-          "columnsFrom": [
-            "version_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_agreement_clauses_id_entity_workspace_unique": {
-          "name": "cima_agreement_clauses_id_entity_workspace_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ]
-        },
-        "cima_agreement_clauses_version_clause_unique": {
-          "name": "cima_agreement_clauses_version_clause_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "version_id",
-            "clause"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "cima_agreement_clauses_clause_allowed": {
-          "name": "cima_agreement_clauses_clause_allowed",
-          "value": "\"cima_agreement_clauses\".\"clause\" in ('service_levels', 'security', 'privacy', 'audit_and_regulator_access', 'incident_notification', 'subcontracting', 'continuity', 'backup', 'exit_and_data_return')"
-        },
-        "cima_agreement_clauses_status_allowed": {
-          "name": "cima_agreement_clauses_status_allowed",
-          "value": "\"cima_agreement_clauses\".\"status\" in ('present', 'missing', 'not_applicable', 'pending')"
-        },
-        "cima_agreement_clauses_source_allowed": {
-          "name": "cima_agreement_clauses_source_allowed",
-          "value": "\"cima_agreement_clauses\".\"source\" in ('person', 'ai')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.cima_agreement_obligations": {
-      "name": "cima_agreement_obligations",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agreement_id": {
-          "name": "agreement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_id": {
-          "name": "owner_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "due_on": {
-          "name": "due_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "met_on": {
-          "name": "met_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "cima_agreement_obligations_agreement_idx": {
-          "name": "cima_agreement_obligations_agreement_idx",
-          "columns": [
-            {
-              "expression": "agreement_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "cima_agreement_obligations_owner_idx": {
-          "name": "cima_agreement_obligations_owner_idx",
-          "columns": [
-            {
-              "expression": "owner_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "cima_agreement_obligations_workspace_id_workspaces_id_fk": {
-          "name": "cima_agreement_obligations_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_agreement_obligations",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_obligations_agreement_fk": {
-          "name": "cima_agreement_obligations_agreement_fk",
-          "tableFrom": "cima_agreement_obligations",
-          "tableTo": "cima_agreements",
-          "columnsFrom": [
-            "agreement_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_obligations_owner_fk": {
-          "name": "cima_agreement_obligations_owner_fk",
-          "tableFrom": "cima_agreement_obligations",
-          "tableTo": "people",
-          "columnsFrom": [
-            "owner_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "workspace_id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_agreement_obligations_id_entity_workspace_unique": {
-          "name": "cima_agreement_obligations_id_entity_workspace_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "cima_agreement_obligations_description_not_blank": {
-          "name": "cima_agreement_obligations_description_not_blank",
-          "value": "btrim(\"cima_agreement_obligations\".\"description\") <> ''"
-        },
-        "cima_agreement_obligations_status_allowed": {
-          "name": "cima_agreement_obligations_status_allowed",
-          "value": "\"cima_agreement_obligations\".\"status\" in ('open', 'met')"
-        },
-        "cima_agreement_obligations_met_has_date": {
-          "name": "cima_agreement_obligations_met_has_date",
-          "value": "(\"cima_agreement_obligations\".\"status\" = 'met') = (\"cima_agreement_obligations\".\"met_on\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.cima_agreement_versions": {
-      "name": "cima_agreement_versions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agreement_id": {
-          "name": "agreement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seq": {
-          "name": "seq",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "cima_agreement_versions_seq_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "starts_on": {
-          "name": "starts_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ends_on": {
-          "name": "ends_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "renewal_type": {
-          "name": "renewal_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notice_period_days": {
-          "name": "notice_period_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "annual_cost_cents": {
-          "name": "annual_cost_cents",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "cima_agreement_versions_agreement_idx": {
-          "name": "cima_agreement_versions_agreement_idx",
-          "columns": [
-            {
-              "expression": "agreement_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "cima_agreement_versions_workspace_id_workspaces_id_fk": {
-          "name": "cima_agreement_versions_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_agreement_versions",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_versions_created_by_user_id_users_id_fk": {
-          "name": "cima_agreement_versions_created_by_user_id_users_id_fk",
-          "tableFrom": "cima_agreement_versions",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "cima_agreement_versions_agreement_fk": {
-          "name": "cima_agreement_versions_agreement_fk",
-          "tableFrom": "cima_agreement_versions",
-          "tableTo": "cima_agreements",
-          "columnsFrom": [
-            "agreement_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_agreement_versions_id_entity_workspace_unique": {
-          "name": "cima_agreement_versions_id_entity_workspace_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "cima_agreement_versions_renewal_type_allowed": {
-          "name": "cima_agreement_versions_renewal_type_allowed",
-          "value": "\"cima_agreement_versions\".\"renewal_type\" in ('automatic', 'by_agreement', 'none')"
-        },
-        "cima_agreement_versions_notice_period_range": {
-          "name": "cima_agreement_versions_notice_period_range",
-          "value": "\"cima_agreement_versions\".\"notice_period_days\" between 0 and 3650"
-        },
-        "cima_agreement_versions_currency_code": {
-          "name": "cima_agreement_versions_currency_code",
-          "value": "\"cima_agreement_versions\".\"currency\" ~ '^[A-Z]{3}$'"
-        },
-        "cima_agreement_versions_cost_not_negative": {
-          "name": "cima_agreement_versions_cost_not_negative",
-          "value": "\"cima_agreement_versions\".\"annual_cost_cents\" >= 0"
-        },
-        "cima_agreement_versions_end_after_start": {
-          "name": "cima_agreement_versions_end_after_start",
-          "value": "\"cima_agreement_versions\".\"ends_on\" >= \"cima_agreement_versions\".\"starts_on\""
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.cima_agreements": {
-      "name": "cima_agreements",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "owner_id": {
-          "name": "owner_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "cima_agreements_entity_idx": {
-          "name": "cima_agreements_entity_idx",
-          "columns": [
-            {
-              "expression": "entity_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "cima_agreements_provider_idx": {
-          "name": "cima_agreements_provider_idx",
-          "columns": [
-            {
-              "expression": "provider_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "cima_agreements_owner_idx": {
-          "name": "cima_agreements_owner_idx",
-          "columns": [
-            {
-              "expression": "owner_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "cima_agreements_workspace_id_workspaces_id_fk": {
-          "name": "cima_agreements_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_agreements",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreements_provider_fk": {
-          "name": "cima_agreements_provider_fk",
-          "tableFrom": "cima_agreements",
-          "tableTo": "cima_providers",
-          "columnsFrom": [
-            "provider_id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_agreements_owner_fk": {
-          "name": "cima_agreements_owner_fk",
-          "tableFrom": "cima_agreements",
-          "tableTo": "people",
-          "columnsFrom": [
-            "owner_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "workspace_id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_agreements_id_entity_workspace_unique": {
-          "name": "cima_agreements_id_entity_workspace_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "entity_id",
-            "workspace_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "cima_agreements_title_not_blank": {
-          "name": "cima_agreements_title_not_blank",
-          "value": "btrim(\"cima_agreements\".\"title\") <> ''"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.cima_arrangement_locations": {
       "name": "cima_arrangement_locations",
       "schema": "",
@@ -4655,86 +3762,6 @@
         "cima_arrangements_terminated_has_date": {
           "name": "cima_arrangements_terminated_has_date",
           "value": "(\"cima_arrangements\".\"status\" = 'terminated') = (\"cima_arrangements\".\"terminated_on\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.cima_contract_reminder_offsets": {
-      "name": "cima_contract_reminder_offsets",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "entity_id": {
-          "name": "entity_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "offset_days": {
-          "name": "offset_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "cima_contract_reminder_offsets_workspace_id_workspaces_id_fk": {
-          "name": "cima_contract_reminder_offsets_workspace_id_workspaces_id_fk",
-          "tableFrom": "cima_contract_reminder_offsets",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "cima_contract_reminder_offsets_entity_fk": {
-          "name": "cima_contract_reminder_offsets_entity_fk",
-          "tableFrom": "cima_contract_reminder_offsets",
-          "tableTo": "legal_entities",
-          "columnsFrom": [
-            "entity_id",
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id",
-            "workspace_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "cima_contract_reminder_offsets_unique": {
-          "name": "cima_contract_reminder_offsets_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "entity_id",
-            "offset_days"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "cima_contract_reminder_offsets_range": {
-          "name": "cima_contract_reminder_offsets_range",
-          "value": "\"cima_contract_reminder_offsets\".\"offset_days\" between 1 and 365"
         }
       },
       "isRLSEnabled": false
@@ -7394,6 +6421,15 @@
             "id",
             "workspace_id"
           ]
+        },
+        "entity_assets_id_entity_workspace_unique": {
+          "name": "entity_assets_id_entity_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ]
         }
       },
       "policies": {},
@@ -7875,6 +6911,1613 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.evidence_assets": {
+      "name": "evidence_assets",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_assets_workspace_id_workspaces_id_fk": {
+          "name": "evidence_assets_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_assets",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_assets_evidence_fk": {
+          "name": "evidence_assets_evidence_fk",
+          "tableFrom": "evidence_assets",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_assets_asset_fk": {
+          "name": "evidence_assets_asset_fk",
+          "tableFrom": "evidence_assets",
+          "tableTo": "entity_assets",
+          "columnsFrom": [
+            "asset_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_assets_evidence_asset_unique": {
+          "name": "evidence_assets_evidence_asset_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "evidence_id",
+            "asset_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.evidence_controls": {
+      "name": "evidence_controls",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "control_ref": {
+          "name": "control_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "evidence_controls_entity_ref_idx": {
+          "name": "evidence_controls_entity_ref_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "control_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "evidence_controls_workspace_id_workspaces_id_fk": {
+          "name": "evidence_controls_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_controls",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_controls_evidence_fk": {
+          "name": "evidence_controls_evidence_fk",
+          "tableFrom": "evidence_controls",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_controls_evidence_ref_unique": {
+          "name": "evidence_controls_evidence_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "evidence_id",
+            "control_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.evidence_download_links": {
+      "name": "evidence_download_links",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version_id": {
+          "name": "version_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key_id": {
+          "name": "key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_download_links_workspace_id_workspaces_id_fk": {
+          "name": "evidence_download_links_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_download_links",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_download_links_user_id_users_id_fk": {
+          "name": "evidence_download_links_user_id_users_id_fk",
+          "tableFrom": "evidence_download_links",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_download_links_version_fk": {
+          "name": "evidence_download_links_version_fk",
+          "tableFrom": "evidence_download_links",
+          "tableTo": "evidence_versions",
+          "columnsFrom": [
+            "version_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_download_links_token_hash_unique": {
+          "name": "evidence_download_links_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_download_links_one_holder": {
+          "name": "evidence_download_links_one_holder",
+          "value": "num_nonnulls(\"evidence_download_links\".\"user_id\", \"evidence_download_links\".\"key_id\") = 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.evidence_items": {
+      "name": "evidence_items",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "classification": {
+          "name": "classification",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_on_legal_hold": {
+          "name": "is_on_legal_hold",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "legal_hold_reason": {
+          "name": "legal_hold_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_hold_by_user_id": {
+          "name": "legal_hold_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_hold_by_name": {
+          "name": "legal_hold_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "legal_hold_at": {
+          "name": "legal_hold_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "evidence_items_entity_idx": {
+          "name": "evidence_items_entity_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "evidence_items_workspace_id_workspaces_id_fk": {
+          "name": "evidence_items_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_items",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_items_owner_user_id_users_id_fk": {
+          "name": "evidence_items_owner_user_id_users_id_fk",
+          "tableFrom": "evidence_items",
+          "tableTo": "users",
+          "columnsFrom": [
+            "owner_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evidence_items_legal_hold_by_user_id_users_id_fk": {
+          "name": "evidence_items_legal_hold_by_user_id_users_id_fk",
+          "tableFrom": "evidence_items",
+          "tableTo": "users",
+          "columnsFrom": [
+            "legal_hold_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evidence_items_entity_fk": {
+          "name": "evidence_items_entity_fk",
+          "tableFrom": "evidence_items",
+          "tableTo": "legal_entities",
+          "columnsFrom": [
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_items_id_workspace_unique": {
+          "name": "evidence_items_id_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "workspace_id"
+          ]
+        },
+        "evidence_items_id_entity_workspace_unique": {
+          "name": "evidence_items_id_entity_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_items_title_not_blank": {
+          "name": "evidence_items_title_not_blank",
+          "value": "btrim(\"evidence_items\".\"title\") <> ''"
+        },
+        "evidence_items_classification_allowed": {
+          "name": "evidence_items_classification_allowed",
+          "value": "\"evidence_items\".\"classification\" in ('public', 'internal', 'confidential', 'restricted')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.evidence_measures": {
+      "name": "evidence_measures",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure": {
+          "name": "measure",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_measures_workspace_id_workspaces_id_fk": {
+          "name": "evidence_measures_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_measures",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_measures_evidence_fk": {
+          "name": "evidence_measures_evidence_fk",
+          "tableFrom": "evidence_measures",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_measures_evidence_measure_unique": {
+          "name": "evidence_measures_evidence_measure_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "evidence_id",
+            "measure"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_measures_measure_allowed": {
+          "name": "evidence_measures_measure_allowed",
+          "value": "\"evidence_measures\".\"measure\" in ('R1', 'R2')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.evidence_retention": {
+      "name": "evidence_retention",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure": {
+          "name": "measure",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "retention_months": {
+          "name": "retention_months",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "set_by_user_id": {
+          "name": "set_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "set_by_name": {
+          "name": "set_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_retention_workspace_id_workspaces_id_fk": {
+          "name": "evidence_retention_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_retention",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_retention_set_by_user_id_users_id_fk": {
+          "name": "evidence_retention_set_by_user_id_users_id_fk",
+          "tableFrom": "evidence_retention",
+          "tableTo": "users",
+          "columnsFrom": [
+            "set_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evidence_retention_entity_fk": {
+          "name": "evidence_retention_entity_fk",
+          "tableFrom": "evidence_retention",
+          "tableTo": "legal_entities",
+          "columnsFrom": [
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_retention_entity_measure_unique": {
+          "name": "evidence_retention_entity_measure_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "entity_id",
+            "measure"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_retention_measure_allowed": {
+          "name": "evidence_retention_measure_allowed",
+          "value": "\"evidence_retention\".\"measure\" in ('R1', 'R2')"
+        },
+        "evidence_retention_months_range": {
+          "name": "evidence_retention_months_range",
+          "value": "\"evidence_retention\".\"retention_months\" between 1 and 1200"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.evidence_versions": {
+      "name": "evidence_versions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "collected_on": {
+          "name": "collected_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_on": {
+          "name": "expires_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "url": {
+          "name": "url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scan_status": {
+          "name": "scan_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scanned_at": {
+          "name": "scanned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scan_signature": {
+          "name": "scan_signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_by_user_id": {
+          "name": "added_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_by_name": {
+          "name": "added_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reviewed_by_user_id": {
+          "name": "reviewed_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewed_by_name": {
+          "name": "reviewed_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewed_at": {
+          "name": "reviewed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "files_deleted_at": {
+          "name": "files_deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "evidence_versions_workspace_id_workspaces_id_fk": {
+          "name": "evidence_versions_workspace_id_workspaces_id_fk",
+          "tableFrom": "evidence_versions",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "evidence_versions_added_by_user_id_users_id_fk": {
+          "name": "evidence_versions_added_by_user_id_users_id_fk",
+          "tableFrom": "evidence_versions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "added_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evidence_versions_reviewed_by_user_id_users_id_fk": {
+          "name": "evidence_versions_reviewed_by_user_id_users_id_fk",
+          "tableFrom": "evidence_versions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "reviewed_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "evidence_versions_evidence_fk": {
+          "name": "evidence_versions_evidence_fk",
+          "tableFrom": "evidence_versions",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "evidence_versions_id_workspace_unique": {
+          "name": "evidence_versions_id_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "workspace_id"
+          ]
+        },
+        "evidence_versions_id_entity_workspace_unique": {
+          "name": "evidence_versions_id_entity_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ]
+        },
+        "evidence_versions_evidence_version_unique": {
+          "name": "evidence_versions_evidence_version_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "evidence_id",
+            "version"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "evidence_versions_version_positive": {
+          "name": "evidence_versions_version_positive",
+          "value": "\"evidence_versions\".\"version\" > 0"
+        },
+        "evidence_versions_kind_allowed": {
+          "name": "evidence_versions_kind_allowed",
+          "value": "\"evidence_versions\".\"kind\" in ('file', 'link')"
+        },
+        "evidence_versions_scan_status_allowed": {
+          "name": "evidence_versions_scan_status_allowed",
+          "value": "\"evidence_versions\".\"scan_status\" in ('pending', 'clean', 'infected')"
+        },
+        "evidence_versions_content_type_allowed": {
+          "name": "evidence_versions_content_type_allowed",
+          "value": "\"evidence_versions\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv', 'text/plain')"
+        },
+        "evidence_versions_expires_after_collected": {
+          "name": "evidence_versions_expires_after_collected",
+          "value": "\"evidence_versions\".\"expires_on\" > \"evidence_versions\".\"collected_on\""
+        },
+        "evidence_versions_link_has_url": {
+          "name": "evidence_versions_link_has_url",
+          "value": "(\"evidence_versions\".\"kind\" = 'link') = (\"evidence_versions\".\"url\" is not null)"
+        },
+        "evidence_versions_file_has_details": {
+          "name": "evidence_versions_file_has_details",
+          "value": "\"evidence_versions\".\"kind\" <> 'file' or num_nonnulls(\"evidence_versions\".\"file_name\", \"evidence_versions\".\"content_type\", \"evidence_versions\".\"size_bytes\", \"evidence_versions\".\"sha256\", \"evidence_versions\".\"scan_status\") = 5"
+        },
+        "evidence_versions_sha256_hex": {
+          "name": "evidence_versions_sha256_hex",
+          "value": "\"evidence_versions\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "evidence_versions_size": {
+          "name": "evidence_versions_size",
+          "value": "\"evidence_versions\".\"size_bytes\" between 1 and 4194304 and octet_length(\"evidence_versions\".\"bytes\") <= 4194304"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.finding_controls": {
+      "name": "finding_controls",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "finding_id": {
+          "name": "finding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "control_ref": {
+          "name": "control_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "finding_controls_entity_ref_idx": {
+          "name": "finding_controls_entity_ref_idx",
+          "columns": [
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "control_ref",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "finding_controls_workspace_id_workspaces_id_fk": {
+          "name": "finding_controls_workspace_id_workspaces_id_fk",
+          "tableFrom": "finding_controls",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "finding_controls_finding_fk": {
+          "name": "finding_controls_finding_fk",
+          "tableFrom": "finding_controls",
+          "tableTo": "findings",
+          "columnsFrom": [
+            "finding_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "finding_controls_finding_ref_unique": {
+          "name": "finding_controls_finding_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "finding_id",
+            "control_ref"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.finding_retests": {
+      "name": "finding_retests",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "finding_id": {
+          "name": "finding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result": {
+          "name": "result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tested_on": {
+          "name": "tested_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "evidence_id": {
+          "name": "evidence_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_by_user_id": {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_by_name": {
+          "name": "recorded_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "finding_retests_finding_idx": {
+          "name": "finding_retests_finding_idx",
+          "columns": [
+            {
+              "expression": "finding_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "finding_retests_workspace_id_workspaces_id_fk": {
+          "name": "finding_retests_workspace_id_workspaces_id_fk",
+          "tableFrom": "finding_retests",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "finding_retests_recorded_by_user_id_users_id_fk": {
+          "name": "finding_retests_recorded_by_user_id_users_id_fk",
+          "tableFrom": "finding_retests",
+          "tableTo": "users",
+          "columnsFrom": [
+            "recorded_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "finding_retests_finding_fk": {
+          "name": "finding_retests_finding_fk",
+          "tableFrom": "finding_retests",
+          "tableTo": "findings",
+          "columnsFrom": [
+            "finding_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "finding_retests_evidence_fk": {
+          "name": "finding_retests_evidence_fk",
+          "tableFrom": "finding_retests",
+          "tableTo": "evidence_items",
+          "columnsFrom": [
+            "evidence_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "finding_retests_result_allowed": {
+          "name": "finding_retests_result_allowed",
+          "value": "\"finding_retests\".\"result\" in ('pass', 'fail')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.findings": {
+      "name": "findings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "due_on": {
+          "name": "due_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "closure_rationale": {
+          "name": "closure_rationale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rationale_by_user_id": {
+          "name": "rationale_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rationale_by_name": {
+          "name": "rationale_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rationale_at": {
+          "name": "rationale_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_by_user_id": {
+          "name": "closed_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_by_name": {
+          "name": "closed_by_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closure_basis": {
+          "name": "closure_basis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "findings_entity_idx": {
+          "name": "findings_entity_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "findings_workspace_id_workspaces_id_fk": {
+          "name": "findings_workspace_id_workspaces_id_fk",
+          "tableFrom": "findings",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "findings_owner_user_id_users_id_fk": {
+          "name": "findings_owner_user_id_users_id_fk",
+          "tableFrom": "findings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "owner_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "findings_rationale_by_user_id_users_id_fk": {
+          "name": "findings_rationale_by_user_id_users_id_fk",
+          "tableFrom": "findings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "rationale_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "findings_closed_by_user_id_users_id_fk": {
+          "name": "findings_closed_by_user_id_users_id_fk",
+          "tableFrom": "findings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "closed_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "findings_entity_fk": {
+          "name": "findings_entity_fk",
+          "tableFrom": "findings",
+          "tableTo": "legal_entities",
+          "columnsFrom": [
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "findings_id_workspace_unique": {
+          "name": "findings_id_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "workspace_id"
+          ]
+        },
+        "findings_id_entity_workspace_unique": {
+          "name": "findings_id_entity_workspace_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "findings_title_not_blank": {
+          "name": "findings_title_not_blank",
+          "value": "btrim(\"findings\".\"title\") <> ''"
+        },
+        "findings_severity_allowed": {
+          "name": "findings_severity_allowed",
+          "value": "\"findings\".\"severity\" in ('low', 'medium', 'high', 'critical')"
+        },
+        "findings_status_allowed": {
+          "name": "findings_status_allowed",
+          "value": "\"findings\".\"status\" in ('open', 'closed')"
+        },
+        "findings_closure_basis_allowed": {
+          "name": "findings_closure_basis_allowed",
+          "value": "\"findings\".\"closure_basis\" in ('retest', 'rationale')"
+        },
+        "findings_closed_has_basis": {
+          "name": "findings_closed_has_basis",
+          "value": "(\"findings\".\"status\" = 'closed') = (\"findings\".\"closure_basis\" is not null and \"findings\".\"closed_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.hosting_incidents": {
       "name": "hosting_incidents",
       "schema": "",
@@ -8118,7 +8761,7 @@
       "checkConstraints": {
         "idempotency_keys_resource_kind_allowed": {
           "name": "idempotency_keys_resource_kind_allowed",
-          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over', 'workspace', 'workspace_invitation', 'source_credential', 'proposal', 'entra_connection', 'share_link', 'azure_connection', 'discovery_add', 'legal_entity', 'entity_role', 'cima_provider', 'cima_arrangement', 'control_pack', 'entity_control', 'entity_asset', 'cima_incident', 'cima_agreement', 'contract_reminders')"
+          "value": "\"idempotency_keys\".\"resource_kind\" in ('app', 'person', 'dependency', 'hosting', 'notice_alert', 'dependency_import', 'app_import', 'api_key', 'notice_match', 'notice', 'user', 'relationship', 'app_access', 'access_import', 'hand_over', 'workspace', 'workspace_invitation', 'source_credential', 'proposal', 'entra_connection', 'share_link', 'azure_connection', 'discovery_add', 'legal_entity', 'entity_role', 'cima_provider', 'cima_arrangement', 'control_pack', 'entity_control', 'entity_asset', 'cima_incident', 'cima_evidence', 'cima_finding', 'cima_evidence_retention')"
         },
         "idempotency_keys_resource_kind_with_id": {
           "name": "idempotency_keys_resource_kind_with_id",

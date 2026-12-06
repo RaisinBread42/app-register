@@ -17,6 +17,11 @@ import {
   digestDeliveries,
   digestRecipients,
   entityControls,
+  evidenceItems,
+  evidenceRetention,
+  evidenceVersions,
+  findingRetests,
+  findings,
   people,
   users,
 } from '@/lib/db/schema';
@@ -120,6 +125,17 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(cimaIncidentNotifications).set({draftedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.draftedByUserId, user.id)));
   await tx.update(cimaIncidentNotifications).set({approvedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.approvedByUserId, user.id)));
   await tx.update(cimaIncidentNotifications).set({sentRecordedBy: REMOVED_PERSON_NAME}).where(and(notifications, eq(cimaIncidentNotifications.sentRecordedByUserId, user.id)));
+  // [95] Who added, reviewed or held evidence, set a retention period, wrote a finding's rationale, closed it or recorded a retest.
+  const items = eq(evidenceItems.workspaceId, workspaceId);
+  const versions = eq(evidenceVersions.workspaceId, workspaceId);
+  const finding = eq(findings.workspaceId, workspaceId);
+  await tx.update(evidenceVersions).set({addedByName: REMOVED_PERSON_NAME}).where(and(versions, eq(evidenceVersions.addedByUserId, user.id)));
+  await tx.update(evidenceVersions).set({reviewedByName: REMOVED_PERSON_NAME}).where(and(versions, eq(evidenceVersions.reviewedByUserId, user.id)));
+  await tx.update(evidenceItems).set({legalHoldByName: REMOVED_PERSON_NAME}).where(and(items, eq(evidenceItems.legalHoldByUserId, user.id)));
+  await tx.update(evidenceRetention).set({setByName: REMOVED_PERSON_NAME}).where(and(eq(evidenceRetention.workspaceId, workspaceId), eq(evidenceRetention.setByUserId, user.id)));
+  await tx.update(findings).set({rationaleByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.rationaleByUserId, user.id)));
+  await tx.update(findings).set({closedByName: REMOVED_PERSON_NAME}).where(and(finding, eq(findings.closedByUserId, user.id)));
+  await tx.update(findingRetests).set({recordedByName: REMOVED_PERSON_NAME}).where(and(eq(findingRetests.workspaceId, workspaceId), eq(findingRetests.recordedByUserId, user.id)));
   // [98] Contract versions and clause readings.
   await tx.update(cimaAgreementVersions).set({createdBy: REMOVED_PERSON_NAME}).where(and(eq(cimaAgreementVersions.workspaceId, workspaceId), eq(cimaAgreementVersions.createdByUserId, user.id)));
   const clauses = eq(cimaAgreementClauses.workspaceId, workspaceId);
