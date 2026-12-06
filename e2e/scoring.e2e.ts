@@ -13,7 +13,7 @@ test.afterEach(async ({request}) => {
 
 test('the dry run lists every active application under v1 and v2 with coverage, and v1 stays in use until someone switches', async ({page}) => {
   await page.goto('/settings?section=scoring');
-  await expect(page.getByRole('tab', {name: 'Health scoring', selected: true})).toBeVisible();
+  await expect(page.getByRole('navigation').first().getByRole('link', {name: 'Health scoring', exact: true})).toHaveAttribute('aria-current', 'page');
   const table = page.getByRole('table', {name: 'Health score under v1 and v2'});
   await expect(table.getByRole('row')).not.toHaveCount(1);
   await expect(table.getByRole('link', {name: 'Northwind Portal'})).toBeVisible();
