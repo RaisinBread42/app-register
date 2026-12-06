@@ -410,8 +410,8 @@ export function NoticesView({notices, people, keys, staleSources, hasAnySourceAn
                   edge="bleed"
                   header={
                     group.label ? (
-                      // [118] Figma: each group opens on a muted band inside the list, never the page background.
-                      <HStack paddingInline={4} paddingBlock={2} style={{backgroundColor: 'var(--color-background-muted)'}}>
+                      // brand.md: a group header sits on the list's own surface, labelled in its state's colour.
+                      <HStack paddingInline={4} paddingBlockStart={4} paddingBlockEnd={1}>
                         <Heading
                           level={2}
                           weight="medium"
