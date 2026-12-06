@@ -103,6 +103,9 @@ function readClassic(text: string): Lockfile {
         throw fail(`could not be read ${where}: a package should end with ":"`);
       }
       const descriptors = tokens(content.slice(0, -1), DESCRIPTOR_SEPARATOR, fail, where);
+      if (descriptors.length === 0 || descriptors.some((descriptor) => descriptor === '')) {
+        throw fail(`could not be read ${where}: a package has no name`);
+      }
       current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
       for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
@@ -229,6 +232,9 @@ function readBerry(text: string): Lockfile {
     const descriptors = key.split(DESCRIPTOR_SEPARATOR).map((descriptor) => descriptor.trim());
     const entry: Entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs: needs as Record<string, string>, optional};
     for (const descriptor of descriptors) {
+      if (entries.has(descriptor)) {
+        throw fail(`lists ${descriptor} twice`);
+      }
       entries.set(descriptor, entry);
     }
   }

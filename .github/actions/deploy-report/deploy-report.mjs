@@ -356,6 +356,9 @@ function readClassicYarn(text) {
         throw fail(`could not be read ${where}: a package should end with ":"`);
       }
       const descriptors = yarnTokens(content.slice(0, -1), ', ', fail, where);
+      if (descriptors.length === 0 || descriptors.some((descriptor) => descriptor === '')) {
+        throw fail(`could not be read ${where}: a package has no name`);
+      }
       current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
       for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
@@ -472,6 +475,9 @@ function readBerryYarn(text) {
     const descriptors = key.split(', ').map((descriptor) => descriptor.trim());
     const entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs, optional};
     for (const descriptor of descriptors) {
+      if (entries.has(descriptor)) {
+        throw fail(`lists ${descriptor} twice`);
+      }
       entries.set(descriptor, entry);
     }
   }
