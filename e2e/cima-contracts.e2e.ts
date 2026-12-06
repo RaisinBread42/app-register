@@ -48,7 +48,8 @@ test('an Admin records an agreement expiring 31 Dec 2027 with 60 days’ notice,
 
   // The answer first: the notice deadline is 1 Nov, and the reminders count back from it.
   await expect(page.getByRole('heading', {level: 2, name: 'Next notice deadline: 1 Nov 2027, Northwind master services agreement'})).toBeVisible();
-  await expect(page.getByText('3 Aug 2027 (90 days before), 2 Sep 2027 (60 days before), 2 Oct 2027 (30 days before)')).toBeVisible();
+  // en-GB writes September as "Sept".
+  await expect(page.getByRole('cell', {name: '3 Aug 2027 (90 days before), 2 Sept 2027 (60 days before), 2 Oct 2027 (30 days before)'})).toBeVisible();
   await page.getByRole('link', {name: 'Northwind master services agreement'}).click();
   await expect(page).toHaveURL(/\/contracts\/[0-9a-f-]+$/);
   await expect(page.getByRole('heading', {level: 2, name: 'Notice deadline: 1 Nov 2027'})).toBeVisible();
