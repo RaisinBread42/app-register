@@ -260,7 +260,12 @@ export const ENV = {
    * evidence file waits for its scan and cannot be downloaded.
    */
   clamavAddress: 'CLAMAV_ADDRESS',
+  /** Set by Next.js: which runtime runs the code (`nodejs` or `edge`). */
+  nextRuntime: 'NEXT_RUNTIME',
 } as const;
+
+/** [142] NEXT_RUNTIME's value on the Node.js server, where clamd can be reached over TCP. */
+export const NODE_RUNTIME = 'nodejs';
 
 /** [82] How people sign in. Anything but `cognito` is the local email and password ([37]). */
 export const AUTH_PROVIDER = {local: 'local', cognito: 'cognito'} as const;
@@ -3239,6 +3244,19 @@ export const SCANNER_CHECK_STARTUP_WAIT_MS = 90_000;
 export const SCANNER_CHECK_RETRY_MS = 1000;
 /** [139] Signatures older than this many days are reported as stale: a warning in the deploy log, not a failure. */
 export const SCANNER_SIGNATURES_STALE_DAYS = 3;
+/**
+ * [142] Signatures older than this many days make clamd load its database again (RELOAD): freshclam may have fetched
+ * newer ones before clamd was listening, so clamd was never told. ClamAV publishes about one daily build a day, so a
+ * working clamd can hold signatures a little over a day old: 2 days means something was missed. At most once per
+ * SCANNER_RELOAD_INTERVAL_MS for the whole server, because a reload briefly doubles clamd's memory.
+ */
+export const SCANNER_SIGNATURES_RELOAD_DAYS = 2;
+export const SCANNER_RELOAD_INTERVAL_MS = 60 * 60 * 1000;
+/**
+ * [142] How often the server looks at clamd's signatures (VERSION) on its own, so a replica or clamav container that
+ * restarts without a deploy still reloads them.
+ */
+export const SCANNER_SIGNATURES_WATCH_MS = 5 * 60 * 1000;
 /** Most files one scan request scans; the rest wait for the next one. */
 export const EVIDENCE_SCAN_BATCH = 20;
 /**
