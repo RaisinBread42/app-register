@@ -16,11 +16,11 @@ import {
   type PackageState,
   type SourceProvider,
 } from '@/lib/constants';
-import type {AppDetail, Dependency, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
+import type {Advisory, AppDetail, Dependency, NotAffected, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
 import {ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
 import {isCodeFixable} from './fix-instructions';
 import type {InboxRow} from './notice-inbox';
-import {checkTimes, checkTimesLine, formatDate, handRecordedAdvisories, statusNote, timeAgo} from './register-view';
+import {checkTimes, checkTimesLine, countingAdvisories, formatDate, handRecordedAdvisories, statusNote, timeAgo, worstAdvisoriesFirst} from './register-view';
 
 /**
  * [77] The application page's display rules, as the approved mockup shows them: what the hero says first, how fresh the
@@ -149,7 +149,8 @@ export function contractLine(app: Pick<AppDetail, 'kind' | 'contract' | 'renewal
   return app.kind === APP_KIND.inHouse ? 'None: built in-house' : null;
 }
 
-const hasAdvisories = (dependency: Dependency) => dependency.advisories.length > 0 || handRecordedAdvisories(dependency).length > 0;
+// [129] An advisory marked Not affected on the version in use does not put the package at risk.
+const hasAdvisories = (dependency: Dependency) => countingAdvisories(dependency).length > 0 || handRecordedAdvisories(dependency).length > 0;
 
 /** The open notices on one package that a code change can fix: what its "Copy fix instructions" copies (#119). */
 export function packageFixRows(rows: InboxRow[], name: string): InboxRow[] {
@@ -166,7 +167,8 @@ export function packageState(dependency: Dependency): PackageState {
   if (hasAdvisories(dependency)) return PACKAGE_STATE.advisories;
   const isCurrent = (dependency.status === HEALTH_STATUS.ok || dependency.status === HEALTH_STATUS.attention) && statusNote(dependency) === null;
   if (!isCurrent) return PACKAGE_STATE.check;
-  if (dependency.latestVersion !== null && dependency.latestVersion !== dependency.currentVersion) return PACKAGE_STATE.updateAvailable;
+  // [129] A registry latest older than the version in use is no upgrade target.
+  if (dependency.latestVersion !== null && dependency.latestVersion !== dependency.currentVersion && !dependency.isNewerThanLatest) return PACKAGE_STATE.updateAvailable;
   return dependency.status === HEALTH_STATUS.ok ? PACKAGE_STATE.upToDate : PACKAGE_STATE.check;
 }
 
@@ -174,7 +176,7 @@ export function packageState(dependency: Dependency): PackageState {
 const STATUS_RISK: HealthStatus[] = [HEALTH_STATUS.critical, HEALTH_STATUS.attention, HEALTH_STATUS.stale, HEALTH_STATUS.na, HEALTH_STATUS.ok];
 
 function worstAdvisory(dependency: Dependency): number {
-  const severities = [...dependency.advisories.map((advisory) => advisory.severity), ...handRecordedAdvisories(dependency).map(() => ADVISORY_SEVERITY.unknown)];
+  const severities = [...countingAdvisories(dependency).map((advisory) => advisory.severity), ...handRecordedAdvisories(dependency).map(() => ADVISORY_SEVERITY.unknown)];
   return Math.min(ADVISORY_SEVERITIES.length, ...severities.map((severity) => ADVISORY_SEVERITIES.indexOf(severity)));
 }
 
@@ -182,6 +184,40 @@ export function riskiestPackagesFirst(dependencies: Dependency[]): Dependency[] 
   return [...dependencies].sort(
     (a, b) => worstAdvisory(a) - worstAdvisory(b) || STATUS_RISK.indexOf(a.status) - STATUS_RISK.indexOf(b.status) || a.name.localeCompare(b.name),
   );
+}
+
+/** [129] The Latest cell's note when the registry's latest is older than the version in use, so it never reads as a target. */
+export function latestNote(dependency: Pick<Dependency, 'isNewerThanLatest'>): string | null {
+  return dependency.isNewerThanLatest ? 'The version in use is newer' : null;
+}
+
+/** [129] The advisories found on a package that a person may still mark Not affected, worst first. */
+export function markableAdvisories(dependency: Pick<Dependency, 'advisories'>): Advisory[] {
+  return worstAdvisoriesFirst(countingAdvisories(dependency));
+}
+
+/** [129] A Not affected reason's length as the server counts it: trimmed, in whole characters (an emoji is one). */
+export function reasonLength(reason: string): number {
+  return [...reason.trim()].length;
+}
+
+export type NotAffectedNote = {advisory: Advisory; record: NotAffected; text: string};
+
+/**
+ * [129] Each Not affected record on a package, as its Status cell reads it: one in force gives the advisory, who and when,
+ * then the reason (so a clamped line never hides who and when); one recorded for another version or another package name
+ * has lapsed, and the advisory counts again.
+ */
+export function notAffectedNotes(dependency: Pick<Dependency, 'name' | 'advisories'>): NotAffectedNote[] {
+  return dependency.advisories.flatMap((advisory) => {
+    const record = advisory.notAffected;
+    if (!record) return [];
+    const changed = record.packageName === dependency.name ? 'version changed' : 'package changed';
+    const text = record.isApplying
+      ? `${advisory.id}: ${record.decidedBy}, ${formatDate(record.decidedAt)}: ${record.reason}`
+      : `${advisory.id}: marked Not affected on ${record.packageName} ${record.version}, lapsed: ${changed}`;
+    return [{advisory, record, text}];
+  });
 }
 
 /** The Dependencies tab's header: "14 packages from package-lock.json · read 2 days ago · checked 4 min ago". */

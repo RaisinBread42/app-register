@@ -495,6 +495,9 @@ export const API_SUB_ROUTE = {
   acknowledge: 'acknowledge',
   /** `POST /api/apps/:id/dependencies/import` */
   import: 'import',
+  /** [129] `POST /api/apps/:id/dependencies/:dependencyId/not-affected` (and `/withdraw`). */
+  notAffected: 'not-affected',
+  withdraw: 'withdraw',
   /** [91] `POST /api/stack-checks/:token/application` */
   application: 'application',
   /** `POST /api/apps/:id/contract` and `POST /api/apps/:id/contract/decision` ([34]) */
@@ -1094,6 +1097,12 @@ export const AUDIT_ACTION = {
   reportSnapshotGenerated: 'cima.report_snapshot_generated',
   reportSnapshotApproved: 'cima.report_snapshot_approved',
   reportExported: 'cima.report_exported',
+  /**
+   * [129] A person marked an advisory Not affected on one package version, or withdrew that record (subject: the app;
+   * from or to: the advisory id; the note names the package and version, and the reason by its field name only).
+   */
+  notAffectedMarked: 'dependency.not_affected_marked',
+  notAffectedWithdrawn: 'dependency.not_affected_withdrawn',
 } as const;
 export const AUDIT_ACTIONS = Object.values(AUDIT_ACTION);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -1554,6 +1563,7 @@ export const API_QUERY = {
 /** Postgres error codes the services translate into user errors. */
 export const PG_ERROR_CODE = {
   uniqueViolation: '23505',
+  checkViolation: '23514',
 } as const;
 
 /** HTTP headers the API reads. */
@@ -2169,6 +2179,11 @@ export const DEPENDENCY_CHECK_SLICE = 200;
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
 export const ADVISORY_MAX_ALIASES = 20;
+/** [129] A Not affected record's reason, trimmed: at least this long (a real explanation) and at most this long. */
+export const NOT_AFFECTED_REASON_MIN_LENGTH = 10;
+export const NOT_AFFECTED_REASON_MAX_LENGTH = 1000;
+/** [129] How a sync's closing note starts when a Not affected record closed the match; who marked it is added when read. */
+export const NOT_AFFECTED_CLOSING_NOTE = 'marked Not affected';
 
 // [77] Application detail
 /** What a package's Status cell says on the Dependencies tab, worst first. */

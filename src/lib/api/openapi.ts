@@ -27,6 +27,8 @@ import {
   AGENT_SESSION_MINUTES,
   ADVISORY_ID_MAX_LENGTH,
   ADVISORY_SEVERITIES,
+  NOT_AFFECTED_REASON_MAX_LENGTH,
+  NOT_AFFECTED_REASON_MIN_LENGTH,
   API_KEY_NAME_MAX_LENGTH,
   API_KEY_SCOPES,
   API_KEY_STATUSES,
@@ -825,7 +827,11 @@ const dependencyMonitoring = {
   advisories: {
     type: 'array',
     items: ref('Advisory'),
-    description: 'Advisories OSV knows for the tracked version',
+    description: 'Advisories OSV knows for the tracked version, each with any Not affected record a person made ([129])',
+  },
+  isNewerThanLatest: {
+    type: 'boolean',
+    description: "[129] The version in use is newer than the registry's latest (the package ships some releases outside npm): the latest is no upgrade target",
   },
   checkedAt: {
     ...nullable('string', {format: 'date-time'}),
@@ -854,7 +860,7 @@ const refreshCounts = {
   checked: {...count, description: 'Dependencies a source was asked about'},
   notFound: {...count, description: 'Not on the public npm registry'},
   unavailable: {...count, description: 'A source gave no usable answer (or none before the check ran out of time); the previous result was kept'},
-  advisories: {...count, description: 'Advisories now known across the checked dependencies'},
+  advisories: {...count, description: 'Advisories now known across the checked dependencies that count: one a Not affected mark applies to is left out'},
 };
 
 const hostingFields = {
@@ -1038,6 +1044,25 @@ const schemas = {
     severity: {type: 'string', enum: [...ADVISORY_SEVERITIES]},
     summary: text,
     url: {type: 'string', format: 'uri'},
+    notAffected: {
+      oneOf: [ref('NotAffected'), {type: 'null'}],
+      description: "[129] A person's Not affected record on it: the one for the version in use, else the latest lapsed one; null when there is none",
+    },
+  }),
+  NotAffected: strict({
+    id,
+    advisoryId: {...text, description: 'The advisory id as monitoring found it'},
+    packageName: {...text, description: 'The package name in use when it was recorded'},
+    version: {...text, description: 'The package version in use when it was recorded'},
+    reason: text,
+    decidedBy: {...text, description: 'Who recorded it, as named then; "Removed person" once their personal data is removed'},
+    decidedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Their user id; null once that account is gone'},
+    decidedAt: timestamp,
+    isApplying: {
+      type: 'boolean',
+      description:
+        'true while the package in use is still `packageName` at `version`: the advisory then counts nowhere (status, score, notices). false once the name or version changed (lapsed): it counts again if it still applies',
+    },
   }),
   Deduction: strict({
     dimension: {type: 'string', enum: [...HEALTH_DIMENSIONS]},
@@ -2933,6 +2958,40 @@ export const openApiSpec = {
         summary: 'Remove a dependency (a second delete answers 404)',
         parameters: [appId, pathId('dependencyId', 'Dependency id')],
         responses: {204: {description: 'Removed'}, 401: errors[401], 403: errors[403], 404: errors[404]},
+      },
+    },
+    '/api/apps/{id}/dependencies/{dependencyId}/not-affected': {
+      post: {
+        summary: '[129] Mark an advisory monitoring found Not affected on the version of the package in use now',
+        description:
+          'A signed-in person only (an API key or an AI agent gets 403): a risk decision a person makes. While the version in use stays ' +
+          'the one recorded, the advisory counts nowhere: status, score, notices (the match closes), alerts and digest. Marking it again ' +
+          'while one applies, an id only recorded by hand, or an archived app are refused; an advisory not on the package is a 404.',
+        parameters: [appId, pathId('dependencyId', 'Dependency id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: input(
+                {
+                  advisoryId: {...text, description: 'The advisory id, or one of its aliases'},
+                  reason: {type: 'string', minLength: NOT_AFFECTED_REASON_MIN_LENGTH, maxLength: NOT_AFFECTED_REASON_MAX_LENGTH, description: 'Why this version is not affected (trimmed)'},
+                },
+                ['advisoryId', 'reason'],
+              ),
+            },
+          },
+        },
+        responses: {201: json(strict({dependency: ref('Dependency')}), 'Marked'), ...errors},
+      },
+    },
+    '/api/apps/{id}/dependencies/{dependencyId}/not-affected/withdraw': {
+      post: {
+        summary: '[129] Withdraw the Not affected record that applies to an advisory: it counts again at once',
+        description: 'The same callers as marking. One with no record in force on the version in use is a 400.',
+        parameters: [appId, pathId('dependencyId', 'Dependency id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({advisoryId: text}, ['advisoryId'])}}},
+        responses: {200: json(strict({dependency: ref('Dependency')}), 'Withdrawn'), ...errors},
       },
     },
     '/api/apps/{id}/hosting': {

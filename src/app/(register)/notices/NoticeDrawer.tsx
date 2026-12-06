@@ -22,7 +22,7 @@ import {APP_TAB, AUDIT_ACTION, ENTERED_NOTICE_CATEGORIES, MATCH_STATUS, NOTICE_C
 import type {Dependency, Notice} from '@/lib/ui/api-client';
 import {MATCH_CONFIDENCE_LABEL} from '@/lib/ui/copy';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
-import {nextStep, tomorrow, type InboxRow} from '@/lib/ui/notice-inbox';
+import {nextStep, notAffectedChoice, tomorrow, type InboxRow, type NotAffectedPackage} from '@/lib/ui/notice-inbox';
 import {affectsDetail, alsoOnThisPackage, noticePill, otherNoticeLine, panelMeta, sourceLine} from '@/lib/ui/notice-panel';
 import {formatDate} from '@/lib/ui/register-view';
 import {assignMatchAction, changeMatchStatusAction, linkNoticeAction} from '../actions';
@@ -30,6 +30,7 @@ import type {PersonOption} from '../applications/AppForm';
 import {AppIcon} from '../_components/AppIdentity';
 import {CopyFixButton} from '../_components/CopyFixButton';
 import {FormError} from '../_components/FormError';
+import {NotAffectedButton} from '../_components/NotAffected';
 import {isoDate} from '../_components/iso-date';
 import {useAction} from '../_components/use-action';
 import {useConfirmWithUndo, type MatchKeys} from './use-confirm-with-undo';
@@ -49,9 +50,9 @@ export const NOTICE_PANEL_TITLE_ID = 'notice-panel-title';
 const PADDING = 4;
 
 /** [77] An application the page knows, with its repository for Copy fix instructions (#119). */
-/** An active app, with each package's latest known version for Copy fix instructions (#119). */
+/** An active app, with each package's latest known version for Copy fix instructions (#119), and [129] its advisories for "Not affected…". */
 /** `iconVersion`: [80] its stored icon's version, or null for its initials. */
-export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; iconVersion: string | null; packages: Pick<Dependency, 'name' | 'latestVersion'>[]};
+export type ActiveApp = {id: string; name: string; repositoryUrl: string | null; iconVersion: string | null; packages: (NotAffectedPackage & Pick<Dependency, 'latestVersion'>)[]};
 
 type Props = {
   row: InboxRow | null;
@@ -106,6 +107,8 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
   const affects = affectsDetail(row);
   const alsoHere = alsoOnThisPackage(row, notices);
   const app = activeApps.find(({id}) => id === match.app.id);
+  // [129] An open notice on an advisory monitoring found offers "Not affected…", as the application page does.
+  const notAffected = isOpen ? notAffectedChoice(row, app?.packages ?? []) : null;
   const reset = () => {
     setMode(null);
     setNote('');
@@ -249,6 +252,7 @@ export function NoticeDrawer({row, isPanel, notices, people, keys, today, now, o
                 }}
               />
               {isOpen && <Button label="Snooze" variant="secondary" onClick={() => setMode('snooze')} />}
+              {notAffected && <NotAffectedButton appId={match.app.id} dependency={notAffected.dependency} advisories={[notAffected.advisory]} />}
               {match.status === MATCH_STATUS.new && <Button label="Mark handled" variant="secondary" onClick={() => setMode('handle')} />}
               {isEntered && linkable.length > 0 && <Button label="Link to more applications" variant="ghost" onClick={() => setMode('link')} />}
             </HStack>

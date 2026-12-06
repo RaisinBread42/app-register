@@ -66,6 +66,9 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.noticeAssignmentUndone]: HISTORY_CHANGE.assigned,
   [AUDIT_ACTION.scoreChanged]: HISTORY_CHANGE.score,
   [AUDIT_ACTION.contractDecided]: HISTORY_CHANGE.decision,
+  // [129] A person's risk decision on one advisory, like a decision on a contract.
+  [AUDIT_ACTION.notAffectedMarked]: HISTORY_CHANGE.decision,
+  [AUDIT_ACTION.notAffectedWithdrawn]: HISTORY_CHANGE.decision,
   [AUDIT_ACTION.appArchived]: HISTORY_CHANGE.archive,
   [AUDIT_ACTION.appUnarchived]: HISTORY_CHANGE.archive,
   // [84] Joining the register, like coming back from the archive.

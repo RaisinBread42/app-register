@@ -59,7 +59,7 @@ import {lastDeployedLine} from '@/lib/ui/deploys';
 import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
-import {DEFAULT_INBOX_VIEW, deadlineTag, inboxQuery, inboxRows, nextStep, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
+import {DEFAULT_INBOX_VIEW, deadlineTag, inboxQuery, inboxRows, nextStep, notAffectedChoice, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
 import {isOverdue} from '@/lib/ui/overview';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import {allDeductions, coverageLine, formatDate, healthWord, scoreBasis} from '@/lib/ui/register-view';
@@ -71,6 +71,7 @@ import {FootNote, PanelCard} from '../../_components/Cards';
 import {CopyFixButton} from '../../_components/CopyFixButton';
 import {STATUS_TEXT_COLOR, ScorePill} from '../../_components/Health';
 import {FormError} from '../../_components/FormError';
+import {NotAffectedButton} from '../../_components/NotAffected';
 import {PageFrame} from '../../_components/PageFrame';
 import {useAction} from '../../_components/use-action';
 import {DependenciesTab} from './DependenciesTab';
@@ -462,6 +463,8 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
   const titleId = useId();
   const tag = deadlineTag(notice, today);
   const variant = isPrimary ? 'primary' : 'ghost';
+  // [129] An advisory monitoring found on a package can be marked Not affected here too.
+  const notAffected = app.archivedAt ? null : notAffectedChoice(row, app.dependencies);
   return (
     <VStack gap={0}>
       <HStack gap={3} vAlign="start" wrap="wrap" paddingInline={5} paddingBlock={4}>
@@ -483,6 +486,7 @@ function AttentionRow({app, row, today, now, isPrimary}: {app: AppDetail; row: I
           {isCodeFixable(notice) && (
             <CopyFixButton label={`Copy fix instructions for ${notice.title}`} variant="ghost" size="sm" isIconOnly markdown={() => fixInstructions({app, rows: [row], dependencies: app.dependencies})} />
           )}
+          {notAffected && <NotAffectedButton appId={app.id} dependency={notAffected.dependency} advisories={[notAffected.advisory]} />}
           {notice.category === NOTICE_CATEGORY.deadline ? (
             <Button label="Record decision" aria-describedby={titleId} size="sm" variant={variant} href={appTabRoute(app.id, APP_TAB.licence)} />
           ) : (

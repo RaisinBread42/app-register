@@ -19,10 +19,10 @@ import {
 } from '@/lib/constants';
 import {daysBetween} from '@/lib/contract-dates';
 import {addDaysIso, todayIso} from '@/lib/notice-alerts';
-import type {Notice, NoticeMatch} from './api-client';
+import type {Advisory, Dependency, Notice, NoticeMatch} from './api-client';
 import {NOTICE_CATEGORY_LABEL, NOTICE_KIND_PHRASE, NOTICE_URGENCY_LABEL} from './copy';
 import type {SearchParams} from './list-filters';
-import {formatDate} from './register-view';
+import {formatDate, isNotAffected} from './register-view';
 
 /**
  * The notice inbox's rules, kept out of components so they can be tested: one row
@@ -272,7 +272,7 @@ export function nextStep(notice: Notice, match: NoticeMatch, today: string): str
   const hasPassed = notice.dueOn !== null && notice.dueOn < today;
   switch (notice.category) {
     case NOTICE_CATEGORY.security:
-      return `Upgrade ${match.component} on ${app} to a version without ${notice.externalId ?? 'this advisory'}, or record why the risk is accepted.`;
+      return `Upgrade ${match.component} on ${app} to a version without ${notice.externalId ?? 'this advisory'}, mark it Not affected if your version is fixed outside the registry, or record why the risk is accepted.`;
     case NOTICE_CATEGORY.lifecycle:
       return hasPassed
         ? `Support ended on ${date}: move ${app} to a supported version now, and assign someone to own it.`
@@ -293,6 +293,22 @@ export function nextStep(notice: Notice, match: NoticeMatch, today: string): str
     default:
       return `Review what changed and record what you decide for ${match.app.name}.`;
   }
+}
+
+/** [129] A package as "Not affected…" needs it: its id, version and the advisories found on it. */
+export type NotAffectedPackage = Pick<Dependency, 'id' | 'name' | 'currentVersion' | 'advisories'>;
+
+/**
+ * [129] The package and the advisory monitoring found that a security notice on an app is about, when a person may mark
+ * it Not affected there: found under the notice's id or one of its aliases, and not marked already. Null for any other
+ * notice, including an id recorded by hand, which is removed from the package instead.
+ */
+export function notAffectedChoice({notice, match}: InboxRow, packages: NotAffectedPackage[]): {dependency: NotAffectedPackage; advisory: Advisory} | null {
+  const id = notice.externalId?.toUpperCase();
+  const dependency = packages.find((candidate) => candidate.name === match.component);
+  if (notice.category !== NOTICE_CATEGORY.security || !id || !dependency) return null;
+  const advisory = dependency.advisories.find((candidate) => !isNotAffected(candidate) && [candidate.id, ...candidate.aliases].some((name) => name.toUpperCase() === id));
+  return advisory ? {dependency, advisory} : null;
 }
 
 /** Snoozes can only be set for a later day; the date input's minimum. */

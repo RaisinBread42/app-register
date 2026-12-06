@@ -24,6 +24,7 @@ import {
   cimaReportSnapshots,
   cimaRisks,
   controlPacks,
+  dependencyNotAffected,
   digestDeliveries,
   digestRecipients,
   entityControls,
@@ -62,6 +63,8 @@ import {getPerson, type PersonView} from './people';
  * and [98] contract versions (who wrote them) and clause readings (who recorded and approved them), and [101] assessment
  * schedules, assessments, attestations, board decisions and board actions (who approved, started, submitted, attested,
  * recorded, completed and verified them).
+ * [129] So do Not affected marks on a package version (who marked it): the app's dependency view, and the note of a
+ * notice the mark closed, then read "Removed person".
  *
  * [140] The product owner's decision (6 Dec 2026, C10): an approved CIMA inspection report snapshot keeps every name it
  * holds, as the regulator's record; draft snapshots are deleted ([106]). Before the removal is confirmed, and in its
@@ -263,6 +266,8 @@ async function removeCopiedSignInName(tx: AppDatabase, workspaceId: string, emai
   await tx.update(securityTasks).set({cadenceSetByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceSetByUserId, user.id)));
   await tx.update(securityTasks).set({cadenceApprovedByName: REMOVED_PERSON_NAME}).where(and(tasks, eq(securityTasks.cadenceApprovedByUserId, user.id)));
   await tx.update(securityResults).set({importedByName: REMOVED_PERSON_NAME}).where(and(eq(securityResults.workspaceId, workspaceId), eq(securityResults.importedByUserId, user.id)));
+  // [129] Who marked an advisory Not affected on a package version.
+  await tx.update(dependencyNotAffected).set({decidedByName: REMOVED_PERSON_NAME}).where(and(eq(dependencyNotAffected.workspaceId, workspaceId), eq(dependencyNotAffected.decidedByUserId, user.id)));
 }
 
 export type RetentionResult = {before: string; alertDeliveries: number; digestDeliveries: number; calendarReminders: number};

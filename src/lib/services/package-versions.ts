@@ -36,3 +36,25 @@ export function versionLag(current: string, latest: string | null): VersionLag |
   const isMinorBehind = from[2] !== undefined && to[2] !== undefined && Number(to[2]) > Number(from[2]);
   return toMajor === fromMajor && isMinorBehind ? VERSION_LAG.minor : null;
 }
+
+/** Major, minor and patch, and whether a prerelease (`-rc.1`) follows. */
+const RELEASE = /^(\d+)\.(\d+)\.(\d+)(-)?/;
+
+/**
+ * [129] True when the exact version in use is newer than the registry's latest: the package ships some releases outside
+ * npm (SheetJS publishes xlsx 0.19.3 and later only from its own site), so "latest" is no upgrade target. Compared by
+ * major, minor and patch; with those equal, a release is newer than its own prerelease (1.0.0 over 1.0.0-rc.1). Two
+ * prereleases of one version are not compared. False when either is not an exact version.
+ */
+export function isNewerThanLatest(current: string, latest: string | null): boolean {
+  const from = isExactVersion(current) ? RELEASE.exec(current) : null;
+  const to = latest && isExactVersion(latest) ? RELEASE.exec(latest) : null;
+  if (!from || !to) {
+    return false;
+  }
+  const difference = [1, 2, 3].map((part) => Number(from[part]) - Number(to[part])).find((delta) => delta !== 0);
+  if (difference === undefined) {
+    return !from[4] && Boolean(to[4]);
+  }
+  return difference > 0;
+}

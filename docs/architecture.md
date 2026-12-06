@@ -54,6 +54,7 @@ UI uses Meta Astryx components only (Obsidian theme in `src/themes/obsidian/`, e
 | Outside HTTP calls | `src/lib/services/package-sources.ts` (npm, OSV), `src/lib/monitoring/http.ts` (hosting feeds) `src/lib/services/icon-network.ts` ([80] an app's own website, for its icon; every address checked as public in `app-icons.ts` before it is reached) and `src/lib/services/cognito.ts` ([82] the Cognito token endpoint and JWKS) and `src/lib/azure.ts` ([86] Microsoft sign-in and Resource Graph), `src/lib/entra.ts` ([87] Microsoft sign-in and Graph, through `src/lib/source-read.ts` like GitHub and Azure DevOps) only | same |
 | Email (notice alerts) | `src/lib/email.ts` (port + sink); send runner in `src/lib/services/notice-alert-send.ts` | same |
 | Dependency advisories (read, replace) | `src/lib/services/dependency-advisories.ts` | `loadDependencies`, `replaceAdvisories` |
+| [129] Not affected (one advisory on one package version) | `src/lib/services/not-affected.ts` writes `dependency_not_affected`; `loadDependencies` attaches each record, and status, score and notices count only `affectingAdvisories` | `markNotAffected`, `affectingAdvisories` |
 | Hosting incidents (read, replace) | `src/lib/services/hosting-incidents.ts` | `loadHosting`, `replaceIncidents` |
 | Outside feed parsing | `src/lib/monitoring/` (read every value through `feed-values.ts`) | `src/lib/monitoring/status-feeds.ts` |
 | Notices (derive, sync, read) | `src/lib/services/notices.ts` | `noticesForApp`, `syncAppNotices` |

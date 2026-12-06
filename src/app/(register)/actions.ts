@@ -159,6 +159,20 @@ export async function importDependenciesAction(
   return {...result, summary};
 }
 
+/** [129] Marks an advisory Not affected on one package's version in use. */
+export async function markNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string, reason: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().markNotAffected(idempotencyKey, appId, dependencyId, {advisoryId, reason}));
+  refreshApps();
+  return result;
+}
+
+/** [129] Withdraws the Not affected record that applies to an advisory. */
+export async function withdrawNotAffectedAction(idempotencyKey: string, appId: string, dependencyId: string, advisoryId: string): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().withdrawNotAffected(idempotencyKey, appId, dependencyId, advisoryId));
+  refreshApps();
+  return result;
+}
+
 export async function refreshDependenciesAction(appId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().refreshDependencies(appId));
   refreshApps();
