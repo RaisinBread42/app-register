@@ -3779,9 +3779,9 @@ export const cimaReportSnapshotFiles = pgTable(
 );
 
 /**
- * [106] An evidence version a snapshot's reports cite, as it was when the snapshot was made (a clean file whose bytes were
- * kept): the snapshot's bundle carries exactly these files, never a later version, and names one whose bytes are no longer
- * kept by its recorded SHA-256.
+ * [106] An evidence version a snapshot's reports cite, every one, and whether it was usable when the snapshot was made (a
+ * clean file whose bytes were kept, of a record not archived). The snapshot's bundle attaches only the usable ones, never a
+ * later version; the manifest names the rest, and a usable one whose bytes are no longer kept, by its SHA-256.
  */
 export const cimaReportSnapshotEvidence = pgTable(
   'cima_report_snapshot_evidence',
@@ -3791,6 +3791,7 @@ export const cimaReportSnapshotEvidence = pgTable(
     entityId: uuid('entity_id').notNull(),
     snapshotId: uuid('snapshot_id').notNull(),
     evidenceVersionId: uuid('evidence_version_id').notNull(),
+    isUsable: boolean('is_usable').notNull(),
     createdAt: createdAt(),
   },
   (t) => [

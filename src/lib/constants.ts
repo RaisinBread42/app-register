@@ -3401,5 +3401,9 @@ export function cimaReportPreviewRoute(entityId: string, kind: CimaReportKind, s
 }
 /** The bundle's own files beside the reports. */
 export const REPORT_BUNDLE_FILE = {readme: 'README.txt', manifest: 'manifest.csv', reports: 'reports', attachments: 'attachments'} as const;
-/** The manifest's columns; `note` is empty, or says a file a snapshot cites is no longer held (it is not in the ZIP). */
+/** The manifest's columns; `note` is empty, or says why a file a snapshot cites is not in the ZIP. */
 export const REPORT_MANIFEST_COLUMNS = ['file', 'sha256', 'size_bytes', 'records', 'record_ids', 'note'] as const;
+/** [106] What a file name says of its state: the bundle's own name, the current state, a redacted export. */
+export const REPORT_FILE_PART = {bundle: 'inspection-bundle', current: 'current', redacted: 'redacted'} as const;
+/** [106] The advisory lock that orders generating a snapshot and removing a person's data in one workspace. */
+export const REPORT_SNAPSHOT_LOCK = 'cima_report_snapshots';

@@ -176,9 +176,12 @@ export const REDACTED_NOTE =
 export const PDF_MORE_NOTE = 'see the CSV for every record';
 /** The bundle's README: which evidence versions its attachments folder holds. */
 export const ATTACHMENTS_CURRENT = 'The attachments folder holds the current version of each evidence file that is clean and kept, as it stands at download.';
-export const ATTACHMENTS_CITED = 'The attachments folder holds the evidence versions the reports cite, as they were when the snapshot was made; never a later version.';
+export const ATTACHMENTS_CITED =
+  'The attachments folder holds the evidence versions the reports cite that were usable (clean, kept and not archived) when the snapshot was made, as they were then; never a later version.';
 /** The manifest's note on a cited evidence file whose bytes were deleted past retention: listed by its recorded SHA-256. */
 export const NOT_HELD = 'no longer held';
+/** The manifest's note on a cited evidence file that was waiting for its scan, quarantined or archived when the snapshot was made. */
+export const NOT_USABLE = 'not usable when the snapshot was made';
 
 /** The approval line on a cover: Draft until a second person approves the snapshot. */
 export function approvalLine(status: {approvedByName: string | null; approvedAt: Date | null}, formatDate: (date: Date) => string): string {
@@ -187,9 +190,12 @@ export function approvalLine(status: {approvedByName: string | null; approvedAt:
     : `${REPORT_STATUS_LABEL[REPORT_STATUS.draft]}: not approved`;
 }
 
-/** The bundle's file names: numbered in the order of the nine reports, so they sort the same everywhere. */
-export function reportFileName(kind: CimaReportKind, index: number, extension: string): string {
-  return `${String(index + 1).padStart(2, '0')}-${kind}.${extension}`;
+/**
+ * A report's file name: numbered in the order of the nine reports, so they sort the same everywhere, then `state` (the
+ * day and draft or approved, or current, and whether it is redacted), so a file on its own still says what it is.
+ */
+export function reportFileName(kind: CimaReportKind, index: number, state: string, extension: string): string {
+  return `${String(index + 1).padStart(2, '0')}-${kind}-${state}.${extension}`;
 }
 
 /** The screen. */

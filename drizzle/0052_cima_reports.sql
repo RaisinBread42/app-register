@@ -25,6 +25,7 @@ CREATE TABLE "cima_report_snapshot_evidence" (
 	"entity_id" uuid NOT NULL,
 	"snapshot_id" uuid NOT NULL,
 	"evidence_version_id" uuid NOT NULL,
+	"is_usable" boolean NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "cima_report_snapshot_evidence_version_unique" UNIQUE("snapshot_id","evidence_version_id")
 );
@@ -135,8 +136,10 @@ BEGIN
     IF TG_OP = 'DELETE' THEN
       RETURN OLD;
     END IF;
-    IF TG_TABLE_NAME = 'cima_report_snapshot_files' AND OLD."pdf_sha256" IS NULL AND NEW."csv_sha256" = OLD."csv_sha256" AND NEW."csv" = OLD."csv" AND NEW."row_count" = OLD."row_count" AND NEW."report_kind" = OLD."report_kind" THEN
-      RETURN NEW;
+    IF TG_TABLE_NAME = 'cima_report_snapshot_files' THEN
+      IF OLD."pdf_sha256" IS NULL AND NEW."csv_sha256" = OLD."csv_sha256" AND NEW."csv" = OLD."csv" AND NEW."row_count" = OLD."row_count" AND NEW."report_kind" = OLD."report_kind" THEN
+        RETURN NEW;
+      END IF;
     END IF;
   END IF;
   RAISE EXCEPTION 'A report snapshot is never changed or deleted: generate a new one' USING ERRCODE = 'check_violation';

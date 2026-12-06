@@ -1,4 +1,5 @@
 import {and, eq} from 'drizzle-orm';
+import {drizzle} from 'drizzle-orm/pglite';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   API_HEADER,
@@ -26,12 +27,14 @@ import {
   REPORT_EXPORT_RATE_LIMIT,
   REPORT_FORMAT,
   REPORT_MANIFEST_COLUMNS,
+  REPORT_SNAPSHOT_LOCK,
   REPORT_STATUS,
   SCAN_STATUS,
 } from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {todayIn} from '@/lib/contract-dates';
 import {parseCsv, unescapeFormula} from '@/lib/csv';
+import * as schema from '@/lib/db/schema';
 import {auditEvents, cimaReportDownloadLinks, evidenceVersions, findings} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {sha256Hex} from '@/lib/hash';
@@ -44,7 +47,7 @@ import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 import {ARRANGEMENT_GAP_LABEL} from '@/lib/ui/cima-providers';
 import {FINDING_GAP_LABEL} from '@/lib/ui/cima-evidence';
-import {INSPECTION_AID_LABEL, NOT_HELD, REPORT_DEFINITION} from '@/lib/ui/cima-reports';
+import {INSPECTION_AID_LABEL, NOT_HELD, NOT_USABLE, REPORT_DEFINITION} from '@/lib/ui/cima-reports';
 import {CONTROL_STATUS_LABEL} from '@/lib/ui/cima';
 import {readStoredZip} from '@/lib/zip';
 import {GET as downloadPage} from '@/app/(register)/governance/cima/[entityId]/reports/download/route';
@@ -204,9 +207,10 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     expect(snapshot).toMatchObject({status: REPORT_STATUS.draft, generatedByName: 'Casey Contributor', asOf: today});
     expect(snapshot.files.map((file: {kind: string}) => file.kind)).toEqual(CIMA_REPORT_KINDS);
 
+    // Each report's file names its day and state, so one taken out of the bundle still says it is a draft.
     const names = (await bundle({snapshotId: snapshot.id})).map((entry) => entry.name);
     CIMA_REPORT_KINDS.forEach((kind, index) => {
-      const stem = `${REPORT_BUNDLE_FILE.reports}/${String(index + 1).padStart(2, '0')}-${kind}`;
+      const stem = `${REPORT_BUNDLE_FILE.reports}/${String(index + 1).padStart(2, '0')}-${kind}-${today}-draft`;
       expect(names).toEqual(expect.arrayContaining([`${stem}.pdf`, `${stem}.csv`]));
     });
     const pdf = await download('auditor', {format: REPORT_FORMAT.pdf, kind: CIMA_REPORT_KIND.risks, snapshotId: snapshot.id});
@@ -278,7 +282,7 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
       expect(listed.get(entry.name), entry.name).toMatchObject({sha256: sha256Hex(bytes), size: String(bytes.length)});
     }
     // Each report's record ids are its CSV's, and its CSV is the snapshot's frozen one.
-    const risks = listed.get(`${REPORT_BUNDLE_FILE.reports}/03-risks.csv`);
+    const risks = listed.get(`${REPORT_BUNDLE_FILE.reports}/03-risks-${today}-draft.csv`);
     expect(risks?.sha256).toBe(snapshot.files.find((file: {kind: string}) => file.kind === CIMA_REPORT_KIND.risks).csvSha256);
     const riskIds = (await as('auditor', 'GET', `${base()}/risks`)).body.risks.map((risk: {id: string}) => risk.id);
     expect(risks?.recordIds).toBe(riskIds.join(' '));
@@ -360,8 +364,10 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     await approve(snapshot.id);
     const first = await bundle({snapshotId: snapshot.id});
     expect(attachmentsOf(first)).toEqual([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v1-restore-notes.txt`]);
-    // A file on its own says what it is: the snapshot's day and status.
+    // A file on its own says what it is: the snapshot's day and status, downloaded alone or taken out of the bundle.
     expect((await link('auditor', {format: REPORT_FORMAT.csv, kind: CIMA_REPORT_KIND.risks, snapshotId: snapshot.id})).body.link.fileName).toBe(`03-risks-${today}-approved.csv`);
+    const csvNames = (entries: {name: string}[]) => entries.map((entry) => entry.name).filter((name) => name.startsWith(`${REPORT_BUNDLE_FILE.reports}/03-risks`));
+    expect(csvNames(first)).toEqual([`${REPORT_BUNDLE_FILE.reports}/03-risks-${today}-approved.pdf`, `${REPORT_BUNDLE_FILE.reports}/03-risks-${today}-approved.csv`]);
     // A new version of the cited evidence, and new evidence, after the snapshot.
     const file = (name: string, text: string) => ({name, contentBase64: Buffer.from(text).toString('base64')});
     const replaced = await as('contributor', 'POST', `${base()}/evidence/${evidenceId}/versions`, {collectedOn: today, expiresOn: addDaysIso(today, 365), file: file('restore-notes-v2.txt', 'Second restore, 5 hours.\n')});
@@ -372,8 +378,10 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     const second = await bundle({snapshotId: snapshot.id});
     expect(attachmentsOf(second)).toEqual(attachmentsOf(first));
     expect(manifestOf(second)).toEqual(manifestOf(first));
-    // The current state attaches what is current today.
-    const current = attachmentsOf(await bundle());
+    // The current state attaches what is current today, and its reports say so.
+    const currentBundle = await bundle();
+    expect(csvNames(currentBundle)).toContain(`${REPORT_BUNDLE_FILE.reports}/03-risks-${today}-current.csv`);
+    const current = attachmentsOf(currentBundle);
     expect(current).toHaveLength(2);
     expect(current).toEqual(expect.arrayContaining([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v2-restore-notes-v2.txt`, `${REPORT_BUNDLE_FILE.attachments}/${added.body.evidence.id}-v1-backup-policy.txt`]));
     // Retention removed the cited version's bytes: the manifest still names it, with the SHA-256 recorded when it was added.
@@ -381,6 +389,74 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     const gone = await bundle({snapshotId: snapshot.id});
     expect(attachmentsOf(gone)).toEqual([]);
     expect(manifestOf(gone)).toContainEqual([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v1-restore-notes.txt`, sha256Hex(RESTORE_NOTES), '', '1', evidenceId, NOT_HELD]);
+  }, 15_000);
+
+  it('T10, AC4: evidence a snapshot cites that was not usable when it was made is never attached, even once clean; the manifest lists every cited file', async () => {
+    // A second file on the CRM asset, still waiting for its scan when the snapshot is made.
+    const waiting = await as('contributor', 'POST', `${base()}/evidence`, {title: 'Backup policy', collectedOn: today, expiresOn: addDaysIso(today, 365), assetIds: [crmAsset], file: {name: 'backup-policy.txt', contentBase64: Buffer.from('Nightly backups.\n').toString('base64')}});
+    expect(waiting.status, JSON.stringify(waiting.body)).toBe(201);
+    const snapshot = await generate();
+    // The scan comes back clean before approval: still not attached.
+    await t.db.update(evidenceVersions).set({scanStatus: SCAN_STATUS.clean});
+    await approve(snapshot.id);
+    const entries = await bundle({snapshotId: snapshot.id});
+    const waitingId = waiting.body.evidence.id;
+    expect(attachmentsOf(entries)).toEqual([`${REPORT_BUNDLE_FILE.attachments}/${evidenceId}-v1-restore-notes.txt`]);
+    expect(manifestOf(entries)).toContainEqual([`${REPORT_BUNDLE_FILE.attachments}/${waitingId}-v1-backup-policy.txt`, sha256Hex(Buffer.from('Nightly backups.\n')), '', '1', waitingId, NOT_USABLE]);
+    // Every version the frozen reports cite is in the manifest, attached or listed.
+    const assets = await csvOf(CIMA_REPORT_KIND.assets, {snapshotId: snapshot.id});
+    const cited = assets.slice(1).flatMap((row) => row[assets[0].indexOf(REPORT_COLUMN.evidence)].split('; ').filter(Boolean));
+    expect(cited).toHaveLength(2);
+    const files = manifestOf(entries).map((row) => row[0]);
+    for (const reference of cited) {
+      const [id, version] = reference.split(' ');
+      expect(files.some((file) => file.startsWith(`${REPORT_BUNDLE_FILE.attachments}/${id}-${version}-`)), reference).toBe(true);
+    }
+  });
+
+  it('security: generating a snapshot and removing a person’s data each take the workspace’s snapshot lock first, so a draft made while a name is removed is deleted with it', async () => {
+    const transactions: {query: string; params: unknown[]}[][] = [];
+    let current: {query: string; params: unknown[]}[] = [];
+    t = {
+      ...t,
+      db: drizzle(t.client, {
+        schema,
+        logger: {
+          logQuery: (query, params) => {
+            current.push({query, params});
+          },
+        },
+      }),
+    };
+    const transaction = t.client.transaction.bind(t.client);
+    vi.spyOn(t.client, 'transaction').mockImplementation(((work) => {
+      current = [];
+      transactions.push(current);
+      return transaction(work);
+    }) as typeof t.client.transaction);
+    const snapshot = await generate();
+    const dana = await createPerson(t.db, workspaceA, {name: 'Dana Draftowner', email: 'dana@example.test'});
+    await removePersonalData(t.db, workspaceA, dana.id, SYSTEM_ACTOR);
+    const lock = {query: 'select pg_advisory_xact_lock(hashtext($1))', params: [`${REPORT_SNAPSHOT_LOCK}:${workspaceA}`]};
+    const doing = (statement: string) => transactions.find((queries) => queries.some((sent) => sent.query.startsWith(statement))) ?? [];
+    // Generating: the lock opens the service's own transaction (a savepoint inside the route's idempotency one), so every
+    // register is read after it; only the idempotency bookkeeping comes before.
+    const generating = doing('insert into "cima_report_snapshots"');
+    const lockedAt = generating.findIndex((sent) => sent.query === lock.query);
+    expect(generating[lockedAt]).toEqual(lock);
+    expect(generating[lockedAt - 1].query).toMatch(/^savepoint /);
+    expect(generating.slice(0, lockedAt - 1).every((sent) => sent.query.includes('"idempotency_keys"'))).toBe(true);
+    // Removing: the lock is the first statement, before the person's row is locked and the drafts are deleted.
+    expect(doing('delete from "cima_report_snapshots"')[0]).toEqual(lock);
+    expect(await rowsIn('cima_report_snapshots', 'id', snapshot.id)).toHaveLength(0);
+  });
+
+  it('T12: a draft’s owners and cited evidence never change either; only its files take their PDF', async () => {
+    const draft = await generate();
+    const refused = /never changed/;
+    await expect(t.client.query(`update cima_report_snapshot_owners set name = 'Someone Else' where snapshot_id = $1`, [draft.id])).rejects.toThrow(refused);
+    await expect(t.client.query(`update cima_report_snapshot_evidence set is_usable = false where snapshot_id = $1`, [draft.id])).rejects.toThrow(refused);
+    await expect(t.client.query(`update cima_report_snapshot_files set row_count = 0 where snapshot_id = $1`, [draft.id])).rejects.toThrow(refused);
   });
 
   it('T12: nothing is added to an approved snapshot, no snapshot table is emptied, and an approved snapshot goes only with its legal entity or workspace', async () => {
@@ -447,6 +523,7 @@ describe('[106] CIMA reports, snapshots and the inspection bundle API', () => {
     expect(redacted[1][0]).toBe(plain[1][0]);
     const entries = await bundle({snapshotId: snapshot.id, isRedacted: true});
     expect(entries.some((entry) => entry.name.startsWith(`${REPORT_BUNDLE_FILE.attachments}/`))).toBe(false);
+    expect(entries.map((entry) => entry.name)).toContain(`${REPORT_BUNDLE_FILE.reports}/03-risks-${today}-draft-redacted.csv`);
     const everything = entries.map((entry) => Buffer.from(entry.content as Buffer).toString('latin1')).join('\n');
     for (const sensitive of ['Priya Natarajan', 'Morgan Admin', 'Casey Contributor', 'Client onboarding and KYC files', 'Standby site restore notes', 'Restore took longer', 'Cloud hosting of the client portal', 'Fax relay']) {
       expect(everything).not.toContain(sensitive);

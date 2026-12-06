@@ -43,6 +43,7 @@ import {
   NO_OWNER,
   NO_PACK,
   NOT_HELD,
+  NOT_USABLE,
   NOT_RECORDED,
   OVERDUE,
   packVersionLabel,
@@ -62,7 +63,7 @@ import {zipStored, type ZipEntry} from '@/lib/zip';
 import {getAssessmentRegister} from './cima-assessments';
 import {continuityRegister, type EvidenceRef} from './cima-continuity';
 import {contractRegister} from './cima-contracts';
-import {listEvidence, type BundledEvidence, type EvidenceFileFacts, type EvidenceView} from './cima-evidence';
+import {listEvidence, NO_BUNDLED_EVIDENCE, type BundledEvidence, type CitedVersion, type EvidenceFileFacts, type EvidenceView} from './cima-evidence';
 import {listFindings} from './cima-findings';
 import {entityTime, getIncident, listIncidents} from './cima-incidents';
 import {isOpen, providerRegister} from './cima-providers';
@@ -99,10 +100,10 @@ export type ReportCover = {
 };
 
 /**
- * The current state of all nine reports, read now: never approved. `citedVersionIds`: the evidence versions the reports
- * cite that are clean files kept, of records not archived (a snapshot's bundle carries exactly these).
+ * The current state of all nine reports, read now: never approved. `citedVersions`: every evidence version the reports
+ * cite, and whether it is usable now (a clean file kept, of a record not archived); a snapshot keeps them all.
  */
-export type CurrentReports = {cover: ReportCover; packId: string | null; tables: Record<CimaReportKind, ReportRows>; citedVersionIds: string[]};
+export type CurrentReports = {cover: ReportCover; packId: string | null; tables: Record<CimaReportKind, ReportRows>; citedVersions: CitedVersion[]};
 
 const LIST = '; ';
 const orBlank = (value: string | number | null | undefined) => (value === null || value === undefined ? '' : String(value));
@@ -541,9 +542,9 @@ export async function currentReports(db: AppDatabase, workspaceId: string, entit
     },
     packId: pack?.id ?? null,
     tables,
-    citedVersionIds: [...vault.cited].flatMap((id) => {
+    citedVersions: [...vault.cited].flatMap((id) => {
       const item = vault.items.get(id);
-      return item && !item.archivedAt && item.current.isDownloadable ? [item.current.id] : [];
+      return item ? [{id: item.current.id, isUsable: !item.archivedAt && item.current.isDownloadable}] : [];
     }),
   };
 }
@@ -633,13 +634,15 @@ const attachmentName = (file: EvidenceFileFacts) => `${REPORT_BUNDLE_FILE.attach
 
 /**
  * AC4, T12: the inspection bundle: a README, every report as PDF and CSV, the evidence files (left out when redacted),
- * and a manifest naming each file with its SHA-256, its size and the record ids it holds. A file a snapshot cites whose
- * bytes are no longer kept is listed with its recorded SHA-256 and the note NOT_HELD. It carries only this entity's records
- * and nothing secret: no download token, no key, no other tenant's data. `attachments` says which versions it carries.
+ * and a manifest naming each file with its SHA-256, its size and the record ids it holds. A file a snapshot cites that is
+ * not attached is listed with its recorded SHA-256 and why: NOT_HELD (its bytes were deleted) or NOT_USABLE (it was not
+ * usable when the snapshot was made). It carries only this entity's records and nothing secret: no download token, no
+ * key, no other tenant's data. `attachments` says which versions it carries; `state` (the day and draft, approved or
+ * current) is in each report's file name, so a file taken out of the bundle still says what it is.
  */
-export function inspectionBundle(input: {cover: ReportCover; reports: BundleReport[]; evidence: BundledEvidence; attachments: string}): Buffer {
-  const {cover, reports, attachments} = input;
-  const {files, leftOut, notHeld} = cover.isRedacted ? {files: [], leftOut: [], notHeld: []} : input.evidence;
+export function inspectionBundle(input: {cover: ReportCover; reports: BundleReport[]; evidence: BundledEvidence; attachments: string; state: string}): Buffer {
+  const {cover, reports, attachments, state} = input;
+  const {files, leftOut, notHeld, notUsable} = cover.isRedacted ? NO_BUNDLED_EVIDENCE : input.evidence;
   const readme = [
     INSPECTION_AID_LABEL,
     '',
@@ -653,14 +656,16 @@ export function inspectionBundle(input: {cover: ReportCover; reports: BundleRepo
     attachments,
     ...(leftOut.length > 0 ? ['', 'Evidence files left out for size (download them from the evidence vault):', ...leftOut.map((file) => `${file.evidenceId} v${file.version} ${file.fileName} SHA-256 ${file.sha256}`)] : []),
     ...(notHeld.length > 0 ? ['', `Evidence files the reports cite that are ${NOT_HELD} (their bytes were deleted past retention); the manifest names each with its recorded SHA-256:`, ...notHeld.map(attachmentName)] : []),
+    ...(notUsable.length > 0 ? ['', `Evidence files the reports cite that were ${NOT_USABLE} (waiting for a scan, quarantined or archived), so not attached; the manifest names each with its recorded SHA-256:`, ...notUsable.map(attachmentName)] : []),
     '',
   ].join('\n');
   const entries: (ZipEntry & {ids: string[]})[] = [{name: REPORT_BUNDLE_FILE.readme, content: readme, ids: []}];
-  const missing = notHeld.map((file) => [attachmentName(file), file.sha256, '', '1', file.evidenceId, NOT_HELD]);
+  const listed = (note: string) => (file: EvidenceFileFacts) => [attachmentName(file), file.sha256, '', '1', file.evidenceId, note];
+  const missing = [...notHeld.map(listed(NOT_HELD)), ...notUsable.map(listed(NOT_USABLE))];
   reports.forEach((report, index) => {
     const ids = recordIds(report.rows);
-    entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, REPORT_FORMAT.pdf)}`, content: report.pdf, ids});
-    entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, REPORT_FORMAT.csv)}`, content: rowsCsv(report.rows), ids});
+    entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, state, REPORT_FORMAT.pdf)}`, content: report.pdf, ids});
+    entries.push({name: `${REPORT_BUNDLE_FILE.reports}/${reportFileName(report.kind, index, state, REPORT_FORMAT.csv)}`, content: rowsCsv(report.rows), ids});
   });
   for (const file of files) {
     entries.push({name: attachmentName(file), content: Buffer.from(file.bytes), ids: [file.evidenceId]});

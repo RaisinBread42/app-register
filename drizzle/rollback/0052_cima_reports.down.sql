@@ -17,6 +17,6 @@ DROP FUNCTION IF EXISTS "cima_report_snapshot_refuse_change"();
 -- Forget the migration (hash = sha256 of 0052_cima_reports.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = '828c9b30098c1660cb49a87724fbc276d2b38bb20f24e4743fa37ef67b78f59f';
+WHERE "hash" = 'cbc1a18139f4f2fedaac4fe11da65e5ce63f41132945cedca8da3428d17cf518';
 
 COMMIT;

@@ -39,6 +39,7 @@ import {
 } from '@/lib/db/schema';
 import {todayIso} from '@/lib/notice-alerts';
 import {actorColumns, type Actor} from './actor';
+import {lockReportSnapshots} from './cima-report-snapshots';
 import {NotFoundError, ValidationError} from './errors';
 import {getPerson, type PersonView} from './people';
 
@@ -71,6 +72,8 @@ export async function removePersonalData(db: AppDatabase, workspaceId: string, p
     throw new NotFoundError('Person not found');
   }
   await db.transaction(async (tx) => {
+    // [106] First, so no snapshot is being generated from records that still name them (see lockReportSnapshots).
+    await lockReportSnapshots(tx, workspaceId);
     const [person] = await tx
       .select()
       .from(people)

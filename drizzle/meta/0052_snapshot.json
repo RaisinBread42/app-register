@@ -1,5 +1,5 @@
 {
-  "id": "1b79a584-a9a4-4748-9378-695579c92c6e",
+  "id": "c0e0c2ac-37fb-4ce2-83f7-636181aeaee1",
   "prevId": "bb00bd21-7c6c-4863-ab9c-8fe58c0bb594",
   "version": "7",
   "dialect": "postgresql",
@@ -7884,6 +7884,12 @@
         "evidence_version_id": {
           "name": "evidence_version_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_usable": {
+          "name": "is_usable",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": true
         },
