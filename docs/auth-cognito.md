@@ -115,6 +115,16 @@ az deployment group create --resource-group rg-app-register-uat --template-file 
 
 Run the same command as in step 3 with `authProvider=cognito`.
 
+Or, without re-applying the template (no secrets needed), set the five values on the app container only:
+
+```bash
+az containerapp update --name appreg-uat --resource-group rg-app-register-uat --container-name app --set-env-vars AUTH_PROVIDER=cognito COGNITO_REGION=us-east-1 COGNITO_USER_POOL_ID='<UserPoolId>' COGNITO_CLIENT_ID='<ClientId>' COGNITO_DOMAIN='<Domain>'
+```
+
+The Deploy UAT workflow keeps them (it only changes the image), but the next apply of `infra/main.bicep` replaces them with its parameters: pass `authProvider=cognito` and the four Cognito values every time, or UAT goes back to password sign-in.
+
+**UAT today (6 Dec 2026):** switched with this command, so the template has not been applied with the Cognito values yet.
+
 **Check:**
 
 - `/sign-in` shows one button, **Sign in or create an account**.
