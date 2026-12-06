@@ -5,6 +5,7 @@ import {
   APP_CRITICALITIES,
   APP_ENVIRONMENTS,
   APP_KIND,
+  DEPLOY_HISTORY_PAGE_DEFAULT,
   RELATIONSHIP_TARGET,
   RELATIONSHIP_VERIFICATION,
 } from '@/lib/constants';
@@ -301,6 +302,13 @@ leaves:
 4. **Check what you saved:** \`GET ${origin}/api/apps/<appId>/access\` lists who has access.
 5. Tell your user that when someone leaves, an Admin marks their access removed and hands their applications over
    on that person's page in App Register (Settings › People); you cannot do that for them.
+
+## Reading what was deployed
+
+When your user asks what was deployed, or when an application was last deployed: \`GET ${origin}/api/apps/<appId>/deploy-reports\`
+lists its deploy reports newest first, ${DEPLOY_HISTORY_PAGE_DEFAULT} at a time, each with what it changed (packages added,
+removed and changed, and notices resolved), and \`lastDeployed\`, the latest deploy of each environment, production first.
+For older ones, call it again with \`?before=<nextCursor>\`. It only reads.
 
 ## Worked example (fictional): a correct save
 

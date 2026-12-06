@@ -458,6 +458,24 @@ export type ChangeFact = {
 };
 export type ResolvedChange = ChangeFact & {notice: {id: string; title: string; severity: NoticeSeverity; externalId: string | null; sourceName: string}};
 export type Changes = {since: string; proposals: Proposal[]; facts: ChangeFact[]; factCount: number; resolved: ResolvedChange[]; lastChangeAt: string | null};
+/** [128] One fact a deploy recorded: a package added, removed or moved, or a notice it resolved (with that notice). */
+export type DeployFact = {id: string; kind: ChangeKind; subject: string; fromValue: string | null; toValue: string | null; notice: ResolvedChange['notice'] | null};
+/** [128] A deploy report with what it changed: `changes` counts every fact, `facts` lists the first ones. */
+export type DeployReport = {
+  id: string;
+  appId: string;
+  buildId: string;
+  environment: string;
+  component: string;
+  commit: string;
+  packageCount: number;
+  receivedAt: string;
+  changes: {added: number; removed: number; changed: number; noticesResolved: number};
+  facts: DeployFact[];
+};
+export type LastDeployed = {environment: string; receivedAt: string};
+/** [128] One page of an app's deploy reports, newest first, and when each environment was last deployed. */
+export type DeployHistory = {reports: DeployReport[]; nextCursor: string | null; lastDeployed: LastDeployed[]};
 
 /** [59] An AI agent's request to connect, as the approval page shows it. */
 export type AgentRequest = {userCode: string; agentName: string; status: AgentPickupStatus; expiresAt: string; isAnsweredByYou: boolean; workspaceName: string | null};
@@ -2312,6 +2330,11 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async listLeavers(): Promise<Leaver[]> {
       return (await get<{leavers: Leaver[]}>(API_ROUTES.leavers)).leavers;
+    },
+    /** [128] One page of the app's deploy reports, newest first; `before` is the page before's `nextCursor`. */
+    async listDeployReports(appId: string, before?: string): Promise<DeployHistory> {
+      const search = before ? `?${new URLSearchParams({[API_QUERY.before]: before})}` : '';
+      return get<DeployHistory>(`${appPath(appId)}/${API_SUB_ROUTE.deployReports}${search}`);
     },
     /** [45] Oldest first, as the API answers. */
     async getScoreHistory(appId: string): Promise<ScoreSnapshot[]> {
