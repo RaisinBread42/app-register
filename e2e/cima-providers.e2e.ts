@@ -68,6 +68,9 @@ test('an Admin records a provider and a material arrangement, sees what is missi
   await page.getByRole('link', {name: 'All providers'}).click();
   await expect(page.getByRole('heading', {level: 2, name: '1 arrangement is missing something'})).toBeVisible();
   await expect(page.getByRole('button', {name: 'Export register (CSV)'})).toBeVisible();
+  // The due diligence step scrolled the provider page, and a reload keeps the scroll: start the phone check from the
+  // top, as a person opening the tab does, so the top bar is not under the sticky phone header when axe measures it.
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.setViewportSize({width: 360, height: 780});
   await page.reload();
   await expectNoHorizontalScroll(page);
