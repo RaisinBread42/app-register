@@ -145,8 +145,8 @@ export const CIMA_TAB_EMPTY: Record<Exclude<CimaTab, typeof CIMA_TAB.settings>, 
     description: 'The annual cybersecurity self-assessment, each control attested, and the board’s decisions and the actions that follow them.',
   },
   [CIMA_TAB.reports]: {
-    title: 'No reports yet',
-    description: 'Packs prepared for the board or for CIMA from this entity’s records, with who prepared and who reviewed each one.',
+    title: 'No snapshots yet',
+    description: 'Generate one to freeze the nine reports for the board or an inspection. Someone other than who generated it approves it.',
   },
 };
 
