@@ -67,7 +67,8 @@ test('an Admin sets up the security evidence tasks, imports outside results and 
   await expect(results.getByRole('link', {name: 'Opened a finding'})).toBeVisible();
   await expect(taskRow(page, 'Penetration tests').getByText('Open finding')).toBeVisible();
   await expect(taskRow(page, 'Vulnerability assessments').getByText('Evidenced within its cadence')).toBeVisible();
-  await expect(page.getByRole('heading', {level: 2, name: '12 of 13 areas need attention'})).toBeVisible();
+  // Evidenced in time is not enough: no task has an accountable owner yet, so every area still needs attention.
+  await expect(page.getByRole('heading', {level: 2, name: '13 of 13 areas need attention'})).toBeVisible();
 
   // A policy cadence: the Admin set it, so the Admin is never offered its approval.
   await taskRow(page, 'Patching').getByRole('button', {name: 'Patching', exact: true}).click();

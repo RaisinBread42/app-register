@@ -340,10 +340,10 @@ function TaskDrawer({entityId, task, evidence, owners, userId, mayRecord, mayApp
           title={`Change ${label}`}
           isOpen={dialog === DIALOG.edit}
           onClose={close}
-          onSave={() => step.run(() => updateSecurityTaskAction(keys.edit, entityId, task.id, changes), close)}
+          // The number commits when the field loses focus, so Save stays enabled; with nothing changed it just closes.
+          onSave={() => (Object.keys(changes).length === 0 ? close() : step.run(() => updateSecurityTaskAction(keys.edit, entityId, task.id, changes), close))}
           isSaving={step.isPending}
-          error={step.error}
-          isSaveDisabled={Object.keys(changes).length === 0}>
+          error={step.error}>
           <Selector label="Owner" options={owners.map((person) => ({value: person.id, label: person.name}))} value={form.ownerUserId} onChange={(value) => setForm({...form, ownerUserId: value})} placeholder="Nobody yet" hasClear isOptional />
           <NumberInput
             label="Cadence in months"
