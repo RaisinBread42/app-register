@@ -1,8 +1,9 @@
 'use client';
 
-import {useEffect, useRef, useState} from 'react';
+import {createContext, useContext, useEffect, useRef, useState} from 'react';
 import {usePathname} from 'next/navigation';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
+import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {MEMBER_ROLE, ROUTES} from '@/lib/constants';
@@ -12,15 +13,27 @@ import {useAction} from './use-action';
 
 const REMOVE_LABEL = 'Remove demo data';
 
+/** [115] Whether the workspace holds demo data, for the top bar's Demo badge; null when that could not be checked. */
+const HasDemoDataContext = createContext<boolean | null>(false);
+
+export const useHasDemoData = () => useContext(HasDemoDataContext);
+
 /**
  * [38] The Demo banner on every register page while the workspace holds demo data, or a warning when that could not
  * be checked. The register layout is not drawn again when someone moves between pages, so the state is read again on
  * each page change: someone who had the app open before the demo data came, or went, never sees a stale answer.
+ * [115] The same answer reaches the top bar's Demo badge through useHasDemoData.
  */
-export function DemoState({initial}: {initial: boolean | null}) {
+export function DemoState({initial, children}: {initial: boolean | null; children: React.ReactNode}) {
   const pathname = usePathname();
   const [hasDemoData, setHasDemoData] = useState(initial);
+  const [layoutAnswer, setLayoutAnswer] = useState(initial);
   const shownPath = useRef(pathname);
+  // A new answer from the layout (after demo data is loaded or removed here) replaces the one shown.
+  if (initial !== layoutAnswer) {
+    setLayoutAnswer(initial);
+    setHasDemoData(initial);
+  }
   useEffect(() => {
     // The first page comes with the layout's answer; only a later page change needs a fresh one.
     if (shownPath.current === pathname) {
@@ -36,17 +49,26 @@ export function DemoState({initial}: {initial: boolean | null}) {
       isCurrent = false;
     };
   }, [pathname]);
-  if (hasDemoData === null) {
-    return (
-      <Banner
-        status="warning"
-        title="Demo data could not be checked"
-        description="This workspace may hold fictional demo data that is not labelled on this page. Reload the page to check again."
-        collapsible={false}
-      />
-    );
-  }
-  return hasDemoData ? <DemoBanner /> : null;
+  return (
+    <HasDemoDataContext.Provider value={hasDemoData}>
+      {hasDemoData === null ? (
+        <Banner
+          status="warning"
+          title="Demo data could not be checked"
+          description="This workspace may hold fictional demo data that is not labelled on this page. Reload the page to check again."
+          collapsible={false}
+        />
+      ) : (
+        hasDemoData && <DemoBanner />
+      )}
+      {children}
+    </HasDemoDataContext.Provider>
+  );
+}
+
+/** [115] The top bar's "Demo" label while the workspace holds demo data (Figma 30:2598); the banner explains it. */
+export function DemoBadge() {
+  return useHasDemoData() ? <Badge label="Demo" variant="neutral" /> : null;
 }
 
 /**

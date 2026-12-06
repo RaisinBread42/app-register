@@ -91,8 +91,9 @@ describe('UI boundaries', () => {
     expect(page?.text).not.toMatch(/redirect\(/);
   });
 
-  it("the app stays in light mode even when the reader's system is in dark mode", () => {
+  it("[115] the app follows the reader's system light or dark setting: the theme pins no mode and there is no toggle", () => {
     const providers = files.find(({file}) => file === path.join('app', 'providers.tsx'));
-    expect(providers?.text).toMatch(/<Theme[^>]*\bmode="light"/);
+    expect(providers?.text).toMatch(/<Theme\b/);
+    expect(providers?.text).not.toMatch(/<Theme[^>]*\bmode=/);
   });
 });

@@ -1,11 +1,22 @@
-import {expect, test} from '@playwright/test';
+import {expect, test, type Page} from '@playwright/test';
 import {VIEWPORTS} from './e2e-config';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /**
  * Every primary screen: loads, passes axe, has no sideways scroll at 360, 768 or 1280 px, and is captured at those widths.
  * [47] AC2/AC3: the list covers every screen in the navigation and every Settings section (docs/quality/accessibility.md).
+ * [115] The app follows the system's light or dark setting, so each screen passes axe in dark too.
  */
+
+/** [115] Axe again with the system set to dark, at the widest and narrowest width. */
+async function expectNoAxeViolationsInDark(page: Page): Promise<void> {
+  await page.emulateMedia({colorScheme: 'dark'});
+  for (const width of [1280, 360]) {
+    await page.setViewportSize(VIEWPORTS.find((viewport) => viewport.width === width) ?? VIEWPORTS[0]);
+    await expectNoAxeViolations(page);
+  }
+  await page.emulateMedia({colorScheme: 'light'});
+}
 const SCREENS = [
   {name: 'overview', path: '/', heading: 'Overview'},
   {name: 'applications', path: '/applications', heading: 'Applications'},
@@ -34,6 +45,7 @@ for (const screen of SCREENS) {
     await page.setViewportSize({width: 360, height: 780});
     await expectNoAxeViolations(page);
     await captureAtAllWidths(page, screen.name);
+    await expectNoAxeViolationsInDark(page);
   });
 }
 
@@ -49,4 +61,5 @@ test('application detail: loads, is accessible and fits every width', async ({pa
   await page.setViewportSize({width: 360, height: 780});
   await expectNoAxeViolations(page);
   await captureAtAllWidths(page, 'application-detail');
+  await expectNoAxeViolationsInDark(page);
 });

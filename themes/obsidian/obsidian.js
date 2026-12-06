@@ -31,14 +31,14 @@ export const obsidianTheme = {
     "--font-size-3xl": "1.875rem",
     "--font-size-4xl": "2rem",
     "--font-size-5xl": "2.4375rem",
-    "--text-heading-1-size": "1.8125rem",
-    "--text-heading-1-weight": "700",
+    "--text-heading-1-size": "1.5625rem",
+    "--text-heading-1-weight": "600",
     "--text-heading-1-leading": "1.2",
-    "--text-heading-2-size": "1.0625rem",
-    "--text-heading-2-weight": "650",
+    "--text-heading-2-size": "1rem",
+    "--text-heading-2-weight": "600",
     "--text-heading-2-leading": "1.4737",
     "--text-heading-3-size": "0.875rem",
-    "--text-heading-3-weight": "650",
+    "--text-heading-3-weight": "600",
     "--text-heading-3-leading": "1.5",
     "--text-heading-4-size": "var(--font-size-base)",
     "--text-heading-4-weight": "var(--font-weight-bold)",
@@ -93,7 +93,7 @@ export const obsidianTheme = {
     "--_astryx-pre-tempo-duration-slow-max": "935ms",
     "--_astryx-motion-tempo": "1",
     "--font-family-body": "var(--font-inter, Inter), system-ui, sans-serif",
-    "--font-family-heading": "var(--font-poppins, Poppins), var(--font-inter, Inter), sans-serif",
+    "--font-family-heading": "var(--font-inter, Inter), system-ui, sans-serif",
     "--font-family-code": "ui-monospace, \"SF Mono\", Monaco, Consolas, \"Liberation Mono\", \"Courier New\", monospace",
     "--color-syntax-keyword": "light-dark(#6b187c, #efa8ff)",
     "--color-syntax-string": "light-dark(#0b5615, #a4d6a3)",
@@ -108,75 +108,75 @@ export const obsidianTheme = {
     "--color-syntax-attribute": "light-dark(#584400, #eec448)",
     "--color-syntax-property": "light-dark(#005348, #90d7c8)",
     "--color-syntax-punctuation": "light-dark(#525252, #b9b9b9)",
-    "--color-syntax-background": "light-dark(#ffffff, #05030a)",
+    "--color-syntax-background": "light-dark(#ffffff, #070b16)",
     "--color-syntax-added": "color-mix(in srgb, var(--color-success-muted) 25%, transparent)",
     "--color-syntax-removed": "color-mix(in srgb, var(--color-error-muted) 25%, transparent)",
     "--color-syntax-diff-header": "transparent",
     "--color-syntax-added-marker": "var(--color-syntax-punctuation)",
     "--color-syntax-removed-marker": "var(--color-syntax-punctuation)",
-    "--color-background-surface": "light-dark(#FFFFFF, #17131F)",
-    "--color-background-body": "light-dark(#F7F6FA, #0E0B14)",
-    "--color-background-card": "light-dark(#FFFFFF, #17131F)",
-    "--color-background-popover": "light-dark(#ffffff, #1F1A29)",
-    "--color-background-muted": "light-dark(#F2F0F6, #120E19)",
-    "--color-accent": "light-dark(#612CCC, #7A4BE3)",
-    "--color-accent-muted": "light-dark(#F0E9FC, #2B2046)",
+    "--color-background-surface": "light-dark(#FFFFFF, #1B202C)",
+    "--color-background-body": "light-dark(#F7F8FB, #151923)",
+    "--color-background-card": "light-dark(#FFFFFF, #1B202C)",
+    "--color-background-popover": "light-dark(#FFFFFF, #1B202C)",
+    "--color-background-muted": "light-dark(#F0F3F8, #252C3B)",
+    "--color-accent": "#5863C9",
+    "--color-accent-muted": "light-dark(#E0E5FA, #282F49)",
     "--color-neutral": "light-dark(#0000000F, #ffffff1A)",
-    "--color-overlay": "light-dark(#180F2880, #000000CC)",
-    "--color-overlay-hover": "light-dark(#0000000D, #ffffff0D)",
-    "--color-overlay-pressed": "light-dark(#0000001A, #ffffff1A)",
-    "--color-text-primary": "light-dark(#1E1830, #F3F0F8)",
-    "--color-text-secondary": "light-dark(#6A6479, #A097AF)",
-    "--color-text-disabled": "light-dark(#919191, #525252)",
-    "--color-text-accent": "light-dark(#612CCC, #B9A2FF)",
-    "--color-on-dark": "#ffffff",
-    "--color-on-light": "#111111",
-    "--color-on-accent": "light-dark(#ffffff, #FFFFFF)",
-    "--color-on-success": "light-dark(#ffffff, #111111)",
+    "--color-overlay": "light-dark(#10131B80, #000000CC)",
+    "--color-overlay-hover": "light-dark(#0000000d, #ffffff0d)",
+    "--color-overlay-pressed": "light-dark(#0000001a, #ffffff1a)",
+    "--color-text-primary": "light-dark(#202635, #F1F3FA)",
+    "--color-text-secondary": "light-dark(#5A677C, #8C99B0)",
+    "--color-text-disabled": "light-dark(#808fa6, #465165)",
+    "--color-text-accent": "light-dark(#525DBD, #9AA8FA)",
+    "--color-on-dark": "light-dark(#ffffff, #ffffff)",
+    "--color-on-light": "light-dark(#0c111a, #0d1118)",
+    "--color-on-accent": "#FFFFFF",
+    "--color-on-success": "light-dark(#ffffff, #0d1118)",
     "--color-on-error": "light-dark(#ffffff, #FFFFFF)",
-    "--color-on-warning": "#111111",
+    "--color-on-warning": "light-dark(#ffffff, #ffffff)",
     "--color-info": "light-dark(#2556AD, #93B8FF)",
     "--color-info-muted": "light-dark(#E7EEFB, #182641)",
     "--color-on-info": "light-dark(#ffffff, #111111)",
     "--color-text-info": "light-dark(#2556AD, #93B8FF)",
-    "--color-text-success": "light-dark(#13703F, #82D9AB)",
-    "--color-text-warning": "light-dark(#8F5407, #F3C463)",
-    "--color-text-error": "light-dark(#B42A3E, #FF919D)",
+    "--color-text-success": "light-dark(#267A5B, #7AC8AC)",
+    "--color-text-warning": "light-dark(#92600A, #E8C574)",
+    "--color-text-error": "light-dark(#B83249, #F28A94)",
     "--color-on-info-muted": "light-dark(#003978, #a1caff)",
-    "--color-on-success-muted": "light-dark(#00490b, #90ca90)",
-    "--color-on-warning-muted": "light-dark(#4b3900, #eec448)",
-    "--color-on-error-muted": "light-dark(#76000c, #ffaea7)",
-    "--color-icon-accent": "light-dark(#612ccc, #B9A2FF)",
+    "--color-on-success-muted": "light-dark(#034831, #9ed5bb)",
+    "--color-on-warning-muted": "light-dark(#543400, #efbc7c)",
+    "--color-on-error-muted": "light-dark(#740121, #f4b3b6)",
+    "--color-icon-accent": "light-dark(#525DBD, #9AA8FA)",
     "--color-icon-primary": "light-dark(#000000, #ffffff)",
-    "--color-icon-secondary": "light-dark(#6a6a6a, #9e9e9e)",
-    "--color-icon-disabled": "light-dark(#919191, #525252)",
-    "--color-success": "light-dark(#13703F, #82D9AB)",
-    "--color-warning": "#ffce2f",
-    "--color-error": "#C4314A",
-    "--color-success-muted": "light-dark(#E3F4EA, #123020)",
-    "--color-error-muted": "light-dark(#FCE8EC, #3B1921)",
-    "--color-warning-muted": "light-dark(#FFF2DB, #3A2B11)",
-    "--color-border": "light-dark(#E7E4EE, #2B2536)",
-    "--color-border-emphasized": "light-dark(#d4d4d4, #525252)",
-    "--color-skeleton": "light-dark(#d4d4d4, #413c4a)",
+    "--color-icon-secondary": "light-dark(#5a677e, #909db2)",
+    "--color-icon-disabled": "light-dark(#808fa6, #465165)",
+    "--color-success": "light-dark(#267A5B, #7AC8AC)",
+    "--color-warning": "light-dark(#92600a, #92600a)",
+    "--color-error": "#B83249",
+    "--color-success-muted": "light-dark(#E4F3EC, #20362F)",
+    "--color-error-muted": "light-dark(#FCEBF0, #38232D)",
+    "--color-warning-muted": "light-dark(#FFF3DC, #352D23)",
+    "--color-border": "light-dark(#E3E8F2, #293140)",
+    "--color-border-emphasized": "light-dark(#D9DFE9, #333C4D)",
+    "--color-skeleton": "light-dark(#d4d4d4, #464b59)",
     "--color-shadow": "light-dark(#0000001A, #0000004D)",
     "--color-tint-hover": "light-dark(#000000, #ffffff)",
-    "--color-background-red": "light-dark(#FCE8EC, #3B1921)",
+    "--color-background-red": "light-dark(#FCEBF0, #38232D)",
     "--color-border-red": "light-dark(#ffaea7, #fa6762)",
-    "--color-icon-red": "light-dark(#B42A3E, #FF919D)",
-    "--color-text-red": "light-dark(#B42A3E, #FF919D)",
+    "--color-icon-red": "light-dark(#B83249, #F28A94)",
+    "--color-text-red": "light-dark(#B83249, #F28A94)",
     "--color-background-orange": "light-dark(#FFF0E7, #503424)",
     "--color-border-orange": "light-dark(#ffc7a1, #df843f)",
     "--color-icon-orange": "light-dark(#B0512E, #ff9e55)",
     "--color-text-orange": "light-dark(#B0512E, #ffb37e)",
-    "--color-background-yellow": "light-dark(#FFF2DB, #3A2B11)",
+    "--color-background-yellow": "light-dark(#FFF3DC, #352D23)",
     "--color-border-yellow": "light-dark(#e3c36c, #c29900)",
-    "--color-icon-yellow": "light-dark(#8F5407, #F3C463)",
-    "--color-text-yellow": "light-dark(#8F5407, #F3C463)",
-    "--color-background-green": "light-dark(#E3F4EA, #123020)",
+    "--color-icon-yellow": "light-dark(#92600A, #E8C574)",
+    "--color-text-yellow": "light-dark(#92600A, #E8C574)",
+    "--color-background-green": "light-dark(#E4F3EC, #20362F)",
     "--color-border-green": "light-dark(#aad4a9, #6ab26b)",
-    "--color-icon-green": "light-dark(#13703F, #82D9AB)",
-    "--color-text-green": "light-dark(#13703F, #82D9AB)",
+    "--color-icon-green": "light-dark(#267A5B, #7AC8AC)",
+    "--color-text-green": "light-dark(#267A5B, #7AC8AC)",
     "--color-background-teal": "light-dark(#a9e2d6, #28413c)",
     "--color-border-teal": "light-dark(#90d7c8, #4fb1a0)",
     "--color-icon-teal": "light-dark(#00463d, #81c9bb)",
@@ -197,14 +197,14 @@ export const obsidianTheme = {
     "--color-border-pink": "light-dark(#ffc0d7, #fc78b1)",
     "--color-icon-pink": "light-dark(#C22C6F, #fd92bd)",
     "--color-text-pink": "light-dark(#C22C6F, #ffa9ca)",
-    "--color-background-gray": "light-dark(#F2F0F6, #241E2F)",
+    "--color-background-gray": "light-dark(#F0F3F8, #252C3B)",
     "--color-border-gray": "light-dark(#d4d4d4, #262626)",
-    "--color-icon-gray": "light-dark(#6F6978, #9e9e9e)",
-    "--color-text-gray": "light-dark(#6F6978, #d4d4d4)",
+    "--color-icon-gray": "light-dark(#4F5C71, #9e9e9e)",
+    "--color-text-gray": "light-dark(#4F5C71, #d4d4d4)",
     "--radius-none": "0px",
-    "--radius-inner": "0.4375rem",
-    "--radius-element": "0.5625rem",
-    "--radius-container": "0.8125rem",
+    "--radius-inner": "0.3125rem",
+    "--radius-element": "0.375rem",
+    "--radius-container": "0.5625rem",
     "--radius-page": "1.75rem",
     "--radius-chat": "28px",
     "--radius-full": "9999px",
@@ -216,8 +216,15 @@ export const obsidianTheme = {
     "--shadow-inset-success": "inset 0px 0px 0px 2px #2f7d334D",
     "--shadow-inset-warning": "inset 0px 0px 0px 2px #f8d36a4D",
     "--shadow-inset-error": "inset 0px 0px 0px 2px #de47454D",
-    "--size-element-md": "2.3125rem",
-    "--color-background-error-inverted": "light-dark(#AA071E, #A3283C)"
+    "--color-background-inverted": "light-dark(#151c27, #eff1f4)",
+    "--color-icon-success": "light-dark(#267a5b, #8ac9ac)",
+    "--color-border-success": "light-dark(#96d7ba, #61b08f)",
+    "--color-icon-warning": "light-dark(#92600a, #cb9141)",
+    "--color-border-warning": "light-dark(#f5ba6b, #cb9141)",
+    "--color-icon-error": "light-dark(#b83249, #e97580)",
+    "--color-border-error": "light-dark(#e6babc, #e97580)",
+    "--color-background-error-inverted": "light-dark(#AA071E, #A3283C)",
+    "--size-element-md": "2.125rem"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"
@@ -278,9 +285,6 @@ export const obsidianTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "var(--text-display-3-leading)"
-      },
-      "base": {
-        "letterSpacing": "-0.035em"
       }
     },
     "text": {
@@ -323,28 +327,27 @@ export const obsidianTheme = {
         "fontFamily": "var(--font-family-heading)",
         "fontSize": "var(--text-display-3-size)",
         "lineHeight": "1.2",
-        "fontWeight": "700",
-        "letterSpacing": "-0.05em"
+        "fontWeight": "600"
       }
     },
     "item": {
       "selected": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #a0abbd)"
       }
     },
     "tree-list-item": {
       "selected": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #a0abbd)"
       }
     },
     "file-input": {
       "mode:dropzone": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #a0abbd)"
       }
     },
     "citation": {
       "variant:number": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #a0abbd)"
       }
     },
     "button": {
@@ -353,28 +356,37 @@ export const obsidianTheme = {
         "color": "var(--color-on-error-muted)"
       },
       "base": {
-        "fontWeight": "600"
-      },
-      "variant:primary": {
-        "boxShadow": "0 2px 5px #612ccc18",
-        ":hover": {
-          "backgroundColor": "#5222B0"
-        }
+        "fontWeight": "500"
       },
       "variant:secondary": {
-        "border": "1px solid #E7E4EE",
-        "backgroundColor": "#FFFFFF",
-        "color": "#312746",
+        "border": "1px solid var(--color-border-emphasized)",
+        "backgroundColor": "var(--color-background-muted)",
+        "color": "var(--color-text-primary)",
+        "@light": {
+          ":hover": {
+            "backgroundColor": "#E4E9F1"
+          }
+        },
+        "@dark": {
+          ":hover": {
+            "backgroundColor": "#2C3446"
+          }
+        },
         ":hover": {
-          "borderColor": "#CAB6EE",
-          "backgroundColor": "#FAF7FF"
+          "borderColor": "var(--color-border-emphasized)"
         }
       }
     },
     "badge": {
       "variant:neutral": {
-        "backgroundColor": "#F1EFF4",
-        "color": "#6F6978"
+        "backgroundColor": "var(--color-background-muted)",
+        "color": "var(--color-text-gray)",
+        "@light": {
+          "color": "#4F5C71"
+        },
+        "@dark": {
+          "color": "#ABB5C8"
+        }
       },
       "variant:red": {
         "backgroundColor": "var(--color-background-red)",
@@ -418,7 +430,7 @@ export const obsidianTheme = {
       },
       "base": {
         "fontSize": "0.6875rem",
-        "fontWeight": "650"
+        "fontWeight": "500"
       }
     },
     "segmented-control": {
@@ -428,7 +440,7 @@ export const obsidianTheme = {
     },
     "segmented-control-item": {
       "base": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #ababab)"
+        "--color-text-secondary": "light-dark(#4f5c72, #b1b9c8)"
       },
       "size:sm": {
         "height": "calc(var(--size-element-sm) - 8px)"
@@ -455,49 +467,158 @@ export const obsidianTheme = {
     },
     "progress-bar-fill": {
       "variant:neutral": {
-        "backgroundColor": "light-dark(var(--color-text-secondary), #b9b9b9)"
+        "backgroundColor": "light-dark(var(--color-text-secondary), #b9b9b9)",
+        "@dark": {
+          "backgroundColor": "#9AA8FA"
+        }
       },
       "variant:disabled": {
         "backgroundColor": "light-dark(var(--color-text-secondary), #b9b9b9)"
       },
+      "base": {},
       "variant:accent": {
         "@dark": {
-          "backgroundColor": "#B9A2FF"
+          "backgroundColor": "#9AA8FA"
+        }
+      },
+      "variant:success": {
+        "@dark": {
+          "backgroundColor": "#9AA8FA"
+        }
+      },
+      "variant:warning": {
+        "@dark": {
+          "backgroundColor": "#9AA8FA"
+        }
+      },
+      "variant:error": {
+        "@dark": {
+          "backgroundColor": "#9AA8FA"
         }
       }
     },
     "card": {
       "base": {
-        "padding": "var(--spacing-3)",
-        "boxShadow": "var(--_card-ring,0 0 transparent), var(--_card-elevation,0 0 transparent), 0 4px 18px rgba(35,23,66,.035)",
-        "borderColor": "#E7E4EE"
+        "padding": "var(--spacing-3)"
       },
       "variant:blue": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #8C99B0)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:cyan": {
-        "--color-text-secondary": "light-dark(#525252, #b9b9b9)"
+        "--color-text-secondary": "light-dark(#445166, #b1b9c8)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:green": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #9e9e9e)"
+        "--color-text-secondary": "light-dark(#4f5c72, #a0abbd)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:orange": {
-        "--color-text-secondary": "light-dark(#6A6479, #b9b9b9)"
+        "--color-text-secondary": "light-dark(#5A677C, #b1b9c8)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:pink": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #b9b9b9)"
+        "--color-text-secondary": "light-dark(#4f5c72, #b1b9c8)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:purple": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #b9b9b9)"
+        "--color-text-secondary": "light-dark(#4f5c72, #b1b9c8)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:red": {
-        "--color-text-secondary": "light-dark(#5e5e5e, #A097AF)"
+        "--color-text-secondary": "light-dark(#4f5c72, #909db2)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:teal": {
-        "--color-text-secondary": "light-dark(#525252, #b9b9b9)"
+        "--color-text-secondary": "light-dark(#445166, #b1b9c8)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       },
       "variant:yellow": {
-        "--color-text-secondary": "light-dark(#6A6479, #ababab)"
+        "--color-text-secondary": "light-dark(#5A677C, #a0abbd)",
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
+      },
+      "variant:default": {
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)",
+          ":hover": {
+            "borderColor": "var(--color-border-emphasized)"
+          }
+        },
+        "@dark": {
+          "borderColor": "transparent",
+          ":hover": {
+            "borderColor": "var(--color-border-emphasized)"
+          }
+        }
+      },
+      "variant:transparent": {
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
+      },
+      "variant:muted": {
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
+      },
+      "variant:gray": {
+        "@light": {
+          "borderColor": "var(--color-border-emphasized)"
+        },
+        "@dark": {
+          "borderColor": "transparent"
+        }
       }
     },
     "section": {
@@ -505,150 +626,50 @@ export const obsidianTheme = {
         "padding": "var(--spacing-3)"
       }
     },
-    "side-nav": {
-      "base": {
-        "backgroundColor": "#130F1C",
-        "--color-text-primary": "#FFFFFF",
-        "width": "247px",
-        "padding": "24px 5px 16px"
-      }
-    },
     "side-nav-item": {
       "base": {
-        "color": "#C5BCD1",
-        "--color-text-primary": "#C5BCD1",
         "fontWeight": "500",
-        "minHeight": "44px",
-        "paddingInline": "15px",
-        "gap": "12px",
-        "--color-icon-primary": "#C5BCD1",
-        "--color-icon-secondary": "#C5BCD1",
-        "--focus-outline-color": "#AA9BFC",
-        ":hover": {
-          "backgroundColor": "#292036",
-          "color": "#FFFFFF"
-        }
+        "@light": {
+          "color": "#4F5C71",
+          "--color-text-primary": "#4F5C71",
+          "--color-icon-primary": "#4F5C71",
+          "--color-icon-secondary": "#4F5C71"
+        },
+        "@dark": {
+          "color": "#ABB5C8",
+          "--color-text-primary": "#ABB5C8",
+          "--color-icon-primary": "#ABB5C8",
+          "--color-icon-secondary": "#ABB5C8"
+        },
+        "minHeight": "34px",
+        "paddingInline": "10px",
+        "gap": "8px"
       },
       "selected": {
-        "backgroundImage": "linear-gradient(95deg,#433066,#382454)",
-        "backgroundColor": "#382454",
-        "color": "#FFFFFF",
-        "fontWeight": "700"
-      },
-      "selected:selected": {
-        ":hover": {
-          "color": "#FFFFFF",
-          "backgroundColor": "#292036"
-        }
+        "backgroundColor": "var(--color-accent-muted)",
+        "@light": {
+          "color": "#202635"
+        },
+        "@dark": {
+          "color": "#F1F3FA"
+        },
+        "fontWeight": "600"
       }
     },
     "table-header-cell": {
       "base": {
-        "backgroundColor": "#FBFAFD",
-        "color": "#6E657C",
         "fontSize": "0.6875rem",
-        "fontWeight": "700",
-        "padding": "12px 15px"
+        "padding": "12px 15px",
+        "backgroundColor": "var(--color-background-muted)",
+        "color": "var(--color-text-secondary)",
+        "fontWeight": "500"
       }
     },
     "table-cell": {
       "base": {
         "fontSize": "0.75rem",
-        "borderBottomColor": "#EEEAF3",
-        "padding": "13px 15px"
-      }
-    },
-    "table-row": {
-      "base": {
-        ":hover": {
-          "backgroundColor": "#FBF8FF"
-        }
-      }
-    },
-    "text-input": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "text-area": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "number-input": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "date-input": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "time-input": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "date-time-input-date-segment": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "date-time-input-time-segment": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "date-range-input": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "selector": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "multi-selector": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "complex-selector": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "typeahead": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "tokenizer": {
-      "base": {
-        "border": "1px solid #DFDCE8"
-      }
-    },
-    "tab": {
-      "base": {
-        "color": "#6C647B",
-        "fontWeight": "650"
-      },
-      "selected": {
-        "color": "#612CCC"
-      }
-    },
-    "avatar-fallback": {
-      "base": {
-        "backgroundColor": "#EAE0FB",
-        "color": "#5627A9",
-        "fontWeight": "700"
-      }
-    },
-    "side-nav-section": {
-      "base": {
-        "gap": "5px"
+        "padding": "13px 15px",
+        "borderBottomColor": "var(--color-border)"
       }
     },
     "breadcrumb-item": {
@@ -656,28 +677,139 @@ export const obsidianTheme = {
         "fontWeight": "400"
       }
     },
-    "dialog": {
+    "side-nav": {
       "base": {
-        "borderRadius": "17px",
-        "boxShadow": "0 20px 70px #10082250"
+        "@light": {
+          "backgroundColor": "#EEF2F7"
+        },
+        "@dark": {
+          "backgroundColor": "#10131B"
+        },
+        "width": "220px",
+        "padding": "18px 12px 16px"
+      }
+    },
+    "side-nav-section": {
+      "base": {
+        "gap": "2px",
+        "--text-supporting-size": "11px",
+        "--font-weight-semibold": "500"
       }
     },
     "side-nav-heading": {
       "base": {
-        "fontFamily": "var(--font-family-heading)",
-        "letterSpacing": "-0.04em",
-        "--font-weight-semibold": "700",
-        "--color-text-secondary": "#A69FB6"
+        "--font-weight-semibold": "600"
       }
     },
-    "table": {
+    "table-row": {
       "base": {
         "@light": {
-          "--color-background-muted": "#FFFFFF"
+          ":hover": {
+            "backgroundColor": "#F7F8FB"
+          }
         },
         "@dark": {
-          "--color-background-muted": "#17131F"
-        }
+          ":hover": {
+            "backgroundColor": "#212736"
+          }
+        },
+        ":hover": {}
+      }
+    },
+    "text-input": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "text-area": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "number-input": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "date-input": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "time-input": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "date-time-input-date-segment": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "date-time-input-time-segment": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "date-range-input": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "selector": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "multi-selector": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "complex-selector": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "typeahead": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "tokenizer": {
+      "base": {
+        "border": "1px solid var(--color-border-emphasized)"
+      }
+    },
+    "tab": {
+      "base": {
+        "@light": {
+          "color": "#4F5C71"
+        },
+        "@dark": {
+          "color": "#ABB5C8"
+        },
+        "fontWeight": "500"
+      },
+      "selected": {
+        "color": "var(--color-text-primary)"
+      }
+    },
+    "avatar-fallback": {
+      "base": {
+        "backgroundColor": "var(--color-accent-muted)",
+        "color": "var(--color-text-accent)",
+        "fontWeight": "600"
+      }
+    },
+    "pagination-item": {
+      "selected": {
+        "backgroundColor": "var(--color-accent-muted)"
+      }
+    },
+    "top-nav-item": {
+      "selected": {
+        "backgroundColor": "var(--color-accent-muted)"
       }
     }
   },
@@ -732,10 +864,10 @@ export const obsidianTheme = {
         "value": {
           "tokens": {
             "--font-family-body": "var(--font-inter, Inter), system-ui, sans-serif",
-            "--font-family-heading": "var(--font-poppins, Poppins), var(--font-inter, Inter), sans-serif",
-            "--text-heading-1-weight": "700",
-            "--text-heading-2-weight": "650",
-            "--text-heading-3-weight": "650"
+            "--font-family-heading": "var(--font-inter, Inter), system-ui, sans-serif",
+            "--text-heading-1-weight": "600",
+            "--text-heading-2-weight": "600",
+            "--text-heading-3-weight": "600"
           }
         }
       }
@@ -752,12 +884,12 @@ export const obsidianTheme = {
         "fallbacks": "system-ui, sans-serif"
       },
       "heading": {
-        "family": "Poppins",
+        "family": "Inter",
         "fallbacks": "system-ui, sans-serif",
         "weights": {
-          "1": "700",
-          "2": "650",
-          "3": "650",
+          "1": "600",
+          "2": "600",
+          "3": "600",
           "4": "var(--font-weight-bold)",
           "5": "var(--font-weight-semibold)",
           "6": "var(--font-weight-semibold)"
