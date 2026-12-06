@@ -6,7 +6,7 @@ import {PageFrame} from '../_components/PageFrame';
 import {PageHeader} from '../_components/PageHeader';
 
 const SECTION_DESCRIPTION: Record<SettingsSection, string> = {
-  [SETTINGS_SECTION.sources]: 'Where application data comes from, and when it was last checked.',
+  [SETTINGS_SECTION.sources]: 'Where the register’s data comes from, when each source last answered, and how it stays up to date.',
   [SETTINGS_SECTION.people]: 'Everyone who can own an application in this workspace.',
   [SETTINGS_SECTION.apiKeys]: 'Scoped keys that let agents and scripts read and write the register.',
   [SETTINGS_SECTION.agents]: 'AI agents connected to an account for up to an hour, after the person approved them in the browser. Disconnect one to stop it at once.',

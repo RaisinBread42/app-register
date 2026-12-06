@@ -32,7 +32,8 @@ test('an Admin connects a GitHub organisation, finds applications, and a source 
   await dialog.getByLabel('Token').fill('github_pat_11FICTIONAL0000000000_e2eharbourwxyz');
   await dialog.getByLabel('Organisation').fill('harbour-digital');
   await dialog.getByRole('button', {name: 'Add token'}).click();
-  await expect(page.getByRole('row').filter({hasText: 'Harbour org read-only'})).toContainText('harbour-digital');
+  // [88] The Sources table also lists the token by its label; the token table's row is the one ending in its last four.
+  await expect(page.getByRole('row').filter({hasText: 'Harbour org read-only'}).filter({hasText: '…wxyz'})).toContainText('harbour-digital');
 
   await page.goto('/get-started');
   await expect(page.getByText('Connected', {exact: true})).toBeVisible();

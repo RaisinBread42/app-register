@@ -21,7 +21,7 @@ test('primary navigation is Overview, Applications, Notices and Settings, reacha
 
 test('old Sources and People links land in Settings', async ({page}) => {
   await page.goto('/sources');
-  await expect(page.getByRole('navigation').first().getByRole('link', {name: 'Monitoring sources', exact: true})).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation').first().getByRole('link', {name: 'Sources and syncing', exact: true})).toHaveAttribute('aria-current', 'page');
   await page.goto('/people');
   await expect(page.getByRole('navigation').first().getByRole('link', {name: 'People', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('cell', {name: 'Avery Quinn'})).toBeVisible();

@@ -6,6 +6,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MEMBER_ROLE, ROUTES, SETTINGS_SECTION, settingsRoute} from '@/lib/constants';
+import type {SignedInUser} from '@/lib/ui/api-client';
 import {PageFrame} from './PageFrame';
 import {RegisterShell, type NavCounts} from './RegisterShell';
 
@@ -18,7 +19,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('../actions', () => ({removeDemoDataAction: vi.fn(), switchWorkspaceAction: vi.fn(), joinInvitationAction: vi.fn(), changePasswordAction: vi.fn(), signOutAction: vi.fn()}));
 
 const WORKSPACE = {id: 'ws-1', name: 'Default workspace'};
-const USER = {id: 'user-1', name: 'Alex Morgan', email: 'alex@example.test', role: MEMBER_ROLE.admin};
+const USER: SignedInUser = {id: 'user-1', name: 'Alex Morgan', email: 'alex@example.test', role: MEMBER_ROLE.admin};
 
 function renderShell({
   counts = {today: 3, apps: 8, notices: 7},
@@ -120,7 +121,7 @@ describe('[121] the Settings navigation in the side nav', () => {
   it('AC1: on a Settings page the sections show under Settings in their groups, in the Figma order, with the open one marked', () => {
     openSettings(SETTINGS_SECTION.notifications);
     const html = renderShell();
-    const order = ['Monitoring', 'Monitoring sources', 'Health scoring', 'Notifications', 'People &amp; access', 'People', 'Users', 'API keys', 'AI agents', 'Administration', 'Workspace', 'Data', 'Sharing'];
+    const order = ['Monitoring', 'Sources and syncing', 'Health scoring', 'Notifications', 'People &amp; access', 'People', 'Users', 'API keys', 'AI agents', 'Administration', 'Workspace', 'Data', 'Sharing'];
     const positions = order.map((label) => html.indexOf(`>${label}<`, html.indexOf('>Settings<')));
     expect(positions.every((position) => position > 0), 'every group and section shows after Settings').toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -137,7 +138,7 @@ describe('[121] the Settings navigation in the side nav', () => {
   it('[37] a Member sees only the sections they may open, and an Admin-only section asked for marks their first', () => {
     openSettings(SETTINGS_SECTION.apiKeys);
     const html = renderShell({user: {...USER, role: MEMBER_ROLE.member}});
-    expect(html).toContain('>Monitoring sources<');
+    expect(html).toContain('>Sources and syncing<');
     expect(html).toContain('>People<');
     expect(html).toContain('>AI agents<');
     for (const hidden of ['API keys', 'Users', 'Health scoring', 'Notifications', 'Administration', 'Sharing']) {

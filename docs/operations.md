@@ -19,7 +19,7 @@ What an operator watches in UAT, where to see it, and what is logged. PROD is ou
 | What | Where | What it says |
 | --- | --- | --- |
 | Job health | Azure portal › the Container Apps job › Execution history | Each daily run, its exit code, and its log (the HTTP status of each call) |
-| Source health | Settings › Monitoring sources (and the "checked" line on Governance) | Each source's last check, whether it failed, and how stale the readings are ([31]) |
+| Source health | Settings › Sources and syncing (and the "checked" line on Governance) | Each source's last check, whether it failed, and how stale the readings are ([31]) |
 | Code-host sync | Each application's Dependencies tab | The last read, and the reason when it failed ([42], [43]) |
 | Failed deliveries | Settings › Notifications | Deadline reminders that failed, with Retry ([35]), and the weekly digest's deliveries ([40]) |
 | Audit trail | Governance › History, and each application's Activity tab | Who changed what, including settings changes |

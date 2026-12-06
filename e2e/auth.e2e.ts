@@ -69,7 +69,7 @@ test('an Admin adds a Member in Settings › Users; the Member signs in and sees
   await expect(member.getByRole('navigation').first().getByRole('link', {name: 'API keys', exact: true})).toHaveCount(0);
   await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Users', exact: true})).toHaveCount(0);
   await member.goto('/settings?section=api-keys');
-  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Monitoring sources', exact: true})).toHaveAttribute('aria-current', 'page');
+  await expect(member.getByRole('navigation').first().getByRole('link', {name: 'Sources and syncing', exact: true})).toHaveAttribute('aria-current', 'page');
   await expect(member.getByText(`Riley Member ${tag} · Member`)).toBeVisible();
   await member.context().close();
 });

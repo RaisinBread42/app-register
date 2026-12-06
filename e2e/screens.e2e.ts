@@ -21,7 +21,7 @@ const SCREENS = [
   {name: 'overview', path: '/', heading: 'Overview'},
   {name: 'applications', path: '/applications', heading: 'Applications'},
   {name: 'notices', path: '/notices', heading: 'Notices'},
-  {name: 'settings-sources', path: '/settings?section=sources', heading: 'Monitoring sources'},
+  {name: 'settings-sources', path: '/settings?section=sources', heading: 'Sources and syncing'},
   {name: 'settings-people', path: '/settings?section=people', heading: 'People'},
   {name: 'settings-api-keys', path: '/settings?section=api-keys', heading: 'API keys'},
   {name: 'settings-scoring', path: '/settings?section=scoring', heading: 'Health scoring'},

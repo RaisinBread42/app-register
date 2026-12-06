@@ -182,7 +182,7 @@ async function signIn(credentials: AzureCredentials, call: Call): Promise<string
 
 function graphFailure(status: number): SourceReadError {
   if (status === HTTP_STATUS.unauthorized || (status >= 300 && status < 400)) {
-    return new SourceReadError('Azure refused the sign-in token: connect Azure again in Settings › Monitoring sources');
+    return new SourceReadError('Azure refused the sign-in token: replace the secret in Settings › Sources and syncing');
   }
   if (status === HTTP_STATUS.forbidden) {
     return new SourceReadError('Azure refused to list resources: give the service principal the Reader role on the subscriptions to read');

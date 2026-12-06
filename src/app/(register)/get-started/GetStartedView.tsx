@@ -168,7 +168,7 @@ function SourceCard({source, onUpload}: {source: DiscoverySourceView; onUpload: 
               label={source.source === DISCOVERY_SOURCE.csv ? 'Upload a CSV file' : 'Connect'}
               variant="secondary"
               size="sm"
-              tooltip={CONNECTABLE.includes(source.source) ? 'In Settings › Monitoring sources (an Admin)' : undefined}
+              tooltip={CONNECTABLE.includes(source.source) ? 'In Settings › Sources and syncing (an Admin)' : undefined}
               onClick={connect}
             />
           </HStack>

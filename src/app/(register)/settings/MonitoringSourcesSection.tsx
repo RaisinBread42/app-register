@@ -2,7 +2,6 @@
 
 import {useState} from 'react';
 import {Badge} from '@astryxdesign/core/Badge';
-import {Card} from '@astryxdesign/core/Card';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
@@ -14,6 +13,7 @@ import {VStack} from '@astryxdesign/core/VStack';
 import {FILTER_ALL, MONITORING_SOURCE_STATUS, MONITORING_SOURCE_STATUSES, type MonitoringSourceStatus} from '@/lib/constants';
 import type {MonitoringSource} from '@/lib/ui/api-client';
 import {formatDateTime} from '@/lib/ui/register-view';
+import {PanelCard} from '../_components/Cards';
 
 const TONE = {ok: 'green', warn: 'yellow', bad: 'red'} as const;
 const NEVER_REFRESHED = 'Never answered';
@@ -32,7 +32,7 @@ const STATUS_FILTERS = [
 const column = (share: number) => proportional(share, {minWidth: 96});
 
 /**
- * Settings › Monitoring sources: the Sources screen moved here (ADR 0003), showing the outside
+ * Settings › Sources and syncing ([88]: "Public sources"; a Member sees only this): the Sources screen moved here (ADR 0003), showing the outside
  * sources the register really calls, when each last answered, its last error, and the apps
  * that rely on it ([31]). Only implemented sources are listed; there is no
  * "connect a source" control until a source can be connected (spec §10 item 32).
@@ -50,17 +50,12 @@ export function MonitoringSourcesSection({sources}: {sources: MonitoringSource[]
   const unavailable = sources.filter((source) => source.status === MONITORING_SOURCE_STATUS.unavailable).length;
 
   return (
-    <Card padding={0}>
+    <PanelCard title="Public sources" subtitle={`${sources.length} sources · ${reachable} reachable · ${unavailable} unavailable. The public feeds every workspace is checked against: nothing to connect, they need no token.`} isFlush>
       <VStack gap={0}>
-        <VStack gap={3} padding={4}>
-          <Text color="secondary">
-            {`${sources.length} sources · ${reachable} reachable · ${unavailable} unavailable. These are the only outside sources the register calls.`}
-          </Text>
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            <TextInput label="Search sources" isLabelHidden placeholder="Search sources…" value={search} onChange={(value) => setSearch(value ?? '')} width={320} />
-            <Selector label="Status" isLabelHidden options={STATUS_FILTERS} value={status} onChange={(value) => setStatus(value ?? FILTER_ALL)} width={170} />
-          </HStack>
-        </VStack>
+        <HStack gap={2} wrap="wrap" vAlign="center" paddingInline={5} paddingBlockEnd={4}>
+          <TextInput label="Search sources" isLabelHidden placeholder="Search sources…" value={search} onChange={(value) => setSearch(value ?? '')} width={264} />
+          <Selector label="Status" isLabelHidden options={STATUS_FILTERS} value={status} onChange={(value) => setStatus(value ?? FILTER_ALL)} width={170} />
+        </HStack>
         <Table
           data={shown}
           idKey="id"
@@ -113,6 +108,6 @@ export function MonitoringSourcesSection({sources}: {sources: MonitoringSource[]
           ]}
         />
       </VStack>
-    </Card>
+    </PanelCard>
   );
 }

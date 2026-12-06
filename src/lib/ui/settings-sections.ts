@@ -2,7 +2,7 @@ import {MEMBER_ROLE, MEMBER_SETTINGS_SECTIONS, SETTINGS_SECTION, SETTINGS_SECTIO
 
 /** [121] Each Settings section's name: its nav item, its breadcrumb and its page title. */
 export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {
-  [SETTINGS_SECTION.sources]: 'Monitoring sources',
+  [SETTINGS_SECTION.sources]: 'Sources and syncing',
   [SETTINGS_SECTION.people]: 'People',
   [SETTINGS_SECTION.apiKeys]: 'API keys',
   [SETTINGS_SECTION.agents]: 'AI agents',
