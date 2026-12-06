@@ -299,7 +299,7 @@ describe('App Register UI', () => {
     const app = await api.getApp(appId);
     expect(app.dependencies).toMatchObject([{name: 'quill-forms', currentVersion: '5.0.2', latestVersion: '5.0.2', advisories: [], status: HEALTH_STATUS.ok}]);
     expect(app.health).toMatchObject({score: 100, status: HEALTH_STATUS.ok});
-    expect(await actions.refreshDependenciesAction(appId)).toEqual({ok: true});
+    expect((await actions.checkDependenciesAction(appId)).ok).toBe(true);
   });
 
   it('the applications list sorts lowest health first and filters by needs attention, healthy or not monitored; apps with no score come last and are never healthy', async () => {

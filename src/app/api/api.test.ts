@@ -749,7 +749,8 @@ describe('JSON API', () => {
 
     stubRegistry();
     const one = await api('POST', `/api/apps/${app.id}/dependencies/refresh`, {idempotencyKey: null});
-    expect(one.body).toEqual({refresh: {checked: 1, notFound: 0, unavailable: 0, advisories: 1}});
+    // [131] The counts stay where existing callers read them; Check now's account of the read sits beside them.
+    expect(one.body.refresh).toEqual({checked: 1, notFound: 0, unavailable: 0, advisories: 1});
     const all = await api('POST', '/api/monitoring/dependencies/refresh', {idempotencyKey: null});
     expect(all.body).toEqual({refresh: {apps: 1, checked: 1, notFound: 0, unavailable: 0, advisories: 1, notRead: 0}});
     expect((await api('GET', `/api/apps/${app.id}/dependencies`)).body.dependencies[0]).toMatchObject({latestVersion: '5.0.2', checkError: null});

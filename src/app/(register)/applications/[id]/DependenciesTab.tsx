@@ -15,20 +15,21 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {DEPENDENCY_IMPORT_MAX_BYTES, PACKAGE_STATE} from '@/lib/constants';
-import type {AppDetail, Dependency, DependencyImport, Repository} from '@/lib/ui/api-client';
+import type {AppDetail, Dependency, DependencyCheck, DependencyImport, Repository} from '@/lib/ui/api-client';
 import {isPackageAtRisk, packageFixRows, packageState, packagesLine, riskiestPackagesFirst} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
 import {dependencyToForm, type DependencyFormValues} from '@/lib/ui/forms';
 import type {InboxRow} from '@/lib/ui/notice-inbox';
 import {handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
-import {importDependenciesAction, refreshDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
+import {checkDependenciesAction, importDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
 import {CopyFixButton} from '../../_components/CopyFixButton';
 import {FootNote} from '../../_components/Cards';
 import {EditDialog} from '../../_components/EditDialog';
 import {FormError} from '../../_components/FormError';
 import {CheckPill} from '../../_components/Health';
 import {useAction} from '../../_components/use-action';
+import {CheckResult} from './CheckResult';
 
 type Props = {
   app: AppDetail;
@@ -66,6 +67,7 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
   const [isShowingAll, setIsShowingAll] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [imported, setImported] = useState<DependencyImport | null>(null);
+  const [checked, setChecked] = useState<DependencyCheck | null>(null);
   const save = useAction();
   const remove = useAction();
   const importFile = useAction();
@@ -126,16 +128,23 @@ export function DependenciesTab({app, rows, repository, now, addKey, importKey, 
         </Text>
         {!isReadOnly && (
           <HStack gap={2} wrap="wrap">
-            {app.dependencies.length > 0 && (
-              <Button label="Check now" size="sm" variant="ghost" isLoading={refresh.isPending} onClick={() => refresh.run(() => refreshDependenciesAction(app.id))} />
+            {(app.dependencies.length > 0 || repository !== null) && (
+              <Button
+                label="Check now"
+                size="sm"
+                variant="ghost"
+                isLoading={refresh.isPending}
+                onClick={() => refresh.run(() => checkDependenciesAction(app.id), (result) => setChecked(result.check ?? null))}
+              />
             )}
             <Button label="Add dependency" size="sm" variant="ghost" onClick={() => open(null)} />
             <Button label={IMPORT_LABEL} size="sm" onClick={openImport} />
           </HStack>
         )}
       </HStack>
-      {(imported || remove.error || refresh.error) && (
+      {(imported || checked || remove.error || refresh.error) && (
         <VStack gap={3} paddingInline={5} paddingBlockEnd={4}>
+          {checked && <CheckResult check={checked} importLabel={IMPORT_LABEL} onImport={openImport} onDismiss={() => setChecked(null)} />}
           {imported && (
             <Banner
               status="success"

@@ -277,7 +277,11 @@ The type of application:
       application use \`"targetKind": "${RELATIONSHIP_TARGET.app}"\` with its \`"targetAppId"\` instead of \`targetName\`.
 5. **Check what you saved:** read back \`GET ${origin}/api/apps/<appId>\`, its \`/hosting\`, \`/dependencies\` and
    \`/relationships\`, and \`GET ${origin}/api/apps\` to make sure no other application was added. If something was added
-   by mistake, tell your user: you cannot archive it, they can.
+   by mistake, tell your user: you cannot archive it, they can. To check its packages now, \`POST
+   ${origin}/api/apps/<appId>/dependencies/refresh\` (no body) reads its linked repository first, then answers \`read\` (what
+   was read, or why the read failed), \`changes\`, \`resolved\` (notices it closed), \`stillOpen\` (each package still at risk:
+   tell your user to upgrade it past those advisories, or record why they do not apply) and \`storedVersions\` (where
+   the versions came from when no repository was read).
 6. Tell your user what was saved, with a link to the application: \`${origin}/applications/<appId>\`. Say what is still
    missing, then ask whether there is another application to add.
 

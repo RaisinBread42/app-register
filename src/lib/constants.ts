@@ -2131,6 +2131,16 @@ export type SourceProvider = (typeof SOURCE_PROVIDERS)[number];
  */
 export const MANIFEST_FILES = ['package-lock.json', 'package.json'] as const;
 export type ManifestFile = (typeof MANIFEST_FILES)[number];
+/** [131] What Check now's repository read came to: read a package file, failed (or found none), or no repository is linked. */
+export const CHECK_READ_STATUS = {read: 'read', failed: 'failed', notLinked: 'not_linked'} as const;
+export const CHECK_READ_STATUSES = Object.values(CHECK_READ_STATUS);
+export type CheckReadStatus = (typeof CHECK_READ_STATUSES)[number];
+/** [131] Where an app's stored package versions came from, when no repository read them: a deploy report, an import, or by hand. */
+export const STORED_VERSIONS_ORIGIN = {deployReport: 'deploy_report', import: 'import', manual: 'manual'} as const;
+export const STORED_VERSIONS_ORIGINS = Object.values(STORED_VERSIONS_ORIGIN);
+export type StoredVersionsOrigin = (typeof STORED_VERSIONS_ORIGINS)[number];
+/** [131] The Dependencies tab's repository panel, which Check now's "Link a repository" scrolls to. */
+export const REPOSITORY_PANEL_ANCHOR = 'source-repository';
 /** [42] Labels and owner or repository names are short. */
 export const SOURCE_NAME_MAX_LENGTH = 100;
 /** [42] How long a call to a code host may take. */
