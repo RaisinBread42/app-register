@@ -20,8 +20,6 @@ const SCHEMES = (['light', 'dark'] as const).map((colorScheme) => ({
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
 /** WCAG 1.4.11: a keyboard focus ring needs 3:1 against what is next to it. */
 const AA_NON_TEXT = 3;
-/** The narrowest the top bar search may get and still take a few typed words. */
-const TYPABLE_SEARCH_WIDTH = 120;
 const [PHONE, , DESKTOP] = VIEWPORTS;
 
 /** Archives a new application from its page, which leaves the archive toast with its Undo. */
@@ -105,23 +103,25 @@ for (const scheme of SCHEMES) {
   });
 }
 
-test('on a phone the top bar leaves the Demo badge out so the search has room; the Demo banner still says the data is fictional', async ({browser}) => {
+test('on a phone the Demo badge takes no room from the top bar search; the Demo banner still says the data is fictional', async ({browser}) => {
   test.setTimeout(120_000);
   const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
+  const badge = page.getByText('Demo', {exact: true});
+  const searchWidth = async () => (await page.getByRole('searchbox', {name: 'Search applications'}).boundingBox())!.width;
+  await page.setViewportSize(PHONE);
+  await page.goto('/applications');
+  const withoutDemoData = await searchWidth();
+
   const loaded = await page.request.post('/api/demo-data', {headers: {authorization: `Bearer ${token}`, 'idempotency-key': randomUUID()}});
   expect(loaded.ok(), await loaded.text()).toBe(true);
-  const badge = page.getByText('Demo', {exact: true});
-  await page.setViewportSize(DESKTOP);
-  await page.goto('/applications');
-  await expect(badge).toBeVisible();
-
-  await page.setViewportSize(PHONE);
   await page.goto('/applications');
   await expect(page.getByText('Demo data', {exact: true})).toBeVisible();
   await expect(badge).toHaveCount(0);
-  const search = await page.getByRole('searchbox', {name: 'Search applications'}).boundingBox();
-  expect(search?.width ?? 0, 'the search is wide enough to type in').toBeGreaterThanOrEqual(TYPABLE_SEARCH_WIDTH);
+  expect(await searchWidth(), 'the search keeps the width it has without demo data').toBe(withoutDemoData);
   await expectNoHorizontalScroll(page);
   await expectNoAxeViolations(page);
+
+  await page.setViewportSize(DESKTOP);
+  await expect(badge, 'wider than a phone, the top bar shows the Demo badge').toBeVisible();
   await page.context().close();
 });
