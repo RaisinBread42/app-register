@@ -28,7 +28,7 @@ test('AC1: the hero leads with the open notices as a count and a severity breakd
   for (const severity of ['Critical', 'High', 'Medium', 'Low and info']) {
     await expect(page.getByText(new RegExp(`^${severity} \\d+$`))).toBeVisible();
   }
-  const hero = page.getByRole('heading', {level: 2, name: /^Needs attention/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
+  const hero = page.getByRole('heading', {level: 2, name: /^Open notices/}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(hero, 'the hero holds the count and the queue').toContainText(HEADLINE_IN);
   await expect(hero, 'no score in the hero').not.toContainText('/ 100');
   const scoreCard = page.getByRole('heading', {level: 2, name: 'Health score'});
@@ -40,7 +40,7 @@ test('AC2: the score shows in its own card, with its word and what lowers it', a
   await openApp(page, request, 'Northwind Portal');
   const card = page.getByRole('heading', {level: 2, name: 'Health score'}).locator('xpath=ancestor::*[contains(@class, "astryx-card")][1]');
   await expect(card).toContainText('/ 100');
-  await expect(card).toContainText('What lowers it');
+  await expect(card).toContainText('Contributing findings');
   await expect(card).toContainText(/Needs attention|Critical|Healthy/);
   // [77] The full breakdown is behind "How the score works".
   await card.getByRole('button', {name: 'How the score works'}).click();
