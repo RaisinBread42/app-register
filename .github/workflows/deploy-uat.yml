@@ -29,8 +29,8 @@ env:
   # so UAT pulls it with the app's identity and Docker Hub's rate limits never apply.
   APP_CONTAINER: app
   CLAMAV_CONTAINER: clamav
-  CLAMAV_SOURCE: docker.io/clamav/clamav:1.4.3
-  CLAMAV_IMAGE: clamav:1.4.3
+  CLAMAV_SOURCE: docker.io/clamav/clamav:1.4.7
+  CLAMAV_IMAGE: clamav:1.4.7
   CLAMAV_ADDRESS: localhost:3310
   # The containerApps api-version infra/main.bicep uses; the sidecar's PATCH names it.
   ARM_API_VERSION: '2024-03-01'
