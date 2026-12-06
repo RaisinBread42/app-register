@@ -149,10 +149,17 @@ function CodeForm({code}: {code: string}) {
   );
 }
 
-const GUIDANCE = [
+const GUIDANCE: {title: string; body: React.ReactNode}[] = [
   {title: 'Verify the code', body: 'Only enter a code shown by your own agent. Never approve a code sent by someone else.'},
   {title: 'Review its permissions', body: 'Next you see what the agent can add and change, then approve or deny it.'},
-  {title: 'Time-limited access', body: `It stays connected for ${AGENT_SESSION_MINUTES} minutes. Disconnect it sooner at any time in Settings › AI agents.`},
+  {
+    title: 'Time-limited access',
+    body: (
+      <>
+        It stays connected for {AGENT_SESSION_MINUTES} minutes. Disconnect it sooner at any time in {agentsLink}.
+      </>
+    ),
+  },
 ];
 
 /** Figma 30:3716: what to check before connecting, three steps side by side (stacked on a phone), then the reassurance. */

@@ -18,7 +18,7 @@ import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
-import {ROUTES} from '@/lib/constants';
+import {ROUTES, STACK_CHECK_RESULT_DAYS} from '@/lib/constants';
 import type {StackCheck} from '@/lib/ui/api-client';
 import {CopyIcon} from '@/lib/ui/icons';
 import {timeAgo} from '@/lib/ui/register-view';
@@ -30,7 +30,7 @@ import {PublicFrame} from '../_public/PublicFrame';
 export type CheckedStack = {token: string; check: StackCheck};
 
 const LINK_COPIED = 'Link copied';
-const RETENTION = 'Your pasted content is not retained. Package results are kept for 30 days so you can share them.';
+const RETENTION = `We don't keep what you paste: only the package names, versions and their result, for ${STACK_CHECK_RESULT_DAYS} days, so you can share it.`;
 const INPUT_LABEL = 'Paste a package.json or a public GitHub repository URL';
 
 /**
@@ -119,13 +119,16 @@ export function CheckView({initial, origin, now}: {initial: CheckedStack | null;
   );
 }
 
-const WHAT_YOU_SEE: {title: string; detail: string; variant: 'error' | 'warning' | 'accent'}[] = [
+const WHAT_YOU_SEE: {title: string; detail: string; variant: 'error' | 'warning'}[] = [
   {title: 'Security advisories', detail: 'Find known issues affecting the versions you use.', variant: 'error'},
-  {title: 'End of support', detail: 'Identify dependencies that no longer receive support.', variant: 'warning'},
-  {title: 'Available updates', detail: 'See packages that are a major version behind.', variant: 'accent'},
+  {title: 'End of support', detail: 'Identify dependencies that no longer receive support.', variant: 'error'},
+  {title: 'Available updates', detail: 'See packages that are a major version behind.', variant: 'warning'},
 ];
 
-/** Figma 32:5458: before a check, what the result will hold, one row per kind of finding. */
+/**
+ * Figma 32:5458: before a check, what the result will hold, one row per kind of finding. Each dot has the state colour
+ * of that kind's result badge (`stack-check.ts`): advisories at their worst, red; past end of support, red; outdated, amber.
+ */
 function NoResultYet() {
   return (
     <Card padding={5}>
@@ -144,7 +147,7 @@ function NoResultYet() {
               label={
                 <VStack gap={1}>
                   <HStack gap={2} vAlign="center">
-                    <StatusDot variant={kind.variant} label={kind.title} />
+                    <StatusDot variant={kind.variant} label={kind.title} aria-hidden />
                     <Text weight="semibold">{kind.title}</Text>
                   </HStack>
                   <Text type="supporting" color="secondary">

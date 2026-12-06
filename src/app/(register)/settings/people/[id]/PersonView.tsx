@@ -323,7 +323,8 @@ function ChecklistHero({progress, open, canAct, onHandOverAll}: {progress: Footp
       />
     );
   }
-  const verb = open.access > 0 ? 'to hand over or remove' : 'to hand over';
+  const hasHandOver = open.owns + open.backs + open.notices > 0;
+  const verb = open.access === 0 ? 'to hand over' : hasHandOver ? 'to hand over or remove' : 'to remove';
   return (
     <Card padding={4}>
       <HStack gap={6} vAlign="center" hAlign="between" wrap="wrap">

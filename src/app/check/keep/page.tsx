@@ -1,4 +1,4 @@
-import {HTTP_STATUS, ROUTES, UI_QUERY} from '@/lib/constants';
+import {HTTP_STATUS, ROUTES, STACK_CHECK_RESULT_DAYS, UI_QUERY} from '@/lib/constants';
 import {ApiError, apiClient, publicApiClient, type StackCheck} from '@/lib/ui/api-client';
 import {AuthCard} from '../../(auth)/AuthCard';
 import {GoneLink} from '../r/[token]/GoneLink';
@@ -15,7 +15,7 @@ export default async function KeepCheckPage({searchParams}: {searchParams: Promi
   const check = typeof token === 'string' ? await readCheck(token) : null;
   if (typeof token !== 'string' || !check) {
     return (
-      <AuthCard title="This result is no longer available" subtitle="Shared results are kept for 30 days. Run the free check again, then keep watching it.">
+      <AuthCard title="This result is no longer available" subtitle={`Shared results are kept for ${STACK_CHECK_RESULT_DAYS} days. Run the free check again, then keep watching it.`}>
         <GoneLink href={ROUTES.check} />
       </AuthCard>
     );
