@@ -1,5 +1,5 @@
 {
-  "id": "4476f890-368a-4c22-9b9c-e88bc0e0b9c5",
+  "id": "ed6e445a-1f1f-414a-9319-4fc502ba6668",
   "prevId": "73d3f027-08f8-46ea-93fe-5e227479e8e1",
   "version": "7",
   "dialect": "postgresql",
@@ -3979,6 +3979,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4083,6 +4089,94 @@
         "cima_due_diligence_exceptions_approval_complete": {
           "name": "cima_due_diligence_exceptions_approval_complete",
           "value": "(\"cima_due_diligence_exceptions\".\"approved_at\" is null) = (\"cima_due_diligence_exceptions\".\"approved_by_name\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.cima_exception_gaps": {
+      "name": "cima_exception_gaps",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exception_id": {
+          "name": "exception_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "gap": {
+          "name": "gap",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cima_exception_gaps_workspace_id_workspaces_id_fk": {
+          "name": "cima_exception_gaps_workspace_id_workspaces_id_fk",
+          "tableFrom": "cima_exception_gaps",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_exception_gaps_exception_fk": {
+          "name": "cima_exception_gaps_exception_fk",
+          "tableFrom": "cima_exception_gaps",
+          "tableTo": "cima_due_diligence_exceptions",
+          "columnsFrom": [
+            "exception_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cima_exception_gaps_exception_gap_unique": {
+          "name": "cima_exception_gaps_exception_gap_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "exception_id",
+            "gap"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cima_exception_gaps_gap_allowed": {
+          "name": "cima_exception_gaps_gap_allowed",
+          "value": "\"cima_exception_gaps\".\"gap\" in ('due_diligence_missing', 'due_diligence_overdue')"
         }
       },
       "isRLSEnabled": false
@@ -5251,6 +5345,109 @@
       },
       "isRLSEnabled": false
     },
+    "public.cima_risk_assessors": {
+      "name": "cima_risk_assessors",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "risk_id": {
+          "name": "risk_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cima_risk_assessors_workspace_id_workspaces_id_fk": {
+          "name": "cima_risk_assessors_workspace_id_workspaces_id_fk",
+          "tableFrom": "cima_risk_assessors",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_risk_assessors_user_id_users_id_fk": {
+          "name": "cima_risk_assessors_user_id_users_id_fk",
+          "tableFrom": "cima_risk_assessors",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cima_risk_assessors_risk_fk": {
+          "name": "cima_risk_assessors_risk_fk",
+          "tableFrom": "cima_risk_assessors",
+          "tableTo": "cima_risks",
+          "columnsFrom": [
+            "risk_id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "entity_id",
+            "workspace_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cima_risk_assessors_risk_user_unique": {
+          "name": "cima_risk_assessors_risk_user_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "risk_id",
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.cima_risk_policies": {
       "name": "cima_risk_policies",
       "schema": "",
@@ -5484,6 +5681,12 @@
         "approved_at": {
           "name": "approved_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_review_on": {
+          "name": "approved_review_on",
+          "type": "date",
           "primaryKey": false,
           "notNull": false
         },

@@ -29,10 +29,31 @@ CREATE TABLE "cima_due_diligence_exceptions" (
 	"approved_by_user_id" uuid,
 	"approved_by_name" text,
 	"approved_at" timestamp with time zone,
+	"ended_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "cima_due_diligence_exceptions_id_entity_workspace_unique" UNIQUE("id","entity_id","workspace_id"),
 	CONSTRAINT "cima_due_diligence_exceptions_reason_not_blank" CHECK (btrim("cima_due_diligence_exceptions"."reason") <> ''),
 	CONSTRAINT "cima_due_diligence_exceptions_approval_complete" CHECK (("cima_due_diligence_exceptions"."approved_at" is null) = ("cima_due_diligence_exceptions"."approved_by_name" is null))
+);
+--> statement-breakpoint
+CREATE TABLE "cima_exception_gaps" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"workspace_id" uuid NOT NULL,
+	"entity_id" uuid NOT NULL,
+	"exception_id" uuid NOT NULL,
+	"gap" text NOT NULL,
+	CONSTRAINT "cima_exception_gaps_exception_gap_unique" UNIQUE("exception_id","gap"),
+	CONSTRAINT "cima_exception_gaps_gap_allowed" CHECK ("cima_exception_gaps"."gap" in ('due_diligence_missing', 'due_diligence_overdue'))
+);
+--> statement-breakpoint
+CREATE TABLE "cima_risk_assessors" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"workspace_id" uuid NOT NULL,
+	"entity_id" uuid NOT NULL,
+	"risk_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "cima_risk_assessors_risk_user_unique" UNIQUE("risk_id","user_id")
 );
 --> statement-breakpoint
 CREATE TABLE "cima_risk_policies" (
@@ -71,6 +92,7 @@ CREATE TABLE "cima_risks" (
 	"approved_by_user_id" uuid,
 	"approved_by_name" text,
 	"approved_at" timestamp with time zone,
+	"approved_review_on" date,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "cima_risks_id_entity_workspace_unique" UNIQUE("id","entity_id","workspace_id"),
@@ -92,6 +114,11 @@ ALTER TABLE "cima_due_diligence_exceptions" ADD CONSTRAINT "cima_due_diligence_e
 ALTER TABLE "cima_due_diligence_exceptions" ADD CONSTRAINT "cima_due_diligence_exceptions_requested_by_user_id_users_id_fk" FOREIGN KEY ("requested_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_due_diligence_exceptions" ADD CONSTRAINT "cima_due_diligence_exceptions_approved_by_user_id_users_id_fk" FOREIGN KEY ("approved_by_user_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_due_diligence_exceptions" ADD CONSTRAINT "cima_due_diligence_exceptions_arrangement_fk" FOREIGN KEY ("arrangement_id","entity_id","workspace_id") REFERENCES "public"."cima_arrangements"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_exception_gaps" ADD CONSTRAINT "cima_exception_gaps_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_exception_gaps" ADD CONSTRAINT "cima_exception_gaps_exception_fk" FOREIGN KEY ("exception_id","entity_id","workspace_id") REFERENCES "public"."cima_due_diligence_exceptions"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_risk_assessors" ADD CONSTRAINT "cima_risk_assessors_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_risk_assessors" ADD CONSTRAINT "cima_risk_assessors_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "cima_risk_assessors" ADD CONSTRAINT "cima_risk_assessors_risk_fk" FOREIGN KEY ("risk_id","entity_id","workspace_id") REFERENCES "public"."cima_risks"("id","entity_id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_risk_policies" ADD CONSTRAINT "cima_risk_policies_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_risk_policies" ADD CONSTRAINT "cima_risk_policies_entity_fk" FOREIGN KEY ("entity_id","workspace_id") REFERENCES "public"."legal_entities"("id","workspace_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "cima_risks" ADD CONSTRAINT "cima_risks_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

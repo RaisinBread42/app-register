@@ -354,7 +354,13 @@ function ArrangementFields({values, onChange, people, isTerminated}: {values: Ar
       <DateInput label="Starts" value={isoDate(values.startOn ?? '')} onChange={day('startOn')} hasClear isOptional />
       <DateInput label="Ends" value={isoDate(values.endOn ?? '')} onChange={day('endOn')} hasClear isOptional />
       {!isTerminated && (
-        <Selector label="Status" options={ARRANGEMENT_STATUS_OPTIONS} value={values.status ?? ARRANGEMENT_STATUS.active} onChange={(value) => set('status')((value as ArrangementStatus | null) ?? ARRANGEMENT_STATUS.active)} />
+        <Selector
+          label="Status"
+          description="Active once its due diligence is reviewed, or an exception to it is approved. One not material needs neither."
+          options={ARRANGEMENT_STATUS_OPTIONS}
+          value={values.status ?? ARRANGEMENT_STATUS.proposed}
+          onChange={(value) => set('status')((value as ArrangementStatus | null) ?? ARRANGEMENT_STATUS.proposed)}
+        />
       )}
       <TextArea label="Exit plan" value={values.exitPlan ?? ''} onChange={note('exitPlan')} isOptional />
       <TextArea label="Recovery commitments" description="Such as the provider's recovery time and data loss commitments." value={values.recoveryCommitments ?? ''} onChange={note('recoveryCommitments')} isOptional />

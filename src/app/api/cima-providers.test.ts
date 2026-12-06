@@ -151,7 +151,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
       subcontractors: 'Contoso Data Centres',
       startOn: '2026-01-01',
       endOn: '2028-12-31',
-      status: ARRANGEMENT_STATUS.active,
+      status: ARRANGEMENT_STATUS.proposed,
       exitPlan: 'Move to the standby region within 30 days',
       recoveryCommitments: 'RTO 4 hours, RPO 1 hour',
       contractUrl: 'https://contracts.example.test/northwind',
@@ -245,7 +245,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(evidenced.body.arrangement).toMatchObject({status: ARRANGEMENT_STATUS.terminated, gaps: []});
     expect(await historyOf(provider.id)).toEqual([
       [AUDIT_ACTION.arrangementChanged, 'exitEvidence, dataReturnEvidence', null, null],
-      [AUDIT_ACTION.arrangementTerminated, null, ARRANGEMENT_STATUS.active, '2026-11-30'],
+      [AUDIT_ACTION.arrangementTerminated, null, ARRANGEMENT_STATUS.proposed, '2026-11-30'],
       [AUDIT_ACTION.arrangementAdded, null, null, null],
       [AUDIT_ACTION.providerAdded, null, null, null],
     ]);
@@ -253,7 +253,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     // Evidence given when terminating is named in the history, never quoted.
     const second = await addArrangement(provider.id, {service: 'Backups'});
     await as('contributor', 'POST', `${base()}/arrangements/${second.id}/terminate`, {exitEvidence: 'Exit checklist EX-1', dataReturnEvidence: 'Certificate DC-2'});
-    expect((await historyOf(provider.id))[0]).toEqual([AUDIT_ACTION.arrangementTerminated, 'exitEvidence, dataReturnEvidence', ARRANGEMENT_STATUS.active, expect.any(String)]);
+    expect((await historyOf(provider.id))[0]).toEqual([AUDIT_ACTION.arrangementTerminated, 'exitEvidence, dataReturnEvidence', ARRANGEMENT_STATUS.proposed, expect.any(String)]);
   });
 
   it('T03, S03: the export holds every in-scope (not terminated) arrangement, the set the concentration counts, flags unknown materiality, and keeps formulas from running', async () => {
@@ -269,7 +269,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(header).toEqual([...PROVIDER_CSV_COLUMNS]);
     const column = (name: (typeof PROVIDER_CSV_COLUMNS)[number]) => rows.map((row) => row[PROVIDER_CSV_COLUMNS.indexOf(name)]);
     expect(column('service')).toEqual(['Backups', 'Hosting', 'Planned email']);
-    expect(column('status')).toEqual([ARRANGEMENT_STATUS.active, ARRANGEMENT_STATUS.active, ARRANGEMENT_STATUS.proposed]);
+    expect(column('status')).toEqual([ARRANGEMENT_STATUS.proposed, ARRANGEMENT_STATUS.proposed, ARRANGEMENT_STATUS.proposed]);
     expect((await register()).concentration.byProvider[0].arrangements).toBe(rows.length);
     expect(column('materiality')).toEqual(['unknown', MATERIALITY.material, 'unknown']);
     expect(column('gaps')[0]).toBe(ARRANGEMENT_GAP.materialityUnknown);

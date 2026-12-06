@@ -43,12 +43,14 @@ import {
   DUE_DILIGENCE_AREAS,
   DUE_DILIGENCE_RESULTS,
   DUE_DILIGENCE_RESULTS_WITH_NOTE,
+  EXCEPTION_COVERED_GAPS,
   RISK_RATING_MAX,
   RISK_RATING_MIN,
   RISK_SCORE_MAX,
   RISK_TREATMENTS,
   REVIEW_MONTHS_MAX,
   REVIEW_MONTHS_MIN,
+  type ArrangementGap,
   type DueDiligenceArea,
   type DueDiligenceResult,
   type RiskTreatment,
@@ -2799,8 +2801,9 @@ export const cimaRiskPolicies = pgTable(
 /**
  * [99] One risk in a legal entity's risk register (spec F05; R2 §7.2.2): inherent and residual likelihood and impact
  * (1–5, null: not assessed, a gap), rationale, controls, treatment, accountable owner (from People), review date, and
- * the approval of its assessment by a person other than the one who assessed it. A change to the assessment clears the
- * approval. Kept, never deleted; later features pin to it by (id, entity_id, workspace_id).
+ * the approval of its assessment by a person other than those who changed it (`cima_risk_assessors`). A change to the
+ * assessment, its owner or its review date clears the approval. Kept, never deleted; later features pin to it by
+ * (id, entity_id, workspace_id).
  */
 export const cimaRisks = pgTable(
   'cima_risks',
@@ -2823,6 +2826,8 @@ export const cimaRisks = pgTable(
     approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     approvedByName: text('approved_by_name'),
     approvedAt: timestamp('approved_at', {withTimezone: true}),
+    /** The review date the last approval covered: once it has passed, the review is overdue until someone approves again. */
+    approvedReviewOn: date('approved_review_on', {mode: 'string'}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -2841,6 +2846,28 @@ export const cimaRisks = pgTable(
     check('cima_risks_approval_complete', sql`(${t.approvedAt} is null) = (${t.approvedByName} is null)`),
     index('cima_risks_entity_idx').on(t.entityId),
     index('cima_risks_owner_idx').on(t.ownerId),
+  ],
+);
+
+/**
+ * [99] A person who changed a risk's assessment, its owner or its review date since its last approval: none of them may
+ * approve it (four eyes). One row per person; the rows are cleared when someone else approves the risk.
+ */
+export const cimaRiskAssessors = pgTable(
+  'cima_risk_assessors',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    riskId: uuid('risk_id').notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, {onDelete: 'cascade'}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_risk_assessors_risk_fk', columns: [t.riskId, t.entityId, t.workspaceId], foreignColumns: [cimaRisks.id, cimaRisks.entityId, cimaRisks.workspaceId]}).onDelete('cascade'),
+    unique('cima_risk_assessors_risk_user_unique').on(t.riskId, t.userId),
   ],
 );
 
@@ -2875,8 +2902,9 @@ export const cimaDueDiligenceChecks = pgTable(
 
 /**
  * [99] A documented exception to the due diligence review of an arrangement (spec F05): why, until when, who asked and
- * the other person who approved it. It covers the gap only while approved and unexpired, and never erases it: once
- * expired the gap is open again. Kept, never deleted.
+ * the other person who approved it. It covers only the gaps open when it was approved (`cima_exception_gaps`), only
+ * while approved and unexpired, and never erases them: once expired the gap is open again. It ends when the review is
+ * marked done. Kept, never deleted.
  */
 export const cimaDueDiligenceExceptions = pgTable(
   'cima_due_diligence_exceptions',
@@ -2893,6 +2921,8 @@ export const cimaDueDiligenceExceptions = pgTable(
     approvedByUserId: uuid('approved_by_user_id').references(() => users.id, {onDelete: 'set null'}),
     approvedByName: text('approved_by_name'),
     approvedAt: timestamp('approved_at', {withTimezone: true}),
+    /** When the review was marked done: the exception covers nothing from then on. */
+    endedAt: timestamp('ended_at', {withTimezone: true}),
     createdAt: createdAt(),
   },
   (t) => [
@@ -2901,5 +2931,22 @@ export const cimaDueDiligenceExceptions = pgTable(
     check('cima_due_diligence_exceptions_reason_not_blank', sql`btrim(${t.reason}) <> ''`),
     check('cima_due_diligence_exceptions_approval_complete', sql`(${t.approvedAt} is null) = (${t.approvedByName} is null)`),
     index('cima_due_diligence_exceptions_arrangement_idx').on(t.arrangementId),
+  ],
+);
+
+/** [99] A gap an exception was approved to cover, one row each, written when it is approved. A gap opened later is not covered. */
+export const cimaExceptionGaps = pgTable(
+  'cima_exception_gaps',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    exceptionId: uuid('exception_id').notNull(),
+    gap: text('gap').$type<ArrangementGap>().notNull(),
+  },
+  (t) => [
+    foreignKey({name: 'cima_exception_gaps_exception_fk', columns: [t.exceptionId, t.entityId, t.workspaceId], foreignColumns: [cimaDueDiligenceExceptions.id, cimaDueDiligenceExceptions.entityId, cimaDueDiligenceExceptions.workspaceId]}).onDelete('cascade'),
+    unique('cima_exception_gaps_exception_gap_unique').on(t.exceptionId, t.gap),
+    check('cima_exception_gaps_gap_allowed', oneOf(t.gap, EXCEPTION_COVERED_GAPS)),
   ],
 );

@@ -2531,17 +2531,23 @@ export const DUE_DILIGENCE_RESULTS = Object.values(DUE_DILIGENCE_RESULT);
 export type DueDiligenceResult = (typeof DUE_DILIGENCE_RESULTS)[number];
 /** Results that need a note saying why. */
 export const DUE_DILIGENCE_RESULTS_WITH_NOTE: readonly DueDiligenceResult[] = [DUE_DILIGENCE_RESULT.concern, DUE_DILIGENCE_RESULT.notApplicable];
-/** An exception to the review: requested, approved by another person, or past its expiry (the gap is open again). */
-export const EXCEPTION_STATUS = {pending: 'pending', inForce: 'in_force', expired: 'expired'} as const;
+/**
+ * An exception to the review: requested, approved by another person, past its expiry day in the entity's time zone (the
+ * gap is open again), or ended once the review it stood in for is marked done.
+ */
+export const EXCEPTION_STATUS = {pending: 'pending', inForce: 'in_force', expired: 'expired', ended: 'ended'} as const;
 export const EXCEPTION_STATUSES = Object.values(EXCEPTION_STATUS);
 export type ExceptionStatus = (typeof EXCEPTION_STATUSES)[number];
 /** The furthest an exception may run: it covers a gap for a while, never for good. */
 export const EXCEPTION_MAX_MONTHS = 12;
-/** The arrangement gaps an exception in force covers. They stay listed: an exception never erases a gap. */
+/**
+ * The arrangement gaps an exception may cover. It covers only those open when it was approved (kept with it), and they
+ * stay listed: an exception never erases a gap.
+ */
 export const EXCEPTION_COVERED_GAPS: readonly ArrangementGap[] = [ARRANGEMENT_GAP.dueDiligenceMissing, ARRANGEMENT_GAP.dueDiligenceOverdue];
 /** The history note when a changed assessment withdraws a risk's approval (from the approver's id to none). */
 export const RISK_APPROVAL_NOTE = 'approval';
-/** The history notes of an exception: its expiry when asked for, its status when approved (from/to). */
+/** The history notes of an exception: its expiry when asked for, its status when approved or ended (from/to). */
 export const DUE_DILIGENCE_NOTE = {expiresOn: 'expiresOn', exceptionStatus: 'exceptionStatus'} as const;
 /** The fields of an area the history names: `security.result` from/to, `security.notes` by name only. */
 export const DUE_DILIGENCE_AREA_FIELD = {result: 'result', checkedOn: 'checkedOn', notes: 'notes'} as const;

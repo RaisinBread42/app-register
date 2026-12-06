@@ -69,6 +69,7 @@ export const EXCEPTION_STATUS_LABEL: Record<ExceptionStatus, string> = {
   [EXCEPTION_STATUS.pending]: 'Waiting for approval',
   [EXCEPTION_STATUS.inForce]: 'Approved',
   [EXCEPTION_STATUS.expired]: 'Expired: the gap is open again',
+  [EXCEPTION_STATUS.ended]: 'Ended: the review was done',
 };
 
 /** The history's field names for due diligence (`security.result`, `expiresOn`), in words. */

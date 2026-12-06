@@ -14,7 +14,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {CIMA_TAB, REVIEW_MONTHS_MAX, REVIEW_MONTHS_MIN, RISK_GAP, RISK_SCORE_MAX, type RiskTreatment} from '@/lib/constants';
+import {CIMA_TAB, REVIEW_MONTHS_MAX, REVIEW_MONTHS_MIN, RISK_SCORE_MAX, type RiskTreatment} from '@/lib/constants';
 import type {LegalEntity, PersonRef, Risk, RiskInput, RiskPolicyInput, RiskRegister} from '@/lib/ui/api-client';
 import {CIMA_TAB_EMPTY} from '@/lib/ui/cima';
 import {UNKNOWN, gapCountText} from '@/lib/ui/cima-providers';
@@ -79,7 +79,7 @@ export function RisksView({entity, register, mayRecord, mayApprove, mayManage, u
     savePolicy.clearError();
     setPolicyValues(policyForm);
   };
-  const mayApproveRisk = (risk: Risk) => mayApprove && !risk.approvedAt && risk.assessedByUserId !== userId && risk.gaps.every((gap) => gap === RISK_GAP.notApproved);
+  const mayApproveRisk = (risk: Risk) => mayApprove && !risk.approvedAt && risk.isReadyForApproval && userId !== null && !risk.assessorUserIds.includes(userId);
 
   return (
     <VStack gap={6}>
@@ -261,7 +261,7 @@ function PolicyFields({values, onChange}: {values: RiskPolicyInput; onChange: (v
     <>
       <NumberInput
         label="Approved risk tolerance"
-        description={`A residual score above this escalates (1 to ${RISK_SCORE_MAX}).`}
+        description={`A residual score above this escalates (1 to ${RISK_SCORE_MAX}). A new value needs the date and reference of the decision that approved it.`}
         value={values.tolerance ?? undefined}
         onChange={(value) => set('tolerance')(whole(value))}
         min={1}

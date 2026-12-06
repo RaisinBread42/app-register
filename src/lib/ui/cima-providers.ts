@@ -121,7 +121,7 @@ export const EMPTY_ARRANGEMENT: ArrangementInput = {
   contractUrl: null,
   exitEvidence: null,
   dataReturnEvidence: null,
-  status: ARRANGEMENT_STATUS.active,
+  status: ARRANGEMENT_STATUS.proposed,
 };
 
 /** The form's values for an arrangement as it is now. A terminated one sends no status: it stays terminated. */

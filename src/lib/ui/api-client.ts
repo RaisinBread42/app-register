@@ -927,6 +927,8 @@ export type DueDiligenceException = {
   requestedAt: string;
   approvedByName: string | null;
   approvedAt: string | null;
+  /** The gaps open when it was approved: the only ones it covers. */
+  coveredGaps: ArrangementGap[];
 };
 /** [99] A risk in the register, as `CimaRisk` in the OpenAPI spec; null ratings are unknown, a gap. */
 export type RiskInput = {
@@ -947,6 +949,9 @@ export type Risk = Omit<RiskInput, 'ownerId'> & {
   residualScore: number | null;
   owner: PersonRef | null;
   assessedByUserId: string | null;
+  /** Everyone who changed it since its last approval: none of them may approve it. */
+  assessorUserIds: string[];
+  isReadyForApproval: boolean;
   approvedByName: string | null;
   approvedAt: string | null;
   isEscalated: boolean | null;

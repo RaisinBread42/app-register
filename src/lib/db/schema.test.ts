@@ -70,6 +70,7 @@ const ALL_TABLES = [
   'cima_arrangements',
   'cima_due_diligence_checks',
   'cima_due_diligence_exceptions',
+  'cima_exception_gaps',
   'cima_incident_affected',
   'cima_incident_chronology',
   'cima_incident_corrections',
@@ -77,6 +78,7 @@ const ALL_TABLES = [
   'cima_incidents',
   'cima_provider_apps',
   'cima_providers',
+  'cima_risk_assessors',
   'cima_risk_policies',
   'cima_risks',
   'contract_decisions',
@@ -186,7 +188,7 @@ const TABLES_0045 = ['cima_arrangement_locations', 'cima_arrangements', 'cima_pr
 /** [95] The CIMA evidence vault and findings. */
 const TABLES_0046 = ['evidence_assets', 'evidence_controls', 'evidence_download_links', 'evidence_items', 'evidence_measures', 'evidence_retention', 'evidence_versions', 'finding_controls', 'finding_retests', 'findings'];
 /** [99] The CIMA risk register and due diligence. */
-const TABLES_0047 = ['cima_due_diligence_checks', 'cima_due_diligence_exceptions', 'cima_risk_policies', 'cima_risks'];
+const TABLES_0047 = ['cima_due_diligence_checks', 'cima_due_diligence_exceptions', 'cima_exception_gaps', 'cima_risk_assessors', 'cima_risk_policies', 'cima_risks'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
 
@@ -957,6 +959,14 @@ describe('database schema', () => {
     // A check pinned to another entity's arrangement, or a rating outside 1 to 5, is refused by the database.
     await expect(t.client.query(`insert into cima_due_diligence_checks (id, workspace_id, entity_id, arrangement_id, area, result, checked_on) values ($1, $2, $3, $4, 'exit', 'satisfactory', '2026-11-02')`, [newId(), workspaceId, newId(), arrangementId])).rejects.toThrow();
     await expect(t.client.query(`insert into cima_risks (id, workspace_id, entity_id, title, inherent_likelihood) values ($1, $2, $3, 'Odd', 6)`, [newId(), workspaceId, entityId])).rejects.toThrow();
+    // An exception covers only the due diligence gaps, recorded one row each.
+    const exceptionId = newId();
+    await t.client.query(
+      `insert into cima_due_diligence_exceptions (id, workspace_id, entity_id, arrangement_id, reason, expires_on, requested_by_name, requested_at) values ($1, $2, $3, $4, 'Audit report due', '2027-01-31', 'Morgan Admin', now())`,
+      [exceptionId, workspaceId, entityId, arrangementId],
+    );
+    await t.client.query(`insert into cima_exception_gaps (id, workspace_id, entity_id, exception_id, gap) values ($1, $2, $3, $4, 'due_diligence_missing')`, [newId(), workspaceId, entityId, exceptionId]);
+    await expect(t.client.query(`insert into cima_exception_gaps (id, workspace_id, entity_id, exception_id, gap) values ($1, $2, $3, $4, 'contract_missing')`, [newId(), workspaceId, entityId, exceptionId])).rejects.toThrow();
     await t.client.query(`insert into audit_events (id, workspace_id, occurred_at, actor, action, subject_kind, subject_id) values ($1, $2, now(), 'System', 'cima.risk_added', 'cima_risk', $3)`, [newId(), workspaceId, entityId]);
     await rollBackThrough(t, ROLLBACK_0047);
     expect((await tables()).filter((name) => TABLES_0047.includes(name))).toEqual([]);

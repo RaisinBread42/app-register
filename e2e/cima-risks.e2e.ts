@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test, type Locator, type Page} from '@playwright/test';
+import {DEFAULT_ENTITY_TIME_ZONE} from '../src/lib/constants';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
 /**
@@ -23,6 +24,9 @@ async function openRisksTab(page: Page): Promise<void> {
   await page.getByRole('navigation').filter({has: page.getByRole('link', {name: 'Controls', exact: true})}).getByRole('link', {name: 'Risks', exact: true}).click();
   await expect(page).toHaveURL(/\/risks$/);
 }
+
+/** Today in the entity's time zone, the default one (YYYY-MM-DD): its dates are its own days. */
+const entityToday = () => new Intl.DateTimeFormat('en-CA', {timeZone: DEFAULT_ENTITY_TIME_ZONE}).format(new Date());
 
 /** Types into an Astryx date field, as a person does. */
 async function typeInto(page: Page, field: Locator, value: string): Promise<void> {
@@ -50,7 +54,7 @@ test('an Admin records the approved tolerance, adds a risk scored 4 × 5 = 20 th
   await page.getByRole('button', {name: 'Record tolerance'}).click();
   let dialog = page.getByRole('dialog');
   await dialog.getByLabel('Approved risk tolerance', {exact: true}).fill('12');
-  await typeInto(page, dialog.getByRole('combobox', {name: /^Approved on\b/}), new Date().toISOString().slice(0, 10));
+  await typeInto(page, dialog.getByRole('combobox', {name: /^Approved on\b/}), entityToday());
   await dialog.getByRole('textbox', {name: 'Approval reference'}).fill('Board minute 2026-11');
   await dialog.getByRole('button', {name: 'Save policy'}).click();
   await expect(dialog).toBeHidden();

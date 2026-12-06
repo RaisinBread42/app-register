@@ -521,7 +521,9 @@ const riskViewProperties: Record<string, Schema> = {
   treatment: {type: ['string', 'null'], enum: [...RISK_TREATMENTS, null]},
   owner: {oneOf: [personRef, {type: 'null'}], description: 'From People, by name only'},
   reviewOn: nullable('string', {format: 'date'}),
-  assessedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Who last changed the assessment, when a person did: they cannot approve it'},
+  assessedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Who last changed the assessment, when a person did'},
+  assessorUserIds: {type: 'array', items: {type: 'string', format: 'uuid'}, description: 'Everyone who changed the assessment, its owner or its review date since its last approval: none of them may approve it'},
+  isReadyForApproval: {type: 'boolean', description: 'Everything an approval needs is recorded: both scores, a treatment, an owner and a review date not passed'},
   approvedByName: nullable('string'),
   approvedAt: nullable('string', {format: 'date-time'}),
   isEscalated: {type: ['boolean', 'null'], description: 'The residual score is above the approved tolerance; null when either is unknown'},
@@ -551,7 +553,11 @@ const arrangementInput = {
   subcontractors: providerNote,
   startOn: nullable('string', {format: 'date'}),
   endOn: {...nullable('string', {format: 'date'}), description: 'On or after the start date'},
-  status: {type: ['string', 'null'], enum: [...ARRANGEMENT_OPEN_STATUSES, null], description: 'Active when left out; terminating has its own route'},
+  status: {
+    type: ['string', 'null'],
+    enum: [...ARRANGEMENT_OPEN_STATUSES, null],
+    description: '[99] Proposed when left out. Active only once due diligence is reviewed and current, or an approved exception is in force (400 otherwise); one not material needs neither. Terminating has its own route',
+  },
   dueDiligenceStatus: {type: ['string', 'null'], enum: [...DUE_DILIGENCE_STATUSES, null], description: '[99] Written only by the due diligence checklist and its review: sending a different value is a 400'},
   dueDiligenceOn: {...nullable('string', {format: 'date'}), description: '[99] Written only by the due diligence review: sending a different value is a 400'},
   nextReviewOn: {...nullable('string', {format: 'date'}), description: "[99] Written only by the due diligence review, from the entity's reassessment policy: sending a different value is a 400"},
@@ -967,7 +973,7 @@ const schemas = {
     exitEvidence: nullable('string'),
     dataReturnEvidence: nullable('string'),
     gaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: 'What the arrangement is missing; each is shown as a gap'},
-    exceptedGaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: '[99] The gaps an approved, unexpired exception covers. They stay in gaps: an exception never erases a gap'},
+    exceptedGaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: '[99] The gaps an exception in force was approved to cover. They stay in gaps: an exception never erases a gap'},
     dueDiligenceChecks: {
       type: 'array',
       description: '[99] What due diligence found, one entry per area recorded; an area not listed is unknown',
@@ -980,12 +986,13 @@ const schemas = {
         id,
         reason: text,
         expiresOn: day,
-        status: {type: 'string', enum: [...EXCEPTION_STATUSES], description: 'Expired: it covers nothing, the gap is open again'},
+        status: {type: 'string', enum: [...EXCEPTION_STATUSES], description: 'In force through its expiry day in the entity\'s time zone. Expired or ended (the review was marked done): it covers nothing, the gap is open again'},
         requestedByUserId: nullable('string', {format: 'uuid'}),
         requestedByName: text,
         requestedAt: timestamp,
         approvedByName: nullable('string'),
         approvedAt: nullable('string', {format: 'date-time'}),
+        coveredGaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: 'The gaps open when it was approved: the only ones it covers'},
       }),
     },
     createdAt: timestamp,
@@ -3194,7 +3201,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/providers/{providerId}/arrangements': {
       post: {
-        summary: '[97] Record an outsourcing arrangement with the provider; an audit event. Materiality left out is unknown, a gap',
+        summary: '[97] Record an outsourcing arrangement with the provider; an audit event. Materiality left out is unknown, a gap. [99] It starts proposed: active only when not material',
         parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput, ['service'])}}},
         responses: {201: json(strict({arrangement: ref('CimaArrangement')}), 'Recorded'), ...entityErrors},
@@ -3202,7 +3209,8 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}': {
       patch: {
-        summary: '[97] Change an arrangement; only the fields sent change. An audit event naming the fields, never their values. A terminated arrangement stays terminated',
+        summary:
+          '[97] Change an arrangement; only the fields sent change. An audit event naming the fields, never their values. A terminated arrangement stays terminated. [99] Becoming active needs due diligence done or an exception in force (400); a criticality raised to high or critical brings the next review forward',
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput)}}},
         responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Changed'), ...entityErrors},
@@ -3221,22 +3229,25 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': {
       post: {
-        summary: "[99] Mark the due diligence reviewed: a person signed in themselves who may approve (compliance owner, independent reviewer or tenant admin; never an API key or an AI agent). Refused while any area is not recorded, or when reviewed already. The next review follows the entity's policy",
+        summary:
+          "[99] Mark the due diligence reviewed: a person signed in themselves who may approve (compliance owner, independent reviewer or tenant admin; never an API key or an AI agent). Refused while any area is not recorded, or when reviewed already. The next review follows the entity's policy; an exception pending or in force ends",
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
         responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Reviewed'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': {
       post: {
-        summary: '[99] Ask for an exception to the due diligence review, with a reason and an expiry: a person signed in themselves. It covers nothing until another person approves it, and never erases the gap',
+        summary:
+          '[99] Ask for an exception to the due diligence review, with a reason and an expiry: a person signed in themselves. Refused with no due diligence gap to cover. It covers nothing until another person approves it, and never erases the gap',
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
-        requestBody: {required: true, content: {'application/json': {schema: input({reason: {type: 'string', minLength: 1, maxLength: PROVIDER_TEXT_MAX_LENGTH}, expiresOn: {...day, description: 'After today, at most 12 months ahead'}}, ['reason', 'expiresOn'])}}},
+        requestBody: {required: true, content: {'application/json': {schema: input({reason: {type: 'string', minLength: 1, maxLength: PROVIDER_TEXT_MAX_LENGTH}, expiresOn: {...day, description: "After today, at most 12 months ahead, in the entity's time zone"}}, ['reason', 'expiresOn'])}}},
         responses: {201: json(strict({arrangement: ref('CimaArrangement')}), 'Asked'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': {
       post: {
-        summary: '[99] Approve an exception: a person signed in themselves who may approve and did not ask for it (403 for the requester, an API key or an AI agent). A repeat, or an expired exception, is a 400',
+        summary:
+          '[99] Approve an exception: a person signed in themselves who may approve and did not ask for it (403 for the requester, an API key or an AI agent). It covers the gaps open now, never one opened later. A repeat, an expired or ended exception, or nothing to cover is a 400',
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), pathId('exceptionId', 'Exception id'), idempotencyKey],
         responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Approved'), ...entityErrors},
       },
@@ -3248,7 +3259,7 @@ export const openApiSpec = {
         responses: {200: json(strict({risks: {type: 'array', items: ref('CimaRisk')}, policy: ref('CimaRiskPolicy')}), 'Risk register'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
       post: {
-        summary: '[99] Record a risk (compliance owner, contributor or tenant admin); an audit event. Ratings left out are unknown, a gap',
+        summary: '[99] Record a risk (compliance owner, contributor or tenant admin); an audit event. Ratings left out are unknown, a gap. An API key records a title only (403 for any other field)',
         parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(riskInput, ['title'])}}},
         responses: {201: json(strict({risk: ref('CimaRiskDetail')}), 'Recorded'), ...entityErrors},
@@ -3261,7 +3272,8 @@ export const openApiSpec = {
         responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Risk'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
       },
       patch: {
-        summary: '[99] Change a risk; only the fields sent change, each in the history. Changing the assessment clears its approval',
+        summary:
+          '[99] Change a risk; only the fields sent change, each in the history. Changing the assessment, its owner or its review date is for a person signed in themselves (403 for an API key) and clears its approval',
         parameters: [pathId('id', 'Legal entity id'), pathId('riskId', 'Risk id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(riskInput)}}},
         responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Changed'), ...entityErrors},
@@ -3269,14 +3281,16 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/risks/{riskId}/approve': {
       post: {
-        summary: "[99] Approve a risk's complete assessment: a person signed in themselves who may approve and did not assess it (never an API key or an AI agent). A repeat is a 400",
+        summary:
+          "[99] Approve a risk's complete assessment: a person signed in themselves who may approve and changed none of it since its last approval (403 otherwise; never an API key or an AI agent). A repeat is a 400",
         parameters: [pathId('id', 'Legal entity id'), pathId('riskId', 'Risk id'), idempotencyKey],
         responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Approved'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/risk-policy': {
       patch: {
-        summary: '[99] Record the tolerance the governing body approved (with when and the decision) and the reassessment policy: the compliance owner or a tenant admin, signed in themselves. Only the fields sent change, each in the history',
+        summary:
+          '[99] Record the tolerance the governing body approved (with when and the decision) and the reassessment policy: the compliance owner or a tenant admin, signed in themselves. A new tolerance needs a new approval date and reference in the same request (400). Only the fields sent change, each in the history from and to',
         parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(riskPolicyProperties)}}},
         responses: {200: json(strict({policy: ref('CimaRiskPolicy')}), 'Recorded'), ...entityErrors},

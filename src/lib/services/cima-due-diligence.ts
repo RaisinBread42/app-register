@@ -1,4 +1,4 @@
-import {and, eq} from 'drizzle-orm';
+import {and, eq, inArray} from 'drizzle-orm';
 import {
   ARRANGEMENT_STATUS,
   AUDIT_ACTION,
@@ -8,6 +8,7 @@ import {
   DUE_DILIGENCE_NOTE,
   DUE_DILIGENCE_RESULTS,
   DUE_DILIGENCE_RESULTS_WITH_NOTE,
+  DUE_DILIGENCE_REVIEW_FIELDS,
   DUE_DILIGENCE_STATUS,
   ENTITY_ACTION,
   EXCEPTION_MAX_MONTHS,
@@ -17,16 +18,16 @@ import {
   type AuditAction,
   type DueDiligenceArea,
   type DueDiligenceResult,
+  type ExceptionStatus,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
-import {auditEvents, cimaArrangements, cimaDueDiligenceChecks, cimaDueDiligenceExceptions} from '@/lib/db/schema';
-import {isIsoDateOnly, todayIso} from '@/lib/notice-alerts';
+import {auditEvents, cimaArrangements, cimaDueDiligenceChecks, cimaDueDiligenceExceptions, cimaExceptionGaps} from '@/lib/db/schema';
 import {actorColumns, type Actor} from './actor';
-import {assertMayRecord, exceptionStatus, getArrangement, type ArrangementView} from './cima-providers';
-import {reviewMonthsFor, riskPolicyOf} from './cima-risks';
+import {dueDiligenceGaps, exceptionStatus, getArrangement, recordedAreaCount, type ArrangementView} from './cima-providers';
+import {addMonthsIso, reviewMonthsFor, riskPolicyOf} from './cima-risks';
 import {ForbiddenError, NotFoundError, ValidationError} from './errors';
-import type {EntityCaller} from './legal-entities';
+import {assertMayRecord, entityToday, type EntityCaller} from './legal-entities';
 import {atMost, optionalDate, optionalText} from './validation';
 
 /**
@@ -35,11 +36,15 @@ import {atMost, optionalDate, optionalText} from './validation';
  * written here only, so there is one source of truth: recording an area puts it in progress (a reviewed one too, as the
  * facts changed); marking it reviewed needs every area recorded (T05), a person signed in who may approve, and sets the
  * next review from the entity's reassessment policy (AC4). An exception to the review needs a reason, an expiry and a
- * person other than the one who asked to approve it; it never erases the gap, and once expired the gap is open again.
+ * person other than the one who asked to approve it; it covers only the gaps open when approved, never erases them, and
+ * once expired, or once the review is marked done, it covers nothing. Dates are the entity's days, in its time zone.
  */
 
 const EXCEPTION_NOT_FOUND = 'Exception not found';
 const CLOSED = 'This arrangement is terminated: its due diligence can no longer be changed';
+const NO_GAP_TO_COVER = 'This due diligence has no gap for an exception to cover: it is reviewed and not yet due, or the arrangement is not material';
+/** The exceptions that still count: one at a time, and the review ends them. */
+const OPEN_EXCEPTION_STATUSES: readonly ExceptionStatus[] = [EXCEPTION_STATUS.pending, EXCEPTION_STATUS.inForce];
 
 async function recordEvent(
   tx: AppDatabase,
@@ -75,18 +80,6 @@ function signedIn(actor: Actor, what: string): string {
     throw new ForbiddenError(`Only a person signed in to App Register can ${what}, not an API key`);
   }
   return actor.userId;
-}
-
-/** `iso` (YYYY-MM-DD) plus whole months, kept to the last day of a shorter month (31 Jan + 1 month is 28 or 29 Feb). */
-export function addMonthsIso(iso: string, months: number): string {
-  if (!isIsoDateOnly(iso)) {
-    throw new Error(`Invalid date: ${iso}`);
-  }
-  const [year, month, day] = iso.split('-').map(Number);
-  const first = new Date(Date.UTC(year, month - 1 + months, 1));
-  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  first.setUTCDate(Math.min(day, lastDay));
-  return first.toISOString().slice(0, 10);
 }
 
 /** The arrangement as stored, locked for the change; a terminated one is closed (400). */
@@ -129,11 +122,12 @@ export async function recordDueDiligenceCheck(
   if (DUE_DILIGENCE_RESULTS_WITH_NOTE.includes(result) && notes === null) {
     throw new ValidationError('A concern or a not-applicable area needs a note saying why');
   }
-  const checkedOn = optionalDate(input.checkedOn, 'checked date') ?? todayIso();
-  if (checkedOn > todayIso()) {
+  const arrangement = await getArrangement(db, workspaceId, arrangementId, entityId);
+  const today = await entityToday(db, workspaceId, entityId, now);
+  const checkedOn = optionalDate(input.checkedOn, 'checked date') ?? today;
+  if (checkedOn > today) {
     throw new ValidationError('The checked date cannot be in the future');
   }
-  const arrangement = await getArrangement(db, workspaceId, arrangementId, entityId);
   await db.transaction(async (tx) => {
     await assertMayRecord(tx, workspaceId, entityId, caller);
     const row = await openArrangement(tx, arrangement.id);
@@ -167,7 +161,8 @@ export async function recordDueDiligenceCheck(
 /**
  * T05: a compliance owner, an independent reviewer or a tenant admin, signed in themselves, marks the due diligence
  * reviewed. Refused (400) while any area is not recorded, and when it is reviewed already. Sets the review date to today
- * and the next review from the entity's policy: shorter for a high-risk provider when the policy says so (AC4).
+ * and the next review from the entity's policy: shorter for a high-risk provider when the policy says so (AC4). The
+ * review done, any exception pending or in force ends: it stood in for this review, never for a later one.
  */
 export async function reviewDueDiligence(db: AppDatabase, workspaceId: string, entityId: string, arrangementId: string, actor: Actor, caller: EntityCaller, now = new Date()): Promise<ArrangementView> {
   signedIn(actor, 'mark due diligence reviewed');
@@ -183,23 +178,43 @@ export async function reviewDueDiligence(db: AppDatabase, workspaceId: string, e
     if (missing.length > 0) {
       throw new ValidationError(`Due diligence cannot be marked reviewed before every area is recorded. Not recorded: ${missing.join(', ')}`);
     }
-    const today = todayIso();
+    const today = await entityToday(tx, workspaceId, entityId, now);
     const policy = await riskPolicyOf(tx, workspaceId, entityId);
     const after = {dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete, dueDiligenceOn: today, nextReviewOn: addMonthsIso(today, reviewMonthsFor(policy, row.criticality))};
     await tx.update(cimaArrangements).set({...after, updatedAt: now}).where(eq(cimaArrangements.id, row.id));
-    for (const field of ['dueDiligenceStatus', 'dueDiligenceOn', 'nextReviewOn'] as const) {
+    for (const field of DUE_DILIGENCE_REVIEW_FIELDS) {
       if (row[field] !== after[field]) {
         await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.dueDiligenceReviewed, arrangementId: row.id, note: field, fromValue: row[field], toValue: after[field]}, actor, now);
       }
     }
+    await endExceptions(tx, workspaceId, row.id, today, actor, now);
   });
   return getArrangement(db, workspaceId, arrangement.id, entityId);
 }
 
+/** [99] The exceptions pending or in force end with the review they stood in for; each change is in the history. */
+async function endExceptions(tx: AppDatabase, workspaceId: string, arrangementId: string, today: string, actor: Actor, now: Date): Promise<void> {
+  const exceptions = await tx.select().from(cimaDueDiligenceExceptions).where(eq(cimaDueDiligenceExceptions.arrangementId, arrangementId));
+  const open = exceptions.filter((exception) => OPEN_EXCEPTION_STATUSES.includes(exceptionStatus(exception, today)));
+  if (open.length === 0) {
+    return;
+  }
+  await tx.update(cimaDueDiligenceExceptions).set({endedAt: now}).where(inArray(cimaDueDiligenceExceptions.id, open.map((exception) => exception.id)));
+  for (const exception of open) {
+    const event = {action: AUDIT_ACTION.dueDiligenceReviewed, arrangementId, note: DUE_DILIGENCE_NOTE.exceptionStatus, fromValue: exceptionStatus(exception, today), toValue: EXCEPTION_STATUS.ended};
+    await recordEvent(tx, workspaceId, event, actor, now);
+  }
+}
+
+/** The arrangement's due diligence gaps now: the ones an exception may cover. */
+async function gapsToCover(tx: AppDatabase, row: typeof cimaArrangements.$inferSelect, today: string) {
+  return dueDiligenceGaps(row, await recordedAreaCount(tx, row.id), today);
+}
+
 /**
  * AC3: a person signed in themselves asks for an exception to the review: why, and until when (after today, at most
- * EXCEPTION_MAX_MONTHS ahead). Refused when the due diligence is reviewed and not due, and while another exception is
- * pending or in force. It covers nothing until another person approves it.
+ * EXCEPTION_MAX_MONTHS ahead, the entity's days). Refused when the due diligence has no gap to cover, and while another
+ * exception is pending or in force. It covers nothing until another person approves it.
  */
 export async function requestDueDiligenceException(
   db: AppDatabase,
@@ -218,23 +233,22 @@ export async function requestDueDiligenceException(
   }
   const reason = atMost(reasonText, PROVIDER_TEXT_MAX_LENGTH, 'reason');
   const expiresOn = optionalDate(input.expiresOn, 'expiry date');
-  const today = todayIso();
   if (expiresOn === null) {
     throw new ValidationError('An exception needs an expiry date');
   }
+  const arrangement = await getArrangement(db, workspaceId, arrangementId, entityId);
+  const today = await entityToday(db, workspaceId, entityId, now);
   if (expiresOn <= today || expiresOn > addMonthsIso(today, EXCEPTION_MAX_MONTHS)) {
     throw new ValidationError(`The expiry date must be after today and at most ${EXCEPTION_MAX_MONTHS} months ahead`);
   }
-  const arrangement = await getArrangement(db, workspaceId, arrangementId, entityId);
   await db.transaction(async (tx) => {
     await assertMayRecord(tx, workspaceId, entityId, caller);
     const row = await openArrangement(tx, arrangement.id);
-    const isReviewedAndCurrent = row.dueDiligenceStatus === DUE_DILIGENCE_STATUS.complete && (row.nextReviewOn === null || row.nextReviewOn >= today);
-    if (isReviewedAndCurrent) {
-      throw new ValidationError('This due diligence is reviewed and not yet due: it needs no exception');
+    if ((await gapsToCover(tx, row, today)).length === 0) {
+      throw new ValidationError(NO_GAP_TO_COVER);
     }
     const exceptions = await tx.select().from(cimaDueDiligenceExceptions).where(eq(cimaDueDiligenceExceptions.arrangementId, row.id));
-    if (exceptions.some((exception) => exceptionStatus(exception, today) !== EXCEPTION_STATUS.expired)) {
+    if (exceptions.some((exception) => OPEN_EXCEPTION_STATUSES.includes(exceptionStatus(exception, today)))) {
       throw new ValidationError('An exception for this arrangement is already pending or in force');
     }
     const id = newId();
@@ -246,7 +260,8 @@ export async function requestDueDiligenceException(
 
 /**
  * AC3: a compliance owner, an independent reviewer or a tenant admin, signed in themselves and not the person who asked,
- * approves an exception (403 for the requester). Refused (400) once approved, once expired, or on a terminated arrangement.
+ * approves an exception (403 for the requester). It covers the due diligence gaps open now, kept with it: a gap opened
+ * later is not covered. Refused (400) once approved, expired or ended, with no gap to cover, or on a terminated arrangement.
  */
 export async function approveDueDiligenceException(
   db: AppDatabase,
@@ -279,10 +294,20 @@ export async function approveDueDiligenceException(
     if (exception.approvedAt) {
       throw new ValidationError('This exception is approved already');
     }
-    if (exceptionStatus(exception, todayIso()) === EXCEPTION_STATUS.expired) {
+    const today = await entityToday(tx, workspaceId, entityId, now);
+    const status = exceptionStatus(exception, today);
+    if (status === EXCEPTION_STATUS.ended) {
+      throw new ValidationError('This exception ended when the due diligence was marked reviewed: ask for a new one if a gap opens again');
+    }
+    if (status === EXCEPTION_STATUS.expired) {
       throw new ValidationError('This exception has expired: ask for a new one');
     }
+    const gaps = await gapsToCover(tx, row, today);
+    if (gaps.length === 0) {
+      throw new ValidationError(NO_GAP_TO_COVER);
+    }
     await tx.update(cimaDueDiligenceExceptions).set({approvedByUserId: approverId, approvedByName: actor.name, approvedAt: now}).where(eq(cimaDueDiligenceExceptions.id, exception.id));
+    await tx.insert(cimaExceptionGaps).values(gaps.map((gap) => ({id: newId(), workspaceId, entityId, exceptionId: exception.id, gap})));
     await recordEvent(tx, workspaceId, {action: AUDIT_ACTION.dueDiligenceExceptionApproved, arrangementId: row.id, note: DUE_DILIGENCE_NOTE.exceptionStatus, fromValue: EXCEPTION_STATUS.pending, toValue: EXCEPTION_STATUS.inForce}, actor, now);
   });
   return getArrangement(db, workspaceId, arrangement.id, entityId);
