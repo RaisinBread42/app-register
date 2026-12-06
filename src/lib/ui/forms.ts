@@ -186,3 +186,6 @@ export function formToHostingInput(values: HostingFormValues): HostingInput {
     ...(isDateTouched ? {endOfSupportOn: orNull(values.endOfSupportOn)} : {}),
   };
 }
+
+/** [123] The size of every field and button on the entry screens (sign-in, setup, create a workspace), as tall as in their Figma frames. */
+export const ENTRY_CONTROL_SIZE = 'lg';

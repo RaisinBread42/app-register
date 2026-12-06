@@ -53,10 +53,17 @@ Built from Figma 04 (30:2696 dark, 30:2833 light) and 05 (30:2970 dark, 30:3133 
 
 Built to Figma 32:4668 / 32:5231 (Sources), 30:3850 / 30:3964 (People) and 32:4785 / 32:5348 (Notifications) in [121].
 
-- **Frame:** on a Settings page, its sections open under Settings in the side nav, in three groups: Monitoring (Sources and syncing, Health scoring, Notifications), People & access (People, Users, API keys, AI agents) and Administration (Workspace, Data, Sharing). Only the sections the person may open show ([37]); the open one is marked (a person's own page marks People). The page title is the section's name, with one line on what it holds; the breadcrumb is "Settings / <section>". There are no tabs.
+- **Frame:** on a Settings page, its sections open under Settings in the side nav, in three groups: Monitoring (Sources and syncing, Health scoring, Notifications), People & access (People, Users, API keys, AI agents) and Administration (Workspace, Data, Sharing). Only the sections the person may open show ([37]); the open one is marked (a person's own page marks People; a page under Settings that does not exist marks none). The page title is the section's name, with one line on what it holds; the breadcrumb is "Settings / <section>". There are no tabs.
 - **People:** with leavers to hand over, the first leaver's "Open checklist" is the one primary and "+ Add person" is secondary; with none, "+ Add person" is the primary.
-- **Notifications:** the "Email is not connected yet" warning first, then Deadline reminders (Recipients, then Sending with its On/Off state) beside Weekly digest (its settings, then Digest sending), then one Delivery history card with two tabs, Reminder deliveries and Weekly digests. The one primary is the reminders' next step: "Run dry run" until a dry run was made, then "Turn sending on"; none once sending is on. Every save and every digest button is secondary.
+- **Notifications:** the "Email is not connected yet" warning first, then Deadline reminders (Recipients, then Sending with its On/Off state) beside Weekly digest (its settings, then Digest sending), then one Delivery history card with two tabs, Reminder deliveries and Weekly digests. The one primary is the reminders' next step: "Save recipients" while they have unsaved changes, else "Run dry run" until a dry run was made, then "Turn sending on"; none once sending is on. Every save and every digest button is secondary.
 - **Sources and syncing:** the layout of [88] (a failing source first with its fix, connected sources, sync on deploy, connect a source), with the public sources as one flat card ("Public sources", the counts, search and status filter above the table), the Figma "Source health" card.
+
+## Entry screens, in detail
+
+Built to their Figma frames in [123] (Setup 30:2438 / 30:2469, Create a workspace 30:3814 / 30:3832, Sign in 30:5476 / 30:5496, Page not found 30:5442 / 30:5459).
+
+- **Setup, Sign in, Create a workspace** (outside the shell): on the page background, centred, one 420 wide column: the brand tile and "App Register", then one card with the title, a one-line subtitle in supporting text, the form with large (36px) fields, and the one primary button across the card. Setup ends with its quiet "This page works once" note; Create a workspace with the "Back to the register" link. The Cognito sign-in and the no-workspace states use the same card.
+- **Page not found** (inside the shell): the page header "Page not found" with why, then one card with "Nothing here" and "Back to applications" as the one primary.
 
 ## Figma frames
 
