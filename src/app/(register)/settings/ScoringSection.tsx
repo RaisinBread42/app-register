@@ -2,6 +2,7 @@
 
 import {useState} from 'react';
 import {Button} from '@astryxdesign/core/Button';
+import {Divider} from '@astryxdesign/core/Divider';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
@@ -29,8 +30,8 @@ const column = (share: number) => proportional(share, {minWidth: 96});
 const v2Word = (row: Row) => (row.v2.score !== null ? String(row.v2.score) : row.v2.coverage.total > 0 ? NO_SCORE_TITLE : NOT_MONITORED);
 
 /**
- * Settings › Health scoring ([32]): which scoring the workspace shows, and the dry run
- * that scores every active application both ways, so the switch can be judged first.
+ * Settings › Health scoring ([32]): which scoring the workspace shows, and the impact preview (a dry run)
+ * that scores every active application both ways, so the switch can be judged before it is saved.
  */
 export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; saveKey: string}) {
   const [version, setVersion] = useState<ScoringVersion>(settings.version);
@@ -45,18 +46,8 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
       <PanelCard
         title="Scoring version"
         subtitle="v1 takes the same points off for each kind of finding. v2 weighs each finding for the application: its criticality, whether it runs in production, how close a deadline is, and how sure we are the finding applies.">
-        <VStack gap={3}>
-          <FormError error={save.error} />
-          <HStack gap={2} vAlign="end" wrap="wrap">
-            <Selector label="Scoring" options={VERSION_OPTIONS} value={version} onChange={(value) => setVersion((value as ScoringVersion | undefined) ?? settings.version)} width={360} />
-            <Button
-              label="Save"
-              variant="primary"
-              isDisabled={version === settings.version || (needsApproval && note.trim() === '')}
-              isLoading={save.isPending}
-              onClick={() => save.run(() => setScoringVersionAction(saveKey, version, note))}
-            />
-          </HStack>
+        <VStack gap={3} hAlign="start">
+          <Selector label="Scoring" options={VERSION_OPTIONS} value={version} onChange={(value) => setVersion((value as ScoringVersion | undefined) ?? settings.version)} width={360} />
           {needsApproval && (
             <TextInput label="Who approved v2, and when" value={note} onChange={(value) => setNote(value ?? '')} placeholder="e.g. Approved by the IT director on 2 Dec 2026" isRequired />
           )}
@@ -64,7 +55,8 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
         </VStack>
       </PanelCard>
 
-      <PanelCard title="Dry run: v1 against v2" subtitle={`${changed} of ${settings.comparison.length} active applications would change score; ${insufficient} would show "${NO_SCORE_TITLE}" under v2.`} isFlush>
+      {/* The impact comes before the save: the one primary sits under the table it changes. */}
+      <PanelCard title="Impact preview: v1 against v2" subtitle={`${changed} of ${settings.comparison.length} active applications would change score; ${insufficient} would show "${NO_SCORE_TITLE}" under v2.`} isFlush>
         <Table
           aria-label="Health score under v1 and v2"
           data={settings.comparison}
@@ -85,6 +77,22 @@ export function ScoringSection({settings, saveKey}: {settings: ScoringSettings; 
             },
           ]}
         />
+        <VStack gap={3} paddingInline={5} paddingBlockStart={3} paddingBlockEnd={5}>
+          <Divider />
+          <FormError error={save.error} />
+          <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
+            <Text size="sm" weight="medium">
+              Review the projected changes before saving a scoring version.
+            </Text>
+            <Button
+              label="Save scoring version"
+              variant="primary"
+              isDisabled={version === settings.version || (needsApproval && note.trim() === '')}
+              isLoading={save.isPending}
+              onClick={() => save.run(() => setScoringVersionAction(saveKey, version, note))}
+            />
+          </HStack>
+        </VStack>
       </PanelCard>
     </VStack>
   );

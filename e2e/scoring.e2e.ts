@@ -1,7 +1,7 @@
 import {expect, test, type APIRequestContext} from '@playwright/test';
 import {captureAtAllWidths, expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
 
-/** [32] Settings › Health scoring: the version in use, the dry run against v2, and switching (then back to v1 for the other suites). */
+/** [32] Settings › Health scoring: the version in use, the impact preview (dry run) against v2, and switching from the save under it (then back to v1 for the other suites). */
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
 const versionNow = async (request: APIRequestContext) => ((await (await request.get('/api/settings/scoring', {headers: API})).json()) as {version: string}).version;
@@ -18,7 +18,7 @@ test('the dry run lists every active application under v1 and v2 with coverage, 
   await expect(table.getByRole('row')).not.toHaveCount(1);
   await expect(table.getByRole('link', {name: 'Northwind Portal'})).toBeVisible();
   await expect(table.getByText(/\d+ of \d+ checked/).first()).toBeVisible();
-  await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
+  await expect(page.getByRole('button', {name: 'Save scoring version'})).toBeDisabled();
   await expect(page.getByText(/A stakeholder must approve v2/)).toBeVisible();
   await expectNoAxeViolations(page);
   await page.setViewportSize({width: 360, height: 780});
@@ -36,10 +36,10 @@ test('switching to v2 needs who approved it, rescores the applications and shows
       await page.getByRole('option', {name: label}).click({timeout: 2000});
     }).toPass({timeout: 15_000});
     if (note) {
-      await expect(page.getByRole('button', {name: 'Save'})).toBeDisabled();
+      await expect(page.getByRole('button', {name: 'Save scoring version'})).toBeDisabled();
       await page.getByRole('textbox', {name: /Who approved v2/}).fill(note);
     }
-    await page.getByRole('button', {name: 'Save'}).click();
+    await page.getByRole('button', {name: 'Save scoring version'}).click();
     await expect.poll(() => versionNow(request)).toBe(version);
   };
   await choose(/^v2/, 'v2', 'Approved by the IT director on 2 Dec 2026');

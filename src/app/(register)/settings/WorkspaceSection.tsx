@@ -58,9 +58,9 @@ export function WorkspaceSection({name, members, invitations, currentUserId, can
         </Text>
         {canInvite && <Button label="+ Invite" variant="primary" onClick={() => setInviting(true)} />}
       </HStack>
-      <PanelCard title="Members" subtitle={`${members.length} with access`} isFlush>
+      <PanelCard title="Workspace members" subtitle={`${members.length} with access`} isFlush>
         <Table
-          aria-label="Members"
+          aria-label="Workspace members"
           data={members}
           idKey="id"
           columns={[
