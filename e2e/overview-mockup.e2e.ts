@@ -95,7 +95,7 @@ test('AC2 hero: the count of what needs you today and what kind lead; the queue 
   const count = page.getByRole('heading', {level: 2, name: '3 need you today'});
   await expect(count).toBeVisible();
   await expect(page.getByText('1 licensing notice · 1 pricing change · 1 renewal decision', {exact: true})).toBeVisible();
-  await expect(page.getByText('Most severe first. 0 handled this week.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Most severe first · 0 handled this week', {exact: true})).toBeVisible();
   // Something critical: the count is in the error colour.
   expect(await count.locator('span').first().evaluate((element) => getComputedStyle(element).color)).toBe('rgb(180, 42, 62)');
 
@@ -147,7 +147,7 @@ test('AC4 snoozed is counted and linked, handled this week and in review are cou
 
   await page.goto('/');
   await expect(page.getByRole('heading', {level: 2, name: '3 need you today'})).toBeVisible();
-  await expect(page.getByText('Most severe first. 1 in review. 1 handled this week.', {exact: true})).toBeVisible();
+  await expect(page.getByText('Most severe first · 1 in review · 1 handled this week', {exact: true})).toBeVisible();
   await expect(todayRows(page).nth(0)).toContainText('· Reviewing');
   await page.getByRole('link', {name: '1 snoozed'}).click();
   await expect(page).toHaveURL(/\/notices\?status=snoozed$/);
@@ -216,13 +216,14 @@ test('AC8 Portfolio and Recently: three quiet figures in the Applications list\'
   await expect(portfolio.getByRole('link', {name: 'Open Applications'})).toHaveAttribute('href', '/applications');
   // Healthy: Staff Wiki; need attention: the three with open notices; not monitored: Room Booker (nothing checked).
   await expect(portfolio).toContainText(/1\s*Healthy\s*3\s*Need attention\s*1\s*Not monitored/);
-  await expect(portfolio.getByText('Healthy', {exact: true})).toHaveCSS('color', 'rgb(19, 112, 63)');
+  // [116] Figma colours the figure, not its word: the healthy count is in the success colour.
+  await expect(portfolio.getByText('Healthy', {exact: true}).locator('xpath=preceding-sibling::*[1]')).toHaveCSS('color', 'rgb(19, 112, 63)');
   await expect(portfolio.getByText('5 applications · npm registry and OSV.dev checked in the last hour', {exact: true})).toBeVisible();
 
-  const recently = page.getByRole('heading', {level: 2, name: 'Recently'}).locator('xpath=..');
-  const lines = await recently.locator(':scope > *').allInnerTexts();
+  // [116] Each event is a row: what happened, then how long ago on its own line (Figma "Recent activity").
+  const lines = await page.getByRole('list', {name: 'Recently'}).getByRole('listitem').allInnerTexts();
   expect(lines.length, 'the latest few events').toBeGreaterThan(1);
-  for (const line of lines.slice(1)) expect(line).toMatch(/ · (just now|\d+ min ago)$/);
+  for (const line of lines) expect(line).toMatch(/\S\n+(just now|\d+ min ago)$/);
   await page.context().close();
 });
 

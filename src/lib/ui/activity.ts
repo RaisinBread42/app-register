@@ -100,7 +100,7 @@ export function activityDetail(event: AuditEvent): string {
   return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
 }
 
-/** [77] One history line for the Overview's Recently: the summary, then how long ago ("· 20 min ago"), from the page's `now`. */
-export function activityLine(event: AuditEvent, now: Date): string {
-  return `${activitySummary(event)} · ${timeAgo(event.occurredAt, now)}`;
+/** [77] One history row for the Overview's Recently: what happened, and how long ago ("20 min ago"), from the page's `now`. */
+export function activityLine(event: AuditEvent, now: Date): {summary: string; when: string} {
+  return {summary: activitySummary(event), when: timeAgo(event.occurredAt, now)};
 }

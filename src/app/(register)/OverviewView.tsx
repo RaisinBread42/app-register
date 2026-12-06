@@ -2,7 +2,6 @@
 
 import {useId, useState} from 'react';
 import {Badge} from '@astryxdesign/core/Badge';
-import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
 import {Card} from '@astryxdesign/core/Card';
 import {Divider} from '@astryxdesign/core/Divider';
@@ -12,6 +11,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
 import {Link} from '@astryxdesign/core/Link';
 import {List, ListItem} from '@astryxdesign/core/List';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Text} from '@astryxdesign/core/Text';
 import {useToast} from '@astryxdesign/core/Toast';
 import {VStack} from '@astryxdesign/core/VStack';
@@ -82,24 +82,10 @@ type Props = {
   now: string;
 };
 
-/**
- * [85] The way to New this week: what deploys and repository reads proposed and recorded. Info, not a warning: a
- * proposal waits for a decision but nothing is wrong. Left out when there is nothing new.
- */
-function NewThisWeek({changes}: {changes: {proposals: number; facts: number}}) {
-  if (changes.proposals === 0 && changes.facts === 0) {
-    return null;
-  }
-  const title = changes.proposals > 0 ? `${plural(changes.proposals, 'change needs', 'changes need')} your OK` : `${plural(changes.facts, 'change was', 'changes were')} recorded this week`;
-  return (
-    <Banner
-      status="info"
-      title={title}
-      description="From deploy reports and repository reads: new services to confirm, and package versions recorded for you."
-      endContent={<CardLink label={changes.proposals > 0 ? `New this week (${changes.proposals})` : 'New this week'} href={ROUTES.changes} />}
-      collapsible={false}
-    />
-  );
+/** [85] The way to New this week, in the header: how many proposals wait for your OK, when any do. */
+function NewThisWeekButton({changes}: {changes: {proposals: number; facts: number} | null}) {
+  const proposals = changes?.proposals ?? 0;
+  return <Button label={proposals > 0 ? `New this week (${proposals})` : 'New this week'} variant="secondary" href={ROUTES.changes} />;
 }
 
 /** [38] What the product does, in one sentence (spec Journey E step 17). */
@@ -114,8 +100,8 @@ const TONE_VARIANT: Record<ComingUpTone, 'error' | 'warning' | 'neutral'> = {
 
 const noticeLink = (row: InboxRow) => `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, notice: row.match.id})}`;
 const SNOOZED_LINK = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
-/** The mockup's display number: half again the theme's display-1 size, for the one number that answers the page. */
-const DISPLAY_SIZE = 'calc(var(--text-display-1-size) * 1.5)';
+/** Figma's queue: the pill column, so every row's title starts at the same place. */
+const PILL_COLUMN = '6rem';
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
@@ -139,7 +125,7 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>
-      <PageHeader title="Overview" description={<FreshnessMeta line={freshnessLine(sources, serverNow)} />} />
+      <PageHeader title="Overview" description={<FreshnessMeta line={freshnessLine(sources, serverNow)} />} actions={<NewThisWeekButton changes={changes} />} />
 
       {apps.length === 0 ? (
         <>
@@ -167,30 +153,27 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
             <TodayHero queue={queue} numbers={numbers} today={today} now={serverNow} icons={icons} />
           )}
 
-          {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
-
-          {changes && <NewThisWeek changes={changes} />}
-
-          <HStack gap={6} wrap="wrap" vAlign="start">
-            <VStack style={{flex: '3 1 22rem', minWidth: 0}}>
+          <HStack gap={4} wrap="wrap">
+            <VStack style={{flex: '4 1 22rem', minWidth: 0}}>
               <ComingUp dates={dates} today={today} />
             </VStack>
-            <VStack style={{flex: '2 1 18rem', minWidth: 0}}>
+            <VStack style={{flex: '3 1 18rem', minWidth: 0}}>
               <Portfolio apps={apps} notices={notices} sources={sources} now={serverNow} />
             </VStack>
           </HStack>
 
-          {numbers.staleSources > 0 && (
-            <Banner
-              status="warning"
-              title={`${numbers.staleSources} ${numbers.staleSources === 1 ? 'source is' : 'sources are'} out of date`}
-              description="They did not answer, or were not checked recently, so some findings may be missing."
-              endContent={<CardLink label="Open sources" href={SOURCES_LINK} />}
-              collapsible={false}
-            />
-          )}
+          {numbers.staleSources > 0 && <StaleSources count={numbers.staleSources} />}
 
-          <Recently activity={activity} now={serverNow} icons={icons} />
+          <HStack gap={4} wrap="wrap">
+            {isChecklistShown && (
+              <VStack style={{flex: '4 1 22rem', minWidth: 0}}>
+                <FirstRunChecklist onboarding={onboarding} />
+              </VStack>
+            )}
+            <VStack style={{flex: '3 1 18rem', minWidth: 0}}>
+              <Recently activity={activity} now={serverNow} icons={icons} />
+            </VStack>
+          </HStack>
         </>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
@@ -199,58 +182,55 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   );
 }
 
+
 /**
- * The hero with something to do today: the count in the display style (red when anything is critical or passed), what
- * kind, and a quiet foot (snoozed is counted, never hidden); beside it the queue, each row with its one action.
+ * The hero with something to do today (Figma "Daily priority queue"): the count in the display style (red when
+ * anything is critical or passed) and what kind, with the way to all open notices beside it; below, the queue, each
+ * row with its one action, and a quiet foot (snoozed is counted, never hidden).
  */
 function TodayHero({queue, numbers, today, now, icons}: {queue: InboxRow[]; numbers: KeyNumbers; today: string; now: Date; icons: Record<string, string>}) {
   const isLoud = isHeroLoud(queue, today);
   return (
-    <Card elevation="med" padding={0} style={{overflow: 'hidden'}}>
-      <HStack gap={0} wrap="wrap">
-        <VStack gap={6} padding={6} vAlign="between" style={{flex: '1 1 16rem', backgroundColor: isLoud ? 'var(--color-error-muted)' : 'var(--color-background-muted)'}}>
-          <VStack gap={2}>
-            <Heading level={2} style={{fontSize: 'var(--font-size-xl)'}}>
-              <Text type="display-1" display="block" hasTabularNumbers style={{fontSize: DISPLAY_SIZE, color: isLoud ? 'var(--color-text-error)' : undefined}}>
+    <Card padding={0}>
+      <VStack gap={0}>
+        <HStack gap={4} hAlign="between" vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={4}>
+          <VStack gap={1}>
+            <Heading level={2} style={{fontSize: 'var(--font-size-2xl)'}}>
+              <Text type="display-1" hasTabularNumbers style={{color: isLoud ? 'var(--color-text-error)' : undefined}}>
                 {queue.length}
               </Text>{' '}
               {queue.length === 1 ? 'needs you today' : 'need you today'}
             </Heading>
             <Text color="secondary">{kindSummary(queue)}</Text>
           </VStack>
-          <VStack gap={1} hAlign="start">
-            <Text type="supporting" color="secondary">
-              {heroFoot(queue, numbers.handledThisWeek)}
-            </Text>
-            {numbers.snoozed > 0 && (
-              <Link href={SNOOZED_LINK} size="sm" weight="bold">
-                {`${numbers.snoozed} snoozed`}
-              </Link>
-            )}
-          </VStack>
-        </VStack>
-        <VStack gap={0} style={{flex: '999 1 30rem', minWidth: 0}}>
-          <List aria-label="Needs you today" hasDividers density="spacious">
-            {queue.slice(0, OVERVIEW_QUEUE_LIMIT).map((row, index) => (
-              <TodayRow key={row.match.id} row={row} isPrimary={index === 0} today={today} now={now} iconVersion={icons[row.match.app.id] ?? null} />
-            ))}
-          </List>
-          <Divider />
-          <HStack hAlign="end" paddingInline={5} paddingBlock={4}>
-            <Link href={ROUTES.notices} size="sm" weight="bold">
-              {numbers.open === 1 ? 'See the open notice' : `See all ${numbers.open} open notices`}
+          <CardLink label={numbers.open === 1 ? 'See the open notice' : `See all ${numbers.open} open notices`} href={ROUTES.notices} />
+        </HStack>
+        <Divider />
+        <List aria-label="Needs you today" hasDividers density="spacious">
+          {queue.slice(0, OVERVIEW_QUEUE_LIMIT).map((row, index) => (
+            <TodayRow key={row.match.id} row={row} isPrimary={index === 0} today={today} now={now} iconVersion={icons[row.match.app.id] ?? null} />
+          ))}
+        </List>
+        <Divider />
+        <HStack gap={3} vAlign="center" wrap="wrap" paddingInline={5} paddingBlock={3}>
+          <Text type="supporting" color="secondary">
+            {heroFoot(queue, numbers.handledThisWeek)}
+          </Text>
+          {numbers.snoozed > 0 && (
+            <Link href={SNOOZED_LINK} size="sm" weight="bold">
+              {`${numbers.snoozed} snoozed`}
             </Link>
-          </HStack>
-        </VStack>
-      </HStack>
+          )}
+        </HStack>
+      </VStack>
     </Card>
   );
 }
 
 /**
- * One thing that needs you today: its pill (severity, or how soon a deadline is), what and which application, why we
- * think so, its source and freshness, and one action. A deadline row's action records the decision on the Licences tab.
- * Each action is described by its row's title line, so a screen reader can tell them apart (WCAG 2.4.4).
+ * One thing that needs you today (Figma "Priority row"): its pill (severity, or how soon a deadline is), what and which
+ * application, why we think so, its source and freshness, and one action. A deadline row's action records the decision
+ * on the Licences tab. Each action is described by its row's title line, so a screen reader can tell them apart (WCAG 2.4.4).
  */
 function TodayRow({row, isPrimary, today, now, iconVersion}: {row: InboxRow; isPrimary: boolean; today: string; now: Date; iconVersion: string | null}) {
   const {notice, match} = row;
@@ -262,17 +242,21 @@ function TodayRow({row, isPrimary, today, now, iconVersion}: {row: InboxRow; isP
   return (
     <ListItem
       align="start"
-      startContent={tag ? <Badge label={tag.label} variant={TONE_VARIANT[tag.tone]} /> : <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />}
+      startContent={
+        <HStack width={PILL_COLUMN}>
+          {tag ? <Badge label={tag.label} variant={TONE_VARIANT[tag.tone]} /> : <Badge label={NOTICE_SEVERITY_LABEL[notice.severity]} variant={NOTICE_SEVERITY_VARIANT[notice.severity]} />}
+        </HStack>
+      }
       label={
-        <HStack gap={3} vAlign="start" hAlign="between" wrap="wrap">
+        <HStack gap={3} vAlign="center" hAlign="between" wrap="wrap">
           <VStack gap={1} style={{flex: '1 1 18rem', minWidth: 0}}>
             <HStack gap={2} vAlign="center">
               <AppIcon appId={match.app.id} name={match.app.name} version={iconVersion} size="xs" />
-              <Text id={titleId} weight="semibold">
+              <Text id={titleId} weight="semibold" style={{fontSize: 'var(--text-heading-3-size)'}}>
                 {isDeadline ? 'Decide on renewal' : notice.title} · <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
               </Text>
             </HStack>
-            {match.matchReason && <Text color="secondary">{match.matchReason}</Text>}
+            {match.matchReason && <Text style={{color: 'var(--color-text-gray)'}}>{match.matchReason}</Text>}
             <Text type="supporting" color="secondary">
               {meta}
             </Text>
@@ -298,9 +282,11 @@ function CalmHero({numbers, sources, next}: {numbers: KeyNumbers; sources: Monit
   const calm = calmHeading(numbers, sources);
   const nextDue = next ? `Next due: ${next.appName} ${dateKindWords(next)} on ${formatDate(next.date)}.` : `Nothing is due in the next ${OVERVIEW_DATES_DAYS} days.`;
   return (
-    <Card elevation="med" padding={6}>
+    <Card padding={5}>
       <VStack gap={2}>
-        <Heading level={2}>{calm.title}</Heading>
+        <Heading level={2} style={{fontSize: 'var(--font-size-2xl)'}}>
+          {calm.title}
+        </Heading>
         <Text color="secondary">{[calm.detail, nextDue].filter(Boolean).join(' ')}</Text>
         <HStack gap={4} wrap="wrap">
           <CardLink label={numbers.open ? `${plural(numbers.open, 'open notice', 'open notices')} to look at` : 'All notices'} href={ROUTES.notices} />
@@ -314,14 +300,7 @@ function CalmHero({numbers, sources, next}: {numbers: KeyNumbers; sources: Monit
 /** Notice deadlines and renewals in the next 30 days, a passed one with no decision first; each opens the app's Licences tab. */
 function ComingUp({dates, today}: {dates: DateRowData[]; today: string}) {
   return (
-    <PanelCard
-      title="Coming up"
-      action={
-        <Text type="supporting" color="secondary">
-          {`Next ${OVERVIEW_DATES_DAYS} days`}
-        </Text>
-      }
-      isFlush>
+    <PanelCard title="Coming up" subtitle={`Next ${OVERVIEW_DATES_DAYS} days`} isFlush>
       {dates.length === 0 ? (
         <EmptyState title={`No dates in the next ${OVERVIEW_DATES_DAYS} days`} description="Add renewal and notice dates when you edit an application." isCompact />
       ) : (
@@ -346,11 +325,7 @@ function ComingUpRow({row, today}: {row: DateRowData; today: string}) {
           {shortDate(row.date, today)}
         </Text>
       }
-      label={
-        <Text>
-          {row.appName} <Text color="secondary">{`· ${dateKindWords(row)}`}</Text>
-        </Text>
-      }
+      label={<Text weight="medium">{`${row.appName} · ${dateKindWords(row)}`}</Text>}
       endContent={
         tag.tone === COMING_UP_TONE.later ? (
           <Text type="supporting" color="secondary" hasTabularNumbers>
@@ -364,31 +339,32 @@ function ComingUpRow({row, today}: {row: DateRowData; today: string}) {
   );
 }
 
-/** Quiet counts on the muted surface, in the Applications list's own groups, and how fresh the sources are. */
+/**
+ * Three quiet figures in the Applications list's own groups, each number in its state's colour when it counts
+ * something, and how fresh the sources are.
+ */
 function Portfolio({apps, notices, sources, now}: {apps: App[]; notices: Notice[]; sources: MonitoringSource[] | null; now: Date}) {
   const portfolio = portfolioSummary(apps, notices);
   const sourcesNote = freshSourcesNote(sources, now);
   const figures = [
     {label: 'Healthy', count: portfolio.healthy, color: 'var(--color-text-success)'},
-    {label: 'Need attention', count: portfolio.attention},
-    {label: 'Not monitored', count: portfolio.notMonitored},
+    {label: 'Need attention', count: portfolio.attention, color: 'var(--color-text-warning)'},
+    {label: 'Not monitored', count: portfolio.notMonitored, color: 'var(--color-text-gray)'},
   ];
   return (
-    <Card variant="muted" padding={5}>
+    <Card padding={5}>
       <VStack gap={4}>
         <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
           <Heading level={2}>Portfolio</Heading>
-          <Link href={ROUTES.applications} size="sm" weight="bold">
-            Open Applications
-          </Link>
+          <CardLink label="Open applications" href={ROUTES.applications} />
         </HStack>
         <Grid columns={3} gap={3}>
           {figures.map(({label, count, color}) => (
-            <VStack key={label} gap={0.5}>
-              <Text size="xl" weight="semibold" hasTabularNumbers>
+            <VStack key={label} gap={1}>
+              <Text weight="semibold" hasTabularNumbers style={{fontSize: 'var(--text-heading-1-size)', color: count > 0 ? color : undefined}}>
                 {count}
               </Text>
-              <Text size="sm" style={color ? {color} : undefined}>
+              <Text type="supporting" color="secondary">
                 {label}
               </Text>
             </VStack>
@@ -402,13 +378,29 @@ function Portfolio({apps, notices, sources, now}: {apps: App[]; notices: Notice[
   );
 }
 
-/** The latest few events, quiet, each ending in how long ago. */
+/** Figma's "Data freshness" strip: quiet, below Coming up and Portfolio, never above the hero; it links to Settings › Sources. */
+function StaleSources({count}: {count: number}) {
+  return (
+    <Card variant="muted" padding={3}>
+      <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <StatusDot variant="warning" label="Out of date" />
+          <Text>{`${count} ${count === 1 ? 'source is' : 'sources are'} out of date`}</Text>
+          <Text color="secondary">They did not answer, or were not checked recently, so some findings may be missing.</Text>
+        </HStack>
+        <CardLink label="Review sources" href={SOURCES_LINK} />
+      </HStack>
+    </Card>
+  );
+}
+
+/** The section's title, also the name of its list for screen readers. */
+const RECENTLY = 'Recently';
+
+/** The latest few events, quiet: what happened, then how long ago. */
 function Recently({activity, now, icons}: {activity: AuditEvent[] | null; now: Date; icons: Record<string, string>}) {
   return (
-    <VStack gap={2}>
-      <Heading level={2} color="secondary">
-        Recently
-      </Heading>
+    <PanelCard title={RECENTLY} subtitle="Latest workspace changes" isFlush={Boolean(activity?.length)}>
       {activity === null ? (
         <Text size="sm" color="secondary">
           Activity could not be loaded. Reload the page to try again; everything above is current.
@@ -418,15 +410,29 @@ function Recently({activity, now, icons}: {activity: AuditEvent[] | null; now: D
           No activity yet. Actions on notices and applications show here.
         </Text>
       ) : (
-        activity.map((event) => (
-          <HStack key={event.id} gap={2} vAlign="center">
-            {event.appId && event.appName && <AppIcon appId={event.appId} name={event.appName} version={icons[event.appId] ?? null} size="xs" />}
-            <Text size="sm" color="secondary">
-              {activityLine(event, now)}
-            </Text>
-          </HStack>
-        ))
+        <List aria-label={RECENTLY} hasDividers>
+          {activity.map((event) => {
+            const line = activityLine(event, now);
+            return (
+              <ListItem
+                key={event.id}
+                align="start"
+                startContent={event.appId && event.appName ? <AppIcon appId={event.appId} name={event.appName} version={icons[event.appId] ?? null} size="xs" /> : undefined}
+                label={
+                  <Text size="sm" weight="medium">
+                    {line.summary}
+                  </Text>
+                }
+                description={
+                  <Text type="supporting" color="secondary">
+                    {line.when}
+                  </Text>
+                }
+              />
+            );
+          })}
+        </List>
       )}
-    </VStack>
+    </PanelCard>
   );
 }

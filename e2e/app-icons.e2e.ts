@@ -73,7 +73,7 @@ test('AC3 a stored icon replaces the initials wherever the name shows: Applicati
 
   await page.goto('/');
   await expectIconIn(page.getByRole('list', {name: 'Needs you today'}), atlas.id, 'Overview queue');
-  await expectIconIn(page.getByRole('heading', {name: 'Recently'}).locator('xpath=..'), atlas.id, 'Overview Recently');
+  await expectIconIn(page.getByRole('list', {name: 'Recently'}), atlas.id, 'Overview Recently');
   await captureAtAllWidths(page, 'app-icons-overview');
 
   await page.goto(`/notices?notice=${matchId}`);
