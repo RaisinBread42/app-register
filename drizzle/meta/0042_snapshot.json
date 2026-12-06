@@ -1,5 +1,5 @@
 {
-  "id": "a59a841f-7e80-4051-9144-f553102b12b0",
+  "id": "23162a5b-691e-42ff-b4dc-66c77288c074",
   "prevId": "2871214d-8e9f-4be9-860c-3a4d2dc707f4",
   "version": "7",
   "dialect": "postgresql",
@@ -3709,7 +3709,7 @@
             "id",
             "workspace_id"
           ],
-          "onDelete": "restrict",
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

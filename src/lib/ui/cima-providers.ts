@@ -54,6 +54,7 @@ export const ARRANGEMENT_GAP_LABEL: Record<ArrangementGap, string> = {
   [ARRANGEMENT_GAP.dueDiligenceMissing]: 'Due diligence not complete',
   [ARRANGEMENT_GAP.exitEvidenceMissing]: 'No exit evidence',
   [ARRANGEMENT_GAP.dataReturnEvidenceMissing]: 'No data-return evidence',
+  [ARRANGEMENT_GAP.ownerMissing]: 'No accountable owner',
 };
 
 export const SUGGESTION_SOURCE_LABEL: Record<ProviderSuggestionSource, string> = {

@@ -2259,6 +2259,7 @@ export const ARRANGEMENT_GAP = {
   dueDiligenceMissing: 'due_diligence_missing',
   exitEvidenceMissing: 'exit_evidence_missing',
   dataReturnEvidenceMissing: 'data_return_evidence_missing',
+  ownerMissing: 'owner_missing',
 } as const;
 export const ARRANGEMENT_GAPS = Object.values(ARRANGEMENT_GAP);
 export type ArrangementGap = (typeof ARRANGEMENT_GAPS)[number];

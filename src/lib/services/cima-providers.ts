@@ -295,7 +295,7 @@ function arrangementColumns({serviceCountries, dataLocations, ...columns}: Arran
  * What an arrangement is missing (T03). Unknown materiality is a gap; a material one needs a contract and complete due
  * diligence; a terminated one needs exit and data-return evidence. A gap is shown, never filled with a default.
  */
-export function arrangementGaps(arrangement: Pick<Arrangement, 'materiality' | 'materialityRationale' | 'contractUrl' | 'dueDiligenceStatus' | 'status' | 'exitEvidence' | 'dataReturnEvidence'>): ArrangementGap[] {
+export function arrangementGaps(arrangement: Pick<Arrangement, 'materiality' | 'materialityRationale' | 'contractUrl' | 'dueDiligenceStatus' | 'status' | 'exitEvidence' | 'dataReturnEvidence' | 'ownerId'>): ArrangementGap[] {
   const isMaterial = arrangement.materiality === MATERIALITY.material;
   const isTerminated = arrangement.status === ARRANGEMENT_STATUS.terminated;
   const gaps: [boolean, ArrangementGap][] = [
@@ -305,6 +305,7 @@ export function arrangementGaps(arrangement: Pick<Arrangement, 'materiality' | '
     [!isTerminated && isMaterial && arrangement.dueDiligenceStatus !== DUE_DILIGENCE_STATUS.complete, ARRANGEMENT_GAP.dueDiligenceMissing],
     [isTerminated && !arrangement.exitEvidence, ARRANGEMENT_GAP.exitEvidenceMissing],
     [isTerminated && !arrangement.dataReturnEvidence, ARRANGEMENT_GAP.dataReturnEvidenceMissing],
+    [arrangement.ownerId === null, ARRANGEMENT_GAP.ownerMissing],
   ];
   return gaps.filter(([isMissing]) => isMissing).map(([, gap]) => gap);
 }

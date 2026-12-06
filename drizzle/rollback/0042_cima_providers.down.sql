@@ -13,6 +13,6 @@ DROP TABLE IF EXISTS "cima_providers";
 -- Forget the migration (hash = sha256 of 0042_cima_providers.sql)
 -- so `npm run db:migrate` can apply it again.
 DELETE FROM "drizzle"."__drizzle_migrations"
-WHERE "hash" = 'a027153ad89b9d08cf8a752600aa274de3243b124626aec93adbc82a8ed71418';
+WHERE "hash" = '2bf50d0edfc8a1dae9c04d50c1a29f4f1e0c6aab5fba6b04e808f06f180c25d8';
 
 COMMIT;

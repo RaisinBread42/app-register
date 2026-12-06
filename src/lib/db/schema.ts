@@ -2000,7 +2000,9 @@ export const cimaArrangements = pgTable(
   (t) => [
     unique('cima_arrangements_id_workspace_unique').on(t.id, t.workspaceId),
     foreignKey({name: 'cima_arrangements_provider_fk', columns: [t.providerId, t.entityId, t.workspaceId], foreignColumns: [cimaProviders.id, cimaProviders.entityId, cimaProviders.workspaceId]}).onDelete('cascade'),
-    foreignKey({name: 'cima_arrangements_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('restrict'),
+    // Removing a person (demo data) leaves the arrangement with no owner, shown as a gap. The migration's SQL nulls
+    // owner_id only (ON DELETE SET NULL ("owner_id")), never workspace_id; Drizzle cannot express the column list.
+    foreignKey({name: 'cima_arrangements_owner_fk', columns: [t.ownerId, t.workspaceId], foreignColumns: [people.id, people.workspaceId]}).onDelete('set null'),
     check('cima_arrangements_service_not_blank', sql`btrim(${t.service}) <> ''`),
     check('cima_arrangements_materiality_allowed', oneOf(t.materiality, MATERIALITIES)),
     check('cima_arrangements_criticality_allowed', oneOf(t.criticality, ARRANGEMENT_CRITICALITIES)),

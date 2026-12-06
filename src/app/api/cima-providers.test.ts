@@ -19,9 +19,10 @@ import {
 import {callApi, fetchFromRoutes, ROUTES} from '@/lib/api/test/client';
 import {parseCsv} from '@/lib/csv';
 import {newId} from '@/lib/db/ids';
-import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, workspaces} from '@/lib/db/schema';
+import {apps, appHosting, auditEvents, cimaArrangements, cimaProviderApps, cimaProviders, people, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
 import {SYSTEM_ACTOR} from '@/lib/services/actor';
+import {loadDemoData, removeDemoData} from '@/lib/services/onboarding';
 import {createPerson, updatePerson} from '@/lib/services/people';
 import {removePersonalData} from '@/lib/services/personal-data';
 import {signIn} from '@/lib/services/sessions';
@@ -60,8 +61,9 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     expect(call.status, JSON.stringify(call.body)).toBe(201);
     return call.body.provider;
   };
+  /** An arrangement with Priya as its accountable owner unless the body says otherwise. */
   const addArrangement = async (providerId: string, body: Record<string, unknown>) => {
-    const call = await as('contributor', 'POST', `${base()}/providers/${providerId}/arrangements`, body);
+    const call = await as('contributor', 'POST', `${base()}/providers/${providerId}/arrangements`, {ownerId, ...body});
     expect(call.status, JSON.stringify(call.body)).toBe(201);
     return call.body.arrangement;
   };
@@ -192,7 +194,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
   it('T03, S03: the export holds every active arrangement, flags unknown materiality, and keeps formulas from running', async () => {
     const provider = await addProvider({legalName: '=HYPERLINK("http://evil.example.test")', appIds: [crm]});
     await addArrangement(provider.id, {service: 'Hosting', materiality: MATERIALITY.material, materialityRationale: 'Client data', ownerId});
-    await addArrangement(provider.id, {service: 'Backups'});
+    await addArrangement(provider.id, {service: 'Backups', ownerId: null});
     await addArrangement(provider.id, {service: 'Planned email', status: ARRANGEMENT_STATUS.proposed});
     const ended = await addArrangement(provider.id, {service: 'Old archive'});
     await as('contributor', 'POST', `${base()}/arrangements/${ended.id}/terminate`, {});
@@ -203,7 +205,7 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
     const column = (name: (typeof PROVIDER_CSV_COLUMNS)[number]) => rows.map((row) => row[PROVIDER_CSV_COLUMNS.indexOf(name)]);
     expect(column('service')).toEqual(['Backups', 'Hosting']);
     expect(column('materiality')).toEqual(['unknown', MATERIALITY.material]);
-    expect(column('gaps')).toEqual([ARRANGEMENT_GAP.materialityUnknown, `${ARRANGEMENT_GAP.contractMissing} ${ARRANGEMENT_GAP.dueDiligenceMissing}`]);
+    expect(column('gaps')).toEqual([`${ARRANGEMENT_GAP.materialityUnknown} ${ARRANGEMENT_GAP.ownerMissing}`, `${ARRANGEMENT_GAP.contractMissing} ${ARRANGEMENT_GAP.dueDiligenceMissing}`]);
     expect(column('provider')[0].startsWith("'=")).toBe(true);
     expect(column('accountable_owner')).toEqual(['', 'Priya Natarajan']);
     expect(csv.body).not.toContain('priya@example.test');
@@ -319,6 +321,23 @@ describe('[97] CIMA providers and outsourcing arrangements API', () => {
       expect(text).not.toMatch(/Dana|dana@example\.test/);
     }
     expect(detail).toContain(leaverId);
+  });
+
+  it('removing demo data succeeds when a demo person owns a real arrangement: the arrangement stays, with no owner, and shows that as a gap', async () => {
+    // Demo data goes into an empty register, so clear the fixtures' apps and people first.
+    await t.db.delete(apps).where(eq(apps.workspaceId, workspaceA));
+    await t.db.delete(people).where(eq(people.workspaceId, workspaceA));
+    await loadDemoData(t.db, workspaceA, '2026-11-29');
+    const [demoPerson] = await t.db.select({id: people.id}).from(people).where(eq(people.workspaceId, workspaceA)).limit(1);
+    const provider = await addProvider({legalName: 'Northwind Cloud Ltd'});
+    const arrangement = await addArrangement(provider.id, {service: 'Hosting', materiality: MATERIALITY.material, materialityRationale: 'Client data', contractUrl: 'https://contracts.example.test/hosting', dueDiligenceStatus: DUE_DILIGENCE_STATUS.complete, ownerId: demoPerson.id});
+    expect(arrangement.gaps).toEqual([]);
+
+    const {removed} = await removeDemoData(t.db, workspaceA);
+    expect(removed.people).toBeGreaterThan(0);
+    const [kept] = (await register()).providers[0].arrangements;
+    expect(kept).toMatchObject({id: arrangement.id, service: 'Hosting', owner: null, gaps: [ARRANGEMENT_GAP.ownerMissing]});
+    expect(await t.db.select({ownerId: cimaArrangements.ownerId, workspaceId: cimaArrangements.workspaceId}).from(cimaArrangements)).toEqual([{ownerId: null, workspaceId: workspaceA}]);
   });
 
   it('the Providers tab shows the register to someone with a role and is the 404 page to anyone else', async () => {
