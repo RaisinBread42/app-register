@@ -75,17 +75,33 @@ type Props = {
   /** [38] The first-run checklist and demo data state; null when it could not be read (the checklist is then left out). */
   onboarding: Onboarding | null;
   /** [85] New this week, counted: proposals that need an OK and facts recorded. Null when it could not be read. */
-  changes: {proposals: number; facts: number} | null;
+  changes: Changes | null;
   importKey: string;
   today: string;
   /** The server's time, as ISO, so freshness reads the same on the server and in the browser. */
   now: string;
 };
 
-/** [85] The way to New this week, in the header: how many proposals wait for your OK, when any do. */
-function NewThisWeekButton({changes}: {changes: {proposals: number; facts: number} | null}) {
-  const proposals = changes?.proposals ?? 0;
-  return <Button label={proposals > 0 ? `New this week (${proposals})` : 'New this week'} variant="secondary" href={ROUTES.changes} />;
+type Changes = {proposals: number; facts: number};
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * [85] What deploys and repository reads proposed and recorded this week, in words ("2 changes need your OK · 3 changes
+ * were recorded this week"); null when there is nothing new, so the header leaves New this week out.
+ */
+function whatsNew(changes: Changes | null): string | null {
+  if (!changes || changes.proposals + changes.facts === 0) {
+    return null;
+  }
+  const proposals = changes.proposals > 0 ? `${plural(changes.proposals, 'change needs', 'changes need')} your OK` : null;
+  const facts = changes.facts > 0 ? `${plural(changes.facts, 'change was', 'changes were')} recorded this week` : null;
+  return [proposals, facts].filter(Boolean).join(' · ');
+}
+
+/** [85] The way to New this week, in the header (Figma): secondary, with how many proposals wait for your OK. */
+function NewThisWeekButton({changes}: {changes: Changes}) {
+  return <Button label={changes.proposals > 0 ? `New this week (${changes.proposals})` : 'New this week'} variant="secondary" href={ROUTES.changes} />;
 }
 
 /** [38] What the product does, in one sentence (spec Journey E step 17). */
@@ -102,7 +118,9 @@ const noticeLink = (row: InboxRow) => `${ROUTES.notices}${inboxQuery({...DEFAULT
 const SNOOZED_LINK = `${ROUTES.notices}${inboxQuery({...DEFAULT_INBOX_VIEW, status: INBOX_STATUS.snoozed})}`;
 /** Figma's queue: the pill column, so every row's title starts at the same place. */
 const PILL_COLUMN = '6rem';
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** Figma's two columns below the hero, 4:3, each wrapping under the other on a narrow screen. */
+const WIDE_COLUMN = '4 1 22rem';
+const NARROW_COLUMN = '3 1 18rem';
 
 /**
  * [77] The Overview answers one question: what needs you today (docs/design/screens.md). The answer leads, as a count
@@ -122,10 +140,26 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
   const dates = upcomingDates(apps, today);
   const icons = iconVersions(apps);
   const addButton = <Button label="Add application" variant="primary" onClick={() => setIsAdding(true)} />;
+  const news = apps.length > 0 && changes ? whatsNew(changes) : null;
 
   return (
     <PageFrame crumbs={[{label: 'Overview'}]}>
-      <PageHeader title="Overview" description={<FreshnessMeta line={freshnessLine(sources, serverNow)} />} actions={<NewThisWeekButton changes={changes} />} />
+      <PageHeader
+        title="Overview"
+        description={
+          <>
+            <Text color="secondary" display="block">
+              <FreshnessMeta line={freshnessLine(sources, serverNow)} />
+            </Text>
+            {news && (
+              <Text type="supporting" color="secondary" display="block">
+                {news}
+              </Text>
+            )}
+          </>
+        }
+        actions={news && changes && <NewThisWeekButton changes={changes} />}
+      />
 
       {apps.length === 0 ? (
         <>
@@ -153,27 +187,20 @@ export function OverviewView({apps, notices, sources, activity, people, addKey, 
             <TodayHero queue={queue} numbers={numbers} today={today} now={serverNow} icons={icons} />
           )}
 
+          {isChecklistShown && <FirstRunChecklist onboarding={onboarding} />}
+
           <HStack gap={4} wrap="wrap">
-            <VStack style={{flex: '4 1 22rem', minWidth: 0}}>
+            <VStack style={{flex: WIDE_COLUMN, minWidth: 0}}>
               <ComingUp dates={dates} today={today} />
             </VStack>
-            <VStack style={{flex: '3 1 18rem', minWidth: 0}}>
+            <VStack style={{flex: NARROW_COLUMN, minWidth: 0}}>
               <Portfolio apps={apps} notices={notices} sources={sources} now={serverNow} />
             </VStack>
           </HStack>
 
           {numbers.staleSources > 0 && <StaleSources count={numbers.staleSources} />}
 
-          <HStack gap={4} wrap="wrap">
-            {isChecklistShown && (
-              <VStack style={{flex: '4 1 22rem', minWidth: 0}}>
-                <FirstRunChecklist onboarding={onboarding} />
-              </VStack>
-            )}
-            <VStack style={{flex: '3 1 18rem', minWidth: 0}}>
-              <Recently activity={activity} now={serverNow} icons={icons} />
-            </VStack>
-          </HStack>
+          <Recently activity={activity} now={serverNow} icons={icons} />
         </>
       )}
       <AddApplicationDialog isOpen={isAdding} onClose={() => setIsAdding(false)} idempotencyKey={addKey} people={people} />
@@ -256,7 +283,7 @@ function TodayRow({row, isPrimary, today, now, iconVersion}: {row: InboxRow; isP
                 {isDeadline ? 'Decide on renewal' : notice.title} · <Link href={appRoute(match.app.id)}>{match.app.name}</Link>
               </Text>
             </HStack>
-            {match.matchReason && <Text style={{color: 'var(--color-text-gray)'}}>{match.matchReason}</Text>}
+            {match.matchReason && <Text color="secondary">{match.matchReason}</Text>}
             <Text type="supporting" color="secondary">
               {meta}
             </Text>
@@ -349,7 +376,7 @@ function Portfolio({apps, notices, sources, now}: {apps: App[]; notices: Notice[
   const figures = [
     {label: 'Healthy', count: portfolio.healthy, color: 'var(--color-text-success)'},
     {label: 'Need attention', count: portfolio.attention, color: 'var(--color-text-warning)'},
-    {label: 'Not monitored', count: portfolio.notMonitored, color: 'var(--color-text-gray)'},
+    {label: 'Not monitored', count: portfolio.notMonitored, color: 'var(--color-text-secondary)'},
   ];
   return (
     <Card padding={5}>
