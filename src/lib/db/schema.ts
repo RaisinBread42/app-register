@@ -73,6 +73,25 @@ import {
   PACK_STATUS,
   PACK_STATUSES,
   SOURCE_CLASSIFICATIONS,
+  EVIDENCE_CONTENT_TYPES,
+  EVIDENCE_FILE_MAX_BYTES,
+  EVIDENCE_KIND,
+  EVIDENCE_KINDS,
+  FINDING_CLOSURES,
+  FINDING_SEVERITIES,
+  FINDING_STATUS,
+  FINDING_STATUSES,
+  RETENTION_MEASURES,
+  RETENTION_MONTHS_MAX,
+  RETEST_RESULTS,
+  SCAN_STATUSES,
+  type EvidenceKind,
+  type FindingClosure,
+  type FindingSeverity,
+  type FindingStatus,
+  type RetentionMeasure,
+  type RetestResult,
+  type ScanStatus,
   type Applicability,
   type ControlCadence,
   type ControlCoverage,
@@ -1978,6 +1997,8 @@ export const entityAssets = pgTable(
   },
   (t) => [
     unique('entity_assets_id_workspace_unique').on(t.id, t.workspaceId),
+    // [95] So evidence can link to an asset of its own entity only.
+    unique('entity_assets_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
     foreignKey({name: 'entity_assets_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
     foreignKey({name: 'entity_assets_app_fk', columns: [t.appId, t.workspaceId], foreignColumns: [apps.id, apps.workspaceId]}).onDelete('cascade'),
     check('entity_assets_lifecycle_allowed', oneOf(t.lifecycle, ASSET_LIFECYCLES)),
@@ -2301,5 +2322,272 @@ export const entityControls = pgTable(
     foreignKey({name: 'entity_controls_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
     unique('entity_controls_entity_ref_unique').on(t.entityId, t.controlRef),
     check('entity_controls_applicability_allowed', oneOf(t.applicability, APPLICABILITIES)),
+  ],
+);
+
+/**
+ * [95] An evidence record of a legal entity (spec F10): what it is, where it came from, what it covers, who owns it and
+ * how sensitive it is. Its files or links are its versions (evidence_versions): replacing it adds a version, so an older
+ * one keeps its checksum. Archived, never deleted. On legal hold its files cannot be deleted.
+ */
+export const evidenceItems = pgTable(
+  'evidence_items',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    title: text('title').notNull(),
+    /** Where the evidence came from (a system, a provider, a test). Null is a gap. */
+    source: text('source'),
+    /** What it covers. Null is a gap. */
+    scope: text('scope'),
+    /** A member of the workspace accountable for it; null (or someone no longer a member) is a gap. */
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    classification: text('classification').$type<DataClassification>(),
+    isOnLegalHold: boolean('is_on_legal_hold').notNull().default(false),
+    legalHoldReason: text('legal_hold_reason'),
+    legalHoldByUserId: uuid('legal_hold_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    legalHoldByName: text('legal_hold_by_name'),
+    legalHoldAt: timestamp('legal_hold_at', {withTimezone: true}),
+    archivedAt: timestamp('archived_at', {withTimezone: true}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('evidence_items_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('evidence_items_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'evidence_items_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('evidence_items_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('evidence_items_classification_allowed', oneOf(t.classification, DATA_CLASSIFICATIONS)),
+    index('evidence_items_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/**
+ * [95] One version of an evidence record: a file (its cleaned name, type, size, SHA-256 and bytes, kept like an app's
+ * icon, C5) or a link, with when it was collected and when it expires. A file is downloadable only once its malware scan
+ * is clean. Who added it and who reviewed it are kept: an added file alone never verifies a control. Never changed after
+ * the fact but for its scan, its review and, once its files are deleted, its bytes; the checksum always stays.
+ */
+export const evidenceVersions = pgTable(
+  'evidence_versions',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    version: integer('version').notNull(),
+    kind: text('kind').$type<EvidenceKind>().notNull(),
+    collectedOn: date('collected_on', {mode: 'string'}).notNull(),
+    expiresOn: date('expires_on', {mode: 'string'}).notNull(),
+    url: text('url'),
+    fileName: text('file_name'),
+    contentType: text('content_type'),
+    sizeBytes: integer('size_bytes'),
+    sha256: text('sha256'),
+    bytes: bytea('bytes'),
+    scanStatus: text('scan_status').$type<ScanStatus>(),
+    scannedAt: timestamp('scanned_at', {withTimezone: true}),
+    /** The signature the scanner named for an infected file. */
+    scanSignature: text('scan_signature'),
+    addedByUserId: uuid('added_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    addedByName: text('added_by_name').notNull(),
+    reviewedByUserId: uuid('reviewed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    reviewedByName: text('reviewed_by_name'),
+    reviewedAt: timestamp('reviewed_at', {withTimezone: true}),
+    /** When its bytes were deleted (past retention, not on legal hold); its checksum and details stay. */
+    filesDeletedAt: timestamp('files_deleted_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('evidence_versions_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('evidence_versions_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    unique('evidence_versions_evidence_version_unique').on(t.evidenceId, t.version),
+    foreignKey({name: 'evidence_versions_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    check('evidence_versions_version_positive', sql`${t.version} > 0`),
+    check('evidence_versions_kind_allowed', oneOf(t.kind, EVIDENCE_KINDS)),
+    check('evidence_versions_scan_status_allowed', oneOf(t.scanStatus, SCAN_STATUSES)),
+    check('evidence_versions_content_type_allowed', oneOf(t.contentType, EVIDENCE_CONTENT_TYPES)),
+    check('evidence_versions_expires_after_collected', sql`${t.expiresOn} > ${t.collectedOn}`),
+    check('evidence_versions_link_has_url', sql`(${t.kind} = ${sql.raw(`'${EVIDENCE_KIND.link}'`)}) = (${t.url} is not null)`),
+    check(
+      'evidence_versions_file_has_details',
+      sql`${t.kind} <> ${sql.raw(`'${EVIDENCE_KIND.file}'`)} or num_nonnulls(${t.fileName}, ${t.contentType}, ${t.sizeBytes}, ${t.sha256}, ${t.scanStatus}) = 5`,
+    ),
+    check('evidence_versions_sha256_hex', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
+    check('evidence_versions_size', sql`${t.sizeBytes} between 1 and ${sql.raw(String(EVIDENCE_FILE_MAX_BYTES))} and octet_length(${t.bytes}) <= ${sql.raw(String(EVIDENCE_FILE_MAX_BYTES))}`),
+  ],
+);
+
+/** [95] AC1: a control an evidence record supports, by its control reference, so the link carries over to a new pack version. */
+export const evidenceControls = pgTable(
+  'evidence_controls',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'evidence_controls_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    unique('evidence_controls_evidence_ref_unique').on(t.evidenceId, t.controlRef),
+    index('evidence_controls_entity_ref_idx').on(t.entityId, t.controlRef),
+  ],
+);
+
+/** [95] AC1: an asset of the same entity an evidence record is about. */
+export const evidenceAssets = pgTable(
+  'evidence_assets',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    evidenceId: uuid('evidence_id').notNull(),
+    assetId: uuid('asset_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'evidence_assets_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'evidence_assets_asset_fk', columns: [t.assetId, t.entityId, t.workspaceId], foreignColumns: [entityAssets.id, entityAssets.entityId, entityAssets.workspaceId]}).onDelete('cascade'),
+    unique('evidence_assets_evidence_asset_unique').on(t.evidenceId, t.assetId),
+  ],
+);
+
+/**
+ * [95] AC7: how long an entity keeps evidence for one measure, in months after the evidence expires, as the entity
+ * decides (C9: no period is assumed). Evidence files are kept for the longest period of the measures their controls
+ * come from; a measure without one keeps them until someone sets it.
+ */
+export const evidenceRetention = pgTable(
+  'evidence_retention',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    measure: text('measure').$type<RetentionMeasure>().notNull(),
+    retentionMonths: integer('retention_months').notNull(),
+    setByUserId: uuid('set_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    setByName: text('set_by_name').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    foreignKey({name: 'evidence_retention_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    unique('evidence_retention_entity_measure_unique').on(t.entityId, t.measure),
+    check('evidence_retention_measure_allowed', oneOf(t.measure, RETENTION_MEASURES)),
+    check('evidence_retention_months_range', sql`${t.retentionMonths} between 1 and ${sql.raw(String(RETENTION_MONTHS_MAX))}`),
+  ],
+);
+
+/**
+ * [95] AC4: a short-lived link to download one evidence file, for the person (or API key) who asked for it: only its
+ * SHA-256 hash is kept, it works once, and it expires after EVIDENCE_DOWNLOAD_LINK_MS.
+ */
+export const evidenceDownloadLinks = pgTable(
+  'evidence_download_links',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    versionId: uuid('version_id').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    userId: uuid('user_id').references(() => users.id, {onDelete: 'cascade'}),
+    keyId: uuid('key_id'),
+    expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+    usedAt: timestamp('used_at', {withTimezone: true}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'evidence_download_links_version_fk', columns: [t.versionId, t.entityId, t.workspaceId], foreignColumns: [evidenceVersions.id, evidenceVersions.entityId, evidenceVersions.workspaceId]}).onDelete('cascade'),
+    unique('evidence_download_links_token_hash_unique').on(t.tokenHash),
+    check('evidence_download_links_one_holder', sql`num_nonnulls(${t.userId}, ${t.keyId}) = 1`),
+  ],
+);
+
+/**
+ * [95] A finding of a legal entity (spec F10, F07): what was found, how severe, where it came from, the action to take,
+ * who owns it and by when. It stays open until someone with the approve role closes it on a passing retest or on a
+ * rationale someone else wrote; closed means closed.
+ */
+export const findings = pgTable(
+  'findings',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    title: text('title').notNull(),
+    severity: text('severity').$type<FindingSeverity>().notNull(),
+    source: text('source').notNull(),
+    /** The remediation to take. Null is a gap. */
+    action: text('action'),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, {onDelete: 'set null'}),
+    dueOn: date('due_on', {mode: 'string'}),
+    status: text('status').$type<FindingStatus>().notNull().default(FINDING_STATUS.open),
+    /** Why it can be closed without a passing retest, and who wrote it: someone else approves it by closing the finding. */
+    closureRationale: text('closure_rationale'),
+    rationaleByUserId: uuid('rationale_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    rationaleByName: text('rationale_by_name'),
+    rationaleAt: timestamp('rationale_at', {withTimezone: true}),
+    closedAt: timestamp('closed_at', {withTimezone: true}),
+    closedByUserId: uuid('closed_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    closedByName: text('closed_by_name'),
+    closureBasis: text('closure_basis').$type<FindingClosure>(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('findings_id_workspace_unique').on(t.id, t.workspaceId),
+    unique('findings_id_entity_workspace_unique').on(t.id, t.entityId, t.workspaceId),
+    foreignKey({name: 'findings_entity_fk', columns: [t.entityId, t.workspaceId], foreignColumns: [legalEntities.id, legalEntities.workspaceId]}).onDelete('cascade'),
+    check('findings_title_not_blank', sql`btrim(${t.title}) <> ''`),
+    check('findings_severity_allowed', oneOf(t.severity, FINDING_SEVERITIES)),
+    check('findings_status_allowed', oneOf(t.status, FINDING_STATUSES)),
+    check('findings_closure_basis_allowed', oneOf(t.closureBasis, FINDING_CLOSURES)),
+    check('findings_closed_has_basis', sql`(${t.status} = ${sql.raw(`'${FINDING_STATUS.closed}'`)}) = (${t.closureBasis} is not null and ${t.closedAt} is not null)`),
+    index('findings_entity_idx').on(t.workspaceId, t.entityId),
+  ],
+);
+
+/** [95] A control a finding is about, by its control reference: while the finding is open, the control reads as failed. */
+export const findingControls = pgTable(
+  'finding_controls',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    findingId: uuid('finding_id').notNull(),
+    controlRef: text('control_ref').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'finding_controls_finding_fk', columns: [t.findingId, t.entityId, t.workspaceId], foreignColumns: [findings.id, findings.entityId, findings.workspaceId]}).onDelete('cascade'),
+    unique('finding_controls_finding_ref_unique').on(t.findingId, t.controlRef),
+    index('finding_controls_entity_ref_idx').on(t.entityId, t.controlRef),
+  ],
+);
+
+/** [95] A retest of a finding: its result, when it was done, any evidence of it, and who recorded it. Kept as history. */
+export const findingRetests = pgTable(
+  'finding_retests',
+  {
+    id: id(),
+    workspaceId: workspaceId(),
+    entityId: uuid('entity_id').notNull(),
+    findingId: uuid('finding_id').notNull(),
+    result: text('result').$type<RetestResult>().notNull(),
+    testedOn: date('tested_on', {mode: 'string'}).notNull(),
+    note: text('note'),
+    evidenceId: uuid('evidence_id'),
+    recordedByUserId: uuid('recorded_by_user_id').references(() => users.id, {onDelete: 'set null'}),
+    recordedByName: text('recorded_by_name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    foreignKey({name: 'finding_retests_finding_fk', columns: [t.findingId, t.entityId, t.workspaceId], foreignColumns: [findings.id, findings.entityId, findings.workspaceId]}).onDelete('cascade'),
+    foreignKey({name: 'finding_retests_evidence_fk', columns: [t.evidenceId, t.entityId, t.workspaceId], foreignColumns: [evidenceItems.id, evidenceItems.entityId, evidenceItems.workspaceId]}).onDelete('cascade'),
+    check('finding_retests_result_allowed', oneOf(t.result, RETEST_RESULTS)),
+    index('finding_retests_finding_idx').on(t.findingId),
   ],
 );

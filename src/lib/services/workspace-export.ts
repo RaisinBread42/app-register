@@ -11,8 +11,9 @@ import {actorColumns, type Actor} from './actor';
 /**
  * [41] Everything the workspace holds, as a ZIP of CSV files (spec §9: user-visible export): one file per table, every
  * row of this workspace, every column under its database name. Secrets never leave: password, key and session token
- * hashes are left out, and so are sessions, AI agent connection requests ([59]) and stored Idempotency-Keys (operational,
- * not the workspace's data; approving and disconnecting an agent are in the audit trail).
+ * hashes are left out, and so are sessions, AI agent connection requests ([59]), stored Idempotency-Keys and [95] evidence
+ * download links (operational, not the workspace's data; approving and disconnecting an agent, and each download, are in
+ * the audit trail). [95] Evidence files are withheld too (WITHHELD_COLUMNS).
  * Users come from their memberships of this workspace. Cells are escaped against spreadsheet formulas, like every
  * CSV export here.
  */
@@ -83,7 +84,22 @@ const WORKSPACE_TABLES: PgTable[] = [
   schema.cimaIncidentChronology,
   schema.cimaIncidentCorrections,
   schema.cimaIncidentNotifications,
+  // [95] The evidence vault (records, versions with their checksums, links to controls and assets, retention) and findings.
+  schema.evidenceItems,
+  schema.evidenceVersions,
+  schema.evidenceControls,
+  schema.evidenceAssets,
+  schema.evidenceRetention,
+  schema.findings,
+  schema.findingControls,
+  schema.findingRetests,
 ];
+
+/**
+ * [95] Evidence files never leave in an export: one may still wait for its malware scan or be quarantined, and a clean
+ * one is downloaded from the vault (a short-lived link, an audit event). Its name, size and checksum are exported.
+ */
+const WITHHELD_COLUMNS = new Set<unknown>([schema.evidenceVersions.bytes]);
 
 /** Columns that are secrets: never exported. */
 const SECRET_COLUMNS = new Set(['key_hash', 'password_hash', 'token_hash', 'secret_ciphertext', 'secret_iv', 'secret_tag']);
@@ -101,7 +117,7 @@ function cell(value: unknown): string {
 
 /** One table's rows of this workspace as CSV, secrets left out. */
 async function tableCsv(db: AppDatabase, table: PgTable, workspaceId: string): Promise<ZipEntry> {
-  const columns = Object.entries(getTableColumns(table)).filter(([, column]) => !SECRET_COLUMNS.has(column.name));
+  const columns = Object.entries(getTableColumns(table)).filter(([, column]) => !SECRET_COLUMNS.has(column.name) && !WITHHELD_COLUMNS.has(column));
   const scope = getTableColumns(table) as Record<string, Parameters<typeof eq>[0]>;
   const rows = (await db.select().from(table).where(eq(scope.workspaceId, workspaceId)).orderBy(asc(columns[0][1]))) as Record<string, unknown>[];
   return {
@@ -137,6 +153,8 @@ const readme = (exportedAt: Date) =>
     '',
     'Not included: password, API key and session token hashes, encrypted source tokens, signed-in sessions, AI agent',
     'connection requests, and stored Idempotency-Keys. Approving and disconnecting an AI agent are in the audit trail.',
+    'Evidence files are not in it either (evidence_versions has their name, size and SHA-256 checksum): download each',
+    'from the evidence vault. Evidence download links are left out: each download is in the audit trail.',
     'The audit trail (audit_events.csv) is complete: it is never changed or deleted. Each export adds an event to it.',
   ].join('\r\n');
 

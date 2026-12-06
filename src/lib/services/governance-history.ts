@@ -131,6 +131,20 @@ const CHANGE_OF_ACTION: Record<AuditAction, HistoryChange> = {
   [AUDIT_ACTION.notificationExported]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.notificationApproved]: HISTORY_CHANGE.workspace,
   [AUDIT_ACTION.notificationSent]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceAdded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceReplaced]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceReviewed]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceArchived]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceHoldChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceFilesDeleted]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceScanned]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceDownloaded]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.evidenceRetentionChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.findingOpened]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.findingChanged]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.findingRetested]: HISTORY_CHANGE.workspace,
+  [AUDIT_ACTION.findingClosed]: HISTORY_CHANGE.workspace,
 };
 
 const CURSOR_SEPARATOR = '~';

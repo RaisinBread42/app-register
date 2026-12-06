@@ -19,7 +19,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {VStack} from '@astryxdesign/core/VStack';
-import {APPLICABILITY, CIMA_SOURCE, CONTROL_STATUSES, PACK_STATUS, type Applicability, type ControlStatus} from '@/lib/constants';
+import {APPLICABILITY, CIMA_SOURCE, CONTROL_STATUSES, EVIDENCE_TAB_PARAM, PACK_STATUS, cimaEvidenceItemRoute, type Applicability, type ControlStatus} from '@/lib/constants';
 import type {ControlPack, EntityControl, EntityControls, LegalEntity, PersonRef} from '@/lib/ui/api-client';
 import {
   APPLICABILITY_LABEL,
@@ -34,6 +34,7 @@ import {
   readinessFigure,
   readinessLine,
 } from '@/lib/ui/cima';
+import {linkedEvidenceTag} from '@/lib/ui/cima-evidence';
 import {NOT_SET} from '@/lib/ui/copy';
 import {formatDate} from '@/lib/ui/register-view';
 import {approveEntityControlAction, loadControlPackAction, publishControlPackAction, reviewControlPackAction, updateEntityControlAction} from '../../../../actions';
@@ -332,9 +333,32 @@ function ControlDrawer({entityId, control, mayRecord, mayApprove, userId, owners
         </MetadataList>
         <Divider />
         <Heading level={3}>Evidence</Heading>
-        <Text color="secondary" display="block">
-          No evidence recorded yet. Until there is, this control is a gap.
-        </Text>
+        {control.linkedEvidence.length === 0 ? (
+          <Text color="secondary" display="block">
+            No evidence recorded yet. Until there is, this control is a gap.
+          </Text>
+        ) : (
+          <VStack gap={1}>
+            {control.linkedEvidence.map((evidence) => (
+              <HStack key={evidence.id} gap={2} vAlign="center" wrap="wrap">
+                <StatusDot variant={linkedEvidenceTag(evidence).tone} label={linkedEvidenceTag(evidence).label} />
+                <Link href={cimaEvidenceItemRoute(entityId, EVIDENCE_TAB_PARAM.evidence, evidence.id)}>{evidence.title}</Link>
+                <Text color="secondary">{`${linkedEvidenceTag(evidence).label}, version ${evidence.version}, expires ${formatDate(evidence.expiresOn)}`}</Text>
+              </HStack>
+            ))}
+          </VStack>
+        )}
+        {control.openFindings.length > 0 && (
+          <VStack gap={1}>
+            <Text weight="semibold">Open findings</Text>
+            {control.openFindings.map((finding) => (
+              <HStack key={finding.id} gap={2} vAlign="center">
+                <StatusDot variant="error" label="Open finding" />
+                <Link href={cimaEvidenceItemRoute(entityId, EVIDENCE_TAB_PARAM.finding, finding.id)}>{finding.title}</Link>
+              </HStack>
+            ))}
+          </VStack>
+        )}
         <MetadataList>
           <MetadataListItem label="Evidence asked for">{control.requiredEvidence}</MetadataListItem>
           <MetadataListItem label="How it is covered">{COVERAGE_LABEL[control.coverage]}</MetadataListItem>

@@ -29,6 +29,7 @@ Variable **names** only, never values.
 | `COGNITO_CLIENT_ID` | ([82]) The public app client's id (PKCE, no client secret; not a secret) | Host env; UAT: Bicep `cognitoClientId` |
 | `COGNITO_DOMAIN` | ([82]) The managed-login host name, e.g. `name.auth.eu-west-2.amazoncognito.com` (no `https://`). Cognito sends people back to `${APP_PUBLIC_URL}/auth/callback`, so `APP_PUBLIC_URL` must be set too. With `cognito` and any of these missing, sign-in refuses to start and the log names what is missing | Host env; UAT: Bicep `cognitoDomain` |
 | `UPGRADE_CONTACT_EMAIL` | ([83]) The team mailbox "Contact us to upgrade" on the pricing page writes to (`mailto:`), e.g. a sales address. Never a person's own email. Unset or not an email: the pricing page asks people to contact whoever runs App Register instead | Host env |
+| `CLAMAV_ADDRESS` | ([95] C5) Where clamd (ClamAV) listens, as `host:port`, e.g. `localhost:3310` beside the app. Uploaded CIMA evidence files are streamed to it with `INSTREAM` over TCP after they are saved; only a clean file can be downloaded or reviewed. Unset, or clamd not answering: every uploaded file waits for its scan (the Evidence & Findings tab says so) and nothing is downloadable until it is clean; links to evidence kept elsewhere are not affected. Read at each scan, so setting it needs no restart of the scan logic | Host env; UAT: Bicep `clamavEnabled` (sets `localhost:3310` and runs the `clamav` container beside the app) |
 | `UI_PASSWORD` | ([37]) Only asked for by first-run setup (`/setup`), to prove whoever creates the first Admin ran the register before. Remove it once the first Admin has signed in: setup then stays locked for good | Host secrets |
 
 Copy names into `.env.example` when the skeleton lands. Never commit `.env` files.
@@ -103,6 +104,10 @@ Follow-ups, not yet done:
 - Resources nothing points at get no proposal (proposals need an app); [84]'s bulk review is to turn them into candidate applications.
 
 To stop: Disconnect in Settings deletes the stored secret; then delete the secret (or the whole registration) in Azure.
+
+## Scanning evidence files ([95])
+
+CIMA evidence files are stored in Postgres (`evidence_versions.bytes`, at most 4 MB each), like an application's icon: no new storage service. Each one waits for a malware scan by ClamAV before anyone can download or review it. The UAT template can run clamd as a second container in the app's replica (`clamavEnabled`, off by default: it needs 1 vCPU and 2 GiB more, and turning it on is the product owner's decision); it then sets `CLAMAV_ADDRESS=localhost:3310`. clamd fetches its signatures at start-up and daily from `database.clamav.net`, so outbound HTTPS must reach it. Files uploaded while clamd was down or starting stay pending: someone who records evidence scans them with "Scan waiting files" on the Evidence & Findings tab (`POST /api/cima/entities/:id/evidence-scans`). Local development and the tests use no scanner, or a fake clamd on 127.0.0.1 in the tests.
 
 ## Deploy flow
 
