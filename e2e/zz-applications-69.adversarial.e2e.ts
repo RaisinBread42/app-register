@@ -49,7 +49,8 @@ const appRows = (page: Page) => page.getByRole('table', {name: 'Applications'}).
 /** Visible, button-sized things filled with the brand purple, traced to their control (the AC2 test's method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;

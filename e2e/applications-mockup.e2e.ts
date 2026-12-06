@@ -78,7 +78,8 @@ const badges = (locator: Locator) => locator.locator('[data-variant]').evaluateA
 /** Visible, button-sized things filled with the brand purple, traced to their control (the [69] AC2 method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;
@@ -151,9 +152,15 @@ test('AC3 filter row of secondary controls on the page, above the list: Type: an
   await expect(owner).toHaveText('Owner: anyone');
   await expect(criticality).toHaveText('Criticality: any');
   await expect(sort).toHaveText('Sort: highest priority first');
-  // [117] The row sits on the page itself (no muted band, as the Figma frame shows) and each control is a filled,
-  // secondary one, so it reads apart from the page around it.
-  const pageColour = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  // [117] The row sits on the page itself (no muted band, as the Figma frame shows): the same surface as the page's
+  // title. Each control is a filled, secondary one, so it reads apart from the page around it.
+  const pageColour = await page.getByRole('heading', {level: 1, name: 'Applications'}).evaluate((element) => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const background = getComputedStyle(node).backgroundColor;
+      if (background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent') return background;
+    }
+    return getComputedStyle(document.body).backgroundColor;
+  });
   const bar = await type.evaluate((element, sortElement) => {
     let node = element.parentElement;
     while (node && !node.contains(sortElement)) node = node.parentElement;
@@ -222,7 +229,12 @@ test('AC4 the flat inventory row: the name over "type · category · vendor", th
   expect(await colour(harbour.locator('td').nth(3).getByText('Critical', {exact: true})), 'its verdict beside it is red').toBe(TEXT_ERROR);
   await expect(harbour.getByRole('link', {name: 'Booking fee triples'})).toBeVisible();
   await expect(harbour.locator('td').nth(3), 'the coverage under the score').toContainText(/\d+ of \d+ checked/);
-  await expect(harbour.getByRole('link', {name: 'Open Harbour Bookings'}), 'the chevron opens the application').toHaveAttribute('href', /^\/applications\/[0-9a-f-]+$/);
+  // The chevron is a pointer target for the same page as the name, out of the tab order and hidden from screen readers,
+  // so the name stays the row's one link for them.
+  const chevron = harbour.locator('a[aria-hidden="true"]');
+  await expect(chevron).toHaveCount(1);
+  await expect(chevron, 'the chevron opens the application').toHaveAttribute('href', (await harbour.getByRole('link', {name: 'Harbour Bookings', exact: true}).getAttribute('href'))!);
+  await expect(chevron).toHaveAttribute('tabindex', '-1');
 
   const ledger = row(page, 'Ledger Cloud');
   await expect(ledger).toContainText('SaaS (bought) · Finance · Contoso');

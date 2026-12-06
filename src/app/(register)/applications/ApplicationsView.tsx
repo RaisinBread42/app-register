@@ -643,11 +643,14 @@ function NextDateCell({app, today}: {app: App; today: string}) {
   );
 }
 
-/** [117] The row's chevron (Figma "›"): a quiet link to the application, named for screen readers. */
+/**
+ * [117] The row's chevron (Figma "›"): a pointer target for the same page as the name's link. The name stays the one
+ * link that keyboards and screen readers meet, so the chevron is out of the tab order and hidden from them.
+ */
 function OpenLink({app}: {app: App}) {
   return (
     <HStack hAlign="end">
-      <Link href={appRoute(app.id)} color="secondary" label={`Open ${app.name}`}>
+      <Link href={appRoute(app.id)} color="secondary" tabIndex={-1} aria-hidden>
         <Icon icon="chevronRight" size="sm" />
       </Link>
     </HStack>

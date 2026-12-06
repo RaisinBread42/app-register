@@ -72,7 +72,8 @@ test('AC2: the page has exactly one primary button, Add application', async ({pa
   // Anything visible and button-sized filled with the brand purple, traced to its control. The selected tab's thin
   // underline is accent by design (brand.md); the closed dialogs' buttons are not on screen.
   const primaries = await page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    // [115] The shell's content is AppShell's role="main" region; the side nav (and its brand tile) is outside it.
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;
