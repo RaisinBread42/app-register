@@ -2,6 +2,7 @@ import {
   ADVISORY_SEVERITIES,
   ADVISORY_SEVERITY,
   APP_KIND,
+  DISCOVERY_MAX_REPOSITORIES,
   HEALTH_ATTENTION_BELOW,
   HEALTH_CRITICAL_BELOW,
   HEALTH_MAX_SCORE,
@@ -10,10 +11,12 @@ import {
   NOTICE_CATEGORY,
   OPEN_MATCH_STATUSES,
   PACKAGE_STATE,
+  SOURCE_PROVIDER,
   type HealthStatus,
   type PackageState,
+  type SourceProvider,
 } from '@/lib/constants';
-import type {AppDetail, Dependency, Repository} from './api-client';
+import type {AppDetail, Dependency, Repository, RepositoryChoice, RepositoryChoices} from './api-client';
 import {ENVIRONMENT_LABEL, HEALTH_STATUS_VARIANT, MATCH_STATUS_LABEL, NOT_CHECKED_YET, type StatusVariant} from './copy';
 import {isCodeFixable} from './fix-instructions';
 import type {InboxRow} from './notice-inbox';
@@ -81,6 +84,59 @@ export function runsOn(app: Pick<AppDetail, 'hosting' | 'runtimeLocation'>): str
 /** A repository link's text without its scheme: "git.example.com/acme/portal". */
 export function repositoryLabel(url: string): string {
   return url.replace(/^https?:\/\//, '');
+}
+
+/** [113] One option of the Repository field, as the Typeahead takes it; `auxiliaryData` is what linking it sends. */
+export type RepositoryChoiceItem = {id: string; label: string; auxiliaryData: RepositoryChoice};
+
+/** [113] The Repository field's options: `owner/repository` on GitHub, `project/repository` on Azure DevOps. */
+export function repositoryChoiceItems(choices: RepositoryChoice[]): RepositoryChoiceItem[] {
+  return choices.map((choice) => {
+    const label = `${choice.project ?? choice.owner}/${choice.name}`;
+    return {id: label, label, auxiliaryData: choice};
+  });
+}
+
+/**
+ * [42][113] What "Link and read" links: the repository picked from the list, else the name as typed (GitHub
+ * `owner/repository`, Azure DevOps `organization/project/repository`); null until a typed name is complete.
+ */
+export function repositoryToLink(provider: SourceProvider, picked: RepositoryChoice | null, typed: string): {owner: string; project?: string; name: string} | null {
+  if (picked) {
+    return {owner: picked.owner, project: picked.project ?? undefined, name: picked.name};
+  }
+  const isAzure = provider === SOURCE_PROVIDER.azureDevOps;
+  const parts = typed.split('/').map((part) => part.trim());
+  const [owner, project, name] = isAzure ? parts : [parts[0], undefined, parts[1]];
+  const isComplete = Boolean(owner && name && (!isAzure || project)) && parts.length === (isAzure ? 3 : 2);
+  return isComplete ? {owner, project, name} : null;
+}
+
+const REPOSITORY_NAME_FORMAT: Record<SourceProvider, string> = {
+  [SOURCE_PROVIDER.github]: 'owner/repository',
+  [SOURCE_PROVIDER.azureDevOps]: 'organization/project/repository',
+};
+
+/**
+ * [113] What the Repository field says about a typed name: the format to type it in (under the label, with a list or
+ * without), and, when nothing listed matches, whether Link and read uses the name as typed or how to type it instead.
+ */
+export function repositoryNameHints(provider: SourceProvider, typed: string, isListed: boolean): {description: string; emptyText: string} {
+  const format = REPOSITORY_NAME_FORMAT[provider];
+  const asTyped = isListed ? 'No listed repository matches: Link and read uses the name as typed' : 'Link and read uses the name as typed';
+  return {
+    description: isListed ? `Pick one from the list, or type ${format}` : `Type ${format}`,
+    emptyText: repositoryToLink(provider, null, typed) ? asTyped : `Type ${format}`,
+  };
+}
+
+/** [113] What the Repository field says about a list that stopped at [84]'s cap; null when it holds every repository. */
+export function repositoryListNote(choices: RepositoryChoices): string | null {
+  if (!choices.isCapped) {
+    return null;
+  }
+  const all = choices.total === null ? `more than ${DISCOVERY_MAX_REPOSITORIES}` : String(choices.total);
+  return `Only the first ${DISCOVERY_MAX_REPOSITORIES} of ${all} repositories are listed: type the name if yours is not among them.`;
 }
 
 /** The About card's Contract: its renewal and notice deadline, "None: built in-house" for an in-house app with neither, or null. */

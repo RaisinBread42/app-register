@@ -19,8 +19,8 @@ test('AC1: with something to do today, the count and the queue come first, most 
   await expect(count).toBeVisible();
   const actions = page.getByRole('list', {name: 'Needs you today'}).getByRole('link', {name: /^(Review notice|Record decision)$/});
   const [countBox, firstItemBox] = [await count.boundingBox(), await actions.first().boundingBox()];
-  // [77] The count and the queue sit side by side (the mockup): the count leads, on the left, in reading order first.
-  expect(countBox!.x, 'the count leads the hero: left of the queue').toBeLessThan(firstItemBox!.x);
+  // [116] The count heads the hero and the queue follows below it (Figma 32:4382): first on screen and in reading order.
+  expect(countBox!.y + countBox!.height, 'the count sits above the queue').toBeLessThanOrEqual(firstItemBox!.y);
   expect(await count.evaluate((element) => Boolean(element.compareDocumentPosition(document.querySelector('[aria-label="Needs you today"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   // The hero is the first content: the setup checklist and every other section sit below it.
   for (const section of ['Get started', 'Coming up', 'Portfolio', 'Recently']) {

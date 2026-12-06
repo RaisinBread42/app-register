@@ -216,10 +216,11 @@ describe('review regressions: dependency import and monitoring', () => {
         },
       };
       const summary = await refreshDependencyHealth(t.db, t.workspaceId, appId, {sources: slow, budgetMs: 20});
-      expect(summary).toEqual({checked: 0, notFound: 0, unavailable: 0, advisories: 0});
+      // [110] npm answered, so each try is recorded (`unavailable`), but OSV was never asked: still unchecked.
+      expect(summary).toEqual({checked: 2, notFound: 0, unavailable: 2, advisories: 0});
       expect(advisoryCalls).toBe(0);
       for (const dependency of await listDependencies(t.db, t.workspaceId, appId)) {
-        expect(dependency).toMatchObject({status: HEALTH_STATUS.na, checkedAt: null, checkError: null});
+        expect(dependency).toMatchObject({status: HEALTH_STATUS.na, checkedAt: null, checkError: DEPENDENCY_CHECK_ERROR.unavailable});
       }
 
       await refreshDependencyHealth(t.db, t.workspaceId, appId, {sources: slow});

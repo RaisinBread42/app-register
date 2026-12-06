@@ -19,7 +19,7 @@ import {apps, auditEvents, entraApps, entraConnections, proposals} from '@/lib/d
 import {countEntraSignIns, entraToken, isGuid, listEntraApps, type EntraApp} from '@/lib/entra';
 import {cleanText} from '@/lib/monitoring/feed-values';
 import {CredentialsKeyError, open, seal} from '@/lib/secret-box';
-import {SourceReadError} from '@/lib/source-read';
+import {DeadlinePassedError, SourceReadError} from '@/lib/source-read';
 import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {activeAppsIn} from './app-scope';
 import {ignoreOpenProposals, propose, proposedSubjects, recordFacts, updateOpenProposalDetail, type FactInput} from './change-log';
@@ -252,6 +252,10 @@ export async function syncEntra(db: AppDatabase, workspaceId: string, send: type
       signInsError = error.message;
     }
   } catch (error: unknown) {
+    // [110] Stopped by the daily job call's deadline before a page: nothing is written, and the caller answers it as not read.
+    if (error instanceof DeadlinePassedError) {
+      throw error;
+    }
     return fail(safeMessage(error));
   }
   try {

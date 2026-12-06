@@ -13,6 +13,7 @@ import {
   INVITATION_RATE_WINDOW_MS,
   MEMBER_ROLE,
   MS_PER_SECOND,
+  NEVER_DONE_TIME,
   PLAN,
   WORKSPACE_CREATE_RATE_LIMIT,
   WORKSPACE_CREATE_RATE_LIMIT_TOTAL,
@@ -55,6 +56,26 @@ async function findDefaultWorkspaceId(db: AppDatabase): Promise<string | undefin
 export async function getWorkspace(db: AppDatabase, workspaceId: string): Promise<{id: string; name: string}> {
   const [row] = await db.select({id: workspaces.id, name: workspaces.name}).from(workspaces).where(eq(workspaces.id, workspaceId));
   return row;
+}
+
+/** [110] Every workspace's id, oldest first: the daily job's operator call works through them one at a time. */
+export async function listWorkspaceIds(db: AppDatabase): Promise<string[]> {
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+  return rows.map((row) => row.id);
+}
+
+/**
+ * [110] Every workspace's id for a daily job call that a deadline may cut short: the workspace whose least recent time
+ * in `times` (rows of `workspace_id` and `done_at`, one per source) is oldest goes first. A null `done_at` (never done)
+ * counts as the oldest of all. A workspace with no rows makes no outbound call: it goes first with `isEmptyFirst`, else
+ * last. Ties go oldest workspace first. Each call's work inside a workspace goes stalest first too, so the next call
+ * continues where one stopped.
+ */
+export async function listWorkspaceIdsStalestFirst(db: AppDatabase, times: SQL, {isEmptyFirst}: {isEmptyFirst: boolean}): Promise<string[]> {
+  const stalest = sql`(select min(coalesce(times.done_at, ${NEVER_DONE_TIME})) from (${times}) as times where times.workspace_id = ${workspaces.id})`;
+  const order = isEmptyFirst ? sql`${stalest} asc nulls first` : sql`${stalest} asc nulls last`;
+  const rows = await db.select({id: workspaces.id}).from(workspaces).orderBy(order, asc(workspaces.createdAt), asc(workspaces.id));
+  return rows.map((row) => row.id);
 }
 
 /** Why a new application or person is refused while demo data is loaded. */

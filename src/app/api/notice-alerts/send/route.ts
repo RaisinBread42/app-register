@@ -8,6 +8,7 @@ import {sendDueNoticeAlerts} from '@/lib/services/notice-alert-send';
  * The daily job's sender ([35]): queues each due checkpoint's deliveries (one per recipient) and sends
  * them. Does nothing while sending is off in Settings › Notifications. Every delivery is recorded and
  * never sent twice, so repeating it is safe (no Idempotency-Key needed).
+ * [110] The job's operator credential runs it for every workspace: `{ workspaces: [{ workspaceId, isOk, answer }] }`.
  */
 export function POST(request: Request): Promise<Response> {
   return handle(
@@ -21,6 +22,6 @@ export function POST(request: Request): Promise<Response> {
       });
       return ok({send});
     },
-    {isSafeToRepeat: true, isAdminOnly: true},
+    {isSafeToRepeat: true, isAdminOnly: true, isDailyJob: true},
   );
 }

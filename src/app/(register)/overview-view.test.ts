@@ -45,7 +45,7 @@ const notice = (title: string, severity: string, appName: string, extra: {catego
 });
 
 /** The page's own markup, before the (closed) Add and Import dialogs, as text. */
-async function renderText(props: {apps: unknown[]; notices: unknown[]; sources?: unknown[] | null; activity?: unknown[] | null}): Promise<{html: string; text: string}> {
+async function renderText(props: {apps: unknown[]; notices: unknown[]; sources?: unknown[] | null; activity?: unknown[] | null; changes?: {proposals: number; facts: number} | null}): Promise<{html: string; text: string}> {
   const {OverviewView} = await import('./OverviewView');
   const page = renderToStaticMarkup(
     createElement(OverviewView, {sources: [], activity: [], people: [], addKey: 'add', importKey: 'import', onboarding: null, today: TODAY, now: NOW, ...props} as never),
@@ -80,5 +80,27 @@ describe('[77] Overview states', () => {
 
     const urgent = await renderText({apps: [app('Portal')], notices: [notice('Request smuggling', NOTICE_SEVERITY.critical, 'Portal')]});
     expect(urgent.text).toContain('GHSA-xxxx · OSV · found 20 min ago');
+  });
+});
+
+describe('[116] New this week on the Overview ([85])', () => {
+  const links = (html: string) => (html.match(/href="\/changes"/g) ?? []).length;
+
+  it('proposals waiting and facts recorded are said in words under the title, beside a "New this week (N)" link with the proposals count', async () => {
+    const both = await renderText({apps: [app('Portal')], notices: [], changes: {proposals: 2, facts: 3}});
+    expect(both.text).toContain('2 changes need your OK · 3 changes were recorded this week');
+    expect(both.html).toMatch(/href="\/changes"[^>]*>(<[^>]+>)*New this week \(2\)/);
+    expect((await renderText({apps: [app('Portal')], notices: [], changes: {proposals: 1, facts: 0}})).text).toContain('1 change needs your OK');
+    const factsOnly = await renderText({apps: [app('Portal')], notices: [], changes: {proposals: 0, facts: 3}});
+    expect(factsOnly.text).toContain('3 changes were recorded this week');
+    expect(factsOnly.text).not.toContain('need your OK');
+  });
+
+  it('with nothing new, New this week unreadable, or no applications yet, the way to New this week and its line are left out', async () => {
+    const nothingNew = await renderText({apps: [app('Portal')], notices: [], changes: {proposals: 0, facts: 0}});
+    const unreadable = await renderText({apps: [app('Portal')], notices: [], changes: null});
+    const firstRun = await renderText({apps: [], notices: [], changes: {proposals: 2, facts: 3}});
+    expect([nothingNew, unreadable, firstRun].map(({html}) => links(html))).toEqual([0, 0, 0]);
+    expect(firstRun.text).not.toContain('need your OK');
   });
 });

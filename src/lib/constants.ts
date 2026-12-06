@@ -445,6 +445,8 @@ export const API_SUB_ROUTE = {
   requests: 'requests',
   /** [42] `/api/apps/:id/repository` (and `/sync`), `/api/settings/source-credentials/:id/rotate`. */
   repository: 'repository',
+  /** [113] `GET /api/settings/source-credentials/:id/repositories`: the repositories a token can see. */
+  repositories: 'repositories',
   /** [44] `/api/apps/:id/relationships` (and `/:relationshipId`). */
   relationships: 'relationships',
   /** [85] `POST /api/apps/:id/deploy-reports`, and `POST /api/proposals/:id/decision`. */
@@ -1233,6 +1235,9 @@ export const API_QUERY = {
   /** [39] CSV import: what to do with duplicates, and the dry run's plan the commit must still match. */
   onDuplicate: 'onDuplicate',
   planHash: 'planHash',
+  /** [113] The organisation (and Azure DevOps project) whose repositories a token without one lists. */
+  organization: 'organization',
+  project: 'project',
 } as const;
 
 /** Postgres error codes the services translate into user errors. */
@@ -1304,6 +1309,32 @@ export const GENERATED_SUMMARY_MAX_CHARS = 240;
 export const SETTING_STATE = {on: 'on', off: 'off'} as const;
 export const PDF_CONTENT_TYPE = 'application/pdf';
 export const NO_STORE = 'no-store';
+
+/**
+ * [110] What a daily job call covered, in its answer: `all` when the operator's job credential ran it for every workspace.
+ * An answer without `scope` covered the caller's own workspace only, as before.
+ */
+export const DAILY_JOB_SCOPE = {all: 'all'} as const;
+/**
+ * [110] How long one daily job call keeps starting work: workspaces, and their outbound reads (each repository, each
+ * Azure and Entra ID call, each package and hosting lookup). A read already started is cut off at it. The job waits
+ * 280 s per call (infra/main.bicep): 240 s of reads + 40 s for the database writes of the workspace in progress = 280 s.
+ */
+export const DAILY_JOB_CALL_DEADLINE_MS = 240_000;
+/**
+ * [110] How long one workspace's package checks may take in a daily job call, never past the call's deadline. Then the
+ * call moves on to that workspace's other work and the next workspace, so no workspace's packages use the whole call.
+ */
+export const DAILY_JOB_DEPENDENCY_SHARE_MS = 60_000;
+/** [110] The error a workspace's entry names when the daily job call's deadline passed before its turn: it was not started. */
+export const DAILY_JOB_NOT_REACHED = 'NotReached';
+/**
+ * [110] A source the daily job call's deadline stopped before its read could start or go on: it keeps what it had.
+ * Also the name of an answer's count of such sources or rows.
+ */
+export const SOURCE_NOT_READ = 'notRead';
+/** [110] Postgres' time before every other: in the daily job's order, a source never read or checked counts as the oldest. */
+export const NEVER_DONE_TIME = '-infinity';
 
 /** HTTP status codes the API answers with and the UI reacts to. */
 export const HTTP_STATUS = {
@@ -1769,6 +1800,12 @@ export const HOSTING_FEED_MAX_RESPONSE_BYTES = 4 * BYTES_PER_MB;
  * Whatever is not checked by then stays unchecked until the next refresh.
  */
 export const MONITORING_FOLLOW_UP_BUDGET_MS = 15_000;
+/**
+ * [110] How many of an app's packages a check asks npm, then OSV, about before it writes their answers and goes on to
+ * the next slice, in least recently tried order. A check cut short keeps every slice it finished, so an app too big for
+ * one check is checked through over a few.
+ */
+export const DEPENDENCY_CHECK_SLICE = 200;
 /** Limits on what is stored of one advisory; anything longer is cut (or, for an id, dropped). */
 export const ADVISORY_ID_MAX_LENGTH = 100;
 export const ADVISORY_SUMMARY_MAX_LENGTH = 300;
@@ -1985,7 +2022,7 @@ export const AZURE_APP_TAG = 'app-register';
 export const AZURE_ENVIRONMENT_TAGS = ['environment', 'env'] as const;
 /** Most tags a resource can have in Azure; a bag with more is not one Azure could answer, and none of it is used. */
 export const AZURE_TAGS_MAX = 50;
-/** The whole read, every call included, fits well inside the daily job's time per call; past it, nothing is written. */
+/** One workspace's whole Azure read, every call included; past it, nothing is written. [110] In a daily job call each call is also cut off at the call's deadline (DAILY_JOB_CALL_DEADLINE_MS). */
 export const AZURE_READ_DEADLINE_MS = 120_000;
 /** What App Register reads from Azure. */
 export const AZURE_RESOURCE_KIND = {appService: 'app_service', functionApp: 'function_app', containerApp: 'container_app', database: 'database'} as const;

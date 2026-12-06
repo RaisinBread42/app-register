@@ -64,8 +64,8 @@ describe('overview', () => {
     expect(isHeroLoud(todayQueue([high], TODAY), TODAY)).toBe(false);
     expect(isHeroLoud(todayQueue([high, passed], TODAY), TODAY)).toBe(true);
     expect(isHeroLoud(todayQueue([high, critical], TODAY), TODAY)).toBe(true);
-    expect(heroFoot(todayQueue([high, critical], TODAY), 5)).toBe('Most severe first. 1 in review. 5 handled this week.');
-    expect(heroFoot(todayQueue([critical], TODAY), 0)).toBe('Most severe first. 0 handled this week.');
+    expect(heroFoot(todayQueue([high, critical], TODAY), 5)).toBe('Most severe first · 1 in review · 5 handled this week');
+    expect(heroFoot(todayQueue([critical], TODAY), 0)).toBe('Most severe first · 0 handled this week');
   });
 
   it('[77] Coming up lists notice deadlines and renewals in the next 30 days, soonest first, saying when a renewal renews by itself', () => {
@@ -134,10 +134,13 @@ describe('overview', () => {
   it('a history line says which notice on which app (or which app was archived) and the new status, ending in how long ago; the Governance header never shows a failed run as a success', () => {
     const event = (extra: Partial<AuditEvent>): AuditEvent =>
       ({id: 'e', occurredAt: '2026-11-28T11:40:00Z', actor: 'API key "Ops"', appName: null, noticeTitle: null, toValue: null, ...extra}) as AuditEvent;
-    expect(activityLine(event({action: AUDIT_ACTION.noticeStatusChanged, noticeTitle: 'Old TLS', appName: 'Portal', toValue: MATCH_STATUS.reviewing}), NOW)).toBe(
-      'API key "Ops" changed the status of “Old TLS” on Portal (now Reviewing) · 20 min ago',
-    );
-    expect(activityLine(event({action: AUDIT_ACTION.appArchived, appName: 'Room Booker'}), NOW)).toMatch(/archived Room Booker · 20 min ago$/);
+    expect(activityLine(event({action: AUDIT_ACTION.noticeStatusChanged, noticeTitle: 'Old TLS', appName: 'Portal', toValue: MATCH_STATUS.reviewing}), NOW)).toEqual({
+      summary: 'API key "Ops" changed the status of “Old TLS” on Portal (now Reviewing)',
+      when: '20 min ago',
+    });
+    const archived = activityLine(event({action: AUDIT_ACTION.appArchived, appName: 'Room Booker'}), NOW);
+    expect(archived.summary).toMatch(/archived Room Booker$/);
+    expect(archived.when).toBe('20 min ago');
     expect(checkStatusLine([source(MONITORING_SOURCE_STATUS.unavailable, null)])).toBe('No source answered on the last check.');
     expect(checkStatusLine(null)).toMatch(/Could not read/);
   });

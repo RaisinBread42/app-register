@@ -87,7 +87,7 @@ describe('ADV43 Azure DevOps sync (adversarial)', () => {
     const github = await addCredential(t.db, t.workspaceId, {provider: SOURCE_PROVIDER.github, label: 'GitHub', token: GITHUB_TOKEN}, ACTOR);
     await linkRepository(t.db, t.workspaceId, second, {owner: 'octo-org', name: 'portal', credentialId: github.id});
     const hosts = fakeHosts();
-    expect(await syncAllRepositories(t.db, t.workspaceId, hosts.send)).toEqual({synced: 2, failed: 0});
+    expect(await syncAllRepositories(t.db, t.workspaceId, hosts.send)).toEqual({synced: 2, failed: 0, notRead: 0});
     const basic = `Basic ${Buffer.from(`:${PAT}`).toString('base64')}`;
     expect(hosts.calls.filter((call) => call.url.startsWith(AZURE_DEVOPS_URL)).every((call) => call.authorization === basic)).toBe(true);
     expect(hosts.calls.filter((call) => call.url.startsWith(GITHUB_API_URL)).every((call) => call.authorization === `Bearer ${GITHUB_TOKEN}`)).toBe(true);
