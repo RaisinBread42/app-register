@@ -34,6 +34,8 @@ import {
   type RepositoryChoices,
   type PersonInput,
   type LegalEntityInput,
+  type ArrangementInput,
+  type ProviderInput,
   type AssetFactsInput,
   type EntityControlInput,
   type StatusChangeInput,
@@ -743,6 +745,53 @@ export async function grantEntityRoleAction(idempotencyKey: string, id: string, 
 /** [93] Admin: removes someone's role on a legal entity; it stops granting anything at once. */
 export async function removeEntityRoleAction(idempotencyKey: string, id: string, roleId: string): Promise<ActionResult> {
   const result = await runAction(() => apiClient().removeEntityRole(idempotencyKey, id, roleId));
+  refreshCima();
+  return result;
+}
+
+/** [97] Records a provider for a legal entity, with the apps a person confirmed for it. */
+export async function createProviderAction(idempotencyKey: string, entityId: string, input: ProviderInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createProvider(idempotencyKey, entityId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Changes a provider's legal name, services or affiliate flag. */
+export async function updateProviderAction(idempotencyKey: string, entityId: string, providerId: string, input: ProviderInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateProvider(idempotencyKey, entityId, providerId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] A person confirms apps from the register as relying on a provider. */
+export async function linkProviderAppsAction(idempotencyKey: string, entityId: string, providerId: string, appIds: string[]): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().linkProviderApps(idempotencyKey, entityId, providerId, appIds));
+  refreshCima();
+  return result;
+}
+
+/** [97] Records an outsourcing arrangement with a provider. */
+export async function createArrangementAction(idempotencyKey: string, entityId: string, providerId: string, input: ArrangementInput): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().createArrangement(idempotencyKey, entityId, providerId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Changes an outsourcing arrangement; a terminated one takes its exit and data-return evidence here. */
+export async function updateArrangementAction(idempotencyKey: string, entityId: string, arrangementId: string, input: Partial<ArrangementInput>): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().updateArrangement(idempotencyKey, entityId, arrangementId, input));
+  refreshCima();
+  return result;
+}
+
+/** [97] Terminates an outsourcing arrangement: it and its history stay. */
+export async function terminateArrangementAction(
+  idempotencyKey: string,
+  entityId: string,
+  arrangementId: string,
+  input: {terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null},
+): Promise<ActionResult> {
+  const result = await runAction(() => apiClient().terminateArrangement(idempotencyKey, entityId, arrangementId, input));
   refreshCima();
   return result;
 }

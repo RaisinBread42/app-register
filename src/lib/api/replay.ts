@@ -18,6 +18,7 @@ import {addedWithoutRepository} from '@/lib/services/discovery';
 import {getAccess} from '@/lib/services/app-access';
 import {personFootprint} from '@/lib/services/leavers';
 import {getEntityRole, getLegalEntity} from '@/lib/services/legal-entities';
+import {getArrangement, getProvider} from '@/lib/services/cima-providers';
 import {getControlPackById, getEntityControlById} from '@/lib/services/control-packs';
 import {getEntityAsset} from '@/lib/services/entity-assets';
 import {getIncident} from '@/lib/services/cima-incidents';
@@ -57,7 +58,8 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
     case RESOURCE_KIND.access:
       return {access: await getAccess(db, workspaceId, resource.id)};
     case RESOURCE_KIND.handOver:
-      return {footprint: await personFootprint(db, workspaceId, resource.id)};
+      // The hand-over is for Admins only, who may read every entity's arrangements.
+      return {footprint: await personFootprint(db, workspaceId, resource.id, {userId, isTenantAdmin: true})};
     case RESOURCE_KIND.workspace:
       return {workspace: await getWorkspace(db, resource.id)};
     case RESOURCE_KIND.invitation:
@@ -73,6 +75,10 @@ export async function replayBody(db: AppDatabase, workspaceId: string, resource:
       return {entity: await getLegalEntity(db, workspaceId, resource.id, userId)};
     case RESOURCE_KIND.entityRole:
       return {role: await getEntityRole(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaProvider:
+      return {provider: await getProvider(db, workspaceId, resource.id)};
+    case RESOURCE_KIND.cimaArrangement:
+      return {arrangement: await getArrangement(db, workspaceId, resource.id)};
     case RESOURCE_KIND.controlPack:
       return {pack: await getControlPackById(db, workspaceId, resource.id)};
     case RESOURCE_KIND.entityControl:

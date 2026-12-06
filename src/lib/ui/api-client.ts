@@ -103,6 +103,12 @@ import {
   type SourceClassification,
   type LicenceType,
   type RegulatedStatus,
+  type ArrangementCriticality,
+  type ArrangementGap,
+  type ArrangementStatus,
+  type DueDiligenceStatus,
+  type Materiality,
+  type ProviderSuggestionSource,
 } from '@/lib/constants';
 
 /**
@@ -618,12 +624,14 @@ export type Footprint = {
   backs: AppRef[];
   access: Access[];
   notices: {matchId: string; noticeId: string; title: string; appId: string; appName: string}[];
+  /** [97] Open CIMA arrangements they own, on entities the caller may read. */
+  arrangements: {id: string; entityId: string; providerId: string; providerName: string; service: string}[];
   progress: {done: number; total: number};
 };
 /** [79] Hand over the items named, or everything when `items` is left out. */
 export type HandOverInput = {toPersonId: string; items?: {kind: HandOverItem; id: string}[]};
 /** [79] Someone who left with something still to hand over or remove (OpenAPI `Leaver`). */
-export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number};
+export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number};
 
 export type AuditEvent = {
   id: string;
@@ -844,6 +852,56 @@ export type EntityControls = {
 export type EntityControlInput = {applicability?: Applicability; rationale?: string; ownerUserId?: string | null};
 
 export type EntityRoleGrant = {id: string; user: PersonRef; role: EntityRole; createdAt: string; removedAt: string | null};
+/** [97] What a form sends for an outsourcing arrangement; a null value is unknown, a gap. */
+export type ArrangementInput = {
+  service: string;
+  isNonIt: boolean;
+  hasCyberExposure: boolean | null;
+  materiality: Materiality | null;
+  materialityRationale: string | null;
+  criticality: ArrangementCriticality | null;
+  ownerId: string | null;
+  serviceCountries: string[];
+  dataLocations: string[];
+  subcontractors: string | null;
+  startOn: string | null;
+  endOn: string | null;
+  dueDiligenceStatus: DueDiligenceStatus | null;
+  dueDiligenceOn: string | null;
+  nextReviewOn: string | null;
+  exitPlan: string | null;
+  recoveryCommitments: string | null;
+  contractUrl: string | null;
+  exitEvidence: string | null;
+  dataReturnEvidence: string | null;
+  status?: ArrangementStatus;
+};
+/** [97] An outsourcing arrangement, as `CimaArrangement` in the OpenAPI spec. */
+export type Arrangement = Omit<ArrangementInput, 'ownerId' | 'status'> & {
+  id: string;
+  providerId: string;
+  providerName: string;
+  owner: PersonRef | null;
+  status: ArrangementStatus;
+  terminatedOn: string | null;
+  gaps: ArrangementGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type ProviderInput = {legalName: string; services: string | null; isAffiliate: boolean; appIds?: string[]};
+/** [97] A CIMA provider with its linked apps and arrangements (`CimaProviderSummary`), and with its history (`CimaProvider`). */
+export type CimaProvider = {id: string; legalName: string; services: string | null; isAffiliate: boolean; apps: AppRef[]; arrangements: Arrangement[]; createdAt: string; updatedAt: string};
+export type ProviderHistoryEvent = {id: string; occurredAt: string; actor: string; action: AuditAction; arrangementId: string | null; note: string | null; fromValue: string | null; toValue: string | null};
+export type CimaProviderDetail = CimaProvider & {history: ProviderHistoryEvent[]};
+export type ProviderSuggestion = {name: string; sources: ProviderSuggestionSource[]; providerId: string | null; apps: AppRef[]};
+export type ProviderRegister = {
+  providers: CimaProvider[];
+  concentration: {
+    byProvider: {provider: PersonRef; arrangements: number; material: number; unknownMateriality: number; apps: PersonRef[]}[];
+    byJurisdiction: {countryCode: string | null; providers: PersonRef[]; arrangements: number; material: number}[];
+  };
+  suggestions: ProviderSuggestion[];
+};
 /** [96] The CIMA facts an entity records about one asset, as `EntityAsset` in the OpenAPI spec; null is a gap. */
 export type AssetFactsInput = {
   businessFunction: string | null;
@@ -1267,6 +1325,35 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
       return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
+    /** [97] A legal entity's providers, the concentration view and the register's suggestions. */
+    async getProviderRegister(id: string): Promise<ProviderRegister> {
+      return get<ProviderRegister>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}`);
+    },
+    async getProvider(id: string, providerId: string): Promise<CimaProviderDetail> {
+      return (await get<{provider: CimaProviderDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${segment(providerId)}`)).provider;
+    },
+    async createProvider(idempotencyKey: string, id: string, input: ProviderInput): Promise<CimaProviderDetail> {
+      return (await post<{provider: CimaProviderDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}`, idempotencyKey, input)).provider;
+    },
+    async updateProvider(idempotencyKey: string, id: string, providerId: string, input: ProviderInput): Promise<CimaProviderDetail> {
+      return (await patch<{provider: CimaProviderDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${segment(providerId)}`, idempotencyKey, input)).provider;
+    },
+    async linkProviderApps(idempotencyKey: string, id: string, providerId: string, appIds: string[]): Promise<CimaProviderDetail> {
+      return (await post<{provider: CimaProviderDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${segment(providerId)}/${API_SUB_ROUTE.providerApps}`, idempotencyKey, {appIds})).provider;
+    },
+    async createArrangement(idempotencyKey: string, id: string, providerId: string, input: ArrangementInput): Promise<Arrangement> {
+      return (await post<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${segment(providerId)}/${API_SUB_ROUTE.arrangements}`, idempotencyKey, input)).arrangement;
+    },
+    async updateArrangement(idempotencyKey: string, id: string, arrangementId: string, input: Partial<ArrangementInput>): Promise<Arrangement> {
+      return (await patch<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}`, idempotencyKey, input)).arrangement;
+    },
+    async terminateArrangement(idempotencyKey: string, id: string, arrangementId: string, input: {terminatedOn: string | null; exitEvidence: string | null; dataReturnEvidence: string | null}): Promise<Arrangement> {
+      return (await post<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.terminate}`, idempotencyKey, input)).arrangement;
+    },
+    /** [97] The outsourcing register as CSV text. */
+    async exportProviders(id: string): Promise<string> {
+      return request<string>(HTTP_METHOD.get, `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.providers}/${API_SUB_ROUTE.export}`, {isTextAnswer: true});
     },
     /** [94] The entity's control packs, controls with their source and status, and readiness. */
     async listEntityControls(id: string): Promise<EntityControls> {

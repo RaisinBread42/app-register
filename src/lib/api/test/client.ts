@@ -119,6 +119,13 @@ import * as cimaEntityRoute from '@/app/api/cima/entities/[id]/route';
 import * as cimaEntityArchiveRoute from '@/app/api/cima/entities/[id]/archive/route';
 import * as cimaEntityRolesRoute from '@/app/api/cima/entities/[id]/roles/route';
 import * as cimaEntityRoleRemoveRoute from '@/app/api/cima/entities/[id]/roles/[roleId]/remove/route';
+import * as cimaProvidersRoute from '@/app/api/cima/entities/[id]/providers/route';
+import * as cimaProvidersExportRoute from '@/app/api/cima/entities/[id]/providers/export/route';
+import * as cimaProviderRoute from '@/app/api/cima/entities/[id]/providers/[providerId]/route';
+import * as cimaProviderAppsRoute from '@/app/api/cima/entities/[id]/providers/[providerId]/apps/route';
+import * as cimaProviderArrangementsRoute from '@/app/api/cima/entities/[id]/providers/[providerId]/arrangements/route';
+import * as cimaArrangementRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/route';
+import * as cimaArrangementTerminateRoute from '@/app/api/cima/entities/[id]/arrangements/[arrangementId]/terminate/route';
 import * as cimaControlsRoute from '@/app/api/cima/entities/[id]/controls/route';
 import * as cimaControlRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/route';
 import * as cimaControlApproveRoute from '@/app/api/cima/entities/[id]/controls/[controlId]/approve/route';
@@ -216,6 +223,14 @@ export const ROUTES: Record<string, Record<string, unknown>> = {
   '/api/cima/entities/{id}/archive': cimaEntityArchiveRoute,
   '/api/cima/entities/{id}/roles': cimaEntityRolesRoute,
   '/api/cima/entities/{id}/roles/{roleId}/remove': cimaEntityRoleRemoveRoute,
+  // [97] The export before `{providerId}`: the first template that matches a path answers it.
+  '/api/cima/entities/{id}/providers': cimaProvidersRoute,
+  '/api/cima/entities/{id}/providers/export': cimaProvidersExportRoute,
+  '/api/cima/entities/{id}/providers/{providerId}': cimaProviderRoute,
+  '/api/cima/entities/{id}/providers/{providerId}/apps': cimaProviderAppsRoute,
+  '/api/cima/entities/{id}/providers/{providerId}/arrangements': cimaProviderArrangementsRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}': cimaArrangementRoute,
+  '/api/cima/entities/{id}/arrangements/{arrangementId}/terminate': cimaArrangementTerminateRoute,
   '/api/cima/entities/{id}/controls': cimaControlsRoute,
   '/api/cima/entities/{id}/controls/{controlId}': cimaControlRoute,
   '/api/cima/entities/{id}/controls/{controlId}/approve': cimaControlApproveRoute,

@@ -194,6 +194,19 @@ import {
   PACK_STATUSES,
   SOURCE_CLASSIFICATIONS,
   REGULATED_STATUSES,
+  ARRANGEMENT_COUNTRIES_MAX,
+  ARRANGEMENT_CRITICALITIES,
+  ARRANGEMENT_GAPS,
+  ARRANGEMENT_OPEN_STATUSES,
+  ARRANGEMENT_STATUSES,
+  DUE_DILIGENCE_STATUSES,
+  MATERIALITIES,
+  PROVIDER_APPS_MAX,
+  PROVIDER_CSV_COLUMNS,
+  PROVIDER_NAME_MAX_LENGTH,
+  PROVIDER_SUGGESTION_SOURCES,
+  PROVIDER_TEXT_MAX_LENGTH,
+  PROVIDER_URL_MAX_LENGTH,
 } from '@/lib/constants';
 
 /**
@@ -411,6 +424,49 @@ const entityErrors = {
   ...errors,
   403: json(ref('Error'), 'Your role on this legal entity does not allow that, an Admin-only change by a Member, an AI agent, or a restricted API key'),
   404: json(ref('Error'), 'Unknown id, an id from another workspace, or a legal entity you hold no role on'),
+};
+
+
+/** [97] A CIMA provider's fields and an outsourcing arrangement's fields, as a request sends them. */
+const providerNote = {...nullable('string', {maxLength: PROVIDER_TEXT_MAX_LENGTH})};
+const countryList = (description: string): Schema => ({type: 'array', items: {type: 'string', pattern: '^[A-Za-z]{2}$'}, maxItems: ARRANGEMENT_COUNTRIES_MAX, description});
+const providerInput = {
+  legalName: {type: 'string', minLength: 1, maxLength: PROVIDER_NAME_MAX_LENGTH, description: 'One provider per legal name and entity'},
+  services: {...providerNote, description: 'What the provider does for the entity'},
+  isAffiliate: {type: 'boolean', description: 'A provider in the same group as the entity'},
+};
+const arrangementInput = {
+  service: {type: 'string', minLength: 1, maxLength: PROVIDER_NAME_MAX_LENGTH, description: 'What is outsourced'},
+  isNonIt: {type: 'boolean', description: 'Outsourcing that is not IT, kept here because it has cyber exposure'},
+  hasCyberExposure: {type: ['boolean', 'null'], description: 'Null: unknown'},
+  materiality: {type: ['string', 'null'], enum: [...MATERIALITIES, null], description: 'The materiality decision. Null (or left out) is unknown: a gap, never "not material"'},
+  materialityRationale: {...providerNote, description: 'Why the decision was made'},
+  criticality: {type: ['string', 'null'], enum: [...ARRANGEMENT_CRITICALITIES, null]},
+  ownerId: {...nullable('string', {format: 'uuid'}), description: 'The accountable owner: an active person from People'},
+  serviceCountries: countryList('Where the service is run from: ISO 3166-1 alpha-2 codes'),
+  dataLocations: countryList("Where the entity's data is held: ISO 3166-1 alpha-2 codes"),
+  subcontractors: providerNote,
+  startOn: nullable('string', {format: 'date'}),
+  endOn: {...nullable('string', {format: 'date'}), description: 'On or after the start date'},
+  status: {type: ['string', 'null'], enum: [...ARRANGEMENT_OPEN_STATUSES, null], description: 'Active when left out; terminating has its own route'},
+  dueDiligenceStatus: {type: ['string', 'null'], enum: [...DUE_DILIGENCE_STATUSES, null], description: 'Null: unknown'},
+  dueDiligenceOn: nullable('string', {format: 'date'}),
+  nextReviewOn: nullable('string', {format: 'date'}),
+  exitPlan: providerNote,
+  recoveryCommitments: providerNote,
+  contractUrl: {...nullable('string', {maxLength: PROVIDER_URL_MAX_LENGTH}), description: 'Where the contract is kept (http or https)'},
+  exitEvidence: providerNote,
+  dataReturnEvidence: providerNote,
+};
+const providerSummaryProperties = {
+  id,
+  legalName: text,
+  services: nullable('string'),
+  isAffiliate: {type: 'boolean'},
+  apps: {type: 'array', items: personRef, description: 'Applications from the register a person linked to it'},
+  arrangements: {type: 'array', items: ref('CimaArrangement')},
+  createdAt: timestamp,
+  updatedAt: timestamp,
 };
 
 const appProperties = {
@@ -780,6 +836,57 @@ const schemas = {
     role: {type: 'string', enum: [...ENTITY_ROLES]},
     createdAt: timestamp,
     removedAt: {...nullable('string', {format: 'date-time'}), description: 'When it stopped granting anything; null while active'},
+  }),
+  CimaArrangement: strict({
+    id,
+    providerId: id,
+    providerName: text,
+    service: text,
+    isNonIt: {type: 'boolean'},
+    hasCyberExposure: {type: ['boolean', 'null'], description: 'Null: unknown'},
+    materiality: {type: ['string', 'null'], enum: [...MATERIALITIES, null], description: 'Null: unknown, a gap'},
+    materialityRationale: nullable('string'),
+    criticality: {type: ['string', 'null'], enum: [...ARRANGEMENT_CRITICALITIES, null]},
+    owner: {...nullable('object'), properties: {id, name: text}, description: 'The accountable owner, by name only'},
+    serviceCountries: {type: 'array', items: text},
+    dataLocations: {type: 'array', items: text},
+    subcontractors: nullable('string'),
+    startOn: nullable('string', {format: 'date'}),
+    endOn: nullable('string', {format: 'date'}),
+    status: {type: 'string', enum: [...ARRANGEMENT_STATUSES]},
+    dueDiligenceStatus: {type: ['string', 'null'], enum: [...DUE_DILIGENCE_STATUSES, null]},
+    dueDiligenceOn: nullable('string', {format: 'date'}),
+    nextReviewOn: nullable('string', {format: 'date'}),
+    exitPlan: nullable('string'),
+    recoveryCommitments: nullable('string'),
+    contractUrl: nullable('string'),
+    terminatedOn: nullable('string', {format: 'date'}),
+    exitEvidence: nullable('string'),
+    dataReturnEvidence: nullable('string'),
+    gaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: 'What the arrangement is missing; each is shown as a gap'},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  CimaProviderSummary: strict(providerSummaryProperties),
+  CimaProvider: strict({
+    ...providerSummaryProperties,
+    history: {
+      type: 'array',
+      description: 'Every change to the provider and its arrangements, newest first: one event per field with its earlier and new value; free-text notes are named, never quoted',
+      items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, arrangementId: nullable('string', {format: 'uuid'}), note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
+    },
+  }),
+  CimaProviderRegister: strict({
+    providers: {type: 'array', items: ref('CimaProviderSummary')},
+    concentration: strict({
+      byProvider: {type: 'array', items: strict({provider: personRef, arrangements: {type: 'integer'}, material: {type: 'integer'}, unknownMateriality: {type: 'integer'}, apps: {type: 'array', items: personRef, description: 'Active applications that share the provider'}})},
+      byJurisdiction: {type: 'array', items: strict({countryCode: nullable('string', {description: 'Null: open arrangements with no country recorded'}), providers: {type: 'array', items: personRef}, arrangements: {type: 'integer'}, material: {type: 'integer'}})},
+    }),
+    suggestions: {
+      type: 'array',
+      description: "Suppliers and hosting providers the register names, with the active apps not yet linked to the provider of that name; nothing is linked until a person confirms",
+      items: strict({name: text, sources: {type: 'array', items: {type: 'string', enum: [...PROVIDER_SUGGESTION_SOURCES]}}, providerId: nullable('string', {format: 'uuid'}), apps: {type: 'array', items: personRef}}),
+    },
   }),
   ControlPack: strict({
     id,
@@ -1407,6 +1514,11 @@ const schemas = {
     backs: {type: 'array', items: strict({id, name: text}), description: 'Active applications they back up'},
     access: {type: 'array', items: ref('Access'), description: 'Their access not yet marked removed'},
     notices: {type: 'array', items: strict({matchId: id, noticeId: id, title: text, appId: id, appName: text}), description: 'Open notices on active applications assigned to them'},
+    arrangements: {
+      type: 'array',
+      items: strict({id, entityId: id, providerId: id, providerName: text, service: text}),
+      description: '[97] Open CIMA outsourcing arrangements they are the accountable owner of, on entities the caller may read',
+    },
     progress: strict({done: {type: 'integer', minimum: 0}, total: {type: 'integer', minimum: 0}}),
   }),
   Leaver: strict({
@@ -1417,6 +1529,7 @@ const schemas = {
     backs: {type: 'integer', minimum: 0},
     activeAccess: {type: 'integer', minimum: 0},
     openNotices: {type: 'integer', minimum: 0},
+    arrangements: {type: 'integer', minimum: 0, description: '[97] Open CIMA arrangements they own, on entities the caller may read'},
   }),
   AccessImportPlan: strict({
     rows: {
@@ -2811,6 +2924,72 @@ export const openApiSpec = {
         summary: '[93] Remove a role (Admin only): it stops granting anything at once and stays as history; an audit event. A repeat changes nothing',
         parameters: [pathId('id', 'Legal entity id'), pathId('roleId', 'Role id'), idempotencyKey],
         responses: {200: json(strict({role: ref('EntityRole')}), 'Removed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/providers': {
+      get: {
+        summary: '[97] The outsourcing register: every provider of the entity with its apps and arrangements, the concentration by provider and jurisdiction, and suggestions from the register. Anyone with a role on the entity, or a tenant admin',
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(ref('CimaProviderRegister'), 'Providers'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[97] Record a provider, with the apps a person confirmed for it (compliance owner, contributor or tenant admin); an audit event. One provider per legal name and entity',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({...providerInput, appIds: {type: 'array', items: id, maxItems: PROVIDER_APPS_MAX}}, ['legalName'])}}},
+        responses: {201: json(strict({provider: ref('CimaProvider')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/providers/export': {
+      get: {
+        summary: '[97] The outsourcing register as CSV: every active arrangement, unknown materiality written as "unknown", with its gaps',
+        description: `Columns, in this order: ${PROVIDER_CSV_COLUMNS.join(', ')}. UTF-8 with a byte order mark; cells are escaped against spreadsheet formulas. Owners by name only, never an email.`,
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: {description: 'CSV', content: {'text/csv': {schema: {type: 'string'}}}}, 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+    },
+    '/api/cima/entities/{id}/providers/{providerId}': {
+      get: {
+        summary: '[97] One provider with its apps, arrangements and history',
+        parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id')],
+        responses: {200: json(strict({provider: ref('CimaProvider')}), 'Provider'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary: '[97] Change a provider (compliance owner, contributor or tenant admin); only the fields sent change. An audit event naming the fields',
+        parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(providerInput)}}},
+        responses: {200: json(strict({provider: ref('CimaProvider')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/providers/{providerId}/apps': {
+      post: {
+        summary: '[97] Link applications from the register to the provider, as a person confirmed; an audit event per new link. The applications are not changed',
+        parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({appIds: {type: 'array', items: id, minItems: 1, maxItems: PROVIDER_APPS_MAX}}, ['appIds'])}}},
+        responses: {200: json(strict({provider: ref('CimaProvider')}), 'Linked'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/providers/{providerId}/arrangements': {
+      post: {
+        summary: '[97] Record an outsourcing arrangement with the provider; an audit event. Materiality left out is unknown, a gap',
+        parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput, ['service'])}}},
+        responses: {201: json(strict({arrangement: ref('CimaArrangement')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}': {
+      patch: {
+        summary: '[97] Change an arrangement; only the fields sent change. An audit event naming the fields, never their values. A terminated arrangement stays terminated',
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput)}}},
+        responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/terminate': {
+      post: {
+        summary: '[97] Terminate an arrangement (today unless a date is given): it and its history stay, and missing exit or data-return evidence shows as a gap. A repeat changes nothing',
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        requestBody: {content: {'application/json': {schema: input({terminatedOn: day, exitEvidence: providerNote, dataReturnEvidence: providerNote})}}},
+        responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Terminated'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/controls': {
