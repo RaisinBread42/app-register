@@ -18,6 +18,7 @@ import {appAccess, appNoticeMatches, apps, auditEvents, cimaAgreementObligations
 import type {Actor} from './actor';
 import {activeAccessOf, type AccessView} from './app-access';
 import {activeAppsIn} from './app-scope';
+import {risksOwnedBy} from './cima-risks';
 import {NotFoundError, ValidationError} from './errors';
 import {listLegalEntities, type EntityCaller} from './legal-entities';
 import {recordAppEvent, recordMatchEvent} from './notice-actions';
@@ -34,6 +35,8 @@ export type AppRef = {id: string; name: string};
 export type NoticeRef = {matchId: string; noticeId: string; title: string; appId: string; appName: string};
 /** [97] An open outsourcing arrangement they are the accountable owner of, on an open (not archived) entity the caller may read. */
 export type ArrangementRef = {id: string; entityId: string; providerId: string; providerName: string; service: string};
+/** [99] A CIMA risk they are the accountable owner of, on an entity the caller may read. */
+export type RiskRef = {id: string; entityId: string; title: string};
 /** [98] A contract agreement they are the accountable owner of, and an open contract obligation they own, on an open entity the caller may read. */
 export type AgreementRef = {id: string; entityId: string; title: string; providerName: string};
 export type ObligationRef = {id: string; entityId: string; agreementId: string; description: string; dueOn: string};
@@ -49,6 +52,8 @@ export type PersonFootprint = {
   notices: NoticeRef[];
   /** [97] Changed on the arrangement itself (Governance › CIMA › Providers), not by the hand-over. */
   arrangements: ArrangementRef[];
+  /** [99] Changed on the risk itself (Governance › CIMA › Risks), not by the hand-over. */
+  risks: RiskRef[];
   /** [98] Changed on the agreement itself (Governance › CIMA › Contracts), not by the hand-over. */
   agreements: AgreementRef[];
   obligations: ObligationRef[];
@@ -57,7 +62,7 @@ export type PersonFootprint = {
 };
 
 /** One leaver with what is still theirs to hand over or remove: names and counts only, never an email. */
-export type LeaverSummary = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number; agreements: number; obligations: number};
+export type LeaverSummary = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number; risks: number; agreements: number; obligations: number};
 
 export type HandOverInput = {toPersonId?: unknown; items?: unknown};
 
@@ -129,6 +134,11 @@ async function doneItems(db: AppDatabase, workspaceId: string, personId: string)
  */
 async function openEntityIds(db: AppDatabase, workspaceId: string, caller: EntityCaller): Promise<string[]> {
   return (await listLegalEntities(db, workspaceId, caller)).filter((entity) => entity.archivedAt === null).map((entity) => entity.id);
+}
+
+/** [99] The risks the people own, on the open entities the caller may read. */
+async function ownedRisks(db: AppDatabase, workspaceId: string, personIds: string[], caller: EntityCaller) {
+  return risksOwnedBy(db, workspaceId, personIds, await openEntityIds(db, workspaceId, caller));
 }
 
 /** [97] The open arrangements the people own, on the open entities the caller may read. */
@@ -204,12 +214,13 @@ export async function personFootprint(db: AppDatabase, workspaceId: string, pers
   const access = await activeAccessOf(db, workspaceId, person.id);
   const assigned = await openNotices(db, workspaceId, person.id);
   const arrangements = (await ownedArrangements(db, workspaceId, [person.id], caller)).map(({id, entityId, providerId, providerName, service}) => ({id, entityId, providerId, providerName, service}));
+  const risks = (await ownedRisks(db, workspaceId, [person.id], caller)).map(({id, entityId, title}) => ({id, entityId, title}));
   const contractItems = await ownedContractItems(db, workspaceId, [person.id], caller);
   const agreements = contractItems.agreements.map(({id, entityId, title, providerName}) => ({id, entityId, title, providerName}));
   const obligations = contractItems.obligations.map(({id, entityId, agreementId, description, dueOn}) => ({id, entityId, agreementId, description, dueOn}));
-  const open = owns.length + backs.length + access.length + assigned.length + arrangements.length + agreements.length + obligations.length;
+  const open = owns.length + backs.length + access.length + assigned.length + arrangements.length + risks.length + agreements.length + obligations.length;
   const done = await doneItems(db, workspaceId, person.id);
-  return {person, owns, backs, access, notices: assigned, arrangements, agreements, obligations, progress: {done, total: done + open}};
+  return {person, owns, backs, access, notices: assigned, arrangements, risks, agreements, obligations, progress: {done, total: done + open}};
 }
 
 /** People who left and still own, back up, have access, have open notices, or own ([97]) open arrangements or ([98]) agreements or open obligations the caller may read. */
@@ -237,6 +248,7 @@ export async function listLeavers(db: AppDatabase, workspaceId: string, caller =
     .where(and(eq(appNoticeMatches.workspaceId, workspaceId), inArray(appNoticeMatches.assigneeId, ids), isNull(appNoticeMatches.resolvedAt), ne(appNoticeMatches.status, MATCH_STATUS.handled), isNull(apps.archivedAt)))
     .groupBy(appNoticeMatches.assigneeId);
   const owned = await ownedArrangements(db, workspaceId, ids, caller);
+  const ownedRiskRows = await ownedRisks(db, workspaceId, ids, caller);
   const contractItems = await ownedContractItems(db, workspaceId, ids, caller);
   const countOf = (rows: {id: string | null; n: number}[], id: string) => rows.find((row) => row.id === id)?.n ?? 0;
   return leavers
@@ -249,10 +261,11 @@ export async function listLeavers(db: AppDatabase, workspaceId: string, caller =
       activeAccess: countOf(access, leaver.id),
       openNotices: countOf(assigned, leaver.id),
       arrangements: owned.filter((arrangement) => arrangement.ownerId === leaver.id).length,
+      risks: ownedRiskRows.filter((risk) => risk.ownerId === leaver.id).length,
       agreements: contractItems.agreements.filter((agreement) => agreement.ownerId === leaver.id).length,
       obligations: contractItems.obligations.filter((obligation) => obligation.ownerId === leaver.id).length,
     }))
-    .filter((leaver) => leaver.owns + leaver.backs + leaver.activeAccess + leaver.openNotices + leaver.arrangements + leaver.agreements + leaver.obligations > 0);
+    .filter((leaver) => leaver.owns + leaver.backs + leaver.activeAccess + leaver.openNotices + leaver.arrangements + leaver.risks + leaver.agreements + leaver.obligations > 0);
 }
 
 /** The items to hand over: every one still theirs when none are named, else each named one (a 400 for one no longer theirs). */

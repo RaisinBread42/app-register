@@ -126,6 +126,11 @@ import {
   type DueDiligenceStatus,
   type Materiality,
   type ProviderSuggestionSource,
+  type DueDiligenceArea,
+  type DueDiligenceResult,
+  type ExceptionStatus,
+  type RiskGap,
+  type RiskTreatment,
   type AgreementGap,
   type ClauseGap,
   type ClauseSource,
@@ -650,6 +655,8 @@ export type Footprint = {
   notices: {matchId: string; noticeId: string; title: string; appId: string; appName: string}[];
   /** [97] Open CIMA arrangements they own, on entities the caller may read. */
   arrangements: {id: string; entityId: string; providerId: string; providerName: string; service: string}[];
+  /** [99] CIMA risks they own, on entities the caller may read. */
+  risks: {id: string; entityId: string; title: string}[];
   /** [98] CIMA contract agreements and open obligations they own, on entities the caller may read. */
   agreements: {id: string; entityId: string; title: string; providerName: string}[];
   obligations: {id: string; entityId: string; agreementId: string; description: string; dueOn: string}[];
@@ -658,7 +665,7 @@ export type Footprint = {
 /** [79] Hand over the items named, or everything when `items` is left out. */
 export type HandOverInput = {toPersonId: string; items?: {kind: HandOverItem; id: string}[]};
 /** [79] Someone who left with something still to hand over or remove (OpenAPI `Leaver`). */
-export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number; agreements: number; obligations: number};
+export type Leaver = {id: string; name: string; leftOn: string; owns: number; backs: number; activeAccess: number; openNotices: number; arrangements: number; risks: number; agreements: number; obligations: number};
 
 export type AuditEvent = {
   id: string;
@@ -896,9 +903,6 @@ export type ArrangementInput = {
   subcontractors: string | null;
   startOn: string | null;
   endOn: string | null;
-  dueDiligenceStatus: DueDiligenceStatus | null;
-  dueDiligenceOn: string | null;
-  nextReviewOn: string | null;
   exitPlan: string | null;
   recoveryCommitments: string | null;
   contractUrl: string | null;
@@ -914,10 +918,76 @@ export type Arrangement = Omit<ArrangementInput, 'ownerId' | 'status'> & {
   owner: PersonRef | null;
   status: ArrangementStatus;
   terminatedOn: string | null;
+  /** [99] Written only by the due diligence checklist and its review. */
+  dueDiligenceStatus: DueDiligenceStatus | null;
+  dueDiligenceOn: string | null;
+  nextReviewOn: string | null;
   gaps: ArrangementGap[];
+  /** [99] The gaps an exception in force covers; they stay in `gaps`. */
+  exceptedGaps: ArrangementGap[];
+  dueDiligenceChecks: DueDiligenceCheck[];
+  dueDiligenceExceptions: DueDiligenceException[];
   createdAt: string;
   updatedAt: string;
 };
+/** [99] One due diligence area of an arrangement, as recorded. */
+export type DueDiligenceCheck = {area: DueDiligenceArea; result: DueDiligenceResult; notes: string | null; checkedOn: string};
+export type DueDiligenceCheckInput = {area: DueDiligenceArea; result: DueDiligenceResult; notes: string | null; checkedOn: string | null};
+/** [99] An exception to the due diligence review. */
+export type DueDiligenceException = {
+  id: string;
+  reason: string;
+  expiresOn: string;
+  status: ExceptionStatus;
+  requestedByUserId: string | null;
+  requestedByName: string;
+  requestedAt: string;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  /** The gaps open when it was approved: the only ones it covers. */
+  coveredGaps: ArrangementGap[];
+};
+/** [99] A risk in the register, as `CimaRisk` in the OpenAPI spec; null ratings are unknown, a gap. */
+export type RiskInput = {
+  title: string;
+  inherentLikelihood: number | null;
+  inherentImpact: number | null;
+  residualLikelihood: number | null;
+  residualImpact: number | null;
+  rationale: string | null;
+  controls: string | null;
+  treatment: RiskTreatment | null;
+  ownerId: string | null;
+  reviewOn: string | null;
+};
+export type Risk = Omit<RiskInput, 'ownerId'> & {
+  id: string;
+  inherentScore: number | null;
+  residualScore: number | null;
+  owner: PersonRef | null;
+  assessedByUserId: string | null;
+  /** Everyone who changed it since its last approval: none of them may approve it. */
+  assessorUserIds: string[];
+  isReadyForApproval: boolean;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  isEscalated: boolean | null;
+  gaps: RiskGap[];
+  createdAt: string;
+  updatedAt: string;
+};
+export type RiskHistoryEvent = {id: string; occurredAt: string; actor: string; action: AuditAction; note: string | null; fromValue: string | null; toValue: string | null};
+export type RiskDetail = Risk & {history: RiskHistoryEvent[]};
+export type RiskPolicy = {
+  tolerance: number | null;
+  toleranceApprovedOn: string | null;
+  toleranceApproval: string | null;
+  reviewMonths: number;
+  highRiskReviewMonths: number | null;
+  isProductDefault: boolean;
+};
+export type RiskPolicyInput = Omit<RiskPolicy, 'isProductDefault'>;
+export type RiskRegister = {risks: Risk[]; policy: RiskPolicy};
 export type ProviderInput = {legalName: string; services: string | null; isAffiliate: boolean; appIds?: string[]};
 /** [97] A CIMA provider with its linked apps and arrangements (`CimaProviderSummary`), and with its history (`CimaProvider`). */
 export type CimaProvider = {id: string; legalName: string; services: string | null; isAffiliate: boolean; apps: AppRef[]; arrangements: Arrangement[]; createdAt: string; updatedAt: string};
@@ -1629,6 +1699,38 @@ export function createApiClient({baseUrl, apiKey, fetch: send = fetch, onUnautho
     },
     async removeEntityRole(idempotencyKey: string, id: string, roleId: string): Promise<EntityRoleGrant> {
       return (await post<{role: EntityRoleGrant}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.roles}/${segment(roleId)}/${API_SUB_ROUTE.remove}`, idempotencyKey)).role;
+    },
+    /** [99] A legal entity's risk register and risk policy. */
+    async getRiskRegister(id: string): Promise<RiskRegister> {
+      return get<RiskRegister>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.risks}`);
+    },
+    async createRisk(idempotencyKey: string, id: string, input: RiskInput): Promise<RiskDetail> {
+      return (await post<{risk: RiskDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.risks}`, idempotencyKey, input)).risk;
+    },
+    async updateRisk(idempotencyKey: string, id: string, riskId: string, input: Partial<RiskInput>): Promise<RiskDetail> {
+      return (await patch<{risk: RiskDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.risks}/${segment(riskId)}`, idempotencyKey, input)).risk;
+    },
+    async approveRisk(idempotencyKey: string, id: string, riskId: string): Promise<RiskDetail> {
+      return (await post<{risk: RiskDetail}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.risks}/${segment(riskId)}/${API_SUB_ROUTE.approve}`, idempotencyKey)).risk;
+    },
+    async updateRiskPolicy(idempotencyKey: string, id: string, input: Partial<RiskPolicyInput>): Promise<RiskPolicy> {
+      return (await patch<{policy: RiskPolicy}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.riskPolicy}`, idempotencyKey, input)).policy;
+    },
+    /** [99] Due diligence on an arrangement: one area recorded, the review, and exceptions to it. */
+    async recordDueDiligenceCheck(idempotencyKey: string, id: string, arrangementId: string, input: DueDiligenceCheckInput): Promise<Arrangement> {
+      return (await patch<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.dueDiligence}`, idempotencyKey, input)).arrangement;
+    },
+    async reviewDueDiligence(idempotencyKey: string, id: string, arrangementId: string): Promise<Arrangement> {
+      return (await post<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.dueDiligence}/${API_SUB_ROUTE.review}`, idempotencyKey)).arrangement;
+    },
+    async requestDueDiligenceException(idempotencyKey: string, id: string, arrangementId: string, input: {reason: string; expiresOn: string | null}): Promise<Arrangement> {
+      return (await post<{arrangement: Arrangement}>(`${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.exceptions}`, idempotencyKey, input)).arrangement;
+    },
+    async approveDueDiligenceException(idempotencyKey: string, id: string, arrangementId: string, exceptionId: string): Promise<Arrangement> {
+      return (await post<{arrangement: Arrangement}>(
+        `${API_ROUTES.cimaEntities}/${segment(id)}/${API_SUB_ROUTE.arrangements}/${segment(arrangementId)}/${API_SUB_ROUTE.exceptions}/${segment(exceptionId)}/${API_SUB_ROUTE.approve}`,
+        idempotencyKey,
+      )).arrangement;
     },
     /** [97] A legal entity's providers, the concentration view and the register's suggestions. */
     async getProviderRegister(id: string): Promise<ProviderRegister> {

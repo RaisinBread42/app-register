@@ -105,7 +105,7 @@ const handlers = (template: string) => METHODS.filter((method) => typeof ROUTES[
 
 describe('sign-in, roles and tenant isolation through the API', () => {
   let keyA: string;
-  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; securityTask: string};
+  let a: {app: string; person: string; dependency: string; hosting: string; notice: string; match: string; alert: string; apiKey: string; admin: string; entity: string; entityRole: string; asset: string; pack: string; control: string; incident: string; notification: string; provider: string; arrangement: string; evidence: string; finding: string; agreement: string; clause: string; obligation: string; risk: string; securityTask: string};
   let tokens: {adminA: string; memberA: string; adminB: string};
 
   beforeEach(async () => {
@@ -146,6 +146,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
     // [95] Evidence linked to its control (added by A's Admin, signed in: an API key cannot add evidence), and a finding about it.
     const evidence = (await callApi(tokens.adminA, 'POST', `/api/cima/entities/${entity.id}/evidence`, {body: {title: 'Contoso access review', collectedOn: '2026-11-02', expiresOn: '2027-11-02', url: 'https://evidence.example.test/review', controlIds: [control.id]}})).body.evidence;
     const finding = (await api('POST', `/api/cima/entities/${entity.id}/findings`, {title: 'Contoso stale accounts', severity: 'high', source: 'Internal audit', controlIds: [control.id]})).body.finding;
+    // [99] A risk in its register.
+    const risk = (await api('POST', `/api/cima/entities/${entity.id}/risks`, {title: 'Loss of the hosting provider'})).body.risk;
     // [98] An agreement with that provider for the arrangement, with an obligation.
     const agreement = (await api('POST', `/api/cima/entities/${entity.id}/agreements`, {providerId: provider.id, title: 'Contoso Trust hosting agreement', ownerId: person.id, arrangementIds: [arrangement.id]})).body.agreement;
     const obligation = (await api('POST', `/api/cima/entities/${entity.id}/agreements/${agreement.id}/obligations`, {description: 'Annual service review', ownerId: person.id, dueOn: '2027-03-31'})).body.agreement.obligations[0];
@@ -172,6 +174,7 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       arrangement: arrangement.id,
       evidence: evidence.id,
       finding: finding.id,
+      risk: risk.id,
       agreement: agreement.id,
       clause: agreement.current.clauses[0].id,
       obligation: obligation.id,
@@ -207,6 +210,8 @@ describe('sign-in, roles and tenant isolation through the API', () => {
       .replace('{findingId}', a.finding)
       .replace('{taskId}', a.securityTask)
       .replace('{token}', DOWNLOAD_TOKEN)
+      .replace('{riskId}', a.risk)
+      .replace('{exceptionId}', newId())
       .replace('{agreementId}', a.agreement)
       .replace('{clauseId}', a.clause)
       .replace('{obligationId}', a.obligation)

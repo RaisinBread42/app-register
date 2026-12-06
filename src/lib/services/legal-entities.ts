@@ -21,7 +21,7 @@ import {
   type LicenceType,
   type RegulatedStatus,
 } from '@/lib/constants';
-import {canonicalTimeZone} from '@/lib/contract-dates';
+import {canonicalTimeZone, todayIn} from '@/lib/contract-dates';
 import type {AppDatabase} from '@/lib/db/client';
 import {isUuid, newId} from '@/lib/db/ids';
 import {auditEvents, legalEntities, legalEntityContacts, legalEntityRoles, memberships, people, users} from '@/lib/db/schema';
@@ -267,6 +267,21 @@ export async function assertEntityAccess(
   if (!mayOnEntity(action, role, false)) {
     throw new ForbiddenError('Your role on this legal entity does not allow that');
   }
+}
+
+/** The caller may record (or do `action`) on the entity, checked again and locked in this transaction, and the entity is not archived. */
+export async function assertMayRecord(tx: AppDatabase, workspaceId: string, entityId: string, caller: EntityCaller, action: EntityAction = ENTITY_ACTION.record): Promise<void> {
+  await assertEntityAccess(tx, workspaceId, entityId, caller, action, IN_WRITE);
+  const [entity] = await tx.select({archivedAt: legalEntities.archivedAt}).from(legalEntities).where(eq(legalEntities.id, entityId)).for('share');
+  if (entity?.archivedAt) {
+    throw new ValidationError('This legal entity is archived: its records can no longer be changed');
+  }
+}
+
+/** [99] Today in the entity's time zone (YYYY-MM-DD): its review dates, due dates and exception expiries are its own days. */
+export async function entityToday(db: AppDatabase, workspaceId: string, entityId: string, now: Date): Promise<string> {
+  const [entity] = await db.select({timeZone: legalEntities.timeZone}).from(legalEntities).where(and(eq(legalEntities.workspaceId, workspaceId), eq(legalEntities.id, entityId)));
+  return todayIn(entity?.timeZone ?? DEFAULT_ENTITY_TIME_ZONE, now);
 }
 
 /** The entities as their views, in the order given, with the caller's role on each. */

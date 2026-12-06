@@ -227,6 +227,19 @@ import {
   PROVIDER_SUGGESTION_SOURCES,
   PROVIDER_TEXT_MAX_LENGTH,
   PROVIDER_URL_MAX_LENGTH,
+  DUE_DILIGENCE_AREAS,
+  DUE_DILIGENCE_RESULTS,
+  EXCEPTION_STATUSES,
+  REVIEW_MONTHS_MAX,
+  REVIEW_MONTHS_MIN,
+  RISK_GAPS,
+  RISK_RATING_MAX,
+  RISK_RATING_MIN,
+  RISK_SCORE_MAX,
+  RISK_TEXT_MAX_LENGTH,
+  RISK_TITLE_MAX_LENGTH,
+  RISK_TREATMENTS,
+  TOLERANCE_APPROVAL_MAX_LENGTH,
   AGREEMENT_ARRANGEMENTS_MAX,
   AGREEMENT_GAPS,
   AGREEMENT_TEXT_MAX_LENGTH,
@@ -524,6 +537,56 @@ const agreementSummaryProperties = {
 };
 
 
+/** [99] A risk's fields as a request sends them: a rating left out or null is unknown, a gap. */
+const riskRating: Schema = {type: ['integer', 'null'], minimum: RISK_RATING_MIN, maximum: RISK_RATING_MAX, description: 'Null: not assessed, a gap'};
+const riskNote: Schema = nullable('string', {maxLength: RISK_TEXT_MAX_LENGTH});
+const riskInput = {
+  title: {type: 'string', minLength: 1, maxLength: RISK_TITLE_MAX_LENGTH},
+  inherentLikelihood: riskRating,
+  inherentImpact: riskRating,
+  residualLikelihood: riskRating,
+  residualImpact: {...riskRating, description: 'Null: not assessed. The residual score never goes above the inherent score'},
+  rationale: riskNote,
+  controls: {...riskNote, description: 'The controls in place'},
+  treatment: {type: ['string', 'null'], enum: [...RISK_TREATMENTS, null]},
+  ownerId: {...nullable('string', {format: 'uuid'}), description: 'The accountable owner: an active person from People'},
+  reviewOn: {...nullable('string', {format: 'date'}), description: 'Today or later when set'},
+};
+const months: Schema = {type: 'integer', minimum: REVIEW_MONTHS_MIN, maximum: REVIEW_MONTHS_MAX};
+const riskPolicyProperties = {
+  tolerance: {type: ['integer', 'null'], minimum: RISK_RATING_MIN, maximum: RISK_SCORE_MAX, description: 'A likelihood × impact score; null: no tolerance approved yet, a gap'},
+  toleranceApprovedOn: {...nullable('string', {format: 'date'}), description: 'When the governing body approved it'},
+  toleranceApproval: {...nullable('string', {maxLength: TOLERANCE_APPROVAL_MAX_LENGTH}), description: 'The decision that approved it, such as its minutes'},
+  reviewMonths: {...months, description: 'Policy: how often due diligence is reassessed (12, annual, by default)'},
+  highRiskReviewMonths: {type: ['integer', 'null'], minimum: REVIEW_MONTHS_MIN, maximum: REVIEW_MONTHS_MAX, description: 'Policy: for critical and high-criticality arrangements; null: as reviewMonths'},
+};
+
+/** [99] A risk as the API answers it. */
+const riskViewProperties: Record<string, Schema> = {
+  id,
+  title: text,
+  inherentLikelihood: riskRating,
+  inherentImpact: riskRating,
+  inherentScore: {type: ['integer', 'null'], description: 'Likelihood × impact; null while either is unknown'},
+  residualLikelihood: riskRating,
+  residualImpact: riskRating,
+  residualScore: {type: ['integer', 'null'], description: 'Likelihood × impact; null while either is unknown'},
+  rationale: nullable('string'),
+  controls: nullable('string'),
+  treatment: {type: ['string', 'null'], enum: [...RISK_TREATMENTS, null]},
+  owner: {oneOf: [personRef, {type: 'null'}], description: 'From People, by name only'},
+  reviewOn: nullable('string', {format: 'date'}),
+  assessedByUserId: {...nullable('string', {format: 'uuid'}), description: 'Who last changed the assessment, when a person did'},
+  assessorUserIds: {type: 'array', items: {type: 'string', format: 'uuid'}, description: 'Everyone who changed the assessment, its owner or its review date since its last approval: none of them may approve it'},
+  isReadyForApproval: {type: 'boolean', description: 'Everything an approval needs is recorded: both scores, a treatment, an owner and a review date not passed'},
+  approvedByName: nullable('string'),
+  approvedAt: nullable('string', {format: 'date-time'}),
+  isEscalated: {type: ['boolean', 'null'], description: 'The residual score is above the approved tolerance; null when either is unknown'},
+  gaps: {type: 'array', items: {type: 'string', enum: [...RISK_GAPS]}},
+  createdAt: timestamp,
+  updatedAt: timestamp,
+};
+
 /** [97] A CIMA provider's fields and an outsourcing arrangement's fields, as a request sends them. */
 const providerNote = {...nullable('string', {maxLength: PROVIDER_TEXT_MAX_LENGTH})};
 const countryList = (description: string): Schema => ({type: 'array', items: {type: 'string', pattern: '^[A-Za-z]{2}$'}, maxItems: ARRANGEMENT_COUNTRIES_MAX, description});
@@ -545,10 +608,14 @@ const arrangementInput = {
   subcontractors: providerNote,
   startOn: nullable('string', {format: 'date'}),
   endOn: {...nullable('string', {format: 'date'}), description: 'On or after the start date'},
-  status: {type: ['string', 'null'], enum: [...ARRANGEMENT_OPEN_STATUSES, null], description: 'Active when left out; terminating has its own route'},
-  dueDiligenceStatus: {type: ['string', 'null'], enum: [...DUE_DILIGENCE_STATUSES, null], description: 'Null: unknown'},
-  dueDiligenceOn: nullable('string', {format: 'date'}),
-  nextReviewOn: nullable('string', {format: 'date'}),
+  status: {
+    type: ['string', 'null'],
+    enum: [...ARRANGEMENT_OPEN_STATUSES, null],
+    description: '[99] Proposed when left out. Active only once due diligence is reviewed and current, or an approved exception is in force (400 otherwise); one not material needs neither. Terminating has its own route',
+  },
+  dueDiligenceStatus: {type: ['string', 'null'], enum: [...DUE_DILIGENCE_STATUSES, null], description: '[99] Written only by the due diligence checklist and its review: sending a different value is a 400'},
+  dueDiligenceOn: {...nullable('string', {format: 'date'}), description: '[99] Written only by the due diligence review: sending a different value is a 400'},
+  nextReviewOn: {...nullable('string', {format: 'date'}), description: "[99] Written only by the due diligence review, from the entity's reassessment policy: sending a different value is a 400"},
   exitPlan: providerNote,
   recoveryCommitments: providerNote,
   contractUrl: {...nullable('string', {maxLength: PROVIDER_URL_MAX_LENGTH}), description: 'Where the contract is kept (http or https)'},
@@ -961,9 +1028,41 @@ const schemas = {
     exitEvidence: nullable('string'),
     dataReturnEvidence: nullable('string'),
     gaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: 'What the arrangement is missing; each is shown as a gap'},
+    exceptedGaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: '[99] The gaps an exception in force was approved to cover. They stay in gaps: an exception never erases a gap'},
+    dueDiligenceChecks: {
+      type: 'array',
+      description: '[99] What due diligence found, one entry per area recorded; an area not listed is unknown',
+      items: strict({area: {type: 'string', enum: [...DUE_DILIGENCE_AREAS]}, result: {type: 'string', enum: [...DUE_DILIGENCE_RESULTS]}, notes: nullable('string'), checkedOn: day}),
+    },
+    dueDiligenceExceptions: {
+      type: 'array',
+      description: '[99] Exceptions to the due diligence review, newest first',
+      items: strict({
+        id,
+        reason: text,
+        expiresOn: day,
+        status: {type: 'string', enum: [...EXCEPTION_STATUSES], description: 'In force through its expiry day in the entity\'s time zone. Expired or ended (the review was marked done): it covers nothing, the gap is open again'},
+        requestedByUserId: nullable('string', {format: 'uuid'}),
+        requestedByName: text,
+        requestedAt: timestamp,
+        approvedByName: nullable('string'),
+        approvedAt: nullable('string', {format: 'date-time'}),
+        coveredGaps: {type: 'array', items: {type: 'string', enum: [...ARRANGEMENT_GAPS]}, description: 'The gaps open when it was approved: the only ones it covers'},
+      }),
+    },
     createdAt: timestamp,
     updatedAt: timestamp,
   }),
+  CimaRisk: strict(riskViewProperties),
+  CimaRiskDetail: strict({
+    ...riskViewProperties,
+    history: {
+      type: 'array',
+      description: 'Every change to the risk, newest first: one event per field with its earlier and new value; free text is named, never quoted',
+      items: strict({id, occurredAt: timestamp, actor: text, action: {type: 'string', enum: [...AUDIT_ACTIONS]}, note: nullable('string'), fromValue: nullable('string'), toValue: nullable('string')}),
+    },
+  }),
+  CimaRiskPolicy: strict({...riskPolicyProperties, reviewMonths: months, isProductDefault: {type: 'boolean', description: 'The reassessment interval is the product default (annual), a policy and not a CIMA rule'}}),
   CimaProviderSummary: strict(providerSummaryProperties),
   CimaProvider: strict({
     ...providerSummaryProperties,
@@ -1814,6 +1913,7 @@ const schemas = {
       items: strict({id, entityId: id, providerId: id, providerName: text, service: text}),
       description: '[97] Open CIMA outsourcing arrangements they are the accountable owner of, on entities the caller may read',
     },
+    risks: {type: 'array', items: strict({id, entityId: id, title: text}), description: '[99] CIMA risks they are the accountable owner of, on entities the caller may read'},
     agreements: {
       type: 'array',
       items: strict({id, entityId: id, title: text, providerName: text}),
@@ -1835,6 +1935,7 @@ const schemas = {
     activeAccess: {type: 'integer', minimum: 0},
     openNotices: {type: 'integer', minimum: 0},
     arrangements: {type: 'integer', minimum: 0, description: '[97] Open CIMA arrangements they own, on entities the caller may read'},
+    risks: {type: 'integer', minimum: 0, description: '[99] CIMA risks they own, on entities the caller may read'},
     agreements: {type: 'integer', minimum: 0, description: '[98] CIMA contract agreements they own, on entities the caller may read'},
     obligations: {type: 'integer', minimum: 0, description: '[98] Open CIMA contract obligations they own, on entities the caller may read'},
   }),
@@ -3277,7 +3378,7 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/providers/{providerId}/arrangements': {
       post: {
-        summary: '[97] Record an outsourcing arrangement with the provider; an audit event. Materiality left out is unknown, a gap',
+        summary: '[97] Record an outsourcing arrangement with the provider; an audit event. Materiality left out is unknown, a gap. [99] It starts proposed: active only when not material',
         parameters: [pathId('id', 'Legal entity id'), pathId('providerId', 'Provider id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput, ['service'])}}},
         responses: {201: json(strict({arrangement: ref('CimaArrangement')}), 'Recorded'), ...entityErrors},
@@ -3285,10 +3386,91 @@ export const openApiSpec = {
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}': {
       patch: {
-        summary: '[97] Change an arrangement; only the fields sent change. An audit event naming the fields, never their values. A terminated arrangement stays terminated',
+        summary:
+          '[97] Change an arrangement; only the fields sent change. An audit event naming the fields, never their values. A terminated arrangement stays terminated. [99] Becoming active needs due diligence done or an exception in force (400); a criticality raised to high or critical brings the next review forward',
         parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
         requestBody: {required: true, content: {'application/json': {schema: input(arrangementInput)}}},
         responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence': {
+      patch: {
+        summary: '[99] Record what due diligence found for one area (compliance owner, contributor or tenant admin); a concern or not applicable needs a note. The due diligence is then in progress; each change is in the history',
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        requestBody: {
+          required: true,
+          content: {'application/json': {schema: input({area: {type: 'string', enum: [...DUE_DILIGENCE_AREAS]}, result: {type: 'string', enum: [...DUE_DILIGENCE_RESULTS]}, notes: nullable('string', {maxLength: PROVIDER_TEXT_MAX_LENGTH}), checkedOn: {...day, description: 'Today when left out; never in the future'}}, ['area', 'result'])}},
+        },
+        responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/due-diligence/review': {
+      post: {
+        summary:
+          "[99] Mark the due diligence reviewed: a person signed in themselves who may approve (compliance owner, independent reviewer or tenant admin; never an API key or an AI agent). Refused while any area is not recorded, or when reviewed already. The next review follows the entity's policy; an exception pending or in force ends",
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Reviewed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions': {
+      post: {
+        summary:
+          '[99] Ask for an exception to the due diligence review, with a reason and an expiry: a person signed in themselves. Refused with no due diligence gap to cover. It covers nothing until another person approves it, and never erases the gap',
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input({reason: {type: 'string', minLength: 1, maxLength: PROVIDER_TEXT_MAX_LENGTH}, expiresOn: {...day, description: "After today, at most 12 months ahead, in the entity's time zone"}}, ['reason', 'expiresOn'])}}},
+        responses: {201: json(strict({arrangement: ref('CimaArrangement')}), 'Asked'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/arrangements/{arrangementId}/exceptions/{exceptionId}/approve': {
+      post: {
+        summary:
+          '[99] Approve an exception: a person signed in themselves who may approve and did not ask for it (403 for the requester, an API key or an AI agent). It covers the gaps open now, never one opened later. A repeat, an expired or ended exception, or nothing to cover is a 400',
+        parameters: [pathId('id', 'Legal entity id'), pathId('arrangementId', 'Arrangement id'), pathId('exceptionId', 'Exception id'), idempotencyKey],
+        responses: {200: json(strict({arrangement: ref('CimaArrangement')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/risks': {
+      get: {
+        summary: "[99] The entity's risk register, escalated risks first, and its risk policy. Anyone with a role on the entity, or a tenant admin",
+        parameters: [pathId('id', 'Legal entity id')],
+        responses: {200: json(strict({risks: {type: 'array', items: ref('CimaRisk')}, policy: ref('CimaRiskPolicy')}), 'Risk register'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      post: {
+        summary: '[99] Record a risk (compliance owner, contributor or tenant admin); an audit event. Ratings left out are unknown, a gap. An API key records a title only (403 for any other field)',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(riskInput, ['title'])}}},
+        responses: {201: json(strict({risk: ref('CimaRiskDetail')}), 'Recorded'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/risks/{riskId}': {
+      get: {
+        summary: '[99] One risk with its history, from what to what (free text named only)',
+        parameters: [pathId('id', 'Legal entity id'), pathId('riskId', 'Risk id')],
+        responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Risk'), 401: errors[401], 403: entityErrors[403], 404: entityErrors[404], 500: errors[500]},
+      },
+      patch: {
+        summary:
+          '[99] Change a risk; only the fields sent change, each in the history. Changing the assessment, its owner or its review date is for a person signed in themselves (403 for an API key) and clears its approval',
+        parameters: [pathId('id', 'Legal entity id'), pathId('riskId', 'Risk id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(riskInput)}}},
+        responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Changed'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/risks/{riskId}/approve': {
+      post: {
+        summary:
+          "[99] Approve a risk's complete assessment: a person signed in themselves who may approve and changed none of it since its last approval (403 otherwise; never an API key or an AI agent). A repeat is a 400",
+        parameters: [pathId('id', 'Legal entity id'), pathId('riskId', 'Risk id'), idempotencyKey],
+        responses: {200: json(strict({risk: ref('CimaRiskDetail')}), 'Approved'), ...entityErrors},
+      },
+    },
+    '/api/cima/entities/{id}/risk-policy': {
+      patch: {
+        summary:
+          '[99] Record the tolerance the governing body approved (with when and the decision) and the reassessment policy: the compliance owner or a tenant admin, signed in themselves. A new tolerance needs a new approval date and reference in the same request (400). Only the fields sent change, each in the history from and to',
+        parameters: [pathId('id', 'Legal entity id'), idempotencyKey],
+        requestBody: {required: true, content: {'application/json': {schema: input(riskPolicyProperties)}}},
+        responses: {200: json(strict({policy: ref('CimaRiskPolicy')}), 'Recorded'), ...entityErrors},
       },
     },
     '/api/cima/entities/{id}/arrangements/{arrangementId}/terminate': {
