@@ -8,10 +8,11 @@ import {expect, test, type Browser, type Page} from '@playwright/test';
 import postgres from 'postgres';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME} from './theme-colours';
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const STATE_TEXT = ['rgb(180, 42, 62)', 'rgb(143, 84, 7)', 'rgb(37, 86, 173)', 'rgb(19, 112, 63)'];
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const STATE_TEXT = [THEME.textError, THEME.textWarning, THEME.textInfo, THEME.textSuccess];
 
 type EnteredNotice = {id: string; matches: {id: string}[]};
 
@@ -46,7 +47,7 @@ const panel = (page: Page) => page.getByRole('region', {name: 'Selected notice'}
 const settled = (page: Page) =>
   page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity));
 
-/** Visible, button-sized things in the open notice filled with the brand purple, traced to their control (the AC2 test's method). */
+/** Visible, button-sized things in the open notice filled with the accent, traced to their control (the AC2 test's method). */
 async function drawerPrimaries(page: Page): Promise<string[]> {
   await settled(page);
   return panel(page).evaluate((root, accent) => {

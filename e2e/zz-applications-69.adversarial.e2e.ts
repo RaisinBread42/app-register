@@ -8,9 +8,10 @@ import {expect, test, type Page} from '@playwright/test';
 import postgres from 'postgres';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
 import {expectNoAxeViolations, expectNoHorizontalScroll} from './helpers';
+import {THEME} from './theme-colours';
 
-/** The brand purple as the browser reports it (docs/design/tokens.md), as in applications-groups.e2e.ts. */
-const ACCENT = 'rgb(97, 44, 204)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
 
 async function workspace(browser: Parameters<typeof signedInSession>[0]) {
   const {page, token} = await signedInSession(browser, await freshWorkspaceAdmin());
@@ -46,10 +47,10 @@ const appRow = (page: Page, name: string) => page.getByRole('table', {name: 'App
 const listShown = (page: Page) => expect(page.getByRole('status').filter({hasText: /^Showing \d+ of \d+ · /})).toBeVisible();
 const appRows = (page: Page) => page.getByRole('table', {name: 'Applications'}).locator('tbody tr').filter({has: page.getByRole('link')});
 
-/** Visible, button-sized things filled with the brand purple, traced to their control (the AC2 test's method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the AC2 test's method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;

@@ -10,7 +10,7 @@ import {createApiKey} from '@/lib/services/api-keys';
 import {hashPassword} from '@/lib/services/passwords';
 import {signIn} from '@/lib/services/sessions';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
-import {acceptPendingInvitations} from '@/lib/services/workspaces';
+import {acceptInvitation} from '@/lib/services/workspaces';
 
 let t: TestDb;
 
@@ -100,7 +100,7 @@ describe('[81] workspaces API', () => {
     expect((await callApi(tokens.morgan, 'POST', `/api/workspaces/${contosoId}/switch`)).body.workspace.name).toBe('Contoso');
   });
 
-  it('AC3: an Admin renames the workspace and invites by email; the invitation becomes a membership when that email, verified by Cognito, signs in', async () => {
+  it('AC3: an Admin renames the workspace and invites by email; the invitation becomes a membership when that email, verified by Cognito, joins it', async () => {
     vi.stubEnv('AUTH_PROVIDER', 'cognito');
     const renamed = await callApi(tokens.morgan, 'PATCH', '/api/workspace', {body: {name: 'Contoso Ltd'}});
     expect(renamed.body.workspace).toEqual({id: contosoId, name: 'Contoso Ltd'});
@@ -115,10 +115,10 @@ describe('[81] workspaces API', () => {
     expect((await callApi(tokens.morgan, 'POST', '/api/workspace/invitations', {body: {email: 'sam@example.test', role: MEMBER_ROLE.admin}})).status).toBe(400);
     // Quinn's password account is not proof of the email: nothing yet.
     expect((await callApi(tokens.quinn, 'GET', '/api/workspaces')).body.workspaces.map((row: {name: string}) => row.name)).toEqual(['Fabrikam']);
-    // Sam signs up through Cognito, which verified the email ([82] links the account, then accepts): Sam is a member.
+    // Sam signs up through Cognito, which verified the email ([82] links the account), and joins ([111]): Sam is a member.
     const samId = newId();
     await t.db.insert(users).values({id: samId, name: 'Sam Newcomer', email: 'sam@example.test', passwordHash: await hashPassword(PASSWORD), emailVerifiedAt: new Date()});
-    expect(await acceptPendingInvitations(t.db, samId, 'sam@example.test')).toEqual([contosoId]);
+    expect((await acceptInvitation(t.db, samId, samInvited.body.invitation.id)).id).toBe(contosoId);
     const sam = await signIn(t.db, {email: 'sam@example.test', password: PASSWORD});
     expect(sam.workspace).toEqual({id: contosoId, name: 'Contoso Ltd'});
     expect(sam.user.role).toBe(MEMBER_ROLE.member);

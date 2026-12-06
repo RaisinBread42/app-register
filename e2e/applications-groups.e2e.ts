@@ -1,5 +1,6 @@
 import {expect, test, type Locator, type Page} from '@playwright/test';
 import {expectNoAxeViolations} from './helpers';
+import {THEME} from './theme-colours';
 
 /**
  * [69] Applications answers "What do we manage, and which ones need help?" (docs/design/screens.md): the view switch
@@ -8,12 +9,12 @@ import {expectNoAxeViolations} from './helpers';
  * shows. Runs on the seeded demo workspace. Fictional data only.
  */
 
-/** The theme's colours as the browser reports them (docs/design/tokens.md). */
-const ACCENT = 'rgb(97, 44, 204)';
-const TEXT_PRIMARY = 'rgb(30, 24, 48)';
-const TEXT_WARNING = 'rgb(143, 84, 7)';
-const TEXT_ERROR = 'rgb(180, 42, 62)';
-const TEXT_SUCCESS = 'rgb(19, 112, 63)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
+const TEXT_PRIMARY = THEME.textPrimary;
+const TEXT_WARNING = THEME.textWarning;
+const TEXT_ERROR = THEME.textError;
+const TEXT_SUCCESS = THEME.textSuccess;
 
 /** The first background that is not transparent, from the element up: what the eye sees behind it. */
 const backgroundBehind = (locator: Locator) =>
@@ -69,10 +70,10 @@ test('AC1: the view switch and the search come first; by default the list is gro
 test('AC2: the page has exactly one primary button, Add application', async ({page}) => {
   await page.goto('/applications');
   await expect(page.getByRole('table', {name: 'Applications'})).toBeVisible();
-  // Anything visible and button-sized filled with the brand purple, traced to its control. The selected tab's thin
+  // Anything visible and button-sized filled with the accent, traced to its control. The selected tab's thin
   // underline is accent by design (brand.md); the closed dialogs' buttons are not on screen.
   const primaries = await page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => {
       const box = element.getBoundingClientRect();
       return box.height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent;

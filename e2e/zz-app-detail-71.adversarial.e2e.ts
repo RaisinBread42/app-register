@@ -6,20 +6,21 @@
 import {randomUUID} from 'node:crypto';
 import {expect, test, type APIRequestContext, type Page} from '@playwright/test';
 import {freshWorkspaceAdmin, signedInSession} from './fresh-workspace';
+import {THEME} from './theme-colours';
 
 const API = {authorization: `Bearer ${process.env.APP_REGISTER_API_KEY}`};
-/** The brand purple as the browser reports it (docs/design/tokens.md), as in app-detail-hero.e2e.ts. */
-const ACCENT = 'rgb(97, 44, 204)';
+/** The theme's colours as the browser reports them, read from the built theme (theme-colours.ts). */
+const ACCENT = THEME.accent;
 
 async function seededAppId(request: APIRequestContext, name: string): Promise<string> {
   const {apps} = (await (await request.get('/api/apps', {headers: API})).json()) as {apps: {id: string; name: string}[]};
   return apps.find((app) => app.name === name)!.id;
 }
 
-/** Visible, button-sized things filled with the brand purple, traced to their control (the [71] AC3 test's method). */
+/** Visible, button-sized things filled with the accent, traced to their control (the [71] AC3 test's method). */
 const primaries = (page: Page) =>
   page.evaluate((accent) => {
-    const main = document.querySelector('main') ?? document.body;
+    const main = document.querySelector('main, [role="main"]') ?? document.body;
     const filled = [...main.querySelectorAll('*')].filter((element) => element.getBoundingClientRect().height >= 20 && element.checkVisibility() && getComputedStyle(element).backgroundColor === accent);
     return [...new Set(filled.map((element) => element.closest('button, a')?.textContent?.trim() ?? element.tagName))];
   }, ACCENT);

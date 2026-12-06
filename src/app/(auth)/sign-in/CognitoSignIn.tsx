@@ -2,8 +2,16 @@
 
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
+import {Divider} from '@astryxdesign/core/Divider';
+import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
+import type {MyInvitation} from '@/lib/ui/api-client';
 import {signOutAction} from '../../(register)/actions';
+import {FormError} from '../../(register)/_components/FormError';
+import {useAction} from '../../(register)/_components/use-action';
+import {invitationDetail} from '../../(register)/_components/invitation-copy';
+import {joinInvitedWorkspaceAction, startOwnWorkspaceAction} from '../actions';
+import {CreateWorkspaceForm} from '../workspaces/new/CreateWorkspaceForm';
 
 /** [82] With AWS Cognito: one action to Cognito's own pages, where people sign in or create an account. */
 export function CognitoSignIn({href, error}: {href: string; error: string | null}) {
@@ -20,16 +28,42 @@ export function CognitoSignIn({href, error}: {href: string; error: string | null
 }
 
 /**
- * [82] Signed in with Cognito, but in no workspace yet (sign-up is open; access needs an invitation), or removed from
- * every workspace: who they are, what to do, and Sign out, which also ends the Cognito session.
+ * [111] Signed in with Cognito, but in no workspace yet (new, or removed from every workspace). Every open invitation
+ * comes first, newest first, each with Join and who invited them (name and email domain). One invitation's Join is the
+ * primary action; with several, none is, so no stranger's invitation stands out. Then the form of `/workspaces/new`
+ * starts their own. Someone expecting an invitation can sign out instead, which also ends the Cognito session.
  */
-export function NoWorkspace({message}: {message: string}) {
+export function NoWorkspace({invitations}: {invitations: MyInvitation[]}) {
+  const join = useAction();
+  const isOnlyOne = invitations.length === 1;
   return (
-    <VStack gap={3} hAlign="stretch">
-      <VStack role="status">
-        <Banner status="info" title="No workspace yet" description={message} collapsible={false} />
-      </VStack>
-      <Button label="Sign out" variant="primary" size="lg" onClick={() => void signOutAction()} />
+    <VStack gap={4} hAlign="stretch">
+      {invitations.length > 0 && (
+        <VStack gap={3} hAlign="stretch">
+          <FormError error={join.error} />
+          {invitations.map((invitation) => (
+            <VStack key={invitation.id} gap={1} hAlign="stretch">
+              <Button
+                label={`Join ${invitation.workspaceName}`}
+                variant={isOnlyOne ? 'primary' : 'secondary'}
+                size="lg"
+                isLoading={join.isPending}
+                onClick={() => join.run(() => joinInvitedWorkspaceAction(invitation.id))}
+              />
+              <Text size="sm" color="secondary">
+                {invitationDetail(invitation)}
+              </Text>
+            </VStack>
+          ))}
+          <Divider label="or start your own" />
+        </VStack>
+      )}
+      <CreateWorkspaceForm create={startOwnWorkspaceAction} isPrimary={invitations.length === 0}>
+        <Text size="sm" color="secondary">
+          Expecting an invitation? Ask an Admin to invite this email, then sign in again.
+        </Text>
+        <Button label="Sign out" variant="ghost" size="lg" onClick={() => void signOutAction()} />
+      </CreateWorkspaceForm>
     </VStack>
   );
 }
