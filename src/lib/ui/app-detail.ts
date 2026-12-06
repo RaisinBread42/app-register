@@ -104,46 +104,54 @@ export type RepositoryStatusApp = Pick<AppDetail, 'id' | 'repositoryUrl' | 'arch
  * link names), with which source and when it was last read; or why none is: no Code link (or one on another host), or no
  * connected source can read it. A Code link that names another repository than the one linked is read once a token can
  * read it; until then the old link is read and this says why. An application linked before Code links were read keeps
- * its link ([143] AC7). A read that failed is the `syncError` the panel shows. An archived application is not read and
- * offers no fix.
+ * its link ([143] AC7) while it is read; once it is not (its token revoked, or its last read failed) this says to add the
+ * Code link. A link whose token was revoked is not read, and this says so. A read that failed is the `syncError` the
+ * panel shows. An archived application is not read and offers no fix.
  */
 export function repositoryStatus(
   app: RepositoryStatusApp,
   repository: Repository | null,
-  credentials: Pick<SourceCredential, 'id' | 'label'>[],
+  credentials: Pick<SourceCredential, 'id' | 'label' | 'isRevoked'>[],
 ): {title: string; lines: string[]; fix: RepositoryFix | null} {
   const code = codeLinkRepository(app.repositoryUrl);
   const codeLabel = app.repositoryUrl ? repositoryLabel(app.repositoryUrl) : null;
   const editDetails = {label: 'Edit details', href: editAppRoute(app.id)};
   const sources = {label: 'Sources and syncing', href: settingsRoute(SETTINGS_SECTION.sources)};
+  const connect = (provider: SourceProvider) => `Connect ${hostLabel(provider)} with a read-only token that can read it: the next read or Check now links it.`;
+  const noCodeLink = codeLabel
+    ? `The Code link ${codeLabel} is not on GitHub or Azure DevOps, so its packages cannot be read.`
+    : 'Add the Code link to read its packages from a connected GitHub or Azure DevOps source.';
+  const unreadableCodeLink = (provider: SourceProvider) => `No connected source can read the Code link ${codeLabel}. ${connect(provider)}`;
   if (app.archivedAt) {
     const lastRead = repository?.syncedAt ? [`Last read ${formatDateTime(repository.syncedAt)}`] : [];
     return {title: repository ? `${hostLabel(repository.provider)} repository: ${repositoryPath(repository)}` : 'Source repository', lines: ['Archived: no repository is read.', ...lastRead], fix: null};
   }
   if (!repository) {
-    if (!codeLabel) {
-      return {title: 'Source repository', lines: ['Add the Code link to read its packages from a connected GitHub or Azure DevOps source.'], fix: editDetails};
-    }
-    if (!code) {
-      return {title: 'Source repository', lines: [`The Code link ${codeLabel} is not on GitHub or Azure DevOps, so its packages cannot be read.`], fix: editDetails};
-    }
-    return {
-      title: 'Source repository',
-      lines: [`No connected source can read the Code link ${codeLabel}. Connect ${hostLabel(code.provider)} with a read-only token that can read it: the next read or Check now links it.`],
-      fix: sources,
-    };
+    return code ? {title: 'Source repository', lines: [unreadableCodeLink(code.provider)], fix: sources} : {title: 'Source repository', lines: [noCodeLink], fix: editDetails};
   }
   const host = hostLabel(repository.provider);
+  const title = `${host} repository: ${repositoryPath(repository)}`;
   const token = credentials.find((credential) => credential.id === repository.credentialId);
   const source = token ? `the ${host} token ${token.label}` : `a connected ${host} token`;
+  const isRevoked = token?.isRevoked === true;
   const isCodeLinks = code !== null && isCodeLinkRepository(code, repository);
   const read = repository.syncedAt ? `Last read ${formatDateTime(repository.syncedAt)}${repository.manifestFile ? `, from ${repository.manifestFile}` : ''}` : 'Not read yet';
-  const why = isCodeLinks
-    ? `The Code link's repository, read with ${source}.`
-    : code && codeLabel
-      ? `Read with ${source} until a connected source can read the Code link ${codeLabel}, which names another repository.`
-      : `Linked before the Code link was read, with ${source}; it is still read.`;
-  return {title: `${host} repository: ${repositoryPath(repository)}`, lines: [why, read], fix: code && !isCodeLinks ? sources : null};
+  if (!code) {
+    if (isRevoked || repository.syncError) {
+      const why = isRevoked ? `Linked before the Code link was read, with ${source}, which was revoked: it is not read.` : `Linked before the Code link was read, with ${source}; its last read failed.`;
+      return {title, lines: [why, noCodeLink, read], fix: editDetails};
+    }
+    return {title, lines: [`Linked before the Code link was read, with ${source}; it is still read.`, read], fix: null};
+  }
+  if (isRevoked) {
+    return isCodeLinks
+      ? {title, lines: [`The Code link's repository is not read: ${source} was revoked.`, connect(code.provider), read], fix: sources}
+      : {title, lines: [`The repository linked before is not read: ${source} was revoked.`, unreadableCodeLink(code.provider), read], fix: sources};
+  }
+  if (isCodeLinks) {
+    return {title, lines: [`The Code link's repository, read with ${source}.`, read], fix: null};
+  }
+  return {title, lines: [`Read with ${source} until a connected source can read the Code link ${codeLabel}, which names another repository.`, read], fix: sources};
 }
 
 /** The About card's Contract: its renewal and notice deadline, "None: built in-house" for an in-house app with neither, or null. */

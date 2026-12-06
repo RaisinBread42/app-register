@@ -33,9 +33,11 @@ test('[131] Check now on a linked app shows what was read, Resolved and Still op
 
   await page.goto(`/applications/${app.id}?tab=dependencies`);
   await expect(page.getByRole('heading', {name: 'GitHub repository: harbour-digital/harbour-bookings'})).toBeVisible();
-  // [143] One read-only status: no link form, and a link from before the Code link was read is still read.
+  // [143] One read-only status: no link form. A link from before the Code link was read whose read failed (GitHub cannot
+  // be reached here) says to add the Code link.
   await expect(page.getByRole('button', {name: 'Unlink', exact: true})).toHaveCount(0);
-  await expect(page.getByText('Linked before the Code link was read, with the GitHub token Harbour read-only; it is still read.')).toBeVisible();
+  await expect(page.getByText('Linked before the Code link was read, with the GitHub token Harbour read-only; its last read failed.')).toBeVisible();
+  await expect(page.getByText('Add the Code link to read its packages from a connected GitHub or Azure DevOps source.')).toBeVisible();
   await expect(page.getByRole('button', {name: 'Sync now', exact: true})).toHaveCount(0);
 
   await page.getByRole('button', {name: 'Check now', exact: true}).click();

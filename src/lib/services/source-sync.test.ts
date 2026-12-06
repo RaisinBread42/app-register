@@ -1,12 +1,14 @@
 import {randomBytes} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CODE_LINK_MAX_TOKENS, GITHUB_API_URL, MANIFEST_FILES, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
+import {ACTOR_SYSTEM_NAME, APP_KIND, AUDIT_ACTION, CHECK_READ_STATUS, CODE_LINK_MAX_TOKENS, GITHUB_API_URL, MANIFEST_FILES, PLAN, SOURCE_PROVIDER} from '@/lib/constants';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, auditEvents, sourceCredentials, workspaces} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
+import {DeadlinePassedError} from '@/lib/source-read';
 import {OPERATOR_ACTOR} from './actor';
-import {archiveApp, createApp} from './apps';
+import {archiveApp, createApp, updateApp} from './apps';
+import {checkNow} from './check-now';
 import {createPerson} from './people';
 import {setWorkspacePlan} from './plans';
 import {addCredential, linkCodeLinkAfterSave, linkRepository, listCredentials, revokeCredential, rotateCredential, syncAllRepositories, syncRepository} from './source-sync';
@@ -144,7 +146,10 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     ownerId = (await createPerson(t.db, t.workspaceId, {name: 'Avery Owner', email: 'avery@example.test'})).id;
   });
 
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
 
   const newApp = async (name: string, repositoryUrl: string | null) => (await createApp(t.db, t.workspaceId, {name, kind: APP_KIND.inHouse, ownerId, repositoryUrl})).id;
   const token = (label: string, value: string, organization?: string) => addCredential(t.db, t.workspaceId, {label, token: value, organization}, ACTOR);
@@ -176,7 +181,8 @@ describe('[143] each Code link a connected token can read is linked and read, wi
     expect(await history()).toEqual([]);
 
     const harbour = await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
-    expect(await syncAllRepositories(t.db, t.workspaceId, fakeCodeLinkHost({'octo-org/portal': [TOKEN], 'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]}).send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    // The linked repository is read first, then the Code link's once it is linked: two reads.
+    expect(await syncAllRepositories(t.db, t.workspaceId, fakeCodeLinkHost({'octo-org/portal': [TOKEN], 'harbour-digital/harbour-bookings': [HARBOUR_TOKEN]}).send)).toEqual({synced: 2, failed: 0, notRead: 0});
     expect(await links()).toEqual([{appId, owner: 'harbour-digital', name: 'harbour-bookings', credentialId: harbour.id}]);
     expect(await history()).toEqual([{appId, actor: ACTOR_SYSTEM_NAME, from: null, to: SOURCE_PROVIDER.github, note: 'GitHub, in place of the repository linked before'}]);
   }, 60_000);
@@ -250,8 +256,74 @@ describe('[143] each Code link a connected token can read is linked and read, wi
 
     await revokeCredential(t.db, t.workspaceId, first.id, ACTOR);
     const second = await token('Any repository', OTHER_TOKEN);
-    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 0, notRead: 0});
+    // The link is read first and fails (its token revoked); then it is moved to the token that can read it, and read.
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 1, failed: 1, notRead: 0});
     expect(await links()).toEqual([{appId, owner: 'Harbour-Digital', name: 'Harbour-Bookings', credentialId: second.id}]);
     expect((await history()).map((event) => event.note)).toEqual(['GitHub, in place of the repository linked before']);
+  }, 60_000);
+
+  it('[143] review: a token stored before CREDENTIALS_KEY changed cannot be opened, so it is passed over: the daily read and Check now carry on, and a token that can read links and reads', async () => {
+    await token('Before the key changed', OTHER_TOKEN);
+    vi.stubEnv('CREDENTIALS_KEY', randomBytes(32).toString('base64'));
+    const portal = await token('Added again', TOKEN);
+    const portalApp = await newApp('Northwind Portal', null);
+    await linkRepository(t.db, t.workspaceId, portalApp, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    const appId = await newApp('Harbour Bookings', HARBOUR_URL);
+    const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN], 'harbour-digital/harbour-bookings': [TOKEN], 'harbour-digital/harbour-wiki': [TOKEN]});
+
+    expect(await syncAllRepositories(t.db, t.workspaceId, host.send)).toEqual({synced: 2, failed: 0, notRead: 0});
+    expect((await links()).map((link) => link.appId).sort()).toEqual([portalApp, appId].sort());
+
+    // Check now's package check asks the registries, which answer nothing here.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {status: 503})));
+    const wiki = await newApp('Harbour Wiki', 'https://github.com/harbour-digital/harbour-wiki');
+    expect((await checkNow(t.db, t.workspaceId, wiki, host.send)).read).toMatchObject({status: CHECK_READ_STATUS.read, repository: 'harbour-digital/harbour-wiki'});
+  }, 60_000);
+
+  it('[143] review: a link is made only while the Code link still names the repository: one changed or removed while the code host was read links nothing', async () => {
+    await token('Harbour Digital', HARBOUR_TOKEN, 'harbour-digital');
+    const changed = await newApp('Harbour Bookings', HARBOUR_URL);
+    const removed = await newApp('Harbour Admin', 'https://github.com/harbour-digital/harbour-admin');
+    const host = fakeCodeLinkHost({'harbour-digital/harbour-bookings': [HARBOUR_TOKEN], 'harbour-digital/harbour-admin': [HARBOUR_TOKEN]});
+    let answer!: () => void;
+    const githubAnswers = new Promise<void>((resolve) => (answer = resolve));
+    const slow = vi.fn(async (input: string | URL, init?: RequestInit) => {
+      await githubAnswers;
+      return host.send(input, init);
+    });
+
+    // Each save's follow-up is still waiting on GitHub when the Code link is changed, or taken out.
+    const followUps = [linkCodeLinkAfterSave(t.db, t.workspaceId, changed, null, slow as unknown as typeof fetch), linkCodeLinkAfterSave(t.db, t.workspaceId, removed, null, slow as unknown as typeof fetch)];
+    await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(2));
+    await updateApp(t.db, t.workspaceId, changed, {repositoryUrl: 'https://github.com/harbour-digital/harbour-wiki'}, undefined, ACTOR);
+    await updateApp(t.db, t.workspaceId, removed, {repositoryUrl: null}, undefined, ACTOR);
+    answer();
+    await Promise.all(followUps);
+
+    expect(await links()).toEqual([]);
+    expect(await history()).toEqual([]);
+  }, 60_000);
+
+  it('[143] review: the daily read reads the linked repositories first, then links Code links with the time left, the one tried longest ago first, so each gets its turn and the reads continue where they stopped', async () => {
+    const portal = await token('Portal', TOKEN);
+    const portalApp = await newApp('Northwind Portal', null);
+    await linkRepository(t.db, t.workspaceId, portalApp, {owner: 'octo-org', name: 'portal', credentialId: portal.id});
+    for (const n of [1, 2, 3]) {
+      await newApp(`Harbour Legacy ${n}`, `https://github.com/harbour-digital/harbour-legacy-${n}`);
+    }
+    const host = fakeCodeLinkHost({'octo-org/portal': [TOKEN]});
+    /** A daily call with room for three calls to the code host (a read is two): the next one is past its deadline. */
+    const callWithRoomForThree = (): typeof fetch => {
+      let room = 3;
+      return (input, init) => (room-- > 0 ? host.send(input, init) : Promise.reject(new DeadlinePassedError()));
+    };
+
+    const runs = [];
+    for (const send of [callWithRoomForThree(), callWithRoomForThree(), callWithRoomForThree()]) {
+      runs.push(await syncAllRepositories(t.db, t.workspaceId, send));
+    }
+
+    expect(runs).toEqual(Array(3).fill({synced: 1, failed: 0, notRead: 0}));
+    expect(host.calls.map((call) => call.path).filter((path) => path.includes('legacy'))).toEqual([1, 2, 3].map((n) => `/repos/harbour-digital/harbour-legacy-${n}`));
   }, 60_000);
 });

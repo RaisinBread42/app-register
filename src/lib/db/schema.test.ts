@@ -244,6 +244,8 @@ const TABLES_0056 = ['dependency_not_affected'];
 const TABLES_0057 = ['app_indirect_package_vias', 'app_indirect_packages', 'app_indirect_reads', 'indirect_advisory_aliases', 'indirect_not_affected', 'indirect_package_advisories'];
 const COLUMNS_0007 = ['criticality', 'repository_url'];
 const COLUMNS_0029 = ['website_url'];
+/** [143] When the connected tokens were last tried on an application's Code link. */
+const COLUMNS_0058 = ['code_link_last_attempt_at'];
 
 /**
  * Rollback files, newest first: the order they must run in. The migrator only
@@ -1067,8 +1069,10 @@ describe('database schema', () => {
     expect(await tables()).toEqual(expect.arrayContaining(TABLES_0045));
   });
 
-  it('[143] migration 0058 only widens the audit check for an application linked from its Code link; its rollback keeps every audit event', async () => {
+  it('[143] migration 0058 only widens the audit check for an application linked from its Code link and adds a nullable time of the last link attempt; its rollback keeps every audit event and app', async () => {
     const check = async () => (await t.client.query<{definition: string}>(`select pg_get_constraintdef(oid) as definition from pg_constraint where conname = 'audit_events_action_allowed'`)).rows[0].definition;
+    const attemptColumn = async () => (await t.client.query<{is_nullable: string}>(`select is_nullable from information_schema.columns where table_name = 'apps' and column_name = $1`, COLUMNS_0058)).rows;
+    expect(await attemptColumn()).toEqual([{is_nullable: 'YES'}]);
     // The widened check keeps every action main has ([129]'s 0056), with the one for a link from a Code link.
     expect(await check()).toEqual(expect.stringContaining("'dependency.not_affected_withdrawn'"));
     expect(await check()).toEqual(expect.stringContaining("'app.repository_linked'"));
@@ -1083,8 +1087,11 @@ describe('database schema', () => {
     await rollBackThrough(t, ROLLBACK_0058);
     expect(await check()).not.toContain("'app.repository_linked'");
     expect((await t.client.query<{n: number}>(`select count(*)::int as n from audit_events where action = 'app.repository_linked'`)).rows[0].n).toBe(1);
+    expect(await attemptColumn()).toEqual([]);
+    expect((await t.client.query<{n: number}>(`select count(*)::int as n from apps where id = $1`, [appId])).rows[0].n).toBe(1);
     await migrate(drizzle(t.client), {migrationsFolder: MIGRATIONS_FOLDER});
     expect(await check()).toEqual(expect.stringContaining("'app.repository_linked'"));
+    expect(await attemptColumn()).toEqual([{is_nullable: 'YES'}]);
   });
 
   it('[130] migration 0057 only adds the indirect package tables and widens the change kind and source checks, keeping every kind and source main has; an app holds a package once per name and version, and one Not affected record in force on each; its rollback drops just those tables and keeps every app and fact', async () => {
@@ -1907,7 +1914,7 @@ describe('database schema', () => {
     const beforeTables = await tables();
 
     await rollBackThrough(t, ROLLBACK_0007);
-    expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0007, ...COLUMNS_0029].includes(name)));
+    expect(await columns()).toEqual(beforeColumns.filter((name) => ![...COLUMNS_0007, ...COLUMNS_0029, ...COLUMNS_0058].includes(name)));
     expect(await tables()).toEqual(beforeTables.filter((name) => ![...TABLES_0007, ...TABLES_0008, ...TABLES_0009, ...TABLES_0011, ...TABLES_0013, ...TABLES_0014, ...TABLES_0015, ...TABLES_0017, ...TABLES_0021, ...TABLES_0023, ...TABLES_0025, ...TABLES_0027, ...TABLES_0028, ...TABLES_0029, ...TABLES_0030, ...TABLES_0034, ...TABLES_0036, ...TABLES_0037, ...TABLES_0038, ...TABLES_0039, ...TABLES_0040, ...TABLES_0041, ...TABLES_0042, ...TABLES_0043, ...TABLES_0044, ...TABLES_0045, ...TABLES_0046, ...TABLES_0047, ...TABLES_0048, ...TABLES_0049, ...TABLES_0050, ...TABLES_0051, ...TABLES_0052, ...TABLES_0053, ...TABLES_0056, ...TABLES_0057].includes(name)));
     const kept = await t.client.query<{id: string}>(`select id from apps`);
     expect(kept.rows).toEqual([{id: w.appId}]);

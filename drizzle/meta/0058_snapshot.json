@@ -1,5 +1,5 @@
 {
-  "id": "91482647-448e-4ad9-9334-8bf70845327e",
+  "id": "26216801-b578-4bd2-8f12-df41802a1018",
   "prevId": "b677e21f-5139-4c0c-b0ca-b525aff59247",
   "version": "7",
   "dialect": "postgresql",
@@ -2611,6 +2611,12 @@
         "website_url": {
           "name": "website_url",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "code_link_last_attempt_at": {
+          "name": "code_link_last_attempt_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

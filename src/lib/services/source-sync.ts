@@ -1,4 +1,4 @@
-import {and, asc, count, eq, isNotNull, isNull, sql} from 'drizzle-orm';
+import {and, asc, count, eq, inArray, isNotNull, isNull, sql} from 'drizzle-orm';
 import {
   AUDIT_ACTION,
   AUDIT_SUBJECT,
@@ -326,20 +326,33 @@ const isLinkableName = (code: CodeLinkRepository) =>
 
 type CodeLinkToken = {id: string; provider: SourceProvider; organization: string | null; secretCiphertext: string; secretIv: string; secretTag: string};
 
+/** [143] A stored token's secret, or null when it cannot be opened: no key, or sealed with a key that has changed since. */
+function openedSecret(token: CodeLinkToken): string | null {
+  try {
+    return open({ciphertext: token.secretCiphertext, iv: token.secretIv, tag: token.secretTag});
+  } catch {
+    return null;
+  }
+}
+
 /**
  * [143] The first connected token that can read the repository: those of its code host whose organisation is its owner
  * first, then the others, at most CODE_LINK_MAX_TOKENS. A token that cannot read it (refused, not found, write scopes,
- * no key to open it) is passed over; the deadline stops the search.
+ * one that cannot be opened) is passed over; the deadline stops the search.
  */
 async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, send: typeof fetch): Promise<CodeLinkToken | null> {
   const isOwners = (token: CodeLinkToken) => token.organization?.toLowerCase() === code.owner.toLowerCase();
   const ofHost = tokens.filter((token) => token.provider === code.provider);
   for (const token of [...ofHost.filter(isOwners), ...ofHost.filter((token) => !isOwners(token))].slice(0, CODE_LINK_MAX_TOKENS)) {
+    const secret = openedSecret(token);
+    if (secret === null) {
+      continue;
+    }
     try {
-      await readLinked(code, open({ciphertext: token.secretCiphertext, iv: token.secretIv, tag: token.secretTag}), send);
+      await readLinked(code, secret, send);
       return token;
     } catch (error: unknown) {
-      if (!(error instanceof SourceReadError || error instanceof CredentialsKeyError)) {
+      if (!(error instanceof SourceReadError)) {
         throw error;
       }
     }
@@ -350,55 +363,94 @@ async function readableToken(tokens: CodeLinkToken[], code: CodeLinkRepository, 
 /**
  * [143] Links each active application whose Code link names a GitHub or Azure DevOps repository to that repository, with
  * a connected token that can read it, unless it is linked to it already with a token not revoked: on the daily read, on
- * Check now and when an application is saved (`appId`: that one only). The Code link wins over an older, different
- * link once a token can read it; until then the old link stays. An application with no Code link keeps any link it has.
- * Each link is in the application's history, by the System. Returns how many it linked.
+ * Check now and after applications are saved (`appIds`: those only). The Code link wins over an older, different link
+ * once a token can read it; until then the old link stays. An application with no Code link keeps any link it has. The
+ * application tried longest ago goes first (never tried first), so with little time each gets its turn; an attempt the
+ * deadline cut short is not counted, so that one goes first next time. A link is made only while the Code link still
+ * names the repository. Each link is in the application's history, by the System. It never fails what follows it (the
+ * reads, Check now, Azure and Entra ID): the deadline ends it, and any other error is logged by name and code only.
+ * Returns the applications it linked.
  */
-export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch, appId?: string): Promise<number> {
-  if (appId !== undefined && !isUuid(appId)) {
-    return 0;
+export async function linkFromCodeLinks(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch, appIds?: string[]): Promise<string[]> {
+  const linkedIds: string[] = [];
+  try {
+    const toLink = await appsToLink(db, workspaceId, appIds);
+    const tokens = toLink.length > 0 ? await linkTokens(db, workspaceId) : [];
+    for (const {appId, code, wasLinked} of toLink) {
+      const token = await readableToken(tokens, code, send);
+      await db
+        .update(apps)
+        // Not an edit of the application: its updated_at stays.
+        .set({codeLinkLastAttemptAt: new Date(), updatedAt: sql`${apps.updatedAt}`})
+        .where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
+      if (token && (await linkUnlessChanged(db, workspaceId, appId, code, token.id, wasLinked))) {
+        linkedIds.push(appId);
+      }
+    }
+  } catch (error: unknown) {
+    if (!(error instanceof DeadlinePassedError)) {
+      console.error('Linking Code links failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
+    }
+  }
+  return linkedIds;
+}
+
+/** [143] The active applications whose Code link a token could link (the one tried longest ago first), with what each names. */
+async function appsToLink(db: AppDatabase, workspaceId: string, appIds: string[] | undefined): Promise<{appId: string; code: CodeLinkRepository; wasLinked: boolean}[]> {
+  const ids = appIds?.filter(isUuid);
+  if (ids?.length === 0) {
+    return [];
   }
   const rows = await db
     .select({appId: apps.id, codeUrl: apps.repositoryUrl, linked: appRepositories, revokedAt: sourceCredentials.revokedAt})
     .from(apps)
     .leftJoin(appRepositories, and(eq(appRepositories.workspaceId, apps.workspaceId), eq(appRepositories.appId, apps.id)))
     .leftJoin(sourceCredentials, and(eq(sourceCredentials.workspaceId, apps.workspaceId), eq(sourceCredentials.id, appRepositories.credentialId)))
-    .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), isNotNull(apps.repositoryUrl), appId ? eq(apps.id, appId) : undefined))
-    .orderBy(asc(apps.createdAt), asc(apps.id));
-  const toLink = rows.flatMap(({appId: id, codeUrl, linked, revokedAt}) => {
+    .where(and(eq(apps.workspaceId, workspaceId), isNull(apps.archivedAt), isNotNull(apps.repositoryUrl), ids ? inArray(apps.id, ids) : undefined))
+    .orderBy(sql`${apps.codeLinkLastAttemptAt} asc nulls first`, asc(apps.createdAt), asc(apps.id));
+  return rows.flatMap(({appId, codeUrl, linked, revokedAt}) => {
     const code = codeLinkRepository(codeUrl);
     const isLinked = linked !== null && revokedAt === null && code !== null && isCodeLinkRepository(code, linked);
-    return code && isLinkableName(code) && !isLinked ? [{appId: id, code, wasLinked: linked !== null}] : [];
+    return code && isLinkableName(code) && !isLinked ? [{appId, code, wasLinked: linked !== null}] : [];
   });
-  if (toLink.length === 0) {
-    return 0;
-  }
-  const tokens = await db
+}
+
+/** [143] The workspace's tokens not revoked, oldest first. */
+function linkTokens(db: AppDatabase, workspaceId: string): Promise<CodeLinkToken[]> {
+  return db
     .select({id: sourceCredentials.id, provider: sourceCredentials.provider, organization: sourceCredentials.organization, secretCiphertext: sourceCredentials.secretCiphertext, secretIv: sourceCredentials.secretIv, secretTag: sourceCredentials.secretTag})
     .from(sourceCredentials)
     .where(and(eq(sourceCredentials.workspaceId, workspaceId), isNull(sourceCredentials.revokedAt)))
     .orderBy(asc(sourceCredentials.createdAt), asc(sourceCredentials.id));
-  let linkedCount = 0;
-  for (const {appId: id, code, wasLinked} of toLink) {
-    const token = await readableToken(tokens, code, send);
-    if (!token) {
-      continue;
-    }
-    const host = SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[code.provider]];
-    try {
-      await db.transaction(async (tx) => {
-        await linkRepository(tx, workspaceId, id, {provider: code.provider, owner: code.owner, project: code.project, name: code.name, credentialId: token.id});
-        await recordAppEvent(tx, workspaceId, id, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: code.provider, note: wasLinked ? `${host}, in place of the repository linked before` : host});
-      });
-      linkedCount += 1;
-    } catch (error: unknown) {
-      // Archived, or the token revoked, while the code host was being read: the next read tries again.
-      if (!(error instanceof NotFoundError || error instanceof ValidationError)) {
-        throw error;
+}
+
+/**
+ * [143] Links the application to the repository its Code link named when the read began, under the application's lock,
+ * unless the Code link changed or was taken out while the code host was read (then it names another repository, or
+ * none). Archived, or the token revoked, meanwhile: nothing is linked either, and the next read tries again.
+ */
+async function linkUnlessChanged(db: AppDatabase, workspaceId: string, appId: string, code: CodeLinkRepository, credentialId: string, wasLinked: boolean): Promise<boolean> {
+  const host = SYNC_SOURCE_LABEL[SYNC_SOURCE_OF_PROVIDER[code.provider]];
+  try {
+    return await db.transaction(async (tx) => {
+      // In the order a read locks them (the link, then the application), so a read and a link never wait on each other.
+      await tx.select({id: appRepositories.id}).from(appRepositories).where(and(eq(appRepositories.workspaceId, workspaceId), eq(appRepositories.appId, appId))).for('update');
+      await lockActiveApp(tx, workspaceId, appId);
+      const [app] = await tx.select({codeUrl: apps.repositoryUrl}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
+      const named = codeLinkRepository(app?.codeUrl ?? null);
+      if (!named || !isCodeLinkRepository(named, code)) {
+        return false;
       }
+      await linkRepository(tx, workspaceId, appId, {provider: code.provider, owner: code.owner, project: code.project, name: code.name, credentialId});
+      await recordAppEvent(tx, workspaceId, appId, {action: AUDIT_ACTION.repositoryLinked, actor: SYSTEM_ACTOR, fromValue: null, toValue: code.provider, note: wasLinked ? `${host}, in place of the repository linked before` : host});
+      return true;
+    });
+  } catch (error: unknown) {
+    if (error instanceof NotFoundError || error instanceof ValidationError) {
+      return false;
     }
+    throw error;
   }
-  return linkedCount;
 }
 
 /** [143] An application's Code link as stored, read before a save so the save can tell whether it changed; null for none. */
@@ -423,10 +475,19 @@ export async function linkCodeLinkAfterSave(db: AppDatabase, workspaceId: string
     if (!app?.codeUrl || (app.linkedAppId !== null && app.codeUrl === codeLinkBefore)) {
       return;
     }
-    await unlessOutOfTime(() => linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), appId));
+    await linkSavedCodeLinks(db, workspaceId, [appId], send);
   } catch (error: unknown) {
     console.error('Code link follow-up failed', {name: (error as Error | undefined)?.name, code: errorCode(error)});
   }
+}
+
+/**
+ * [143] After applications are saved (by hand, or by a CSV import): links those of their Code links a connected token can
+ * read, all within one CODE_LINK_ON_SAVE_DEADLINE_MS. The routes start it without waiting; any it does not reach, the
+ * daily read links. It never fails.
+ */
+export async function linkSavedCodeLinks(db: AppDatabase, workspaceId: string, appIds: string[], send: typeof fetch = fetch): Promise<void> {
+  await linkFromCodeLinks(db, workspaceId, sendBefore(new Date(Date.now() + CODE_LINK_ON_SAVE_DEADLINE_MS), send), appIds);
 }
 
 /** Unlinks the repository; the dependencies it brought stay until the next import or edit. */
@@ -458,7 +519,7 @@ export async function syncRepositoryReporting(db: AppDatabase, workspaceId: stri
     return {appId, isOk: false, manifestFile: null, error: message, repository: toView(row.repo), ...NOTHING_APPLIED};
   };
   if (row.credential.revokedAt) {
-    return fail('The token for this repository was revoked: link it with another token');
+    return fail("The token for this repository was revoked: connect a token that can read the Code link's repository, and the next read links it");
   }
   const [app] = await db.select({archivedAt: apps.archivedAt}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId)));
   if (!app || app.archivedAt) {
@@ -559,13 +620,12 @@ export function listWorkspaceIdsBySourceStaleness(db: AppDatabase): Promise<stri
 }
 
 /**
- * The daily job: links each application's Code link ([143]), then syncs every linked repository of an active application, one after another. [110] With a `send` bound
- * to the call's deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read.
- * Never read first, then least recently read, so a call the deadline cut short continues where it stopped.
+ * The daily job: syncs every linked repository of an active application, one after another; then [143] links each Code
+ * link a connected token can read with the time left, and reads those it linked. [110] With a `send` bound to the call's
+ * deadline (`sendBefore`), a repository whose read it stopped keeps what it had and counts as not read. Never read first,
+ * then least recently read, so a call the deadline cut short continues where it stopped.
  */
 export async function syncAllRepositories(db: AppDatabase, workspaceId: string, send: typeof fetch = fetch): Promise<{synced: number; failed: number; notRead: number}> {
-  // [143] Each Code link a connected token can read is linked first, so it is read below.
-  await unlessOutOfTime(() => linkFromCodeLinks(db, workspaceId, send));
   const linked = await db
     .select({appId: appRepositories.appId})
     .from(appRepositories)
@@ -573,13 +633,17 @@ export async function syncAllRepositories(db: AppDatabase, workspaceId: string, 
     .where(and(eq(appRepositories.workspaceId, workspaceId), isNull(apps.archivedAt)))
     .orderBy(sql`${repositoryLastRead} asc nulls first`, asc(appRepositories.createdAt), asc(appRepositories.id));
   const result = {synced: 0, failed: 0, notRead: 0};
-  for (const {appId} of linked) {
-    const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));
-    if (outcome === SOURCE_NOT_READ) {
-      result.notRead += 1;
-    } else {
-      result[outcome.isOk ? 'synced' : 'failed'] += 1;
+  const readEach = async (appIds: string[]) => {
+    for (const appId of appIds) {
+      const outcome = await unlessOutOfTime(() => syncRepository(db, workspaceId, appId, send));
+      if (outcome === SOURCE_NOT_READ) {
+        result.notRead += 1;
+      } else {
+        result[outcome.isOk ? 'synced' : 'failed'] += 1;
+      }
     }
-  }
+  };
+  await readEach(linked.map((row) => row.appId));
+  await readEach(await linkFromCodeLinks(db, workspaceId, send));
   return result;
 }

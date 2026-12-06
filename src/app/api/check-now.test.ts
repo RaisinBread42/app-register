@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {and, eq} from 'drizzle-orm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, GITHUB_API_URL, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
+import {ADVISORY_SOURCE, API_KEY_SCOPE, APP_ENVIRONMENT, APP_KIND, CHANGE_KIND, CHECK_NOTICES, CHECK_NOW_DEADLINE_MS, CHECK_READ_STATUS, CSV_CONTENT_TYPE, GITHUB_API_URL, OSV_API_URL, STORED_VERSIONS_ORIGIN} from '@/lib/constants';
 import {callApi} from '@/lib/api/test/client';
 import {newId} from '@/lib/db/ids';
 import {appDependencies, appRepositories, dependencyAdvisories, workspaces} from '@/lib/db/schema';
@@ -571,5 +571,17 @@ describe('[131] Check now reads the repository, then says what was resolved and 
     expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toBeNull();
     answer();
     await vi.waitFor(async () => expect((await api('GET', `/api/apps/${appId}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal'}), {timeout: 10_000});
+  }, 60_000);
+
+  it("[143] review: a CSV import links the imported applications' Code links after it answers, as a save does", async () => {
+    const credential = (await api('POST', '/api/settings/source-credentials', {label: 'Read-only', token: TOKEN})).body.credential;
+    const file = ['name,kind,owner_name,owner_email,repository_url', 'Northwind Portal,in_house,Avery Owner,avery-143@example.test,https://github.com/octo-org/portal', 'Ledgerline,in_house,Avery Owner,avery-143@example.test,'].join('\n');
+    const csv = (url: string) => callApi(key, 'POST', url, {body: file, headers: {'content-type': CSV_CONTENT_TYPE}});
+    const dryRun = await csv('/api/apps/import/dry-run');
+
+    expect((await csv(`/api/apps/import?planHash=${dryRun.body.plan.planHash}`)).status).toBe(200);
+    const imported = (await api('GET', '/api/apps')).body.apps as {id: string; name: string}[];
+    const portal = imported.find((app) => app.name === 'Northwind Portal')!.id;
+    await vi.waitFor(async () => expect((await api('GET', `/api/apps/${portal}/repository`)).body.repository).toMatchObject({owner: 'octo-org', name: 'portal', credentialId: credential.id}), {timeout: 10_000});
   }, 60_000);
 });
