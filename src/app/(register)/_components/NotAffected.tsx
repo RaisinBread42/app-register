@@ -15,6 +15,8 @@ import {markIndirectNotAffectedAction, markNotAffectedAction, withdrawIndirectNo
 import {EditDialog} from './EditDialog';
 import {FormError} from './FormError';
 import {useAction} from './use-action';
+import {Icon} from '@astryxdesign/core/Icon';
+import {ShieldCheckIcon} from '@/lib/ui/icons';
 
 /** A direct package, or ([130] AC8, `isIndirect`) an indirect one with its installed version as `currentVersion`. */
 /** [157] `sourceHost`: where it was downloaded from when not the npm registry; the form then starts with a suggested reason. */
@@ -54,7 +56,7 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
 
   return (
     <>
-      <Button label="Not affected…" aria-label={`Mark ${what} Not affected on ${dependency.name}`} variant="ghost" size="sm" onClick={open} />
+      <Button label={`Mark ${what} Not affected on ${dependency.name}`} tooltip="Not affected…" icon={<Icon icon={ShieldCheckIcon} />} isIconOnly variant="ghost" size="sm" onClick={open} />
       <EditDialog
         title={`Not affected on ${dependency.name} ${dependency.currentVersion}`}
         subtitle="It covers this application's version only, and stops applying when the version changes."

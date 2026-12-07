@@ -113,6 +113,21 @@ export const PencilIcon = (props: IconProps) => (
   </LineIcon>
 );
 
+/** [158] Remove a row: a bin. */
+export const TrashIcon = (props: IconProps) => (
+  <LineIcon {...props}>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
+  </LineIcon>
+);
+
+/** [158] Not affected: a shield with a tick. */
+export const ShieldCheckIcon = (props: IconProps) => (
+  <LineIcon {...props}>
+    <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z" />
+    <path d="m9 12 2 2 4-4" />
+  </LineIcon>
+);
+
 /** [77] Copy fix instructions: two overlapping sheets. */
 export const CopyIcon = (props: IconProps) => (
   <LineIcon {...props}>

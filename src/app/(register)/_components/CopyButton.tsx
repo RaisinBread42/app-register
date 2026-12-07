@@ -44,7 +44,7 @@ export function CopyButton({label, text, what, variant = 'secondary', size = 'md
   };
   return (
     <>
-      <Button label={label} variant={variant} size={size} icon={<Icon icon={CopyIcon} />} isIconOnly={isIconOnly} onClick={() => void copyNow()} />
+      <Button label={label} tooltip={isIconOnly ? label : undefined} variant={variant} size={size} icon={<Icon icon={CopyIcon} />} isIconOnly={isIconOnly} onClick={() => void copyNow()} />
       <Dialog isOpen={shown !== null} onOpenChange={(isOpen) => !isOpen && setShown(null)} purpose="info" width={640} padding={4}>
         <VStack gap={4}>
           <DialogHeader title={`Copy the ${what}`} onOpenChange={(isOpen) => !isOpen && setShown(null)} />

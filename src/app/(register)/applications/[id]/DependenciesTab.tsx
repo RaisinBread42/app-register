@@ -5,6 +5,7 @@ import {useImperativeAlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Badge} from '@astryxdesign/core/Badge';
 import {Banner} from '@astryxdesign/core/Banner';
 import {Button} from '@astryxdesign/core/Button';
+import {Icon} from '@astryxdesign/core/Icon';
 import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {FileInput} from '@astryxdesign/core/FileInput';
 import {HStack} from '@astryxdesign/core/HStack';
@@ -35,6 +36,7 @@ import {CheckPill} from '../../_components/Health';
 import {NotAffectedButton, WithdrawNotAffectedButton} from '../../_components/NotAffected';
 import {useAction} from '../../_components/use-action';
 import {CheckResult} from './CheckResult';
+import {PencilIcon, TrashIcon} from '@/lib/ui/icons';
 
 type Props = {
   app: AppDetail;
@@ -403,8 +405,8 @@ function RowActions({app, dependency, rows, isReadOnly, onEdit, onRemove}: {app:
         />
       )}
       {!isReadOnly && markable.length > 0 && <NotAffectedButton appId={app.id} dependency={dependency} advisories={markable} />}
-      {!isReadOnly && <Button label="Edit" variant="ghost" size="sm" onClick={onEdit} />}
-      {!isReadOnly && <Button label="Remove" variant="ghost" size="sm" onClick={onRemove} />}
+      {!isReadOnly && <Button label={`Edit ${dependency.name}`} tooltip="Edit" icon={<Icon icon={PencilIcon} />} isIconOnly variant="ghost" size="sm" onClick={onEdit} />}
+      {!isReadOnly && <Button label={`Remove ${dependency.name}`} tooltip="Remove" icon={<Icon icon={TrashIcon} />} isIconOnly variant="ghost" size="sm" onClick={onRemove} />}
     </HStack>
   );
 }
