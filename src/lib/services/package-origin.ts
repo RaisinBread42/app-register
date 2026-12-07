@@ -1,4 +1,4 @@
-import {GIT_URL_PREFIX, NPM_REGISTRY_HOSTS, SOURCE_HOST_MAX_LENGTH, SOURCE_HOST_PATTERN} from '@/lib/constants';
+import {GIT_URL_PREFIX, NPM_REGISTRY_HOSTS, SOURCE_HOST_MAX_LENGTH, SOURCE_HOST_PATTERN, URL_SCHEME_SEPARATOR} from '@/lib/constants';
 
 /**
  * [157] Where a package was downloaded from, when that was not the npm registry: the host of its lockfile entry's
@@ -9,7 +9,8 @@ import {GIT_URL_PREFIX, NPM_REGISTRY_HOSTS, SOURCE_HOST_MAX_LENGTH, SOURCE_HOST_
  * against it.
  */
 export function sourceHostOf(resolved: unknown): string | null {
-  if (typeof resolved !== 'string') {
+  // A version such as 1.2.3 is no URL: told apart without parsing, as a lockfile has thousands of them.
+  if (typeof resolved !== 'string' || !resolved.includes(URL_SCHEME_SEPARATOR)) {
     return null;
   }
   const url = resolved.startsWith(GIT_URL_PREFIX) ? resolved.slice(GIT_URL_PREFIX.length) : resolved;

@@ -84,7 +84,8 @@ export async function whereItRuns(db: AppDatabase, workspaceId: string, question
         {
           deploy: deploys.get(`${question.appId}:${components.get(nameKey(question.appId, question.component))}`) ?? deploys.get(question.appId) ?? null,
           repository: repository ? {...repository, versions: inRepository, fix: repositoryFix(affected, inRepository, fixed)} : null,
-          sourceHost: (hosts.get(nameKey(question.appId, question.component)) ?? []).find((host) => affected.length === 0 || affected.includes(host.version))?.host ?? null,
+          // Only the copy at the match's own version: another copy of the name may come from elsewhere.
+          sourceHost: (hosts.get(nameKey(question.appId, question.component)) ?? []).find((host) => affected.includes(host.version))?.host ?? null,
         },
       ];
     }),

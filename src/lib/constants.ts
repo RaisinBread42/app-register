@@ -2195,6 +2195,8 @@ export const SOURCE_HOST_MAX_LENGTH = 253;
 export const SOURCE_HOST_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 /** [157] A git URL as npm writes it (`git+https://…`, `git+ssh://…`): the prefix comes off before the URL is read. */
 export const GIT_URL_PREFIX = 'git+';
+/** [157] What every download URL holds after its scheme (https://, git+ssh://). */
+export const URL_SCHEME_SEPARATOR = '://';
 export const OSV_API_URL = 'https://api.osv.dev/v1';
 /** [42] GitHub's REST API (read-only calls only). */
 export const GITHUB_API_URL = 'https://api.github.com';

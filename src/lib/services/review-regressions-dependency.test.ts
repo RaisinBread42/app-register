@@ -80,7 +80,7 @@ describe('review regressions: dependency import and monitoring', () => {
 
       await refresh(osvAnswering({aliases: ['CVE-2026-0001', 'x'.repeat(5000), 9], summary: 'y'.repeat(5000), database_specific: {severity: 'bogus'}}));
       expect((await byName())['quill-forms'].advisories).toEqual([
-        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(300), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', notAffected: null},
+        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(300), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', fixedVersion: null, notAffected: null},
       ]);
     });
 
@@ -89,7 +89,7 @@ describe('review regressions: dependency import and monitoring', () => {
       const summary = `${'y'.repeat(298)}\u0000\u{1F600}`;
       await refresh(osvAnswering({aliases: ['CVE-2026-0001', 'CVE-2026-0001', 'CVE-\u0000'], summary}));
       expect((await byName())['quill-forms'].advisories).toEqual([
-        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(298), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', notAffected: null},
+        {id: 'GHSA-evil-0000-0000', aliases: ['CVE-2026-0001'], severity: 'unknown', summary: 'y'.repeat(298), url: 'https://osv.dev/vulnerability/GHSA-evil-0000-0000', fixedVersion: null, notAffected: null},
       ]);
     });
 
@@ -329,7 +329,7 @@ describe('review regressions: dependency import and monitoring', () => {
           'node_modules/forms-old': {name: 'quill-forms', version: '3.9.0'},
         },
       };
-      expect(parsePackageFile(JSON.stringify(lock))).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', isDev: false}]);
+      expect(parsePackageFile(JSON.stringify(lock))).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', isDev: false, sourceHost: null}]);
       expect(parsePackageFile(packageJson({'forms-old': 'npm:quill-forms@^3.9.0', kit: 'npm:@harbor/ui-kit@3.4.2', any: 'npm:@harbor/http'}))).toEqual([
         {name: 'quill-forms', currentVersion: '3.9.0', isDev: false},
         {name: '@harbor/ui-kit', currentVersion: '3.4.2', isDev: false},
@@ -385,7 +385,7 @@ describe('review regressions: dependency import and monitoring', () => {
       expect(({} as {isDev?: unknown}).isDev).toBeUndefined();
       const lock =
         '{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"__proto__":{"version":"9.9.9"},"node_modules/a":{"version":"1.2.3"}}}';
-      expect(parsePackageFile(lock)).toEqual([{name: 'a', currentVersion: '1.2.3', isDev: false}]);
+      expect(parsePackageFile(lock)).toEqual([{name: 'a', currentVersion: '1.2.3', isDev: false, sourceHost: null}]);
 
       const many: Record<string, string> = {};
       for (let i = 0; i < 50_000; i++) many[`pkg-${i}`] = `^1.${i}.0`;

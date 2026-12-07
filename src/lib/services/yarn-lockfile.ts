@@ -5,6 +5,7 @@ import {dependencyName, dependencyVersion} from './dependencies';
 import {ValidationError} from './errors';
 import {indirectFromGraph, type GraphDirect, type GraphPackage, type LockfileGraph} from './lockfile-graph';
 import type {IndirectPackage} from './lockfile-tree';
+import {sourceHostOf} from './package-origin';
 import {isNpmPackageName} from './package-sources';
 import {isPlainObject} from './validation';
 
@@ -41,11 +42,13 @@ const PATCH_PROTOCOL = 'patch:';
 const PROTOCOL = /^[a-z]+:/;
 const DESCRIPTOR_SEPARATOR = ', ';
 const VERSION_KEY = 'version';
+const RESOLVED_KEY = 'resolved';
 /** The failsafe schema reads every YAML value as text, `true` included. */
 const YAML_TRUE = 'true';
 
 /** `id`: the entry's first descriptor, its one key in the graph however many ranges ask for it. */
-type Entry = {id: string; version: string; resolution: string | null; needs: Record<string, string>; optional: Set<string>};
+/** [157] `origin`: where the package was downloaded from (classic's `resolved`, Berry's resolution after the name). */
+type Entry = {id: string; version: string; resolution: string | null; origin: string | null; needs: Record<string, string>; optional: Set<string>};
 type Lockfile = {format: string; entries: Map<string, Entry>; fail: (problem: string) => ValidationError};
 
 /** Whether a package file's text is a yarn.lock (classic or Berry). */
@@ -106,7 +109,7 @@ function readClassic(text: string): Lockfile {
       if (descriptors.length === 0 || descriptors.some((descriptor) => descriptor === '')) {
         throw fail(`could not be read ${where}: a package has no name`);
       }
-      current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
+      current = {id: descriptors[0] ?? '', version: '', resolution: null, origin: null, needs: {}, optional: new Set()};
       for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
           throw fail(`lists ${descriptor} twice`);
@@ -126,6 +129,9 @@ function readClassic(text: string): Lockfile {
         const [key, value] = tokens(content, ' ', fail, where);
         if (key === VERSION_KEY) {
           entry.version = value ?? '';
+        }
+        if (key === RESOLVED_KEY) {
+          entry.origin = value ?? null;
         }
       }
       return;
@@ -230,7 +236,8 @@ function readBerry(text: string): Lockfile {
     }
     const optional = new Set(Object.keys(meta).filter((name) => isPlainObject(meta[name]) && meta[name].optional === YAML_TRUE));
     const descriptors = key.split(DESCRIPTOR_SEPARATOR).map((descriptor) => descriptor.trim());
-    const entry: Entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs: needs as Record<string, string>, optional};
+    const origin = value.resolution.slice(value.resolution.indexOf('@', value.resolution.startsWith('@') ? 1 : 0) + 1);
+    const entry: Entry = {id: descriptors[0], version: value.version, resolution: value.resolution, origin, needs: needs as Record<string, string>, optional};
     for (const descriptor of descriptors) {
       if (entries.has(descriptor)) {
         throw fail(`lists ${descriptor} twice`);
@@ -307,7 +314,7 @@ function resolve(listedAs: string, range: string, lockfile: Lockfile, isClassic:
     return {name: listedAs, version: entry.resolution!.slice(workspace + 1), key: null};
   }
   // One key per entry, so a package asked for with several ranges is one package in the graph (and a direct one stops a walk).
-  return {name: realName(listedAs, range, entry), version: entry?.version ?? range, key: entry?.id ?? descriptor};
+  return {name: realName(listedAs, range, entry), version: entry?.version ?? range, key: entry?.id ?? descriptor, sourceHost: sourceHostOf(entry?.origin)};
 }
 
 /** An alias (`npm:quill-forms@^3.9.0`) installs another package: its name; in Berry, the name the resolution gives. */
@@ -332,7 +339,7 @@ function packagesOf(direct: (GraphDirect & {section: string})[]): ImportedPackag
       throw new ValidationError(`"${name}" is listed more than once in package.json`);
     }
     seen.add(listKey);
-    packages.set(name.toLowerCase(), {name, currentVersion: dependencyVersion(item.version, `version of ${name}`), isDev: item.isDev});
+    packages.set(name.toLowerCase(), {name, currentVersion: dependencyVersion(item.version, `version of ${name}`), isDev: item.isDev, sourceHost: item.sourceHost ?? null});
   }
   return [...packages.values()];
 }

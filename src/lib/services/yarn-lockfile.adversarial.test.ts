@@ -105,19 +105,19 @@ snapshots:
 
 describe('[133] adversarial: "brought in by" when a direct dependency is reached under another descriptor', () => {
   it('pnpm (baseline): gamma is brought in by alpha only, the walk stops at the direct dependency alpha', () => {
-    expect(readPnpmLockfile(PNPM).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1}]);
+    expect(readPnpmLockfile(PNPM).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1, sourceHost: null}]);
   });
 
   it('classic yarn.lock: gamma is brought in by alpha only', () => {
-    expect(readYarnLockfile(CLASSIC, PACKAGE_JSON).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1}]);
+    expect(readYarnLockfile(CLASSIC, PACKAGE_JSON).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1, sourceHost: null}]);
   });
 
   it('Berry yarn.lock: gamma is brought in by alpha only', () => {
-    expect(readYarnLockfile(BERRY, PACKAGE_JSON).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1}]);
+    expect(readYarnLockfile(BERRY, PACKAGE_JSON).indirect).toEqual([{name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1, sourceHost: null}]);
   });
 
   it('deploy action, classic yarn.lock: gamma is brought in by alpha only', () => {
-    expect(actionReadYarn(CLASSIC, PACKAGE_JSON).indirectPackages).toEqual([{ecosystem: 'npm', name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1}]);
+    expect(actionReadYarn(CLASSIC, PACKAGE_JSON).indirectPackages).toEqual([{ecosystem: 'npm', name: 'gamma', version: '3.1.0', via: ['alpha'], viaCount: 1, sourceHost: null}]);
   });
 });
 

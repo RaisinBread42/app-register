@@ -150,7 +150,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
       {kind: CHANGE_KIND.packageAdded, name: 'react', from: null, to: '19.2.0'},
     ]);
     expect(body.resolved).toEqual([expect.objectContaining({component: 'left-pad', externalId: LEFT_PAD_ADVISORY.id, severity: 'high'})]);
-    expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', isIndirect: false, notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
+    expect(body.stillOpen).toEqual([{name: 'quill-forms', currentVersion: '3.9.0', isIndirect: false, sourceHost: null, notices: [expect.objectContaining({externalId: QUILL_ADVISORY.id, severity: 'medium'})]}]);
     expect(body).toMatchObject({notChecked: 0, notices: CHECK_NOTICES.updated, notApplied: [], productionDeploy: null, storedVersions: []});
   }, 60_000);
 
@@ -428,7 +428,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
 
     const atRisk = asJson((await checkNow(appId)).body);
 
-    expect(atRisk.stillOpen).toEqual([{name: 'wordwrap', currentVersion: '0.0.2', isIndirect: true, notices: [expect.objectContaining({externalId: WORDWRAP_ADVISORY.id, severity: 'critical'})]}]);
+    expect(atRisk.stillOpen).toEqual([{name: 'wordwrap', currentVersion: '0.0.2', isIndirect: true, sourceHost: null, notices: [expect.objectContaining({externalId: WORDWRAP_ADVISORY.id, severity: 'critical'})]}]);
     expect(checkResultView(atRisk)).toMatchObject({status: 'warning', title: 'Checked: 1 package still at risk'});
 
     // The fix lands, but OSV does not answer for the indirect packages: the notice closes, and what is not known is said.
@@ -511,7 +511,7 @@ describe('[131] Check now reads the repository, then says what was resolved and 
 
     const answer = asJson((await checkNow(appId)).body);
 
-    expect(answer.stillOpen).toEqual([{name: 'debug', currentVersion: '2.6.9', isIndirect: true, notices: [expect.objectContaining({externalId: DEBUG_ADVISORY.id})]}]);
+    expect(answer.stillOpen).toEqual([{name: 'debug', currentVersion: '2.6.9', isIndirect: true, sourceHost: null, notices: [expect.objectContaining({externalId: DEBUG_ADVISORY.id})]}]);
     expect(checkResultView(answer).sections.find((section) => section.heading === 'Still open')?.lines).toEqual([
       'debug 2.6.9 (indirect): GHSA-dbug-2222-bbbb. Update the package that brings it in to a version that brings in a fixed one, mark it Not affected, or record why the risk is accepted.',
     ]);

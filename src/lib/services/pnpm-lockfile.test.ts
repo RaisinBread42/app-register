@@ -248,7 +248,7 @@ describe('[132] reading pnpm-lock.yaml', () => {
       const server = readPackages(text);
       const action = readPnpmLockfile(text);
       const runtime = server.packages.filter((item) => !item.isDev && !item.currentVersion.includes(':'));
-      expect(action.packages).toEqual(runtime.map(({name, currentVersion}) => ({ecosystem: 'npm', name, version: currentVersion})));
+      expect(action.packages).toEqual(runtime.map(({name, currentVersion, sourceHost}) => ({ecosystem: 'npm', name, version: currentVersion, sourceHost})));
       expect(action.indirectPackages).toEqual((server.indirect ?? []).map((item) => ({ecosystem: 'npm', ...item})));
       expect(action.unreadImporters).toEqual(server.unreadImporters);
     }

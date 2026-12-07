@@ -67,7 +67,7 @@ export type OpenPackage = {
   name: string;
   currentVersion: string;
   isIndirect: boolean;
-  /** [157] The host it was downloaded from when not the npm registry (for an indirect one, any of its open versions'); null otherwise. */
+  /** [157] The host it was downloaded from when not the npm registry (for an indirect one, that of the notice's own version); null otherwise. */
   sourceHost: string | null;
   notices: {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity}[];
 };
@@ -271,8 +271,8 @@ async function stillOpen(db: AppDatabase, workspaceId: string, appId: string, pa
     const stored = byName.get(component);
     const versions = indirect.get(component.toLowerCase());
     if (versions !== undefined && isIndirectMatch(version, stored?.currentVersion, versions)) {
-      const open = (version ?? versions).split(INDIRECT_VERSIONS_SEPARATOR);
-      const host = indirectHosts.get(component.toLowerCase())?.find((each) => open.includes(each.version))?.host ?? null;
+      // Only a copy at the match's own version: with none, no host is claimed for the name's other copies.
+      const host = indirectHosts.get(component.toLowerCase())?.find((each) => version?.split(INDIRECT_VERSIONS_SEPARATOR).includes(each.version))?.host ?? null;
       return {name: component, currentVersion: version ?? versions, isIndirect: true, sourceHost: host};
     }
     return stored ? {name: stored.name, currentVersion: stored.currentVersion, isIndirect: false, sourceHost: stored.sourceHost} : null;

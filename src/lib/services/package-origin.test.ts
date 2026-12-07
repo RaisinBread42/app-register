@@ -4,7 +4,13 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {APP_KIND, GITHUB_API_URL, HEALTH_STATUS, SOURCE_HOST_MAX_LENGTH} from '@/lib/constants';
 import {appDependencies, appIndirectPackages, deployReports} from '@/lib/db/schema';
 import {createTestDb, type TestDb} from '@/lib/db/test-db';
-import {indirectFromLockfile, packagesFromLockfile, sourceHostOf as actionSourceHostOf} from '../../../.github/actions/deploy-report/deploy-report.mjs';
+import {
+  indirectFromLockfile,
+  packagesFromLockfile,
+  readPnpmLockfile as actionReadPnpm,
+  readYarnLockfile as actionReadYarn,
+  sourceHostOf as actionSourceHostOf,
+} from '../../../.github/actions/deploy-report/deploy-report.mjs';
 import {OPERATOR_ACTOR} from './actor';
 import {createApp} from './apps';
 import {checkNow} from './check-now';
@@ -38,6 +44,48 @@ const LOCKFILE = JSON.stringify({
     'node_modules/tiny-csv': {version: '1.0.0', resolved: GIT_WITH_CREDENTIALS},
   },
 });
+
+/** The same xlsx from the CDN in pnpm-lock.yaml (format 9, which writes the URL as its version), classic yarn.lock and Berry. */
+const PNPM_LOCKFILE = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      xlsx:
+        specifier: ${CDN_TARBALL}
+        version: ${CDN_TARBALL}
+packages:
+  xlsx@${CDN_TARBALL}:
+    resolution: {tarball: ${CDN_TARBALL}}
+    version: 0.20.3
+snapshots:
+  xlsx@${CDN_TARBALL}: {}
+`;
+const YARN_PACKAGE_JSON = JSON.stringify({name: 'portal', version: '1.0.0', dependencies: {xlsx: CDN_TARBALL}});
+const YARN_CLASSIC = `# yarn lockfile v1
+
+"xlsx@${CDN_TARBALL}":
+  version "0.20.3"
+  resolved "${CDN_TARBALL}"
+`;
+const YARN_BERRY = `__metadata:
+  version: 8
+  cacheKey: 10c0
+
+"portal@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "portal@workspace:."
+  dependencies:
+    xlsx: "${CDN_TARBALL}"
+  languageName: unknown
+  linkType: soft
+
+"xlsx@${CDN_TARBALL}":
+  version: 0.20.3
+  resolution: "xlsx@${CDN_TARBALL}"
+  checksum: 10c0/xlsx
+  languageName: node
+  linkType: hard
+`;
 
 /** A fake GitHub holding octo-org/portal on main, with the lockfile above. */
 const fakeGitHub = (async (input: string | URL) => {
@@ -104,6 +152,21 @@ describe('[157] packages installed outside the npm registry', () => {
     const older = (list: {sourceHost?: unknown}[]) => list.map((item) => ({...item, sourceHost: undefined}));
     await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: '412', commit: COMMIT, packages: older(packages), indirectPackages: older(indirectPackages)});
     expect(await storedHosts(), 'the same versions, no host said: the one known is kept').toEqual({direct: {xlsx: 'cdn.sheetjs.com', 'cross-spawn': null}, indirect: {'tiny-csv': 'git.example.test'}});
+  });
+
+  it('AC1: a pnpm-lock.yaml and a yarn.lock (classic and Berry) record the host too, as the deploy action does', () => {
+    expect(readPackages(PNPM_LOCKFILE).packages.map((item) => [item.name, item.sourceHost])).toEqual([['xlsx', 'cdn.sheetjs.com']]);
+    expect(actionReadPnpm(PNPM_LOCKFILE).packages.map((item: {sourceHost: unknown}) => item.sourceHost)).toEqual(['cdn.sheetjs.com']);
+    for (const lockfile of [YARN_CLASSIC, YARN_BERRY]) {
+      expect(readPackages(lockfile, YARN_PACKAGE_JSON).packages).toEqual([{name: 'xlsx', currentVersion: '0.20.3', isDev: false, sourceHost: 'cdn.sheetjs.com'}]);
+      expect(actionReadYarn(lockfile, YARN_PACKAGE_JSON).packages).toEqual([{...npm('xlsx', '0.20.3'), sourceHost: 'cdn.sheetjs.com'}]);
+    }
+  });
+
+  it('AC4: a report that names the npm registry as a package\'s host stores no host, as a lockfile read does', async () => {
+    vi.stubGlobal('fetch', fakeRegistry({latest: {}}).fetch);
+    await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: '413', commit: COMMIT, packages: [{...npm('cross-spawn', '7.0.6'), sourceHost: 'registry.npmjs.org'}], indirectPackages: [{...npm('tiny-csv', '1.0.0'), via: ['cross-spawn'], viaCount: 1, sourceHost: 'registry.yarnpkg.com'}]});
+    expect(await storedHosts()).toEqual({direct: {'cross-spawn': null}, indirect: {'tiny-csv': null}});
   });
 
   it("AC2: an advisory on such a package carries its host on the Dependencies tab, the notice and Check now's still open list", async () => {

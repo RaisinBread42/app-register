@@ -12,6 +12,7 @@ import {
   DEPLOY_REPORT_MAX_PACKAGES,
   DEPLOYS_ARE_TRUTH_DAYS,
   MS_PER_DAY,
+  NPM_REGISTRY_HOSTS,
   PACKAGE_ECOSYSTEMS,
   SOURCE_HOST_MAX_LENGTH,
   SYNC_SOURCE,
@@ -94,6 +95,7 @@ function branchName(value: unknown): string | null {
 /**
  * [157] A package's optional `sourceHost`: left out keeps what is known, null is the npm registry, and anything else must
  * be a plain host name (lower case, no scheme, port, path or credentials) of at most SOURCE_HOST_MAX_LENGTH characters.
+ * A host of the npm registry itself is stored as null, as a lockfile's is: such a package is no package from elsewhere.
  */
 function sourceHostField(value: unknown, name: string): string | null | undefined {
   if (value === undefined || value === null) {
@@ -102,7 +104,7 @@ function sourceHostField(value: unknown, name: string): string | null | undefine
   if (!isSourceHost(value)) {
     throw new ValidationError(`sourceHost of ${name}: a lower-case host name of at most ${SOURCE_HOST_MAX_LENGTH} characters, such as cdn.example.com, or null`);
   }
-  return value;
+  return NPM_REGISTRY_HOSTS.includes(value) ? null : value;
 }
 
 /** One listed package, held to npm's naming rule and to a version with no whitespace or control characters. */
