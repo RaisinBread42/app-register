@@ -10,13 +10,15 @@ import {NOT_AFFECTED_REASON_MAX_LENGTH, NOT_AFFECTED_REASON_MIN_LENGTH} from '@/
 import type {Advisory, Dependency} from '@/lib/ui/api-client';
 import {reasonLength} from '@/lib/ui/app-detail';
 import {ADVISORY_SEVERITY_LABEL} from '@/lib/ui/copy';
+import {suggestedNotAffectedReason} from '@/lib/ui/off-registry';
 import {markIndirectNotAffectedAction, markNotAffectedAction, withdrawIndirectNotAffectedAction, withdrawNotAffectedAction} from '../actions';
 import {EditDialog} from './EditDialog';
 import {FormError} from './FormError';
 import {useAction} from './use-action';
 
 /** A direct package, or ([130] AC8, `isIndirect`) an indirect one with its installed version as `currentVersion`. */
-type Package = Pick<Dependency, 'id' | 'name' | 'currentVersion'> & {isIndirect?: boolean};
+/** [157] `sourceHost`: where it was downloaded from when not the npm registry; the form then starts with a suggested reason. */
+type Package = Pick<Dependency, 'id' | 'name' | 'currentVersion' | 'sourceHost'> & {isIndirect?: boolean};
 
 const advisoryLabel = (advisory: Advisory) => `${advisory.id} (${ADVISORY_SEVERITY_LABEL[advisory.severity]})`;
 
@@ -38,7 +40,7 @@ export function NotAffectedButton({appId, dependency, advisories}: {appId: strin
   function open() {
     mark.clearError();
     setAdvisoryId(advisories[0]?.id ?? '');
-    setReason('');
+    setReason(suggestedNotAffectedReason(dependency.sourceHost));
     setKey(crypto.randomUUID());
     setIsOpen(true);
   }

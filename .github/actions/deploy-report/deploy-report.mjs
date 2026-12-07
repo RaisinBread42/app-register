@@ -5,7 +5,8 @@
  * the indirect runtime packages (every other package installed that the lockfile does not mark dev or devOptional),
  * each with the direct packages that bring it in, as a separate list App Register accepts as optional. [132] It reads
  * pnpm's pnpm-lock.yaml (format 6 or 9) and [133] yarn.lock (classic or Berry, with package.json beside it) the same way,
- * with js-yaml vendored beside it (./vendor). Plain Node, no
+ * with js-yaml vendored beside it (./vendor). [157] From package-lock.json, each package also carries sourceHost: the
+ * host it was downloaded from when not the npm registry (never the URL), or null. Plain Node, no
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
@@ -60,6 +61,31 @@ const WALK_MAX_STEPS = 1_000_000;
 /** [130] Most node_modules folders a path may nest: a package nested deeper is sent without what brings it in. */
 const NESTING_MAX = 32;
 const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
+/** [157] Hosts of the npm registry as a lockfile's `resolved` names them (npm's, and yarn's mirror). */
+const NPM_REGISTRY_HOSTS = ['registry.npmjs.org', 'registry.yarnpkg.com'];
+const GIT_URL_PREFIX = 'git+';
+const SOURCE_HOST_MAX_LENGTH = 253;
+const SOURCE_HOST_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/**
+ * [157] The host a package was downloaded from when not the npm registry (`resolved` in package-lock.json): the host
+ * only, never the path or any credentials in the URL; null for the registry, no URL, or anything that is not a plain
+ * host name. The same rule as App Register's own (src/lib/services/package-origin.ts), which a test holds this to.
+ */
+export function sourceHostOf(resolved) {
+  if (typeof resolved !== 'string') {
+    return null;
+  }
+  const url = resolved.startsWith(GIT_URL_PREFIX) ? resolved.slice(GIT_URL_PREFIX.length) : resolved;
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const isHost = host.length <= SOURCE_HOST_MAX_LENGTH && SOURCE_HOST_PATTERN.test(host);
+  return isHost && !NPM_REGISTRY_HOSTS.includes(host) ? host : null;
+}
 
 /** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
 export function registerUrl(url) {
@@ -71,7 +97,7 @@ export function registerUrl(url) {
   return parsed.href.replace(/\/+$/, '');
 }
 
-/** The direct runtime dependencies a package-lock.json lists, each with the version installed. */
+/** The direct runtime dependencies a package-lock.json lists, each with the version installed and [157] where it came from. */
 export function packagesFromLockfile(text) {
   const lock = JSON.parse(text);
   const installed = lock?.packages;
@@ -83,7 +109,7 @@ export function packagesFromLockfile(text) {
   return [...listed].flatMap((listedAs) => {
     const entry = installed[MODULES_PREFIX + listedAs];
     // An optional dependency for another platform is listed but not installed: it is not deployed.
-    return entry?.version ? [{ecosystem: NPM, name: entry.name ?? listedAs, version: entry.version}] : [];
+    return entry?.version ? [{ecosystem: NPM, name: entry.name ?? listedAs, version: entry.version, sourceHost: sourceHostOf(entry.resolved)}] : [];
   });
 }
 
@@ -574,14 +600,14 @@ export function indirectFromLockfile(text) {
     if (directKeys.has(key)) {
       continue;
     }
-    const known = byKey.get(key) ?? {name, version: entry.version, via: new Set()};
+    const known = byKey.get(key) ?? {name, version: entry.version, sourceHost: sourceHostOf(entry.resolved), via: new Set()};
     viaByPath.get(path)?.forEach((via) => known.via.add(via));
     byKey.set(key, known);
   }
   return [...byKey.values()]
-    .map(({name, version, via}) => {
+    .map(({name, version, sourceHost, via}) => {
       const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length};
+      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length, sourceHost};
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
@@ -661,8 +687,8 @@ function enclosing(tree, folder) {
 }
 
 /**
- * @typedef {{ecosystem: string, name: string, version: string, via: string[], viaCount: number}} IndirectReportPackage
- * @typedef {{ecosystem: string, name: string, version: string}} ReportPackage
+ * @typedef {{ecosystem: string, name: string, version: string, via: string[], viaCount: number, sourceHost?: string | null}} IndirectReportPackage
+ * @typedef {{ecosystem: string, name: string, version: string, sourceHost?: string | null}} ReportPackage
  */
 
 /**

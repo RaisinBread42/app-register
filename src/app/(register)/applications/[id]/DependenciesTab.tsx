@@ -23,6 +23,7 @@ import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT, orDash} from '@/lib/ui/copy';
 import {fixInstructions} from '@/lib/ui/fix-instructions';
 import {dependencyToForm, type DependencyFormValues} from '@/lib/ui/forms';
 import type {InboxRow} from '@/lib/ui/notice-inbox';
+import {flaggedReason} from '@/lib/ui/off-registry';
 import {countingAdvisories, handRecordedAdvisories, statusNote, worstAdvisoriesFirst} from '@/lib/ui/register-view';
 import {checkDependenciesAction, importDependenciesAction, removeDependencyAction, saveDependencyAction} from '../../actions';
 import {CopyFixButton} from '../../_components/CopyFixButton';
@@ -327,7 +328,8 @@ function StatusCell({appId, dependency, isReadOnly}: {appId: string; dependency:
 
 /**
  * The package's status: the severity of each advisory that counts (worst first, linked to OSV and named by its id), a
- * count of the rest and ids recorded by hand; otherwise "Update available", "Up to date", or the status pill and why.
+ * count of the rest and ids recorded by hand, then [157] why it is flagged (installed from outside the npm registry, or
+ * no fixed version listed); otherwise "Update available", "Up to date", or the status pill and why.
  */
 function PackageStatus({dependency}: {dependency: Dependency}) {
   const state = packageState(dependency);
@@ -353,8 +355,9 @@ function PackageStatus({dependency}: {dependency: Dependency}) {
   const counting = countingAdvisories(dependency);
   const shown = worstAdvisoriesFirst(counting).slice(0, ADVISORIES_SHOWN);
   const hidden = counting.length - shown.length;
+  const reason = flaggedReason(dependency);
   return (
-    <HStack gap={1} wrap="wrap">
+    <HStack gap={1} vAlign="center" wrap="wrap">
       {shown.map((advisory) => (
         <Link
           key={advisory.id}
@@ -372,6 +375,11 @@ function PackageStatus({dependency}: {dependency: Dependency}) {
           <Badge label={id} variant="yellow" />
         </Tooltip>
       ))}
+      {reason && (
+        <Text type="supporting" color="secondary">
+          {reason}
+        </Text>
+      )}
     </HStack>
   );
 }

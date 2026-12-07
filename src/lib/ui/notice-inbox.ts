@@ -296,7 +296,7 @@ export function nextStep(notice: Notice, match: NoticeMatch, today: string): str
 }
 
 /** [129] A package as "Not affected…" needs it: its id, version and the advisories found on it. */
-export type NotAffectedPackage = Pick<Dependency, 'id' | 'name' | 'currentVersion' | 'advisories'>;
+export type NotAffectedPackage = Pick<Dependency, 'id' | 'name' | 'currentVersion' | 'sourceHost' | 'advisories'>;
 
 /**
  * [129] The package and the advisory monitoring found that a security notice on an app is about, when a person may mark

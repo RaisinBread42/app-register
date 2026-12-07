@@ -1,4 +1,5 @@
 import {DEPENDENCY_VERSION_MAX_LENGTH, INDIRECT_NESTING_MAX, INDIRECT_VIA_MAX, INDIRECT_WALK_MAX_STEPS} from '@/lib/constants';
+import {sourceHostOf} from './package-origin';
 import {isNpmPackageName} from './package-sources';
 import {isPlainObject} from './validation';
 
@@ -10,8 +11,12 @@ import {isPlainObject} from './validation';
  * against it.
  */
 
-/** One indirect package: its real name (an alias resolved), the version installed, and up to INDIRECT_VIA_MAX direct packages that bring it in. */
-export type IndirectPackage = {name: string; version: string; via: string[]; viaCount: number};
+/**
+ * One indirect package: its real name (an alias resolved), the version installed, and up to INDIRECT_VIA_MAX direct
+ * packages that bring it in. [157] `sourceHost` as for a direct package (`ImportedPackage`): the host it was downloaded
+ * from when not the npm registry, null for the registry, left out when the source does not say.
+ */
+export type IndirectPackage = {name: string; version: string; via: string[]; viaCount: number; sourceHost?: string | null};
 
 /** A direct dependency as the root lists it: under `listedAs` in node_modules, recorded as `name` at `version`. */
 export type DirectInstall = {listedAs: string; name: string; version: string; isDev: boolean};
@@ -36,7 +41,7 @@ export function indirectRuntimePackages(installed: Installed, direct: DirectInst
   // Past the walk's limit nothing is known of what brings each in: none is shown rather than a part.
   const viaByPath = reachedFrom(installed, runtime, directPaths) ?? new Map<string, Set<string>>();
   const directKeys = new Set(runtime.map((item) => packageKey(item.name, item.version)));
-  const byKey = new Map<string, {name: string; version: string; via: Set<string>}>();
+  const byKey = new Map<string, {name: string; version: string; sourceHost: string | null; via: Set<string>}>();
   for (const [path, entry] of Object.entries(installed)) {
     const found = runtimeInstall(path, entry);
     // A package that is also a direct dependency, at the same version, is counted once: as direct.
@@ -49,9 +54,9 @@ export function indirectRuntimePackages(installed: Installed, direct: DirectInst
     byKey.set(key, known);
   }
   return [...byKey.values()]
-    .map(({name, version, via}) => {
+    .map(({name, version, sourceHost, via}) => {
       const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length};
+      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length, sourceHost};
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
@@ -64,10 +69,10 @@ export function packageKey(name: string, version: string): string {
 /**
  * An installed package the app runs: under a `node_modules` folder, with a version, not a link, and not one the
  * lockfile marks `dev` or `devOptional` (an `optional` one runs). Its name is the entry's own (an alias installs a
- * package under another folder name), else the folder's. Null for anything else, and for a name or version that could
+ * package under another folder name), else the folder's; [157] with the host it was downloaded from when not the registry. Null for anything else, and for a name or version that could
  * never be checked.
  */
-function runtimeInstall(path: string, entry: unknown): {name: string; version: string} | null {
+function runtimeInstall(path: string, entry: unknown): {name: string; version: string; sourceHost: string | null} | null {
   const at = path.lastIndexOf(MODULES);
   if (at === -1 || !isPlainObject(entry) || entry.link === true || entry.dev === true || entry.devOptional === true) {
     return null;
@@ -77,7 +82,7 @@ function runtimeInstall(path: string, entry: unknown): {name: string; version: s
   if (typeof version !== 'string' || !version || version.length > DEPENDENCY_VERSION_MAX_LENGTH || WHITESPACE_OR_CONTROL.test(version) || !isNpmPackageName(name)) {
     return null;
   }
-  return {name, version};
+  return {name, version, sourceHost: sourceHostOf(entry.resolved)};
 }
 
 /**

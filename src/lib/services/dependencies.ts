@@ -200,6 +200,7 @@ function toView(row: DependencyRecord): DependencyView {
     recommendedAction: row.recommendedAction,
     source: row.source,
     isDev: row.isDev,
+    sourceHost: row.sourceHost,
     advisories: row.advisories,
     checkedAt: row.checkedAt,
     checkError: row.checkError,

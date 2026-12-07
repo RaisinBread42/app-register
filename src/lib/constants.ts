@@ -2183,6 +2183,18 @@ export type VersionLag = (typeof VERSION_LAG)[keyof typeof VERSION_LAG];
 
 /** The free, keyless sources dependency monitoring reads. Only package names and versions are ever sent. */
 export const NPM_REGISTRY_URL = 'https://registry.npmjs.org';
+/**
+ * [157] Hosts a lockfile's download URL (`resolved`) names for a package from the npm registry: npm's own, and the
+ * mirror yarn writes by default. A package downloaded from any other host (a vendor's CDN, a git host) is recorded with
+ * that host, as the advisory database tracks npm's versions only.
+ */
+export const NPM_REGISTRY_HOSTS: readonly string[] = ['registry.npmjs.org', 'registry.yarnpkg.com'];
+/** [157] The longest host name stored for a package from elsewhere (DNS's limit). */
+export const SOURCE_HOST_MAX_LENGTH = 253;
+/** [157] A host name as stored and shown: lower-case DNS labels of letters, digits and hyphens, dot-separated; no port, path or credentials. */
+export const SOURCE_HOST_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+/** [157] A git URL as npm writes it (`git+https://…`, `git+ssh://…`): the prefix comes off before the URL is read. */
+export const GIT_URL_PREFIX = 'git+';
 export const OSV_API_URL = 'https://api.osv.dev/v1';
 /** [42] GitHub's REST API (read-only calls only). */
 export const GITHUB_API_URL = 'https://api.github.com';

@@ -14,6 +14,7 @@ import type {IndirectPackage, IndirectSummary} from '@/lib/ui/api-client';
 import {ADVISORY_SEVERITY_LABEL, SEVERITY_VARIANT} from '@/lib/ui/copy';
 import {markableAdvisories, notAffectedNotes} from '@/lib/ui/app-detail';
 import {fixWords, indirectLine, noAdvisoriesWords, viaWords} from '@/lib/ui/indirect-packages';
+import {offRegistryStatus} from '@/lib/ui/off-registry';
 import {isNotAffected, worstAdvisoriesFirst} from '@/lib/ui/register-view';
 import {listIndirectPackagesAction} from '../../actions';
 import {FootNote} from '../../_components/Cards';
@@ -115,7 +116,8 @@ function NameCell({item}: {item: IndirectPackage}) {
 }
 
 /**
- * Each advisory that counts, worst first, linked to OSV, then each one marked Not affected (a neutral badge, never a
+ * Each advisory that counts, worst first, linked to OSV, then [157] where it came from when not the npm registry (its Fix
+ * column already says when no fixed version is listed), then each one marked Not affected (a neutral badge, never a
  * severity colour, with who, when and why, and Withdraw); "No advisories" only once OSV has answered, else why not.
  */
 function AdvisoriesCell({appId, item, isReadOnly}: {appId: string; item: IndirectPackage; isReadOnly: boolean}) {
@@ -130,9 +132,15 @@ function AdvisoriesCell({appId, item, isReadOnly}: {appId: string; item: Indirec
   const shown = counting.slice(0, ADVISORIES_SHOWN);
   const hidden = counting.length - shown.length;
   const asPackage = {id: item.id, name: item.name, currentVersion: item.version, isIndirect: true};
+  const offRegistry = offRegistryStatus(item);
   return (
     <VStack gap={1}>
       {counting.length > 0 && <SeverityLinks shown={shown} hidden={hidden} />}
+      {offRegistry && (
+        <Text type="supporting" color="secondary">
+          {offRegistry}
+        </Text>
+      )}
       {notAffectedNotes(item).map(({advisory, record, text}) => (
         <HStack key={record.id} gap={1} vAlign="center" wrap="wrap">
           <Badge label="Not affected" variant="neutral" />
@@ -173,7 +181,7 @@ function ActionsCell({appId, item}: {appId: string; item: IndirectPackage}) {
   const markable = markableAdvisories(item);
   return markable.length > 0 ? (
     <HStack hAlign="end">
-      <NotAffectedButton appId={appId} dependency={{id: item.id, name: item.name, currentVersion: item.version, isIndirect: true}} advisories={markable} />
+      <NotAffectedButton appId={appId} dependency={{id: item.id, name: item.name, currentVersion: item.version, sourceHost: item.sourceHost, isIndirect: true}} advisories={markable} />
     </HStack>
   ) : null;
 }

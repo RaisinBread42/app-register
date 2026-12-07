@@ -13,6 +13,7 @@ import {
 import {codeLinkRepository} from '@/lib/code-link';
 import type {CheckNowChange, DependencyCheck} from './api-client';
 import {repositoryLabel} from './app-detail';
+import {offRegistryLine} from './off-registry';
 import {formatDate} from './register-view';
 
 /**
@@ -143,12 +144,15 @@ function resolvedLines({resolved}: DependencyCheck): string[] {
  */
 function stillOpenLines({stillOpen}: DependencyCheck): string[] {
   return capped(
-    stillOpen.map(({name, currentVersion, isIndirect, notices}) => {
+    stillOpen.map(({name, currentVersion, isIndirect, sourceHost, notices}) => {
       const names = notices.map(noticeName).join(', ');
       const each = notices.length === 1 ? 'it' : 'each';
-      return isIndirect
+      const line = isIndirect
         ? `${name} ${currentVersion} (indirect): ${names}. Update the package that brings it in to a version that brings in a fixed one, mark ${each} Not affected, or record why the risk is accepted.`
         : `${name} ${currentVersion}: ${names}. Upgrade to a version without ${itOrThem(notices.length)}, mark ${each} Not affected if your version is fixed outside the registry, or record why the risk is accepted.`;
+      // [157] A package from outside the npm registry says why the advisory database cannot tell.
+      const offRegistry = offRegistryLine(sourceHost);
+      return offRegistry ? `${line} ${offRegistry}` : line;
     }),
   );
 }

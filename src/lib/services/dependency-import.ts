@@ -14,6 +14,7 @@ import {isPlainObject} from './validation';
 import {applyIndirectPackages, recordIndirectChange} from './indirect-packages';
 import {indirectRuntimePackages, type DirectInstall, type IndirectPackage} from './lockfile-tree';
 import {recordPackageFile} from './package-files';
+import {sourceHostOf} from './package-origin';
 import {isPnpmLockfile, readPnpmLockfile} from './pnpm-lockfile';
 import {isYarnLockfile, readYarnLockfile} from './yarn-lockfile';
 import {recordDriftBeforeEdit} from './score-history';
@@ -26,7 +27,11 @@ import {recordDriftBeforeEdit} from './score-history';
  * packages (`lockfile-tree.ts`), kept apart in `indirect-packages.ts`.
  */
 
-export type ImportedPackage = {name: string; currentVersion: string; isDev: boolean};
+/**
+ * [157] `sourceHost`: the host a lockfile downloaded it from when not the npm registry, null for the registry; left out
+ * (undefined) when the source does not say (a package.json, a deploy report from an older action), which keeps what is known.
+ */
+export type ImportedPackage = {name: string; currentVersion: string; isDev: boolean; sourceHost?: string | null};
 
 /** How many dependencies an import added, updated to a new version, left as they were, and removed. */
 export type ImportSummary = {added: number; updated: number; unchanged: number; removed: number};
@@ -88,13 +93,13 @@ export function readPackages(text: string, packageJson: string | null = null): P
   for (const {key, isDev} of SECTIONS) {
     const inSection = new Set<string>();
     for (const [listedAs, range] of Object.entries(ranges(root[key], key))) {
-      const {name, currentVersion} = importedPackage(listedAs, range, installed);
+      const {name, currentVersion, sourceHost} = importedPackage(listedAs, range, installed);
       const nameKey = name.toLowerCase();
       if (inSection.has(nameKey)) {
         throw new ValidationError(`"${name}" is listed more than once in "${key}"`);
       }
       inSection.add(nameKey);
-      packages.set(nameKey, {name, currentVersion, isDev});
+      packages.set(nameKey, {name, currentVersion, isDev, ...(isLockfile ? {sourceHost} : {})});
       direct.push({listedAs, name, version: currentVersion, isDev});
     }
   }
@@ -252,13 +257,13 @@ export async function applyPackages(
   const component = isDeploy ? {deployComponent: options.deployComponent} : {};
   const keepsDevFlag = isDeploy || Boolean(options.isNewPackagesOnly);
 
-  for (const {name, currentVersion, isDev} of plan.added) {
-    await tx.insert(appDependencies).values({id: newId(), workspaceId, appId, name, currentVersion, isDev, source: DEPENDENCY_SOURCE.import, ...component});
+  for (const {name, currentVersion, isDev, sourceHost} of plan.added) {
+    await tx.insert(appDependencies).values({id: newId(), workspaceId, appId, name, currentVersion, isDev, sourceHost: sourceHost ?? null, source: DEPENDENCY_SOURCE.import, ...component});
   }
   for (const {row, to} of plan.changed) {
     await tx
       .update(appDependencies)
-      .set({currentVersion: to.currentVersion, isDev: keepsDevFlag ? row.isDev : to.isDev, ...component, ...UNCHECKED})
+      .set({currentVersion: to.currentVersion, isDev: keepsDevFlag ? row.isDev : to.isDev, sourceHost: to.sourceHost ?? null, ...component, ...UNCHECKED})
       .where(eq(appDependencies.id, row.id));
     // What monitoring found was about the old version. A deploy keeps it until the follow-up check answers for the new one.
     if (!isDeploy) {
@@ -267,8 +272,9 @@ export async function applyPackages(
   }
   for (const {row, to} of plan.unchanged) {
     const isDev = keepsDevFlag ? row.isDev : to.isDev;
-    if (row.isDev !== isDev || (isDeploy && row.deployComponent !== options.deployComponent)) {
-      await tx.update(appDependencies).set({isDev, ...component}).where(eq(appDependencies.id, row.id));
+    const sourceHost = newSourceHost(row, to);
+    if (row.isDev !== isDev || (isDeploy && row.deployComponent !== options.deployComponent) || sourceHost !== row.sourceHost) {
+      await tx.update(appDependencies).set({isDev, sourceHost, ...component}).where(eq(appDependencies.id, row.id));
     }
   }
   if (plan.gone.length > 0) {
@@ -284,6 +290,11 @@ export async function applyPackages(
     await recordPackageChanges(tx, workspaceId, appId, changes, options.changeSource);
   }
   return {summary: {added: plan.added.length, updated: plan.changed.length, unchanged: plan.unchanged.length, removed: plan.gone.length}, changes};
+}
+
+/** [157] Where a kept package came from: what the list says of the same version, else what is known (a source that does not say keeps it). */
+function newSourceHost(row: DependencyRow, to: ImportedPackage): string | null {
+  return to.sourceHost !== undefined && row.currentVersion === to.currentVersion ? to.sourceHost : row.sourceHost;
 }
 
 /**
@@ -335,8 +346,9 @@ function ranges(section: unknown, label: string): Ranges {
  *   name inside `npm:<name>@<range>`).
  * - Version: the installed version from a lockfile; otherwise the range with its
  *   operators stripped. An empty range means any version (`*`).
+ * - [157] Source host: where the lockfile downloaded it from, when not the npm registry.
  */
-function importedPackage(listedAs: string, range: string, installed: Installed): {name: string; currentVersion: string} {
+function importedPackage(listedAs: string, range: string, installed: Installed): {name: string; currentVersion: string; sourceHost: string | null} {
   const alias = parseAlias(range.trim());
   const entry = installed[LOCKFILE_MODULES_PREFIX + listedAs];
   const lockfile = isPlainObject(entry) ? entry : {};
@@ -344,7 +356,7 @@ function importedPackage(listedAs: string, range: string, installed: Installed):
 
   const name = dependencyName(typeof lockfile.name === 'string' ? lockfile.name : (alias?.name ?? listedAs));
   const version = typeof lockfile.version === 'string' ? lockfile.version : stripRange(written);
-  return {name, currentVersion: dependencyVersion(version, `version of ${name}`)};
+  return {name, currentVersion: dependencyVersion(version, `version of ${name}`), sourceHost: sourceHostOf(lockfile.resolved)};
 }
 
 /** `npm:quill-forms@^3.9.0` → quill-forms and `^3.9.0`; `npm:@harbor/ui-kit` → any version. Null when the range is no alias. */
