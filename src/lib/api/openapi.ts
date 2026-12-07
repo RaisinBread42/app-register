@@ -2527,6 +2527,7 @@ const schemas = {
     note: nullable('string'),
     fromName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it was (fromValue is their id); null for nobody or someone no longer in People'},
     toName: {...nullable('string'), description: '[50] For an owner change or an assignment: who it is now (toValue is their id)'},
+    reason: {...nullable('string'), description: "[160] A Not affected mark's reason, in the person's words, read from the mark (the trail never stores it); null for every other event"},
   }),
   Access: strict({
     id,

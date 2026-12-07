@@ -105,7 +105,9 @@ export function activitySummary(event: AuditEvent): string {
 /** The line under a summary in a full list: when, and the note unless the summary already says it (a score change). */
 export function activityDetail(event: AuditEvent): string {
   const note = NOTE_IN_SUMMARY.includes(event.action) ? null : event.note;
-  return [formatDateTime(event.occurredAt), note].filter(Boolean).join(' · ');
+  // [160] A Not affected mark's reason, in the person's words.
+  const reason = event.reason ? `Reason: ${event.reason}` : null;
+  return [formatDateTime(event.occurredAt), note, reason].filter(Boolean).join(' · ');
 }
 
 /** [77] One history row for the Overview's Recently: what happened, and how long ago ("20 min ago"), from the page's `now`. */

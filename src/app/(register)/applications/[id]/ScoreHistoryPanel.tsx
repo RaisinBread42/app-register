@@ -1,39 +1,46 @@
 "use client";
 
+import { useId } from "react";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { VStack } from "@astryxdesign/core/VStack";
-import { SCORE_HISTORY_SHOWN } from "@/lib/constants";
+import { SCORE_HISTORY_SHOWN, UI_STORAGE_KEY } from "@/lib/constants";
 import { Table, proportional } from "@astryxdesign/core/Table";
 import type { ScoreSnapshot } from "@/lib/ui/api-client";
 import { HEALTH_STATUS_LABEL } from "@/lib/ui/copy";
 import { formatDateTime } from "@/lib/ui/register-view";
+import { useSectionCollapsed } from "@/lib/ui/open-notices-memory";
 import { FootNote, PanelCard } from "../../_components/Cards";
+import { CollapseButton } from "../../_components/CollapseButton";
 
 const column = (share: number) => proportional(share, { minWidth: 88 });
 
 /**
  * [45] The app's score over time, from its snapshots ([33]), newest first: each row is one change and says why it
  * changed. A table, not a chart: it is the text the spec asks every comparison to have, and it reads by keyboard.
+ * [160] A chevron in the header collapses all but the title, remembered in this browser as "Open notices" is.
  */
 export function ScoreHistoryPanel({
   snapshots,
 }: {
   snapshots: ScoreSnapshot[] | null;
 }) {
+  const [isCollapsed, setIsCollapsed] = useSectionCollapsed(UI_STORAGE_KEY.scoreHistoryCollapsed);
+  const bodyId = useId();
   return (
     <PanelCard
       title="Score history"
-      subtitle="Every change to the score, its status, coverage or scoring version, newest first, with the reason"
+      subtitle={isCollapsed ? undefined : "Every change to the score, its status, coverage or scoring version, newest first, with the reason"}
+      action={<CollapseButton section="score history" isCollapsed={isCollapsed} controls={bodyId} onToggle={() => setIsCollapsed(!isCollapsed)} />}
       isFlush
     >
-      {snapshots === null ? (
+      {isCollapsed ? null : snapshots === null ? (
         <EmptyState
           title="Score history could not be loaded"
           description="Reload the page to try again."
           isCompact
         />
       ) : (
-        <VStack gap={0}>
+        <VStack id={bodyId} gap={0}>
           <Table
             aria-label="Score history"
             data={[...snapshots].reverse()}

@@ -158,7 +158,10 @@ export const UI_QUERY_ON = '1';
 export const UI_STORAGE_KEY = {
   /** Whether an application page's "Open notices" section is collapsed, for every application. */
   openNoticesCollapsed: 'app-register:open-notices-collapsed',
+  /** [160] Whether an application page's "Score history" section is collapsed, for every application. */
+  scoreHistoryCollapsed: 'app-register:score-history-collapsed',
 } as const;
+export type UiStorageKey = (typeof UI_STORAGE_KEY)[keyof typeof UI_STORAGE_KEY];
 /** [144] What a collapsible section's stored choice holds; anything else reads as expanded. */
 export const SECTION_STATE = {collapsed: 'collapsed', expanded: 'expanded'} as const;
 

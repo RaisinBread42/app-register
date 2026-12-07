@@ -9,6 +9,7 @@ import {findAdvisory, isNotAffected} from './dependency-advisories';
 import {isCheckViolation, isUniqueViolation, NotFoundError, ValidationError} from './errors';
 import {loadIndirectPackages, type IndirectAdvisory, type IndirectPackageRecord} from './indirect-packages';
 import {NOT_ON_PACKAGE, notAffectedReason, REASON_LENGTH, type NotAffectedInput} from './not-affected';
+import {indirectNotAffectedNote} from './not-affected-notes';
 import {recordAppEvent} from './notice-actions';
 import {requiredText} from './validation';
 
@@ -22,7 +23,6 @@ import {requiredText} from './validation';
  * changes.
  */
 
-const REASON_FIELD = 'reason';
 
 /** Marks the advisory Not affected on the indirect package's version, with the person's reason. */
 export async function markIndirectNotAffected(
@@ -60,7 +60,7 @@ export async function markIndirectNotAffected(
         actor,
         fromValue: null,
         toValue: advisory.id,
-        note: `${row.name} ${row.version}, indirect (${REASON_FIELD} recorded)`,
+        note: indirectNotAffectedNote(row.name, row.version),
       });
     });
   } catch (error) {
