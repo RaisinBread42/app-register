@@ -12,7 +12,7 @@ import {signIn} from '@/lib/services/sessions';
 import {fakeRegistry} from '@/lib/services/test/fake-registry';
 import {addUser, createFirstAdmin} from '@/lib/services/users';
 import {removePersonalData} from '@/lib/services/personal-data';
-import {activitySummary} from '@/lib/ui/activity';
+import {activityDetail, activitySummary} from '@/lib/ui/activity';
 import type {AuditEvent, Dependency} from '@/lib/ui/api-client';
 import {latestNote, notAffectedNotes, packageState} from '@/lib/ui/app-detail';
 
@@ -249,6 +249,21 @@ describe('[129] marking an advisory Not affected on one package version', () => 
       ]),
     );
     expect(lines.join(' ')).not.toContain('a notice');
+  }, 60_000);
+
+  it('[160] the Activity list shows each mark with the reason the person gave, read from its record; the trail never stores the words', async () => {
+    const again = 'Checked again: the vulnerable parser is not bundled in 0.20.3.';
+    await mark(PROTOTYPE);
+    await withdraw(PROTOTYPE, tokens.member);
+    await mark(PROTOTYPE, again);
+    const {events} = (await callApi(tokens.admin, 'GET', `/api/audit-events?appId=${reports}`)).body as {events: AuditEvent[]};
+    const marks = events.filter((event) => event.action === AUDIT_ACTION.notAffectedMarked);
+    // Newest first: each mark keeps its own reason, not the latest one.
+    expect(marks.map((event) => event.reason)).toEqual([again, REASON]);
+    expect(activityDetail(marks[1])).toContain(`Reason: ${REASON}`);
+    expect(events.find((event) => event.action === AUDIT_ACTION.notAffectedWithdrawn)?.reason).toBeNull();
+    const stored = await t.db.select().from(auditEvents).where(eq(auditEvents.appId, reports));
+    expect(JSON.stringify(stored)).not.toContain('cdn.sheetjs.com');
   }, 60_000);
 
   it('rule: the reason is counted in whole characters, as the database counts them: an emoji is one', async () => {

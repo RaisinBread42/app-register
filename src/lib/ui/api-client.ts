@@ -819,6 +819,8 @@ export type AuditEvent = {
   note: string | null;
   fromName: string | null;
   toName: string | null;
+  /** [160] A Not affected mark's reason; null for every other event. */
+  reason?: string | null;
 };
 
 /** [39] What a CSV import would do (OpenAPI `ImportPlan`). */

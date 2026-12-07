@@ -22,6 +22,7 @@ import {SYSTEM_ACTOR, actorColumns, type Actor} from './actor';
 import {NotFoundError, ValidationError} from './errors';
 import {assertActivePeople} from './people';
 import {optionalDate, optionalText} from './validation';
+import {withNotAffectedReasons} from './not-affected-notes';
 
 /**
  * The action workflow (spec §3 P0): review, snooze with a reason, mark handled with
@@ -280,6 +281,8 @@ export type AuditEventView = {
   /** [50] For an owner change or an assignment: the two people's names now (null for nobody, or a person no longer in People). */
   fromName: string | null;
   toName: string | null;
+  /** [160] A Not affected mark's reason, read from the mark's record (never stored in the trail); null for every other event. */
+  reason: string | null;
 };
 
 export type AuditQuery = {appId?: string | null; noticeId?: string | null; matchId?: string | null; limit?: string | null; before?: string | null};
@@ -320,7 +323,7 @@ export async function listAuditEvents(db: AppDatabase, workspaceId: string, quer
     )
     .orderBy(desc(auditEvents.seq))
     .limit(limit);
-  return rows.map(toAuditEventView);
+  return withNotAffectedReasons(db, workspaceId, rows.map(toAuditEventView));
 }
 
 /**
@@ -418,6 +421,7 @@ export function toAuditEventView({event, appName, noticeTitle, noticeSource, fro
     note: noteOf(event, deciderName),
     fromName,
     toName,
+    reason: null,
   };
 }
 

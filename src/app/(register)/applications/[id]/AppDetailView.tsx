@@ -12,7 +12,6 @@ import {EmptyState} from '@astryxdesign/core/EmptyState';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
-import {Icon} from '@astryxdesign/core/Icon';
 import {Link} from '@astryxdesign/core/Link';
 import {MoreMenu} from '@astryxdesign/core/MoreMenu';
 import {Tab, TabList} from '@astryxdesign/core/TabList';
@@ -38,6 +37,7 @@ import {
   type ComingUpTone,
   type NoticeSeverity,
   type SetupItemKey,
+  UI_STORAGE_KEY,
 } from '@/lib/constants';
 import type {Access, AppDetail, AuditEvent, Deduction, DeployHistory, Health, HostingCatalog, LastDeployedSummary, Notice, RelationshipsOfApp, Repository, ScoreSnapshot, SourceCredential} from '@/lib/ui/api-client';
 import {attentionMeta, checkedAgo, checkedCoverageLine, contractLine, deductionTone, environmentsLine, firstToFix, isPackageAtRisk, repositoryLabel, runsOn} from '@/lib/ui/app-detail';
@@ -62,7 +62,7 @@ import {fixInstructions, isCodeFixable} from '@/lib/ui/fix-instructions';
 import {whereItRunsLine} from '@/lib/ui/notice-where';
 import {appTab} from '@/lib/ui/list-filters';
 import {useRememberedListHref} from '@/lib/ui/list-memory';
-import {useOpenNoticesCollapsed} from '@/lib/ui/open-notices-memory';
+import {useSectionCollapsed} from '@/lib/ui/open-notices-memory';
 import {DEFAULT_INBOX_VIEW, deadlineTag, inboxQuery, inboxRows, nextStep, notAffectedChoice, openNoticesHeadline, severityCounts, type InboxRow} from '@/lib/ui/notice-inbox';
 import {isOverdue} from '@/lib/ui/overview';
 import {activityDetail, activitySummary} from '@/lib/ui/activity';
@@ -83,6 +83,7 @@ import {RelationshipsTab} from './RelationshipsTab';
 import {AccessTab} from './AccessTab';
 import {DeploysTab} from './DeploysTab';
 import {useCurrentUser} from '../../_components/current-user';
+import {CollapseButton} from '../../_components/CollapseButton';
 import {RepositoryPanel} from './RepositoryPanel';
 import {ScoreHistoryPanel} from './ScoreHistoryPanel';
 import {HostingTab} from './HostingTab';
@@ -338,9 +339,8 @@ const BREAKDOWN: {label: string; severities: NoticeSeverity[]}[] = [
 function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: InboxRow[] | null; today: string; now: Date; isPrimaryHere: boolean}) {
   const hasFixable = (rows ?? []).some((row) => isCodeFixable(row.notice));
   // Collapsed, a long list no longer pushes the tabs down; the choice holds on every application in this browser.
-  const [isCollapsed, setIsCollapsed] = useOpenNoticesCollapsed();
+  const [isCollapsed, setIsCollapsed] = useSectionCollapsed(UI_STORAGE_KEY.openNoticesCollapsed);
   const bodyId = useId();
-  const toggleLabel = isCollapsed ? 'Expand open notices' : 'Collapse open notices';
   return (
     <Card elevation="med" padding={0}>
       <VStack gap={0}>
@@ -368,18 +368,7 @@ function AppHero({app, rows, today, now, isPrimaryHere}: {app: AppDetail; rows: 
             {rows !== null && hasFixable && (
               <CopyFixButton label="Copy fix instructions for all" variant="ghost" size="sm" markdown={() => fixInstructions({app, rows, dependencies: app.dependencies, isAll: true, now})} />
             )}
-            <Button
-              label={toggleLabel}
-              tooltip={toggleLabel}
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              // Astryx's own disclosure chevron: down while collapsed, turned up while open.
-              icon={<Icon icon="chevronDown" style={isCollapsed ? undefined : {transform: 'rotate(180deg)'}} />}
-              aria-expanded={!isCollapsed}
-              aria-controls={bodyId}
-              onClick={() => setIsCollapsed(!isCollapsed)}
-            />
+            <CollapseButton section="open notices" isCollapsed={isCollapsed} controls={bodyId} onToggle={() => setIsCollapsed(!isCollapsed)} />
           </HStack>
         </HStack>
         {!isCollapsed && (

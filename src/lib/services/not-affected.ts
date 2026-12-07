@@ -7,6 +7,7 @@ import type {Actor} from './actor';
 import {lockActiveApp} from './app-scope';
 import {findAdvisory, isNotAffected, loadDependencies, type DependencyRecord, type FoundAdvisory} from './dependency-advisories';
 import {isCheckViolation, isUniqueViolation, NotFoundError, ValidationError} from './errors';
+import {notAffectedNote} from './not-affected-notes';
 import {recordAppEvent} from './notice-actions';
 import {requiredText} from './validation';
 
@@ -61,7 +62,7 @@ export async function markNotAffected(
         actor,
         fromValue: null,
         toValue: advisory.id,
-        note: `${dependency.name} ${dependency.currentVersion} (${REASON_FIELD} recorded)`,
+        note: notAffectedNote(dependency.name, dependency.currentVersion),
       });
     });
   } catch (error) {
