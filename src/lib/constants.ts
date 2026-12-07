@@ -2663,7 +2663,7 @@ export const DEPLOY_ACTION = {
   repository: 'RaisinBread42/app-register',
   path: '.github/actions/deploy-report',
   script: 'deploy-report.mjs',
-  sha: '8ce6027a83d661950871b4d1abe2bc398b3bc531',
+  sha: '3f84db0dc1734a95ed24b706df4467dfb0758250',
 } as const;
 /** Where a file of the action is shown on GitHub (`/<repository>/blob/<sha>/<path>`). */
 export const GITHUB_WEB_URL = 'https://github.com';
