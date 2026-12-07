@@ -194,7 +194,7 @@ describe('[157] packages installed outside the npm registry', () => {
   }, 60_000);
 
   it('a download URL carrying a user name and password stores only the host', () => {
-    expect(sourceHostOf('https://deploy:fictional-password@cdn.example.test:8443/pkg/-/pkg-1.0.0.tgz?token=abc')).toBe('cdn.example.test');
+    expect(sourceHostOf('https://deploy:fictional-password@cdn.example.test:8443/downloads/pkg-1.0.0.tgz?token=abc')).toBe('cdn.example.test');
   });
 
   it('a git+https URL (and git+ssh) stores the git host', () => {
@@ -205,6 +205,14 @@ describe('[157] packages installed outside the npm registry', () => {
   it("registry.npmjs.org (and yarn's mirror of it) counts as the npm registry: no host", () => {
     expect(sourceHostOf('https://registry.npmjs.org/xlsx/-/xlsx-0.18.5.tgz')).toBeNull();
     expect(sourceHostOf('https://registry.yarnpkg.com/xlsx/-/xlsx-0.18.5.tgz')).toBeNull();
+  });
+
+  it('[159] a private npm mirror (a registry-shaped tarball URL on another host) records no host, in App Register and the deploy action', () => {
+    const mirror = 'https://npm.mirror.example.test/api/npm/npm-remote/left-pad/-/left-pad-1.3.0.tgz';
+    const gitlab = 'https://gitlab.example.test/acme/tiny-csv/-/archive/v1.0.0/tiny-csv-v1.0.0.tgz';
+    expect([sourceHostOf(mirror), actionSourceHostOf(mirror)]).toEqual([null, null]);
+    expect([sourceHostOf(CDN_TARBALL), actionSourceHostOf(CDN_TARBALL)]).toEqual(['cdn.sheetjs.com', 'cdn.sheetjs.com']);
+    expect([sourceHostOf(gitlab), actionSourceHostOf(gitlab)]).toEqual(['gitlab.example.test', 'gitlab.example.test']);
   });
 
   it('a lockfile entry with no resolved URL (or a local folder) records no host', () => {

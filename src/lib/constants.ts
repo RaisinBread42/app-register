@@ -2189,6 +2189,13 @@ export const NPM_REGISTRY_URL = 'https://registry.npmjs.org';
  * that host, as the advisory database tracks npm's versions only.
  */
 export const NPM_REGISTRY_HOSTS: readonly string[] = ['registry.npmjs.org', 'registry.yarnpkg.com'];
+/**
+ * [159] The path of a tarball in an npm registry's layout (`…/<name>/-/<name>-<version>.tgz`). A download URL of this
+ * shape on another host is a private mirror of the npm registry (Artifactory, Nexus, Verdaccio): the same npm versions,
+ * so no host is recorded. A vendor's tarball (cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz) and GitLab's /-/archive/…
+ * do not match.
+ */
+export const NPM_TARBALL_PATH_PATTERN = /\/-\/[^/]+\.tgz$/;
 /** [157] The longest host name stored for a package from elsewhere (DNS's limit). */
 export const SOURCE_HOST_MAX_LENGTH = 253;
 /** [157] A host name as stored and shown: lower-case DNS labels of letters, digits and hyphens, dot-separated; no port, path or credentials. */
@@ -2656,7 +2663,7 @@ export const DEPLOY_ACTION = {
   repository: 'RaisinBread42/app-register',
   path: '.github/actions/deploy-report',
   script: 'deploy-report.mjs',
-  sha: '8ce6027a83d661950871b4d1abe2bc398b3bc531',
+  sha: '3f84db0dc1734a95ed24b706df4467dfb0758250',
 } as const;
 /** Where a file of the action is shown on GitHub (`/<repository>/blob/<sha>/<path>`). */
 export const GITHUB_WEB_URL = 'https://github.com';

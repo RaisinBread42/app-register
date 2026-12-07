@@ -66,6 +66,7 @@ const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
 const NPM_REGISTRY_HOSTS = ['registry.npmjs.org', 'registry.yarnpkg.com'];
 const GIT_URL_PREFIX = 'git+';
 const URL_SCHEME_SEPARATOR = '://';
+const NPM_TARBALL_PATH_PATTERN = /\/-\/[^/]+\.tgz$/; // [159] a private npm mirror's tarball: no host
 const SOURCE_HOST_MAX_LENGTH = 253;
 const SOURCE_HOST_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
@@ -78,15 +79,17 @@ export function sourceHostOf(resolved) {
   if (typeof resolved !== 'string' || !resolved.includes(URL_SCHEME_SEPARATOR)) {
     return null;
   }
-  const url = resolved.startsWith(GIT_URL_PREFIX) ? resolved.slice(GIT_URL_PREFIX.length) : resolved;
-  let host;
+  const isGit = resolved.startsWith(GIT_URL_PREFIX);
+  let parsed;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    parsed = new URL(isGit ? resolved.slice(GIT_URL_PREFIX.length) : resolved);
   } catch {
     return null;
   }
+  const host = parsed.hostname.toLowerCase();
   const isHost = host.length <= SOURCE_HOST_MAX_LENGTH && SOURCE_HOST_PATTERN.test(host);
-  return isHost && !NPM_REGISTRY_HOSTS.includes(host) ? host : null;
+  const isNpmMirror = !isGit && NPM_TARBALL_PATH_PATTERN.test(parsed.pathname);
+  return isHost && !NPM_REGISTRY_HOSTS.includes(host) && !isNpmMirror ? host : null;
 }
 
 /** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
