@@ -27,7 +27,7 @@ export default async function NoticesPage() {
   // [129] With each package's id, version and advisories, for "Not affected…" on an advisory's notice.
   const packages = new Map(
     details.flatMap((detail) =>
-      detail ? [[detail.id, detail.dependencies.map(({id, name, currentVersion, latestVersion, advisories}) => ({id, name, currentVersion, latestVersion, advisories}))] as const] : [],
+      detail ? [[detail.id, detail.dependencies.map(({id, name, currentVersion, latestVersion, sourceHost, advisories}) => ({id, name, currentVersion, latestVersion, sourceHost, advisories}))] as const] : [],
     ),
   );
   return (

@@ -9,8 +9,11 @@ import {isNpmPackageName} from './package-sources';
  * direct runtime dependencies that bring each in. Each format says how to read one package's needs (`LockfileGraph`).
  */
 
-/** One package as the lockfile names it: its real name, its version, and its key in the graph (null: a local folder, not followed). */
-export type GraphPackage = {name: string; version: string; key: string | null};
+/**
+ * One package as the lockfile names it: its real name, its version, and its key in the graph (null: a local folder, not
+ * followed). [157] `sourceHost`: the host it was downloaded from when that is not the npm registry (`sourceHostOf`).
+ */
+export type GraphPackage = {name: string; version: string; key: string | null; sourceHost?: string | null};
 export type GraphDirect = GraphPackage & {isDev: boolean};
 
 export type LockfileGraph = {
@@ -37,7 +40,7 @@ export function indirectFromGraph(direct: GraphDirect[], graph: LockfileGraph): 
   const stops = new Set(runtime.map((item) => item.key!));
 
   // First what runs at all, in one walk from every direct runtime dependency; then, within the limit, what brings each in.
-  const found = new Map<string, {name: string; version: string; via: Set<string>}>();
+  const found = new Map<string, {name: string; version: string; sourceHost: string | null; via: Set<string>}>();
   let reachSteps = 0;
   const isReached = walk(
     runtime.map((item) => item.key!),
@@ -46,7 +49,7 @@ export function indirectFromGraph(direct: GraphDirect[], graph: LockfileGraph): 
     (target) => {
       const key = packageKey(target.name, target.version);
       if (!directKeys.has(key) && isRecordable(target) && !found.has(key)) {
-        found.set(key, {name: target.name, version: target.version, via: new Set()});
+        found.set(key, {name: target.name, version: target.version, sourceHost: target.sourceHost ?? null, via: new Set()});
       }
     },
     () => ++reachSteps <= INDIRECT_WALK_MAX_STEPS,
@@ -63,9 +66,9 @@ export function indirectFromGraph(direct: GraphDirect[], graph: LockfileGraph): 
     }
   }
   return [...found.values()]
-    .map(({name, version, via}) => {
+    .map(({name, version, sourceHost, via}) => {
       const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length};
+      return {name, version, via: names.slice(0, INDIRECT_VIA_MAX), viaCount: names.length, sourceHost};
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }

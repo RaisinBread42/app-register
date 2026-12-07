@@ -11,6 +11,7 @@ import {dependencyName, dependencyVersion} from './dependencies';
 import {ValidationError} from './errors';
 import {indirectFromGraph, type GraphPackage, type LockfileGraph} from './lockfile-graph';
 import type {IndirectPackage} from './lockfile-tree';
+import {sourceHostOf} from './package-origin';
 import {isNpmPackageName} from './package-sources';
 import {isPlainObject} from './validation';
 
@@ -135,7 +136,7 @@ function packagesOf(direct: Direct[]): ImportedPackage[] {
       throw new ValidationError(`"${name}" is listed more than once in ${FILE}`);
     }
     seen.add(listKey);
-    packages.set(name.toLowerCase(), {name, currentVersion: dependencyVersion(item.version, `version of ${name}`), isDev: item.isDev});
+    packages.set(name.toLowerCase(), {name, currentVersion: dependencyVersion(item.version, `version of ${name}`), isDev: item.isDev, sourceHost: item.sourceHost ?? null});
   }
   return [...packages.values()];
 }
@@ -144,6 +145,7 @@ function packagesOf(direct: Direct[]): ImportedPackage[] {
  * A dependency as written beside its name: `1.2.3`, `1.2.3(react@19.0.0)` (the peers it was resolved with), an alias
  * `quill-forms@3.9.1`, in format 6 `/quill-forms@3.9.1`, or a local `link:` / `file:` folder (no graph key). Its key
  * in the graph is `name@written` (format 9) or `/name@written` (format 6), or what is written when that names the package.
+ * [157] A tarball or git dependency is written as its URL, which gives the host it came from.
  */
 function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
   if (LOCAL_VERSION_PREFIXES.some((prefix) => written.startsWith(prefix))) {
@@ -160,7 +162,7 @@ function resolve(listedAs: string, written: string, isV6: boolean): Resolved {
   const isRegistry = /^\d/.test(version);
   // Format 6 keys a package from elsewhere (a git host, a tarball) by what is written, with no slash or name.
   const key = isV6 ? (isRegistry || isNamed ? `${V6_KEY_PREFIX}${name}@${isNamed ? full.slice(at + 1) : full}` : written) : isNamed ? full : `${listedAs}@${full}`;
-  return {name, version, key};
+  return {name, version, key, sourceHost: sourceHostOf(version)};
 }
 
 /** pnpm's graph: each package's dependencies and optional dependencies, as written beside their names. */

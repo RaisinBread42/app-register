@@ -1,6 +1,7 @@
 import {COMMIT_SHA_PATTERN, DEPLOY_ENVIRONMENT_PRODUCTION, REPOSITORY_FIX} from '@/lib/constants';
 import type {WhereItRuns} from './api-client';
 import {shortCommit} from './deploys';
+import {offRegistryLine} from './off-registry';
 import {timeAgo} from './register-view';
 
 /**
@@ -12,7 +13,8 @@ export function whereItRunsLine(where: WhereItRuns | null, component: string, no
   if (!where) {
     return null;
   }
-  const sentences = [deploySentence(where.deploy, now), repositorySentence(where.repository, component)].filter((sentence) => sentence !== null);
+  // [157] First, why the advisory database cannot tell: the package came from outside the npm registry.
+  const sentences = [offRegistryLine(where.sourceHost), deploySentence(where.deploy, now), repositorySentence(where.repository, component)].filter((sentence) => sentence !== null);
   return sentences.length ? sentences.join(' ') : null;
 }
 

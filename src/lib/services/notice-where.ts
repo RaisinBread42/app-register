@@ -28,6 +28,8 @@ export type WhereItRuns = {
   deploy: {environment: string; branch: string | null; commit: string; deployedAt: Date} | null;
   /** What the repository's last read has of the package; null when no read recorded its lockfile's versions. */
   repository: {branch: string | null; readAt: Date; versions: string[]; fix: RepositoryFix} | null;
+  /** [157] The host the affected version was downloaded from when not the npm registry; null for the registry or not known. */
+  sourceHost: string | null;
 };
 
 /** One notice match to answer for: `key` is the caller's (the match id). */
@@ -63,12 +65,13 @@ export async function whereItRuns(db: AppDatabase, workspaceId: string, question
   const appIds = [...new Set(questions.map((question) => question.appId))];
   const names = [...new Set(questions.map((question) => lower(question.component)))];
   const advisoryIds = [...new Set(questions.map((question) => question.advisoryId))];
-  const [deploys, components, repositories, versions, fixes] = await Promise.all([
+  const [deploys, components, repositories, versions, fixes, hosts] = await Promise.all([
     latestProductionDeploys(db, workspaceId, appIds),
     deployComponents(db, workspaceId, appIds, names),
     readRepositories(db, workspaceId, appIds),
     repositoryVersions(db, workspaceId, appIds, names),
     fixedVersions(db, workspaceId, appIds, advisoryIds),
+    sourceHosts(db, workspaceId, appIds, names),
   ]);
   return new Map(
     questions.map((question) => {
@@ -81,6 +84,8 @@ export async function whereItRuns(db: AppDatabase, workspaceId: string, question
         {
           deploy: deploys.get(`${question.appId}:${components.get(nameKey(question.appId, question.component))}`) ?? deploys.get(question.appId) ?? null,
           repository: repository ? {...repository, versions: inRepository, fix: repositoryFix(affected, inRepository, fixed)} : null,
+          // Only the copy at the match's own version: another copy of the name may come from elsewhere.
+          sourceHost: (hosts.get(nameKey(question.appId, question.component)) ?? []).find((host) => affected.includes(host.version))?.host ?? null,
         },
       ];
     }),
@@ -125,6 +130,26 @@ async function deployComponents(db: AppDatabase, workspaceId: string, appIds: st
     ),
   );
   return new Map([...indirect, ...direct].map((row) => [nameKey(row.appId, row.name), row.component!]));
+}
+
+/** [157] The asked-for packages, direct and indirect, downloaded from outside the npm registry: each version's host, by app and name. */
+async function sourceHosts(db: AppDatabase, workspaceId: string, appIds: string[], names: string[]): Promise<Map<string, {version: string; host: string}[]>> {
+  const [direct, indirect] = await Promise.all([
+    db
+      .select({appId: appDependencies.appId, name: appDependencies.name, version: appDependencies.currentVersion, host: appDependencies.sourceHost})
+      .from(appDependencies)
+      .where(and(eq(appDependencies.workspaceId, workspaceId), inArray(appDependencies.appId, appIds), inArray(sql`lower(${appDependencies.name})`, names), isNotNull(appDependencies.sourceHost))),
+    db
+      .select({appId: appIndirectPackages.appId, name: appIndirectPackages.name, version: appIndirectPackages.version, host: appIndirectPackages.sourceHost})
+      .from(appIndirectPackages)
+      .where(and(eq(appIndirectPackages.workspaceId, workspaceId), inArray(appIndirectPackages.appId, appIds), inArray(sql`lower(${appIndirectPackages.name})`, names), isNotNull(appIndirectPackages.sourceHost))),
+  ]);
+  const hosts = new Map<string, {version: string; host: string}[]>();
+  for (const row of [...direct, ...indirect]) {
+    const key = nameKey(row.appId, row.name);
+    hosts.set(key, [...(hosts.get(key) ?? []), {version: row.version, host: row.host!}]);
+  }
+  return hosts;
 }
 
 /** Each app whose repository's last read recorded its lockfile's versions: the branch read and when. */

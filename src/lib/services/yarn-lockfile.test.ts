@@ -235,7 +235,7 @@ describe('[133] reading yarn.lock', () => {
       const server = readPackages(pair(lockfile));
       const action = readYarnLockfile(lockfile, PACKAGE_JSON);
       const runtime = server.packages.filter((item) => !item.isDev && !item.currentVersion.includes(':'));
-      expect(action.packages).toEqual(runtime.map(({name, currentVersion}) => ({ecosystem: 'npm', name, version: currentVersion})));
+      expect(action.packages).toEqual(runtime.map(({name, currentVersion, sourceHost}) => ({ecosystem: 'npm', name, version: currentVersion, sourceHost})));
       expect(action.indirectPackages).toEqual((server.indirect ?? []).map((item) => ({ecosystem: 'npm', ...item})));
       expect(action.unreadImporters).toEqual(server.unreadImporters);
     }

@@ -5,6 +5,7 @@ import {
   CHECK_NOW_DEADLINE_MS,
   CHECK_READ_STATUS,
   DEPLOY_ENVIRONMENT_PRODUCTION,
+  INDIRECT_VERSIONS_SEPARATOR,
   OPEN_MATCH_STATUSES,
   PACKAGE_CHANGE_KINDS,
   STORED_VERSIONS_ORIGIN,
@@ -25,7 +26,7 @@ import {assertActiveApp} from './app-scope';
 import {checkDependenciesNow, type RefreshSummary} from './dependency-health';
 import type {PackageChange} from './dependency-import';
 import {NotFoundError} from './errors';
-import {indirectNotAnsweredSince, indirectVersionsOf, isIndirectMatch} from './indirect-packages';
+import {indirectNotAnsweredSince, indirectSourceHostsOf, indirectVersionsOf, isIndirectMatch} from './indirect-packages';
 import {effectiveStatus} from './notice-actions';
 import type {ResolvedMatch} from './notices';
 import type {Actor} from './actor';
@@ -66,6 +67,8 @@ export type OpenPackage = {
   name: string;
   currentVersion: string;
   isIndirect: boolean;
+  /** [157] The host it was downloaded from when not the npm registry (for an indirect one, that of the notice's own version); null otherwise. */
+  sourceHost: string | null;
   notices: {noticeId: string; title: string; externalId: string | null; severity: NoticeSeverity}[];
 };
 
@@ -202,7 +205,7 @@ async function checkBefore(db: AppDatabase, workspaceId: string, appId: string, 
   return {...check, resolved: check.resolved ?? [], notices: check.resolved === null ? CHECK_NOTICES.failed : CHECK_NOTICES.updated};
 }
 
-type StoredPackage = {name: string; currentVersion: string};
+type StoredPackage = {name: string; currentVersion: string; sourceHost: string | null};
 
 /** [130] The names of the app's indirect packages, in lower case. */
 async function indirectNamesOf(db: AppDatabase, workspaceId: string, appId: string): Promise<Set<string>> {
@@ -215,7 +218,7 @@ async function indirectNamesOf(db: AppDatabase, workspaceId: string, appId: stri
 
 function packagesOf(db: AppDatabase, workspaceId: string, appId: string): Promise<StoredPackage[]> {
   return db
-    .select({name: appDependencies.name, currentVersion: appDependencies.currentVersion})
+    .select({name: appDependencies.name, currentVersion: appDependencies.currentVersion, sourceHost: appDependencies.sourceHost})
     .from(appDependencies)
     .where(and(eq(appDependencies.workspaceId, workspaceId), eq(appDependencies.appId, appId)));
 }
@@ -262,14 +265,17 @@ async function stillOpen(db: AppDatabase, workspaceId: string, appId: string, pa
     .innerJoin(notices, and(eq(notices.id, appNoticeMatches.noticeId), eq(notices.workspaceId, appNoticeMatches.workspaceId)))
     .where(and(eq(appNoticeMatches.workspaceId, workspaceId), eq(appNoticeMatches.appId, appId), isNull(appNoticeMatches.resolvedAt)));
   const byName = new Map(packages.map((row) => [row.name, row]));
-  const indirect = await indirectVersionsOf(db, workspaceId, appId, rows.map((row) => row.component));
+  const components = rows.map((row) => row.component);
+  const [indirect, indirectHosts] = await Promise.all([indirectVersionsOf(db, workspaceId, appId, components), indirectSourceHostsOf(db, workspaceId, appId, components)]);
   const packageOf = (component: string, version: string | null) => {
     const stored = byName.get(component);
     const versions = indirect.get(component.toLowerCase());
     if (versions !== undefined && isIndirectMatch(version, stored?.currentVersion, versions)) {
-      return {name: component, currentVersion: version ?? versions, isIndirect: true};
+      // Only a copy at the match's own version: with none, no host is claimed for the name's other copies.
+      const host = indirectHosts.get(component.toLowerCase())?.find((each) => version?.split(INDIRECT_VERSIONS_SEPARATOR).includes(each.version))?.host ?? null;
+      return {name: component, currentVersion: version ?? versions, isIndirect: true, sourceHost: host};
     }
-    return stored ? {name: stored.name, currentVersion: stored.currentVersion, isIndirect: false} : null;
+    return stored ? {name: stored.name, currentVersion: stored.currentVersion, isIndirect: false, sourceHost: stored.sourceHost} : null;
   };
   const open = new Map<string, OpenPackage>();
   for (const {component, version, status, snoozedUntil, ...notice} of rows) {

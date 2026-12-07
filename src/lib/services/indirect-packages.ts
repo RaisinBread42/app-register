@@ -1,4 +1,4 @@
-import {and, asc, desc, eq, inArray, isNull, lt, or, sql, type SQL} from 'drizzle-orm';
+import {and, asc, desc, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL} from 'drizzle-orm';
 import {
   ADVISORY_SEVERITIES,
   CHANGE_KIND,
@@ -48,7 +48,7 @@ export type IndirectAdvisory = FoundAdvisory & {fixedVersion: string | null; hig
 export type IndirectPackageRecord = AppIndirectPackageRow & {via: string[]; advisories: IndirectAdvisory[]};
 
 /** JSON shape of an indirect package in the API. */
-export type IndirectPackageView = Pick<AppIndirectPackageRow, 'id' | 'name' | 'version' | 'viaCount' | 'checkedAt' | 'checkError'> & {
+export type IndirectPackageView = Pick<AppIndirectPackageRow, 'id' | 'name' | 'version' | 'viaCount' | 'sourceHost' | 'checkedAt' | 'checkError'> & {
   via: string[];
   advisories: IndirectAdvisory[];
   /** True when a counted advisory (Critical, High or unrated, not marked Not affected) makes it count (status, at-risk counts, score, notices). */
@@ -72,7 +72,7 @@ export type IndirectReadings = {count: number; withReading: number; notChecked: 
 /** How a list of indirect packages is applied: as `applyPackages` applies direct ones. */
 export type IndirectApplyOptions = {isAddOnly?: boolean; isNewPackagesOnly?: boolean; deployComponent?: string};
 
-type ExistingRow = Pick<AppIndirectPackageRow, 'id' | 'name' | 'version' | 'deployComponent' | 'viaCount'>;
+type ExistingRow = Pick<AppIndirectPackageRow, 'id' | 'name' | 'version' | 'deployComponent' | 'viaCount' | 'sourceHost'>;
 
 /** What a list would do to the app's indirect packages, by name and version. */
 /** A package the app has and the new list still names: its row, and what the list says of it now. */
@@ -118,7 +118,14 @@ function changedNames(plan: IndirectPlan): number {
 
 function existingRows(db: AppDatabase, workspaceId: string, appId: string): Promise<ExistingRow[]> {
   return db
-    .select({id: appIndirectPackages.id, name: appIndirectPackages.name, version: appIndirectPackages.version, deployComponent: appIndirectPackages.deployComponent, viaCount: appIndirectPackages.viaCount})
+    .select({
+      id: appIndirectPackages.id,
+      name: appIndirectPackages.name,
+      version: appIndirectPackages.version,
+      deployComponent: appIndirectPackages.deployComponent,
+      viaCount: appIndirectPackages.viaCount,
+      sourceHost: appIndirectPackages.sourceHost,
+    })
     .from(appIndirectPackages)
     .where(appRows(workspaceId, appId));
 }
@@ -148,7 +155,7 @@ export async function applyIndirectPackages(
   for (const ids of chunks(plan.gone.map((row) => row.id))) {
     await tx.delete(appIndirectPackages).where(inArray(appIndirectPackages.id, ids));
   }
-  const added = plan.added.map((item) => ({row: {id: newId(), workspaceId, appId, name: item.name, version: item.version, viaCount: item.viaCount, ...component}, item}));
+  const added = plan.added.map((item) => ({row: {id: newId(), workspaceId, appId, name: item.name, version: item.version, viaCount: item.viaCount, sourceHost: item.sourceHost ?? null, ...component}, item}));
   for (const rows of chunks(added.map(({row}) => row))) {
     await tx.insert(appIndirectPackages).values(rows);
   }
@@ -181,19 +188,26 @@ async function keptWithNewVia(tx: AppDatabase, kept: KeptPackage[]): Promise<Set
   return new Set(kept.filter(({row, item}) => row.viaCount !== item.viaCount || !isSame(stored.get(row.id) ?? [], item.via)).map(({row}) => row.id));
 }
 
+/** [157] Where a kept package came from: what the list says, else what is known (a source that does not say keeps it). */
+const keptSourceHost = ({row, item}: KeptPackage) => (item.sourceHost === undefined ? row.sourceHost : item.sourceHost);
+
 /**
- * Brings the kept rows' via count and pipeline component up to date: one statement per INDIRECT_WRITE_CHUNK rows, each
- * row's own count from a VALUES list, never one statement per package or per distinct count.
+ * Brings the kept rows' via count, source host and pipeline component up to date: one statement per
+ * INDIRECT_WRITE_CHUNK rows, each row's own values from a VALUES list, never one statement per package or per distinct count.
  */
 async function updateKept(tx: AppDatabase, kept: KeptPackage[], viaChanged: Set<string>, deployComponent: string | undefined): Promise<void> {
-  const changed = kept.filter(({row}) => viaChanged.has(row.id) || (deployComponent !== undefined && row.deployComponent !== deployComponent));
+  const changed = kept.filter(
+    (each) => viaChanged.has(each.row.id) || keptSourceHost(each) !== each.row.sourceHost || (deployComponent !== undefined && each.row.deployComponent !== deployComponent),
+  );
   const component = deployComponent === undefined ? sql`` : sql`, deploy_component = ${deployComponent}`;
   for (const part of chunks(changed)) {
     const values = sql.join(
-      part.map(({row, item}) => sql`(${row.id}::uuid, ${item.viaCount}::int)`),
+      part.map((each) => sql`(${each.row.id}::uuid, ${each.item.viaCount}::int, ${keptSourceHost(each)}::text)`),
       sql`, `,
     );
-    await tx.execute(sql`update ${appIndirectPackages} set via_count = v.via_count, updated_at = now()${component} from (values ${values}) as v(id, via_count) where ${appIndirectPackages.id} = v.id`);
+    await tx.execute(
+      sql`update ${appIndirectPackages} set via_count = v.via_count, source_host = v.source_host, updated_at = now()${component} from (values ${values}) as v(id, via_count, source_host) where ${appIndirectPackages.id} = v.id`,
+    );
   }
 }
 
@@ -388,6 +402,20 @@ export async function indirectVersionsOf(db: AppDatabase, workspaceId: string, a
   return new Map([...versions].map(([name, list]) => [name, list.join(INDIRECT_VERSIONS_SEPARATOR)]));
 }
 
+/** [157] The asked-for indirect packages downloaded from outside the npm registry: each version's host, by lower-case name. */
+export async function indirectSourceHostsOf(db: AppDatabase, workspaceId: string, appId: string, names: string[]): Promise<Map<string, {version: string; host: string}[]>> {
+  const lower = [...new Set(names.map((name) => name.toLowerCase()))];
+  const rows = lower.length
+    ? await db
+        .select({name: appIndirectPackages.name, version: appIndirectPackages.version, host: appIndirectPackages.sourceHost})
+        .from(appIndirectPackages)
+        .where(and(appRows(workspaceId, appId), inArray(sql`lower(${appIndirectPackages.name})`, lower), isNotNull(appIndirectPackages.sourceHost)))
+    : [];
+  const hosts = new Map<string, {version: string; host: string}[]>();
+  rows.forEach((row) => hosts.set(row.name.toLowerCase(), [...(hosts.get(row.name.toLowerCase()) ?? []), {version: row.version, host: row.host!}]));
+  return hosts;
+}
+
 /** Every indirect package of an app of the workspace (an archived one's too, as history), at risk first; 404 for any other app. */
 export async function listIndirectPackages(db: AppDatabase, workspaceId: string, appId: string): Promise<IndirectPackageView[]> {
   const [app] = isUuid(appId) ? await db.select({id: apps.id}).from(apps).where(and(eq(apps.workspaceId, workspaceId), eq(apps.id, appId))) : [];
@@ -404,6 +432,7 @@ function toView(row: IndirectPackageRecord): IndirectPackageView {
     version: row.version,
     via: row.via,
     viaCount: row.viaCount,
+    sourceHost: row.sourceHost,
     advisories: row.advisories,
     checkedAt: row.checkedAt,
     checkError: row.checkError,

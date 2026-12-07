@@ -31,7 +31,8 @@ export type NotAffectedRecord = {
  * An advisory the OSV check found, with the Not affected record in force on it: the one that applies, else the latest
  * lapsed one. Loaded advisories always carry it (null when there is none); facts built by hand may leave it out.
  */
-export type FoundAdvisory = Advisory & {notAffected?: NotAffectedRecord | null};
+/** [157] `fixedVersion`: the first version OSV lists as fixing it above the one in use; null when it lists none. */
+export type FoundAdvisory = Advisory & {fixedVersion?: string | null; notAffected?: NotAffectedRecord | null};
 
 /** What is known against one dependency: ids recorded by hand, and what the OSV check found. */
 export type KnownAdvisories = {vulnerabilities: string[]; advisories: FoundAdvisory[]};
@@ -80,7 +81,7 @@ export function findAdvisory(dependency: KnownAdvisories, id: string): FoundAdvi
 }
 
 type StoredRecord = Omit<NotAffectedRecord, 'isApplying'>;
-type StoredAdvisories = {vulnerabilities: string[]; advisories: Advisory[]};
+type StoredAdvisories = {vulnerabilities: string[]; advisories: FoundAdvisory[]};
 
 /** [129] The record on one advisory: the one for the package and version in use, else the latest lapsed one; null when there is none. */
 function recordOn(advisory: Advisory, records: StoredRecord[], inUse: Pick<AppDependencyRow, 'name' | 'currentVersion'>): NotAffectedRecord | null {
@@ -119,7 +120,7 @@ async function knownAdvisoriesByDependency(db: AppDatabase, where: SQL | undefin
     .orderBy(asc(dependencyAdvisories.position), asc(dependencyAdvisoryAliases.position));
 
   const byDependency = new Map<string, StoredAdvisories>();
-  const byRowId = new Map<string, Advisory>();
+  const byRowId = new Map<string, FoundAdvisory>();
   for (const {advisory: row, alias} of rows) {
     const known = byDependency.get(row.dependencyId) ?? {vulnerabilities: [], advisories: []};
     byDependency.set(row.dependencyId, known);
@@ -129,7 +130,7 @@ async function knownAdvisoriesByDependency(db: AppDatabase, where: SQL | undefin
     }
     let advisory = byRowId.get(row.id);
     if (!advisory) {
-      advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId)};
+      advisory = {id: row.advisoryId, aliases: [], severity: row.severity, summary: row.summary, url: advisoryUrl(row.advisoryId), fixedVersion: row.fixedVersion};
       byRowId.set(row.id, advisory);
       known.advisories.push(advisory);
     }

@@ -5,7 +5,9 @@
  * the indirect runtime packages (every other package installed that the lockfile does not mark dev or devOptional),
  * each with the direct packages that bring it in, as a separate list App Register accepts as optional. [132] It reads
  * pnpm's pnpm-lock.yaml (format 6 or 9) and [133] yarn.lock (classic or Berry, with package.json beside it) the same way,
- * with js-yaml vendored beside it (./vendor). Plain Node, no
+ * with js-yaml vendored beside it (./vendor). [157] Each package also carries sourceHost: the host it was downloaded
+ * from when not the npm registry (never the URL), or null; from `resolved` in package-lock.json and yarn.lock, Berry's
+ * resolution, and a pnpm dependency written as its URL. Plain Node, no
  * packages to install. The key is read from the environment and never printed.
  *
  * Environment: APP_REGISTER_URL, APP_REGISTER_DEPLOY_KEY (a deploy key from Settings › API keys), APP_REGISTER_APP_ID,
@@ -60,6 +62,32 @@ const WALK_MAX_STEPS = 1_000_000;
 /** [130] Most node_modules folders a path may nest: a package nested deeper is sent without what brings it in. */
 const NESTING_MAX = 32;
 const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/;
+/** [157] Hosts of the npm registry as a lockfile's `resolved` names them (npm's, and yarn's mirror). */
+const NPM_REGISTRY_HOSTS = ['registry.npmjs.org', 'registry.yarnpkg.com'];
+const GIT_URL_PREFIX = 'git+';
+const URL_SCHEME_SEPARATOR = '://';
+const SOURCE_HOST_MAX_LENGTH = 253;
+const SOURCE_HOST_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+/**
+ * [157] The host a package was downloaded from when not the npm registry (`resolved` in package-lock.json): the host
+ * only, never the path or any credentials in the URL; null for the registry, no URL, or anything that is not a plain
+ * host name. The same rule as App Register's own (src/lib/services/package-origin.ts), which a test holds this to.
+ */
+export function sourceHostOf(resolved) {
+  if (typeof resolved !== 'string' || !resolved.includes(URL_SCHEME_SEPARATOR)) {
+    return null;
+  }
+  const url = resolved.startsWith(GIT_URL_PREFIX) ? resolved.slice(GIT_URL_PREFIX.length) : resolved;
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  const isHost = host.length <= SOURCE_HOST_MAX_LENGTH && SOURCE_HOST_PATTERN.test(host);
+  return isHost && !NPM_REGISTRY_HOSTS.includes(host) ? host : null;
+}
 
 /** The App Register address, refused unless https (or http to this machine, for tests): the key goes in a header. */
 export function registerUrl(url) {
@@ -71,7 +99,7 @@ export function registerUrl(url) {
   return parsed.href.replace(/\/+$/, '');
 }
 
-/** The direct runtime dependencies a package-lock.json lists, each with the version installed. */
+/** The direct runtime dependencies a package-lock.json lists, each with the version installed and [157] where it came from. */
 export function packagesFromLockfile(text) {
   const lock = JSON.parse(text);
   const installed = lock?.packages;
@@ -83,7 +111,7 @@ export function packagesFromLockfile(text) {
   return [...listed].flatMap((listedAs) => {
     const entry = installed[MODULES_PREFIX + listedAs];
     // An optional dependency for another platform is listed but not installed: it is not deployed.
-    return entry?.version ? [{ecosystem: NPM, name: entry.name ?? listedAs, version: entry.version}] : [];
+    return entry?.version ? [{ecosystem: NPM, name: entry.name ?? listedAs, version: entry.version, sourceHost: sourceHostOf(entry.resolved)}] : [];
   });
 }
 
@@ -164,7 +192,7 @@ function resolvePnpm(listedAs, written, isV6) {
   const version = isNamed ? base.slice(at + 1) : base;
   const isRegistry = /^\d/.test(version);
   const key = isV6 ? (isRegistry || isNamed ? `/${name}@${isNamed ? full.slice(at + 1) : full}` : written) : isNamed ? full : `${listedAs}@${full}`;
-  return {name, version, key};
+  return {name, version, key, sourceHost: sourceHostOf(version)};
 }
 
 /** [132] pnpm's graph for `indirectFromGraph`: each package's dependencies and optional dependencies, as written. */
@@ -201,7 +229,7 @@ function indirectFromGraph(direct, graph) {
     const key = `${target.name.toLowerCase()}@${target.version}`;
     const isRecordable = isPackageName(target.name) && target.version !== '' && target.version.length <= VERSION_MAX_LENGTH && !WHITESPACE_OR_CONTROL.test(target.version);
     if (!directKeys.has(key) && isRecordable && !found.has(key)) {
-      found.set(key, {name: target.name, version: target.version, via: new Set()});
+      found.set(key, {name: target.name, version: target.version, sourceHost: target.sourceHost ?? null, via: new Set()});
     }
   }, () => ++reachSteps <= WALK_MAX_STEPS);
   if (!isReached) {
@@ -216,9 +244,9 @@ function indirectFromGraph(direct, graph) {
     }
   }
   return [...found.values()]
-    .map(({name, version, via}) => {
+    .map(({name, version, sourceHost, via}) => {
       const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length};
+      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length, sourceHost};
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
@@ -259,7 +287,9 @@ function runtimePackages(direct, file) {
     listed.add(listKey);
   }
   const byName = new Map(direct.map((item) => [item.name.toLowerCase(), item]));
-  return [...byName.values()].filter((item) => !item.isDev && item.key !== null).map(({name, version}) => ({ecosystem: NPM, name, version}));
+  return [...byName.values()]
+    .filter((item) => !item.isDev && item.key !== null)
+    .map(({name, version, sourceHost}) => ({ecosystem: NPM, name, version, sourceHost: sourceHost ?? null}));
 }
 
 /**
@@ -339,7 +369,7 @@ function resolveYarn(listedAs, range, lockfile, isClassic, isDirect) {
   const named = entry?.resolution ?? (range.startsWith('npm:') ? range.slice('npm:'.length) : null);
   const at = named ? named.indexOf('@', named.startsWith('@') ? 1 : 0) : -1;
   const realName = at > 0 && isPackageName(named.slice(0, at)) ? named.slice(0, at) : listedAs;
-  return {name: realName, version: entry?.version ?? range, key: entry?.id ?? descriptor};
+  return {name: realName, version: entry?.version ?? range, key: entry?.id ?? descriptor, sourceHost: sourceHostOf(entry?.origin)};
 }
 
 /** Classic yarn.lock: `descriptor[, descriptor…]:` blocks with indented `key value` lines and dependency lists. */
@@ -363,7 +393,7 @@ function readClassicYarn(text) {
       if (descriptors.length === 0 || descriptors.some((descriptor) => descriptor === '')) {
         throw fail(`could not be read ${where}: a package has no name`);
       }
-      current = {id: descriptors[0] ?? '', version: '', resolution: null, needs: {}, optional: new Set()};
+      current = {id: descriptors[0] ?? '', version: '', resolution: null, origin: null, needs: {}, optional: new Set()};
       for (const descriptor of descriptors) {
         if (entries.has(descriptor)) {
           throw fail(`lists ${descriptor} twice`);
@@ -382,6 +412,9 @@ function readClassicYarn(text) {
         const [key, value] = yarnTokens(content, ' ', fail, where);
         if (key === 'version') {
           current.version = value ?? '';
+        }
+        if (key === 'resolved') {
+          current.origin = value ?? null;
         }
       }
       return;
@@ -477,7 +510,8 @@ function readBerryYarn(text) {
     }
     const optional = new Set(Object.keys(meta).filter((name) => isPlain(meta[name]) && meta[name].optional === 'true'));
     const descriptors = key.split(', ').map((descriptor) => descriptor.trim());
-    const entry = {id: descriptors[0], version: value.version, resolution: value.resolution, needs, optional};
+    const origin = value.resolution.slice(value.resolution.indexOf('@', value.resolution.startsWith('@') ? 1 : 0) + 1);
+    const entry = {id: descriptors[0], version: value.version, resolution: value.resolution, origin, needs, optional};
     for (const descriptor of descriptors) {
       if (entries.has(descriptor)) {
         throw fail(`lists ${descriptor} twice`);
@@ -574,14 +608,14 @@ export function indirectFromLockfile(text) {
     if (directKeys.has(key)) {
       continue;
     }
-    const known = byKey.get(key) ?? {name, version: entry.version, via: new Set()};
+    const known = byKey.get(key) ?? {name, version: entry.version, sourceHost: sourceHostOf(entry.resolved), via: new Set()};
     viaByPath.get(path)?.forEach((via) => known.via.add(via));
     byKey.set(key, known);
   }
   return [...byKey.values()]
-    .map(({name, version, via}) => {
+    .map(({name, version, sourceHost, via}) => {
       const names = [...via].sort((a, b) => a.localeCompare(b));
-      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length};
+      return {ecosystem: NPM, name, version, via: names.slice(0, VIA_MAX), viaCount: names.length, sourceHost};
     })
     .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 }
@@ -661,8 +695,8 @@ function enclosing(tree, folder) {
 }
 
 /**
- * @typedef {{ecosystem: string, name: string, version: string, via: string[], viaCount: number}} IndirectReportPackage
- * @typedef {{ecosystem: string, name: string, version: string}} ReportPackage
+ * @typedef {{ecosystem: string, name: string, version: string, via: string[], viaCount: number, sourceHost?: string | null}} IndirectReportPackage
+ * @typedef {{ecosystem: string, name: string, version: string, sourceHost?: string | null}} ReportPackage
  */
 
 /**

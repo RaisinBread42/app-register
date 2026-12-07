@@ -301,6 +301,8 @@ import {
   SECURITY_ROW_ACTIONS,
   SECURITY_TASK_GAPS,
   SECURITY_TASK_STATES,
+  SOURCE_HOST_MAX_LENGTH,
+  SOURCE_HOST_PATTERN,
 } from '@/lib/constants';
 import {
   ASSESSMENT_CYCLE_STATES,
@@ -830,6 +832,18 @@ const count: Schema = {type: 'integer', minimum: 0};
 const healthStatus: Schema = {type: 'string', enum: [...HEALTH_STATUSES]};
 
 /** What monitoring stores on a dependency; read-only in the API. */
+/** [157] What `sourceHost` means wherever a package carries it. */
+const sourceHostDescription =
+  "[157] The host its lockfile downloaded it from when not the npm registry (a vendor's CDN, a git host), e.g. cdn.sheetjs.com; never the URL. null for the npm registry or not known. The advisory database tracks npm versions only, so it cannot tell whether such a version is fixed";
+
+/** [157] A deploy report's optional `sourceHost` on a package. */
+const reportedSourceHost = {
+  type: ['string', 'null'],
+  maxLength: SOURCE_HOST_MAX_LENGTH,
+  pattern: SOURCE_HOST_PATTERN.source,
+  description: `[157] Optional: the host the lockfile downloaded it from when not the npm registry (lower case, no scheme, port, path or credentials), or null for the registry. Left out keeps what App Register knows. 400 for anything else`,
+};
+
 const dependencyMonitoring = {
   source: {
     type: 'string',
@@ -837,6 +851,7 @@ const dependencyMonitoring = {
     description: 'How it got here. An import only removes dependencies an import created.',
   },
   isDev: {type: 'boolean', description: 'A devDependency in the imported file'},
+  sourceHost: {...nullable('string'), maxLength: SOURCE_HOST_MAX_LENGTH, description: sourceHostDescription},
   advisories: {
     type: 'array',
     items: ref('Advisory'),
@@ -1069,6 +1084,7 @@ const schemas = {
     severity: {type: 'string', enum: [...ADVISORY_SEVERITIES]},
     summary: text,
     url: {type: 'string', format: 'uri'},
+    fixedVersion: {...nullable('string'), description: '[157] The first version OSV lists as fixing it above the one in use; null when it lists none'},
     notAffected: {
       oneOf: [ref('NotAffected'), {type: 'null'}],
       description: "[129] A person's Not affected record on it: the one for the version in use, else the latest lapsed one; null when there is none",
@@ -1113,6 +1129,7 @@ const schemas = {
     version: {...text, description: 'The exact version installed; one entry per name and version'},
     via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text, description: `The direct runtime dependencies that bring it in (at most ${INDIRECT_VIA_MAX})`},
     viaCount: {...count, description: 'How many direct runtime dependencies bring it in, when more than via lists'},
+    sourceHost: {...nullable('string'), maxLength: SOURCE_HOST_MAX_LENGTH, description: sourceHostDescription},
     advisories: {type: 'array', items: ref('IndirectAdvisory')},
     checkedAt: {...nullable('string', {format: 'date-time'}), description: 'When OSV last answered for this name and version; null until then'},
     checkError: {type: ['string', 'null'], enum: [...DEPENDENCY_CHECK_ERRORS, null]},
@@ -2004,6 +2021,7 @@ const schemas = {
         name: text,
         currentVersion: {...text, description: 'For an indirect package, the versions its open notices are on, comma separated'},
         isIndirect: {type: 'boolean', description: '[130] An indirect package, brought in by another package'},
+        sourceHost: {...nullable('string'), description: sourceHostDescription},
         notices: {type: 'array', items: ref('CheckNowNotice')},
       }),
     },
@@ -2467,6 +2485,7 @@ const schemas = {
             ],
             description: "What the linked repository's last read has of the package; null when no read recorded its lockfile",
           },
+          sourceHost: {...nullable('string'), description: '[157] The host the affected version was downloaded from when not the npm registry; null for the registry or not known'},
         }),
         {type: 'null'},
       ],
@@ -3679,7 +3698,11 @@ export const openApiSpec = {
                   component: {type: 'string', description: `The pipeline of the application that deployed it; default ${DEPLOY_COMPONENT_DEFAULT}`},
                   commit: text,
                   branch: {type: 'string', description: `[150] The branch the build came from (optional). Kept when it is 1 to ${DEPLOY_FIELD_MAX_LENGTH} letters, digits and . _ / + -; any other branch is recorded as none, and the report is still accepted`},
-                  packages: {type: 'array', maxItems: DEPLOY_REPORT_MAX_PACKAGES, items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text}, ['ecosystem', 'name', 'version'])},
+                  packages: {
+                    type: 'array',
+                    maxItems: DEPLOY_REPORT_MAX_PACKAGES,
+                    items: input({ecosystem: {type: 'string', enum: [...PACKAGE_ECOSYSTEMS]}, name: text, version: text, sourceHost: reportedSourceHost}, ['ecosystem', 'name', 'version']),
+                  },
                   indirectPackages: {
                     type: 'array',
                     maxItems: DEPLOY_REPORT_MAX_PACKAGES,
@@ -3690,6 +3713,7 @@ export const openApiSpec = {
                         version: text,
                         via: {type: 'array', maxItems: INDIRECT_VIA_MAX, items: text},
                         viaCount: {type: 'integer', minimum: 0},
+                        sourceHost: reportedSourceHost,
                       },
                       ['ecosystem', 'name', 'version'],
                     ),

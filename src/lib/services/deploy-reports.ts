@@ -12,7 +12,9 @@ import {
   DEPLOY_REPORT_MAX_PACKAGES,
   DEPLOYS_ARE_TRUTH_DAYS,
   MS_PER_DAY,
+  NPM_REGISTRY_HOSTS,
   PACKAGE_ECOSYSTEMS,
+  SOURCE_HOST_MAX_LENGTH,
   SYNC_SOURCE,
 } from '@/lib/constants';
 import type {AppDatabase} from '@/lib/db/client';
@@ -26,6 +28,7 @@ import {applyPackages, comparePackages, type ImportedPackage} from './dependency
 import {NotFoundError, ValidationError} from './errors';
 import {applyIndirectPackages, compareIndirectPackages, indirectVersionsOf, recordIndirectChange} from './indirect-packages';
 import {packageKey, type IndirectPackage} from './lockfile-tree';
+import {isSourceHost} from './package-origin';
 import {isNpmPackageName} from './package-sources';
 import {recordDriftBeforeEdit} from './score-history';
 import {isPlainObject} from './validation';
@@ -89,6 +92,21 @@ function branchName(value: unknown): string | null {
   return typeof value === 'string' && BRANCH_NAME_PATTERN.test(value) ? value : null;
 }
 
+/**
+ * [157] A package's optional `sourceHost`: left out keeps what is known, null is the npm registry, and anything else must
+ * be a plain host name (lower case, no scheme, port, path or credentials) of at most SOURCE_HOST_MAX_LENGTH characters.
+ * A host of the npm registry itself is stored as null, as a lockfile's is: such a package is no package from elsewhere.
+ */
+function sourceHostField(value: unknown, name: string): string | null | undefined {
+  if (value === undefined || value === null) {
+    return value;
+  }
+  if (!isSourceHost(value)) {
+    throw new ValidationError(`sourceHost of ${name}: a lower-case host name of at most ${SOURCE_HOST_MAX_LENGTH} characters, such as cdn.example.com, or null`);
+  }
+  return NPM_REGISTRY_HOSTS.includes(value) ? null : value;
+}
+
 /** One listed package, held to npm's naming rule and to a version with no whitespace or control characters. */
 function reportedPackage(item: unknown): ImportedPackage {
   if (!isPlainObject(item) || !(PACKAGE_ECOSYSTEMS as readonly unknown[]).includes(item.ecosystem)) {
@@ -102,7 +120,8 @@ function reportedPackage(item: unknown): ImportedPackage {
   if (currentVersion !== item.version || WHITESPACE_OR_CONTROL.test(currentVersion)) {
     throw new ValidationError(`version of ${name}: no spaces, line breaks or control characters`);
   }
-  return {name, currentVersion, isDev: false};
+  const sourceHost = sourceHostField(item.sourceHost, name);
+  return {name, currentVersion, isDev: false, ...(sourceHost === undefined ? {} : {sourceHost})};
 }
 
 /** A list of npm package names (the direct packages that bring one in), or a 400. */
@@ -134,7 +153,7 @@ function reportedIndirect(value: unknown, direct: ImportedPackage[]): IndirectPa
   const directKeys = new Set(direct.map((item) => packageKey(item.name, item.currentVersion)));
   const byKey = new Map<string, IndirectPackage>();
   for (const item of value) {
-    const {name, currentVersion: version} = reportedPackage(item);
+    const {name, currentVersion: version, sourceHost} = reportedPackage(item);
     const via = viaNames((item as Record<string, unknown>).via, name);
     const viaCount = (item as Record<string, unknown>).viaCount ?? via.length;
     if (!Number.isInteger(viaCount) || (viaCount as number) < via.length || (viaCount as number) > DEPLOY_REPORT_MAX_PACKAGES) {
@@ -145,7 +164,7 @@ function reportedIndirect(value: unknown, direct: ImportedPackage[]): IndirectPa
       throw new ValidationError(`"${name}" ${version} is listed twice in indirectPackages`);
     }
     if (!directKeys.has(key)) {
-      byKey.set(key, {name, version, via, viaCount: viaCount as number});
+      byKey.set(key, {name, version, via, viaCount: viaCount as number, ...(sourceHost === undefined ? {} : {sourceHost})});
     }
   }
   return [...byKey.values()];

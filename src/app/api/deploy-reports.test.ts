@@ -149,7 +149,10 @@ describe('[85] deploy reports API', () => {
       },
     });
     const packages = packagesFromLockfile(lockfile);
-    expect(packages).toEqual([npm('express', '4.21.2'), npm('twilio', '5.3.0')]);
+    expect(packages).toEqual([
+      {...npm('express', '4.21.2'), sourceHost: null},
+      {...npm('twilio', '5.3.0'), sourceHost: null},
+    ]);
     const sent = await sendReport({url: 'http://localhost/', apiKey: deployKey, appId, buildId: '20261205.3', environment: 'staging', component: 'api', commit: '9f2c4e1a7b', packages}, fetchFromRoutes as typeof fetch);
     expect(sent).toMatchObject({buildId: '20261205.3', environment: 'staging', component: 'api', changes: {added: 2}});
     // The key goes in a header: never to a plain http address other than this machine.
@@ -168,7 +171,7 @@ describe('[85] deploy reports API', () => {
       },
     });
     const indirectPackages = indirectFromLockfile(lockfile);
-    expect(indirectPackages).toEqual([{...npm('body-parser', '1.20.3'), via: ['express'], viaCount: 1}]);
+    expect(indirectPackages).toEqual([{...npm('body-parser', '1.20.3'), via: ['express'], viaCount: 1, sourceHost: null}]);
     await sendReport({url: 'http://localhost/', apiKey: deployKey, appId, buildId: '20261206.1', environment: 'production', commit: '9f2c4e1a7b', packages: packagesFromLockfile(lockfile), indirectPackages}, fetchFromRoutes as typeof fetch);
     const listed = await callApi(admin, 'GET', `/api/apps/${appId}/indirect-packages`);
     expect(listed.body.indirectPackages.map((item: {name: string; version: string; via: string[]}) => [item.name, item.version, item.via])).toEqual([['body-parser', '1.20.3', ['express']]]);

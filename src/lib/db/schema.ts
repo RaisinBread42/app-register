@@ -969,6 +969,8 @@ export const appIndirectPackages = pgTable(
     name: text('name').notNull(),
     version: text('version').notNull(),
     deployComponent: text('deploy_component'),
+    /** [157] The host it was downloaded from when not the npm registry (a vendor's CDN, a git host); null for the registry or not known. */
+    sourceHost: text('source_host'),
     /** How many of the app's direct runtime packages bring it in; the first INDIRECT_VIA_MAX are rows of `app_indirect_package_vias`. */
     viaCount: integer('via_count').notNull().default(0),
     /** When OSV last answered for it; null until then. */
@@ -1116,6 +1118,8 @@ export const appDependencies = pgTable(
     isDev: boolean('is_dev').notNull().default(false),
     /** [85] The pipeline component whose production deploy report last listed this package; a report removes only its own. */
     deployComponent: text('deploy_component'),
+    /** [157] The host its lockfile downloaded it from when not the npm registry (a vendor's CDN, a git host); null for the registry or not known. */
+    sourceHost: text('source_host'),
     /** When monitoring last checked this row; null until the first check. */
     checkedAt: timestamp('checked_at', {withTimezone: true}),
     checkError: text('check_error'),

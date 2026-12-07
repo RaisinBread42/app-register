@@ -321,13 +321,16 @@ type DependencyFields = {
 /** [129] A person's record that the advisory does not affect one version of the package; `isApplying` false once the version changed. */
 export type NotAffected = {id: string; advisoryId: string; packageName: string; version: string; reason: string; decidedBy: string; decidedByUserId: string | null; decidedAt: string; isApplying: boolean};
 
-export type Advisory = {id: string; aliases: string[]; severity: AdvisorySeverity; summary: string; url: string; notAffected?: NotAffected | null};
+/** [157] `fixedVersion`: the first version OSV lists as fixing it above the one in use; null when it lists none. */
+export type Advisory = {id: string; aliases: string[]; severity: AdvisorySeverity; summary: string; url: string; fixedVersion?: string | null; notAffected?: NotAffected | null};
 
 export type Dependency = DependencyFields & {
   id: string;
   appId: string;
   source: DependencySource;
   isDev: boolean;
+  /** [157] The host its lockfile downloaded it from when not the npm registry; null for the registry or not known. */
+  sourceHost?: string | null;
   advisories: Advisory[];
   /** [129] The version in use is newer than the registry's latest: that latest is no upgrade target. */
   isNewerThanLatest?: boolean;
@@ -365,7 +368,8 @@ export type DependencyCheck = {
   productionDeploy: {buildId: string; receivedAt: string} | null;
   githubDeploy: {status: GithubDeployRead; deployedAt: string | null; commit: string | null} | null;
   resolved: (CheckNowNotice & {component: string})[];
-  stillOpen: {name: string; currentVersion: string; isIndirect: boolean; notices: CheckNowNotice[]}[];
+  /** [157] `sourceHost`: where the package was downloaded from when not the npm registry. */
+  stillOpen: {name: string; currentVersion: string; isIndirect: boolean; sourceHost?: string | null; notices: CheckNowNotice[]}[];
   storedVersions: {origin: StoredVersionsOrigin; packages: number; at: string | null}[];
 };
 
@@ -420,6 +424,8 @@ export type IndirectPackage = {
   version: string;
   via: string[];
   viaCount: number;
+  /** [157] The host its lockfile downloaded it from when not the npm registry; null for the registry or not known. */
+  sourceHost?: string | null;
   advisories: IndirectAdvisory[];
   checkedAt: string | null;
   checkError: DependencyCheckError | null;
@@ -617,6 +623,8 @@ export type NoticeMatch = {
 export type WhereItRuns = {
   deploy: {environment: string; branch: string | null; commit: string; deployedAt: string} | null;
   repository: {branch: string | null; readAt: string; versions: string[]; fix: RepositoryFix} | null;
+  /** [157] The host the affected version was downloaded from when not the npm registry. */
+  sourceHost?: string | null;
 };
 
 export type Notice = {

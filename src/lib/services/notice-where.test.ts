@@ -135,8 +135,8 @@ describe('[150] where an advisory runs', () => {
     await link();
     await syncRepository(t.db, t.workspaceId, appId, fakeGitHub({'package-lock.json': lockfile({'cross-spawn': '^7.1.2', '@sanity/cli': '^8.3.0'}, {'cross-spawn': '7.1.2', '@sanity/cli': '8.3.0', tar: '8.1.3'})}));
     const deploy = {environment: 'production', branch: 'release', commit: COMMIT, deployedAt: expect.any(Date)};
-    expect(await whereOf('cross-spawn')).toEqual({deploy, repository: {branch: 'develop', readAt: expect.any(Date), versions: ['7.1.2'], fix: REPOSITORY_FIX.fixed}});
-    expect(await whereOf('tar'), 'an indirect package: its fixed version is the one OSV gave for it').toEqual({deploy, repository: {branch: 'develop', readAt: expect.any(Date), versions: ['8.1.3'], fix: REPOSITORY_FIX.fixed}});
+    expect(await whereOf('cross-spawn')).toEqual({deploy, repository: {branch: 'develop', readAt: expect.any(Date), versions: ['7.1.2'], fix: REPOSITORY_FIX.fixed}, sourceHost: null});
+    expect(await whereOf('tar'), 'an indirect package: its fixed version is the one OSV gave for it').toEqual({deploy, repository: {branch: 'develop', readAt: expect.any(Date), versions: ['8.1.3'], fix: REPOSITORY_FIX.fixed}, sourceHost: null});
   }, 60_000);
 
   it('AC4: the repository has the affected version too, no longer has the package, or has another version not known to fix it', () => {
@@ -153,10 +153,10 @@ describe('[150] where an advisory runs', () => {
     const old = new Date(Date.now() - (DEPLOYS_ARE_TRUTH_DAYS + 1) * MS_PER_DAY);
     await deployProduction({}, old);
     const ownDeploy = {environment: 'production', branch: null, commit: COMMIT, deployedAt: old};
-    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null});
+    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null, sourceHost: null});
     // A newer production report from another pipeline component does not list cross-spawn: its own component's report still says where it runs.
     await receiveDeployReport(t.db, t.workspaceId, appId, {buildId: '413', environment: 'production', component: 'worker', commit: COMMIT, branch: 'main', packages: [npm('express', '4.21.2')]});
-    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null});
+    expect(await whereOf('cross-spawn')).toEqual({deploy: ownDeploy, repository: null, sourceHost: null});
   }, 60_000);
 
   it('AC4: a repository version past the fix of the range production is in, but inside a later affected range, is not called fixed', async () => {

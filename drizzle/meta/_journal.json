@@ -442,6 +442,13 @@
       "when": 1796595518793,
       "tag": "0062_repository_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796605198259,
+      "tag": "0063_off_registry_source",
+      "breakpoints": true
     }
   ]
 }
