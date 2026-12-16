@@ -15,8 +15,9 @@ description: "Build a feature or change end to end: requirement, short plan the 
 6. **UI last.** Wire the UI to the tested services. Keep logic out of components.
 6b. **Magic strings.** `bash scripts/magic-strings.sh`. Replace each finding with a named constant, or list it in the PR with one line on why it's fine (e.g. a one-off log message).
 7. **Security.** If the change touches personal data, auth or permissions, run the `security-compliance-check` skill and fix what it finds.
-8. **Gate.** `bash scripts/gate.sh` until it passes, or, when several changes are in flight, green CI with the full gate on main after the batch (`CLAUDE.md`, Workflow 4). Fix causes, never weaken a check or a test.
-9. **PR.** Fill in `.github/pull_request_template.md`: requirement, plan, criterion → test table, risk tier, migrations, security result.
+8. **Gate.** `bash scripts/gate.sh`: lint, type check and only the tests beside the changed files (`scripts/direct-tests.sh`). CI runs the full suite on the PR. Fix causes, never weaken a check or a test.
+9. **PR, early.** Push and open the PR as a draft right after the first commit that passes the gate, so CI runs while you finish, then fill in `.github/pull_request_template.md`: requirement, plan, criterion → test table, risk tier, migrations, security result. Never hold a commit locally waiting for a full test run.
+10. **Ten-minute check.** If the PR is not merged ten minutes after starting, tell the user where it stands, what is slow and the measured time. Never let a build run silently past its budget.
 
 ## Done means
 
